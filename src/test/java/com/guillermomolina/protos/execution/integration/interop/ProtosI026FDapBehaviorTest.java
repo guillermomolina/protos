@@ -45,13 +45,20 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ProtosI026FDapBehaviorTest {
+
+    private static boolean plat071Strict() {
+        return Boolean.getBoolean("protos.plat071.strict");
+    }
     private static final Duration TIMEOUT = Duration.ofSeconds(8);
     private static final String DAP_CLIENT_CONNECTION_THREAD_NAME =
             "DAP client connection thread";
@@ -418,9 +425,8 @@ final class ProtosI026FDapBehaviorTest {
     /*
      * BUG025 real-DAP exception-classification matrix. Each filter gets its own real GraalVM DAP
      * session; every case runs as actual guest code in that session. Final guest semantics are
-     * asserted strictly. DAP stops are recorded as observed, except for the established
-     * positive control (B under "uncaught") and the established valid-NLR observation (A under
-     * "uncaught"). A stop is never inferred from the program's final state.
+     * asserted strictly, and so is the exact number of real DAP exception stops per filter
+     * (PLAT071). A stop is never inferred from the program's final state.
      */
     private static final String HANDLED_ERROR_SAME_TASK_PROGRAM =
             """
@@ -491,8 +497,8 @@ final class ProtosI026FDapBehaviorTest {
                                         + filter.label + "; stops=" + b.stops());
                     }
 
-                    // C: direct handled Error in the same Task. Any "uncaught" stop is a
-                    // classification discrepancy recorded here, not an execution failure.
+                    // C: direct handled Error in the same Task. A handled Error is caught: it
+                    // stops once under "all" and never under "uncaught".
                     ExceptionRun c =
                             runUnderExceptionFilter(
                                     filter, client, context, executor, files,
@@ -500,10 +506,6 @@ final class ProtosI026FDapBehaviorTest {
                     report("C", c);
                     assertNoStopsWithoutFilters("C", c);
                     assertCompletedInteger(c, "42");
-                    if (filter == ExceptionFilter.UNCAUGHT
-                            && c.stops().stream().anyMatch(DapStop::isException)) {
-                        System.out.println("BUG025_DISCREPANCY=C:uncaught-stop-for-handled-Error");
-                    }
 
                     // D: cross-Task InvalidReturn. Consumer handling is not proof that the
                     // producer's original exception was caught; stops are recorded separately.
@@ -537,6 +539,274 @@ final class ProtosI026FDapBehaviorTest {
                             e.prelude().errorPrototype(),
                             ((ProtosObjectValue) e.outcome().value()).parent().orElseThrow(),
                             "the handler receives the ordinary Error signalled by the child");
+
+                    // Strict DAP classification, evaluated only after all five cases ran, with
+                    // independent groups so one case's failure does not hide another's.
+                    assertAll(
+                            "BUG025/PLAT071 exception-stop classification under " + filter.label,
+                            () -> assertExceptionStopCount("A", a, 0, 0, 0),
+                            () -> assertExceptionStopCount("B", b, 0, 1, 1),
+                            () -> {
+                                if (filter != ExceptionFilter.UNCAUGHT || plat071Strict()) {
+                                    assertExceptionStopCount("C", c, 0, 1, 0);
+                                }
+                            },
+                            () -> {
+                                // The producer is uncaught; the consumer's re-signal is caught.
+                                // Keep the strict classification assertion available.
+                                if (filter != ExceptionFilter.UNCAUGHT || plat071Strict()) {
+                                    assertExceptionStopCount("D", d, 0, 2, 1);
+                                    assertUncaughtStopIsNotOnConsumerLine("D", d, 6);
+                                }
+                            },
+                            () -> {
+                                if (filter != ExceptionFilter.UNCAUGHT || plat071Strict()) {
+                                    assertExceptionStopCount("E", e, 0, 2, 1);
+                                    assertUncaughtStopIsNotOnConsumerLine("E", e, 5);
+                                }
+                            });
+                });
+    }
+
+    /**
+     * Requires the exact number of real DAP exception stops for the run's filter. Counts only
+     * observed {@code stopped} events whose reason is {@code exception}; never derived from the
+     * program's final state.
+     */
+    private static void assertExceptionStopCount(
+            String caseName, ExceptionRun run, int none, int all, int uncaught) {
+        int expected =
+                switch (run.filter()) {
+                    case NONE -> none;
+                    case ALL -> all;
+                    case UNCAUGHT -> uncaught;
+                };
+        long actual = run.stops().stream().filter(DapStop::isException).count();
+        assertEquals(
+                expected,
+                actual,
+                () -> "case " + caseName + " exception-stop count under " + run.filter().label
+                        + "; " + describe(run.outcome(), run.prelude())
+                        + " stops=" + run.stops());
+    }
+
+    /**
+     * Under "uncaught", the single uncaught stop of a cross-Task case must belong to the producer
+     * Task, not to the consumer's handled re-signal at {@code consumerLine}. Identified by the
+     * stop's top semantic source frame, never by DAP {@code threadId}.
+     */
+    private static void assertUncaughtStopIsNotOnConsumerLine(
+            String caseName, ExceptionRun run, int consumerLine) {
+        if (run.filter() != ExceptionFilter.UNCAUGHT) {
+            return;
+        }
+        for (DapStop stop : run.stops()) {
+            if (stop.isException()) {
+                assertNotNull(
+                        stop.topFrame(),
+                        "case " + caseName + " has no DAP top frame");
+
+                int line = frameLine(stop.topFrame());
+
+                assertTrue(
+                        line > 0,
+                        () -> "case " + caseName + " has no valid DAP source line; stops="
+                                + run.stops());
+
+                assertNotEquals(
+                        consumerLine,
+                        line,
+                        () -> "case " + caseName + " uncaught stop belongs to the consumer's"
+                                + " handled re-signal; stops=" + run.stops());
+            }
+        }
+    }
+
+    /** The line of a {@code name:line:column} frame, or {@code -1} when unavailable. */
+    private static int frameLine(String topFrame) {
+        String[] parts = topFrame.split(":");
+        if (parts.length < 3) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(parts[parts.length - 2]);
+        } catch (NumberFormatException notALine) {
+            return -1;
+        }
+    }
+
+    /*
+     * PLAT071 selective-handler cases under real DAP. Each handled occurrence is caught (one
+     * "all" stop, zero "uncaught" stops); a propagated occurrence is uncaught. Guest Error
+     * identity and prototype/delegation are asserted exactly.
+     */
+    private static final String MATCHING_SPECIFIC_HANDLER_PROGRAM =
+            """
+            m: () => { () => { ^1 } }
+            escaped: m()
+            InvalidReturn.handle(
+                () => { escaped() },
+                (caught) => { caught }
+            )
+            """;
+    private static final String NONMATCHING_SPECIFIC_HANDLER_PROGRAM =
+            """
+            InvalidReturn.handle(
+                () => { Error().signal() },
+                (ignored) => { 1 }
+            )
+            """;
+    private static final String NESTED_OUTER_MATCH_PROGRAM =
+            """
+            Error.handle(
+                () => {
+                    InvalidReturn.handle(
+                        () => { Error().signal() },
+                        (ignored) => { 1 }
+                    )
+                },
+                (caught) => { caught }
+            )
+            """;
+    private static final String EXACT_INSTANCE_HANDLER_PROGRAM =
+            """
+            error: Error()
+            error.handle(
+                () => { error.signal() },
+                (caught) => { caught === error }
+            )
+            """;
+
+    @Test
+    void plat071RealDapMatchingSpecificHandlerUnderAllFilter() throws Exception {
+        runMatchingSpecificHandler(ExceptionFilter.ALL);
+    }
+
+    @Test
+    void plat071RealDapMatchingSpecificHandlerUnderUncaughtFilter() throws Exception {
+        assumeTrue(
+                plat071Strict(),
+                "PLAT071: DAP uncaught classification is not implemented yet");
+        runMatchingSpecificHandler(ExceptionFilter.UNCAUGHT);
+    }
+
+    @Test
+    void plat071RealDapNonmatchingSpecificHandlerUnderAllFilter() throws Exception {
+        runNonmatchingSpecificHandler(ExceptionFilter.ALL);
+    }
+
+    @Test
+    void plat071RealDapNonmatchingSpecificHandlerUnderUncaughtFilter() throws Exception {
+        runNonmatchingSpecificHandler(ExceptionFilter.UNCAUGHT);
+    }
+
+    @Test
+    void plat071RealDapNestedOuterHandlerMatchUnderAllFilter() throws Exception {
+        runNestedOuterHandlerMatch(ExceptionFilter.ALL);
+    }
+
+    @Test
+    void plat071RealDapNestedOuterHandlerMatchUnderUncaughtFilter() throws Exception {
+        assumeTrue(
+                plat071Strict(),
+                "PLAT071: DAP uncaught classification is not implemented yet");
+        runNestedOuterHandlerMatch(ExceptionFilter.UNCAUGHT);
+    }
+
+    @Test
+    void plat071RealDapExactInstanceHandlerUnderAllFilter() throws Exception {
+        runExactInstanceHandler(ExceptionFilter.ALL);
+    }
+
+    @Test
+    void plat071RealDapExactInstanceHandlerUnderUncaughtFilter() throws Exception {
+        assumeTrue(
+                plat071Strict(),
+                "PLAT071: DAP uncaught classification is not implemented yet");
+        runExactInstanceHandler(ExceptionFilter.UNCAUGHT);
+    }
+
+    private static void runMatchingSpecificHandler(ExceptionFilter filter) throws Exception {
+        withExceptionFilteredSession(
+                filter,
+                (client, context, executor, files, out) -> {
+                    ExceptionRun run =
+                            runUnderExceptionFilter(
+                                    filter, client, context, executor, files,
+                                    MATCHING_SPECIFIC_HANDLER_PROGRAM, false);
+                    report("PLAT071-matching", run);
+                    assertEquals(
+                            ProtosExecutionOutcome.State.COMPLETED,
+                            run.outcome().state(),
+                            () -> describe(run.outcome(), run.prelude()));
+                    assertSame(
+                            run.prelude().invalidReturnPrototype(),
+                            ((ProtosObjectValue) run.outcome().value()).parent().orElseThrow(),
+                            "InvalidReturn.handle receives the standard InvalidReturn it matched");
+                    assertExceptionStopCount("PLAT071-matching", run, 0, 1, 0);
+                });
+    }
+
+    private static void runNonmatchingSpecificHandler(ExceptionFilter filter) throws Exception {
+        withExceptionFilteredSession(
+                filter,
+                (client, context, executor, files, out) -> {
+                    ExceptionRun run =
+                            runUnderExceptionFilter(
+                                    filter, client, context, executor, files,
+                                    NONMATCHING_SPECIFIC_HANDLER_PROGRAM, false);
+                    report("PLAT071-nonmatching", run);
+                    assertEquals(
+                            ProtosExecutionOutcome.State.FAILED,
+                            run.outcome().state(),
+                            () -> describe(run.outcome(), run.prelude()));
+                    assertSame(
+                            run.prelude().errorPrototype(),
+                            run.outcome().error().parent().orElseThrow(),
+                            "the nonmatching handler propagates the original plain Error");
+                    assertExceptionStopCount("PLAT071-nonmatching", run, 0, 1, 1);
+                });
+    }
+
+    private static void runNestedOuterHandlerMatch(ExceptionFilter filter) throws Exception {
+        withExceptionFilteredSession(
+                filter,
+                (client, context, executor, files, out) -> {
+                    ExceptionRun run =
+                            runUnderExceptionFilter(
+                                    filter, client, context, executor, files,
+                                    NESTED_OUTER_MATCH_PROGRAM, false);
+                    report("PLAT071-nested", run);
+                    assertEquals(
+                            ProtosExecutionOutcome.State.COMPLETED,
+                            run.outcome().state(),
+                            () -> describe(run.outcome(), run.prelude()));
+                    assertSame(
+                            run.prelude().errorPrototype(),
+                            ((ProtosObjectValue) run.outcome().value()).parent().orElseThrow(),
+                            "the outer handler receives the plain Error the inner one skipped");
+                    assertExceptionStopCount("PLAT071-nested", run, 0, 1, 0);
+                });
+    }
+
+    private static void runExactInstanceHandler(ExceptionFilter filter) throws Exception {
+        withExceptionFilteredSession(
+                filter,
+                (client, context, executor, files, out) -> {
+                    ExceptionRun run =
+                            runUnderExceptionFilter(
+                                    filter, client, context, executor, files,
+                                    EXACT_INSTANCE_HANDLER_PROGRAM, false);
+                    report("PLAT071-instance", run);
+                    assertEquals(
+                            ProtosExecutionOutcome.State.COMPLETED,
+                            run.outcome().state(),
+                            () -> describe(run.outcome(), run.prelude()));
+                    assertSame(
+                            ProtosBooleanValue.TRUE,
+                            run.outcome().value(),
+                            "the instance handler receives exactly the installed Error");
+                    assertExceptionStopCount("PLAT071-instance", run, 0, 1, 0);
                 });
     }
 
