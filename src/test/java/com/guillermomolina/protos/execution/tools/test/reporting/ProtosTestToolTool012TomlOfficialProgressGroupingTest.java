@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.guillermomolina.protos.cli.ProtosCli;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import java.io.ByteArrayOutputStream;
@@ -75,39 +76,28 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
         List<String[]> keys = corpusCaseKeys();
         assertTrue(keys.size() > MAX_CASES_PER_GROUP, "corpus must exceed one group");
 
+        // PERF048-B: the production assignment is computed exactly once over the
+        // complete inventory; per-Case ownership derives from its names and
+        // caseGroupIndexes. Wrapper agreement is proven on a bounded fixture in
+        // publishedLookupsAgreeWithTheAssignmentOnRepresentativeCases.
         ProtosArrayValue result =
                 assertInstanceOf(
                         ProtosArrayValue.class,
                         completed(
                                 keys,
                                 PRELUDE
-                                        + "first: RepositorySuite.progressGroupNames(conformance, keys)\n"
-                                        + "second: RepositorySuite.progressGroupNames(conformance, keys)\n"
-                                        + "owners: Arrays.map(keys, (key) => {\n"
-                                        + "    (casePath, selector): key\n"
-                                        + "    RepositorySuite.progressGroupName(conformance, casePath, selector)\n"
-                                        + "})\n"
-                                        + "indexed: Arrays.map(keys, (key) => {\n"
-                                        + "    (casePath, selector): key\n"
-                                        + "    first[RepositorySuite.progressGroupIndex("
-                                        + "conformance, first, casePath, selector)]\n"
-                                        + "})\n"
                                         + "assigned: RepositorySuite.progressGroupAssignment(conformance, keys)\n"
-                                        + "assignedOwners: Arrays.map(assigned.caseGroupIndexes, (groupIndex) => {\n"
-                                        + "    first[groupIndex]\n"
-                                        + "})\n"
-                                        + "Array(first, second, owners, indexed, assigned.names, assignedOwners)"));
+                                        + "Array(assigned.names, assigned.caseGroupIndexes)"));
 
         List<String> names = strings(arrayAt(result, 0));
-        List<String> owners = strings(arrayAt(result, 2));
-        assertEquals(names, strings(arrayAt(result, 1)));
-        assertEquals(owners, strings(arrayAt(result, 3)));
-        // PERF031-F: the single-pass assignment Main consumes answers exactly
-        // the published names and, per Case, the same group as
-        // progressGroupIndex.
-        assertEquals(names, strings(arrayAt(result, 4)));
-        assertEquals(owners, strings(arrayAt(result, 5)));
-        assertEquals(keys.size(), owners.size());
+        List<Integer> indexes = integers(arrayAt(result, 1));
+        assertTrue(arrayAt(result, 0).isFrozen());
+        assertTrue(arrayAt(result, 1).isFrozen());
+        assertEquals(keys.size(), indexes.size());
+        List<String> owners = new ArrayList<>(indexes.size());
+        for (int groupIndex : indexes) {
+            owners.add(names.get(groupIndex));
+        }
 
         // Each Case has exactly one owner; the toml-official subgroup names are
         // exactly the distinct owners, in order of first Case.
@@ -141,7 +131,67 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
     }
 
     @Test
-    void directorySelectionPreservesTheCorpusCaseSet() throws Exception {
+    void publishedLookupsAgreeWithTheAssignmentOnRepresentativeCases() throws Exception {
+        List<String[]> inventory = corpusCaseKeys();
+        List<String[]> keys = new ArrayList<>();
+        keys.add(firstKey(inventory, "valid/spec-1.1.0/", 0));
+        keys.add(firstKey(inventory, "valid/spec-1.1.0/", 1));
+        keys.add(firstKey(inventory, "encoder/spec-1.1.0/", 0));
+        keys.add(rootKey(inventory, "valid/"));
+        keys.add(firstKey(inventory, "valid/spec-1.1.0/", 2));
+        keys.add(rootKey(inventory, "encoder/"));
+        List<String> expectedOwners = new ArrayList<>();
+        for (String[] key : keys) {
+            expectedOwners.add(TOML_OFFICIAL + "/" + directory(key[1]));
+        }
+
+        ProtosArrayValue result =
+                assertInstanceOf(
+                        ProtosArrayValue.class,
+                        completed(
+                                keys,
+                                PRELUDE
+                                        + "Assertions: import(\"std:test/assertions\")\n"
+                                        + "assigned: RepositorySuite.progressGroupAssignment(conformance, keys)\n"
+                                        + "again: RepositorySuite.progressGroupAssignment(conformance, keys)\n"
+                                        + "names: RepositorySuite.progressGroupNames(conformance, keys)\n"
+                                        + "owners: Array()\n"
+                                        + "caseIndex: 0\n"
+                                        + "for(key in keys) {\n"
+                                        + "    (casePath, selector): key\n"
+                                        + "    groupIndex: assigned.caseGroupIndexes[caseIndex]\n"
+                                        + "    name: RepositorySuite.progressGroupName(conformance, casePath, selector)\n"
+                                        + "    Assertions.require(name == assigned.names[groupIndex])\n"
+                                        + "    Assertions.require(RepositorySuite.progressGroupIndex("
+                                        + "conformance, names, casePath, selector) == groupIndex)\n"
+                                        + "    owners = Array(...owners, name)\n"
+                                        + "    caseIndex = caseIndex + 1\n"
+                                        + "}\n"
+                                        + "Array(assigned.names, assigned.caseGroupIndexes, names, "
+                                        + "again.names, again.caseGroupIndexes, owners)"));
+
+        List<String> names = strings(arrayAt(result, 0));
+        List<Integer> indexes = integers(arrayAt(result, 1));
+        assertEquals(names, strings(arrayAt(result, 2)));
+        assertEquals(names, strings(arrayAt(result, 3)));
+        assertEquals(indexes, integers(arrayAt(result, 4)));
+        assertEquals(expectedOwners, strings(arrayAt(result, 5)));
+        List<String> assignedOwners = new ArrayList<>();
+        for (int groupIndex : indexes) {
+            assignedOwners.add(names.get(groupIndex));
+        }
+        assertEquals(expectedOwners, assignedOwners);
+        // Two Cases of one subgroup share an index.
+        assertEquals(indexes.get(0), indexes.get(1));
+        assertEquals(indexes.get(0), indexes.get(4));
+        for (int index = 0; index < 5; index++) {
+            assertTrue(arrayAt(result, index).isFrozen(), "result " + index + " must be frozen");
+        }
+    }
+
+    @Test
+    void directorySelectionPreservesTheCorpusCaseSetAndExactCaseDisplaysOnlyItsSubgroup()
+            throws Exception {
         List<String[]> listed =
                 listCases("--directory", CONFORMANCE.resolve(TOML_OFFICIAL_ROOT).toString());
 
@@ -150,38 +200,71 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
             expected.add("protos/corpus/conformance:" + key[0] + "::" + key[1]);
         }
         List<String> displayed = new ArrayList<>();
+        List<String> refs = new ArrayList<>();
         for (String[] entry : listed) {
+            refs.add(entry[0]);
             displayed.add(entry[1]);
         }
         assertEquals(expected, displayed);
+        assertEquals(refs.size(), new LinkedHashSet<>(refs).size());
+
+        // PERF048-B: the exact split-source Case comes from the same complete listing.
+        String specDisplay = "protos/corpus/conformance:" + SPEC_SOURCE + "::encoder/spec-1.1.0/";
+        String ref = null;
+        for (String[] entry : listed) {
+            if (entry[1].startsWith(specDisplay)) {
+                ref = entry[0];
+                break;
+            }
+        }
+        assertNotNull(ref);
+
+        R result = run("test", "--file", CONFORMANCE.resolve(SPEC_SOURCE).toString(), "--case", ref);
+
+        assertEquals(0, result.code(), result::err);
+        assertEquals(
+                "[" + TOML_OFFICIAL + "/encoder/spec-1.1.0] 0/1\n"
+                        + "[" + TOML_OFFICIAL + "/encoder/spec-1.1.0] 1/1 passed\n"
+                        + "1 passed, 0 failed\n",
+                result.err());
     }
 
     @Test
     void malformedSubdividedSelectorsAndUnknownNamesFailClosed() throws Exception {
-        for (String selector : List.of("", "valid", "valid/bool/", "valid//bool", "/valid/bool")) {
-            assertFailed(
-                    PRELUDE
-                            + "RepositorySuite.progressGroupName(conformance, \""
-                            + BOOL_SOURCE
-                            + "\", \""
-                            + selector
-                            + "\")");
-        }
-        assertFailed(
+        // PERF048-B: one ordinary Protos program; every operation in its own Closure.
+        completed(
+                List.of(),
                 PRELUDE
-                        + "RepositorySuite.progressGroupIndex(conformance, "
-                        + "Array(\""
+                        + "Assertions: import(\"std:test/assertions\")\n"
+                        + "selectors: Array(\"\", \"valid\", \"valid/bool/\", \"valid//bool\", \"/valid/bool\")\n"
+                        + "for(selector in selectors) {\n"
+                        + "    Assertions.signals(Error, () => {\n"
+                        + "        RepositorySuite.progressGroupName(conformance, \""
+                        + BOOL_SOURCE
+                        + "\", selector)\n"
+                        + "    })\n"
+                        + "}\n"
+                        + "Assertions.signals(Error, () => {\n"
+                        + "    RepositorySuite.progressGroupIndex(conformance, Array(\""
                         + TOML_OFFICIAL
                         + "\"), \""
                         + BOOL_SOURCE
-                        + "\", \"valid/bool/bool\")");
+                        + "\", \"valid/bool/bool\")\n"
+                        + "})\n"
+                        + "true");
+        // One representative uncaught root failure keeps the hosted termination boundary.
+        assertFailed(
+                PRELUDE
+                        + "RepositorySuite.progressGroupName(conformance, \""
+                        + BOOL_SOURCE
+                        + "\", \"valid//bool\")");
     }
 
     @Test
     void selectedSourceShowsOnlyItsSubgroupsAndPreservesTheCaseSet() {
+        // PERF048-B: the complete directory listing owns both declarations of this
+        // two-Case source; only the real execution runs here.
         String file = CONFORMANCE.resolve(BOOL_SOURCE).toString();
-        List<String[]> listed = listCases("--file", file);
-        assertEquals(2, listed.size());
 
         R result = run("test", "--file", file);
 
@@ -191,28 +274,6 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
         expected.put(TOML_OFFICIAL + "/encoder/bool", 1);
         assertEquals(expected, groupStarts(result.err()));
         assertTrue(result.err().endsWith("2 passed, 0 failed\n"), result::err);
-    }
-
-    @Test
-    void exactCaseInSplitSourceDisplaysOnlyItsOwningSubgroup() {
-        String file = CONFORMANCE.resolve(SPEC_SOURCE).toString();
-        String ref = null;
-        for (String[] entry : listCases("--file", file)) {
-            if (entry[1].contains("::encoder/spec-1.1.0/")) {
-                ref = entry[0];
-                break;
-            }
-        }
-        assertNotNull(ref);
-
-        R result = run("test", "--file", file, "--case", ref);
-
-        assertEquals(0, result.code(), result::err);
-        assertEquals(
-                "[" + TOML_OFFICIAL + "/encoder/spec-1.1.0] 0/1\n"
-                        + "[" + TOML_OFFICIAL + "/encoder/spec-1.1.0] 1/1 passed\n"
-                        + "1 passed, 0 failed\n",
-                result.err());
     }
 
     /** Array(casePath, selector) of every manifest-listed toml-official Case, in plan order. */
@@ -235,6 +296,27 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
             }
         }
         return keys;
+    }
+
+    /** The {@code ordinal}-th inventory key whose selector starts with {@code prefix}. */
+    private static String[] firstKey(List<String[]> keys, String prefix, int ordinal) {
+        int seen = 0;
+        for (String[] key : keys) {
+            if (key[1].startsWith(prefix) && seen++ == ordinal) {
+                return key;
+            }
+        }
+        throw new AssertionError("no inventory Case " + ordinal + " under " + prefix);
+    }
+
+    /** The first inventory key directly under the root-level {@code prefix} direction. */
+    private static String[] rootKey(List<String[]> keys, String prefix) {
+        for (String[] key : keys) {
+            if (key[1].startsWith(prefix) && key[1].indexOf('/', prefix.length()) < 0) {
+                return key;
+            }
+        }
+        throw new AssertionError("no root-level inventory Case under " + prefix);
     }
 
     /** Test-side oracle: the selector without its final segment. */
@@ -275,6 +357,14 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
                 ProtosArrayValue.class, array.indexedAt(index));
     }
 
+    private static List<Integer> integers(ProtosArrayValue array) {
+        List<Integer> values = new ArrayList<>();
+        for (int index = 0; index < array.indexedSize(); index++) {
+            values.add(ProtosNumericValueSupport.exactInt(array.indexedAt(index)));
+        }
+        return values;
+    }
+
     private static List<String> strings(ProtosArrayValue array) {
         List<String> values = new ArrayList<>();
         int size = array.indexedSize();
@@ -293,7 +383,7 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
      * Array(casePath, selector), avoiding one generated source statement per corpus Case.
      */
     private static Object completed(List<String[]> keys, String source) throws Exception {
-        ProtosPrelude prelude = newPrelude();
+        ProtosPrelude prelude = SharedPrelude.INSTANCE;
         ProtosActivation activation = com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test");
         List<ProtosArrayValue> elements = new ArrayList<>(keys.size());
         for (String[] key : keys) {
@@ -319,17 +409,26 @@ final class ProtosTestToolTool012TomlOfficialProgressGroupingTest {
     }
 
     private static ProtosExecutionOutcome execute(String source) throws Exception {
-        return ProtosTestExecutionSupport.execute(source, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(newPrelude(), "test"));
+        return ProtosTestExecutionSupport.execute(source, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(SharedPrelude.INSTANCE, "test"));
     }
 
-    private static ProtosPrelude newPrelude() throws Exception {
-        ProtosBundledToolModuleResolver resolver =
-                new ProtosBundledToolModuleResolver(
-                        "test",
-                        TOOL_ROOT,
-                        TOOL_ROOT.resolveSibling("shared"),
-                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
-        return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+    /** PERF031 class-local Prelude preparation; every invocation keeps a fresh activation. */
+    private static final class SharedPrelude {
+        private static final ProtosPrelude INSTANCE = create();
+
+        private static ProtosPrelude create() {
+            try {
+                ProtosBundledToolModuleResolver resolver =
+                        new ProtosBundledToolModuleResolver(
+                                "test",
+                                TOOL_ROOT,
+                                TOOL_ROOT.resolveSibling("shared"),
+                                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+                return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+            } catch (Exception exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
     }
 
     private static R run(String... args) {

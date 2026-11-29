@@ -105,6 +105,22 @@ class ShardResultTests(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertTrue(result["reasons"])
 
+    def test_shard_records_must_match_complete_listing(self):
+        complete = json.loads(listing(self.refs))["cases"]
+        expected = complete[0::4]
+        wrong_display = [dict(expected[0], display="Case other"), expected[1]]
+        for label, records in (
+                ("incorrect display", wrong_display),
+                ("missing record", expected[:1]),
+                ("incorrect order", list(reversed(expected))),
+                ("unexpected record", expected + [complete[1]])):
+            with self.subTest(label=label):
+                text = json.dumps({"schema": protos.LISTING_SCHEMA, "cases": records}) + "\n"
+                log = "%s passed, 0 failed\n" % len(records)
+                result = protos.shard_result(4, 1, 2, listing(self.refs), text, log, 0, REV)
+                self.assertEqual(result["status"], "fail")
+                self.assertTrue(any("records differ" in reason for reason in result["reasons"]))
+
     def test_invalid_inputs_rejected(self):
         for kwargs in (dict(index=0), dict(index=5), dict(status=-1), dict(log="no summary\n")):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):

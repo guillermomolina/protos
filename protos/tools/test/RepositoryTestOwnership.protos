@@ -69,14 +69,71 @@ coreCorpora: Array(
 )
 coreCorpora.freeze()
 
-knownOwner: (owner) => {
-    Arrays.contains(canonicalOwners, owner)
-}
-
 // Only these explicit family aliases are accepted. Leaf-name shorthand is
 // deliberately rejected, even when it currently has a single interpretation.
 families: Array("math", "crypto", "network", "auth")
 families.freeze()
+
+// PERF048-A: immutable lookup tables derived once, at module initialization,
+// from the canonical Arrays above, which remain the single source of truth.
+// Map iteration order is never consulted; ordered traversal stays on the
+// canonical Arrays.
+validScopes: Map()
+for(scopeName in Array("all", "core", "libraries")) {
+    validScopes[scopeName] = true
+}
+for(owner in canonicalOwners) {
+    validScopes["library:" + owner] = true
+}
+for(family in families) {
+    validScopes["library:" + family] = true
+}
+validScopes.freeze()
+
+ownerLookup: Map()
+for(owner in canonicalOwners) {
+    ownerLookup[owner] = true
+}
+ownerLookup.freeze()
+
+coreCorpusLookup: Map()
+for(corpusId in coreCorpora) {
+    coreCorpusLookup[corpusId] = true
+}
+coreCorpusLookup.freeze()
+
+// Dedicated library corpus id -> canonical owner.
+dedicatedCorpusOwners: Map()
+for(owner in canonicalOwners) {
+    dedicatedCorpusOwners["protos/corpus/library/" + owner] = owner
+}
+dedicatedCorpusOwners.freeze()
+
+// Canonical owner order, each with its mixed conformance-tree prefix.
+mixedTreePrefixes: Arrays.map(canonicalOwners, (owner) => {
+    entry: Array(owner, "library/" + owner)
+    entry.freeze()
+})
+mixedTreePrefixes.freeze()
+
+// Canonical owner -> its independently registered strict descendants.
+strictDescendants: Map()
+for(owner in canonicalOwners) {
+    descendants: ArrayAccumulator.create()
+    for(descendant in canonicalOwners) {
+        if(FileSelection.pathWithinDirectory(descendant, owner)) {
+            ArrayAccumulator.append(descendants, descendant)
+        }
+    }
+    ownerDescendants: ArrayAccumulator.finish(descendants)
+    ownerDescendants.freeze()
+    strictDescendants[owner] = ownerDescendants
+}
+strictDescendants.freeze()
+
+knownOwner: (owner) => {
+    String.recognizes(owner) && ownerLookup.containsKey(owner)
+}
 
 normalizeScope: (scope) => {
     result: scope
@@ -84,14 +141,7 @@ normalizeScope: (scope) => {
         result = "all"
     }
     String.recognizes(result).ifFalse(() => { Error().signal() })
-    valid: Arrays.contains(Array("all", "core", "libraries"), result)
-    for(owner in canonicalOwners) {
-        if(result == "library:" + owner) { valid = true }
-    }
-    for(family in families) {
-        if(result == "library:" + family) { valid = true }
-    }
-    valid.ifFalse(() => { Error().signal() })
+    validScopes.containsKey(result).ifFalse(() => { Error().signal() })
     result
 }
 
@@ -102,8 +152,9 @@ classify: (corpus, path) => {
     owner: null
     if(corpus == "protos/corpus/conformance") {
         if(FileSelection.pathWithinDirectory(path, "library")) {
-            for(candidate in canonicalOwners) {
-                if(FileSelection.pathWithinDirectory(path, "library/" + candidate)) {
+            for(prefixEntry in mixedTreePrefixes) {
+                (candidate, prefix): prefixEntry
+                if(FileSelection.pathWithinDirectory(path, prefix)) {
                     // A hierarchical module is more specific than its parent.
                     if((owner === null) || FileSelection.pathWithinDirectory(candidate, owner)) {
                         owner = candidate
@@ -113,31 +164,28 @@ classify: (corpus, path) => {
             (owner === null).ifTrue(() => { Error().signal() })
         }
     } else {
-        matched: Arrays.contains(coreCorpora, corpus)
-        for(candidate in canonicalOwners) {
-            if(corpus == "protos/corpus/library/" + candidate) {
-                FileSelection.pathWithinDirectory(path, candidate).ifFalse(() => {
+        matched: String.recognizes(corpus) && coreCorpusLookup.containsKey(corpus)
+        if(String.recognizes(corpus) && dedicatedCorpusOwners.containsKey(corpus)) {
+            candidate: dedicatedCorpusOwners[corpus]
+            FileSelection.pathWithinDirectory(path, candidate).ifFalse(() => {
+                Error().signal()
+            })
+            // Parent ownership excludes independently registered descendants.
+            for(descendant in strictDescendants[candidate]) {
+                if(FileSelection.pathWithinDirectory(path, descendant)) {
                     Error().signal()
-                })
-                // Parent ownership excludes independently registered descendants.
-                for(descendant in canonicalOwners) {
-                    if(FileSelection.pathWithinDirectory(descendant, candidate) &&
-                        FileSelection.pathWithinDirectory(path, descendant)) {
-                        Error().signal()
-                    }
                 }
-                owner = candidate
-                matched = true
             }
+            owner = candidate
+            matched = true
         }
         matched.ifFalse(() => { Error().signal() })
     }
     owner
 }
 
-sourceInScope: (scope, corpus, path) => {
-    selectedScope: normalizeScope(scope)
-    owner: classify(corpus, path)
+// Membership of an already-classified source in an already-normalized scope.
+ownerInScope: (selectedScope, owner) => {
     selected: selectedScope == "all"
     if(selectedScope == "core") { selected = owner === null }
     if(selectedScope == "libraries") { selected = (owner === null) == false }
@@ -152,10 +200,17 @@ sourceInScope: (scope, corpus, path) => {
     selected
 }
 
+sourceInScope: (scope, corpus, path) => {
+    selectedScope: normalizeScope(scope)
+    ownerInScope(selectedScope, classify(corpus, path))
+}
+
+// The scope is normalized once; every source is still classified, so `all`
+// never bypasses invalid-source detection.
 selectPlan: (scope, corpus, plan) => {
     selectedScope: normalizeScope(scope)
     FileSelection.projectPlan(plan, (spec) => {
-        sourceInScope(selectedScope, corpus, Manifest.casePath(spec))
+        ownerInScope(selectedScope, classify(corpus, Manifest.casePath(spec)))
     })
 }
 

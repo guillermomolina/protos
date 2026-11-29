@@ -23,25 +23,24 @@ import org.junit.jupiter.api.Test;
 /** TOOL009-G2 / D185 public `protos test --case CASE_REF` exact execution. */
 final class ProtosTestToolCaseExecutionPublicIntegrationTest
         extends ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
+    /**
+     * PERF048-A: representative public shard execution witnesses. Exhaustive partition
+     * arithmetic is owned by the Protos CaseSelection component tests; admission, completion and
+     * lifecycle by the existing execution and scheduler tests.
+     */
     @Test
-    void shardExecutionUsesExistingProgressAndSummaryAtEveryCapacity() {
-        for (String jobs : new String[] {"1", "4"}) {
-            assertShardExecution("2", "1", jobs, 2);
-            assertShardExecution("2", "2", jobs, 2);
-        }
-        assertShardExecution("1", "1", "1", 4);
-        assertShardExecution("4", "3", "1", 1);
-        assertShardExecution("5", "5", "1", 0);
-        assertShardExecution("9223372036854775809", "9223372036854775809", "1", 0);
+    void nonemptyShardExecutesWithOneJob() {
+        assertShardExecution("2", "1", "1", 2);
     }
 
     @Test
-    void exactSelectionResolvesBothRequestedCasesBeforeShardExecution() {
-        for (String shard : new String[] {"1", "2"}) {
-            R result = run("test", "--file", PARSE_FILE, "--case", parseRef(3),
-                    "--case", parseRef(0), "--shard-count", "2", "--shard-run", shard);
-            assertCompletedCases(result, 1);
-        }
+    void nonemptyShardExecutesWithFourJobs() {
+        assertShardExecution("2", "2", "4", 2);
+    }
+
+    @Test
+    void emptyShardSucceedsWithoutScheduling() {
+        assertShardExecution("5", "5", "1", 0);
     }
 
     private static void assertShardExecution(String count, String shard, String jobs, int cases) {

@@ -27,12 +27,13 @@
 
 Manifest: import("./Manifest.protos")
 RepositoryTestOwnership: import("./RepositoryTestOwnership.protos")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 planFromEntries: (prefix, entries) => {
-    cases: Array()
+    accumulator: ArrayAccumulator.create()
     for(entry in entries) {
-        cases = Array(
-            ...cases,
+        ArrayAccumulator.append(
+            accumulator,
             Manifest.caseSpec(
                 Array(
                     prefix + entry[0],
@@ -42,6 +43,7 @@ planFromEntries: (prefix, entries) => {
             )
         )
     }
+    cases: ArrayAccumulator.finish(accumulator)
     cases.freeze()
     plan: Array(cases)
     plan.freeze()

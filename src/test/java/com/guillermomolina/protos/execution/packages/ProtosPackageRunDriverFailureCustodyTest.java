@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 
@@ -35,36 +36,16 @@ import org.junit.jupiter.api.parallel.ResourceLock;
  */
 @ResourceLock(ProtosPackageRunDriverTestSupport.RESOURCE_LOCK)
 final class ProtosPackageRunDriverFailureCustodyTest extends ProtosPackageRunDriverTestSupport {
+    @BeforeAll
+    static void prepareExternalTemplates() throws Exception {
+        digestExternalTemplates();
+    }
+
     @Test
     void providerMissClosesPriorVerifiedCustodyAndNeverStartsApplication() throws Exception {
         Path project = project("miss");
         Map<ProtosExactExternalPackageIdentity, Path> materializations =
                 new HashMap<>(materializations("miss"));
-        materializations.remove(a2);
-        RecordingProvider provider = new RecordingProvider(materializations);
-        RecordingStages stages = new RecordingStages();
-
-        assertThrows(
-                IOException.class,
-                () -> ProtosPackageRunDriver.execute(request(project, null), provider,
-                        ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
-                        ProtosStandaloneHostedExecution.ResolverGrant.HOST_RESOLVER,
-                        ProtosStandaloneHostedExecution.EntropyGrant.NONE,
-                        ProtosStandaloneHostedExecution.ClockGrant.NONE, stages));
-
-        assertEquals(List.of(a1, a2), provider.calls);
-        assertEquals(1, stages.verifyAttempts);
-        assertAllClosed(stages.verified, 1);
-        assertTrue(stages.hosted.isEmpty());
-        assertEquals(0, stages.planCalls);
-    }
-
-    /** I169: a materialization failure never acquires a RuntimeHost from the selected factory. */
-    @Test
-    void providerMissAcquiresNoHostFromTheSelectedFactory() throws Exception {
-        Path project = project("miss-factory");
-        Map<ProtosExactExternalPackageIdentity, Path> materializations =
-                new HashMap<>(materializations("miss-factory"));
         materializations.remove(a2);
         RecordingProvider provider = new RecordingProvider(materializations);
         RecordingStages stages = new RecordingStages();
@@ -74,14 +55,17 @@ final class ProtosPackageRunDriverFailureCustodyTest extends ProtosPackageRunDri
                 IOException.class,
                 () -> ProtosPackageRunDriver.execute(request(project, null), provider,
                         ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
-                        ProtosStandaloneHostedExecution.ResolverGrant.NONE,
+                        ProtosStandaloneHostedExecution.ResolverGrant.HOST_RESOLVER,
                         ProtosStandaloneHostedExecution.EntropyGrant.NONE,
                         ProtosStandaloneHostedExecution.ClockGrant.NONE, stages,
                         ProtosPackageRunDriverTest.recordingHostFactory(acquired)));
 
-        assertEquals(List.of(), acquired);
+        assertEquals(List.of(a1, a2), provider.calls);
+        assertEquals(1, stages.verifyAttempts);
         assertAllClosed(stages.verified, 1);
         assertTrue(stages.hosted.isEmpty());
+        assertEquals(0, stages.planCalls);
+        assertEquals(List.of(), acquired);
     }
 
     /**

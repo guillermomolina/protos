@@ -80,7 +80,7 @@ leaves: SuiteGraph.flattenLeaves(RepositorySuite.root)
 // D126/D125: resolve and validate the complete invocation corpus + execution
 // binding set before any TestPlan case may be scheduled. SuiteId selects neither
 // source authority nor host execution route.
-resolvedSuites: Array()
+resolvedSuites: ArrayAccumulator.create()
 resolveIndex: 0
 while(resolveIndex < leaves.size()) {
     leaf: leaves[resolveIndex]
@@ -141,14 +141,15 @@ while(resolveIndex < leaves.size()) {
         binding: binding
     }
     resolved.freeze()
-    resolvedSuites = Array(...resolvedSuites, resolved)
+    ArrayAccumulator.append(resolvedSuites, resolved)
     resolveIndex = resolveIndex + 1
 }
+resolvedSuites = ArrayAccumulator.finish(resolvedSuites)
 resolvedSuites.freeze()
 
 // D126: materialize every current TestPlan through its CorpusBinding before
 // scheduling begins. Loader/source mechanics never come from ExecutionBinding.
-plannedSuites: Array()
+plannedSuites: ArrayAccumulator.create()
 planIndex: 0
 while(planIndex < resolvedSuites.size()) {
     resolved: resolvedSuites[planIndex]
@@ -203,9 +204,10 @@ while(planIndex < resolvedSuites.size()) {
         plan: suitePlan
     }
     planned.freeze()
-    plannedSuites = Array(...plannedSuites, planned)
+    ArrayAccumulator.append(plannedSuites, planned)
     planIndex = planIndex + 1
 }
+plannedSuites = ArrayAccumulator.finish(plannedSuites)
 plannedSuites.freeze()
 
 // Repository automation selects authoritative sources before logical discovery.
@@ -300,7 +302,7 @@ selectorsActive:
 executionSuites: plannedSuites
 
 if(selectorsActive) {
-    selectedSuites: []
+    selectedSuites: ArrayAccumulator.create()
 
     for(planned in plannedSuites) {
         selectedPlan:
@@ -319,12 +321,10 @@ if(selectorsActive) {
                 plan: selectedPlan
             }
             selected.freeze()
-            selectedSuites = [
-                ...selectedSuites,
-                selected
-            ]
+            ArrayAccumulator.append(selectedSuites, selected)
         }
     }
+    selectedSuites = ArrayAccumulator.finish(selectedSuites)
 
     // Every explicit selector was already required to match independently.
     // Retain this as a fail-closed aggregate invariant before progress or
@@ -342,22 +342,27 @@ if(selectorsActive) {
 // repository execution branch and no legacy/logical outcome merge. A plan
 // carrying anything other than a suite-native Case fails closed here rather
 // than falling back to D108.
-logicalExecutionSuites: Array()
+// PERF048-A: discovery, validation and selection below are common to listing
+// and execution; only the execution-only structures (suites, metadata,
+// failure references, progress keys and execution requirements) are built
+// exclusively when not listing, and stay null otherwise.
+logicalExecutionSuites: null
 // PERF031-I: the Case-scale results (projections, metadata, references and
 // each suite's progress keys) are accumulated without re-copying their prefix
 // for every element, and materialized in discovery order once discovery and
 // selection completed.
 logicalProjectionsAccumulator: ArrayAccumulator.create()
-logicalCaseMetadataAccumulator: ArrayAccumulator.create()
+logicalCaseMetadataAccumulator: null
 // BUG020: aligned with logicalCaseMetadata; the exact Case reference each
 // failure report names.
-logicalCaseReferencesAccumulator: ArrayAccumulator.create()
+logicalCaseReferencesAccumulator: null
 // TOOL012: aligned with logicalExecutionSuites; each retained suite's
 // retained Cases, in plan order, as Array(casePath, selector), the
 // presentation-only input of RepositorySuite progress grouping.
 // PERF031-F: collected per suite during discovery, so progress grouping never
 // refilters every retained Case for each suite.
-logicalSuiteProgressCaseKeys: Array()
+logicalSuiteProgressCaseKeys: null
+// Common to both modes: it enforces the duplicate source-association invariant.
 logicalSourceSpecs: Map()
 
 // TOOL009-D: the D125 ExecutionRequirementId a logical Case must execute
@@ -365,20 +370,34 @@ logicalSourceSpecs: Map()
 // entry produced by discovery. Recording it here by corpusId lets the single
 // flat LogicalCaseRunner.run() call below still dispatch each Case to its
 // own corpus's execution requirement.
-corpusExecutionRequirements: Map()
+corpusExecutionRequirements: null
+
+if(listCases == false) {
+    logicalExecutionSuites = ArrayAccumulator.create()
+    logicalCaseMetadataAccumulator = ArrayAccumulator.create()
+    logicalCaseReferencesAccumulator = ArrayAccumulator.create()
+    logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
+    corpusExecutionRequirements = Map()
+}
 
 // D185 exact selection intersects the source-scoped discovery below. The
 // complete --case set is validated here; each ref is then resolved only
 // against CaseRefs derived from the Cases this invocation discovers.
 caseSelection: CaseSelection.beginWithShard(caseRefs, shardCount, shardRun)
+// PERF048-A: a listing reuses the CaseRef each retention decision derived.
+listCases.ifTrue(() => {
+    CaseSelection.enableListingReferences(caseSelection)
+})
 
 executionSuiteIndex: 0
 for(planned in executionSuites) {
-    corpusExecutionRequirements[planned.leaf.corpus] =
-        planned.leaf.executionRequirement
-
     logicalCaseCount: 0
-    suiteProgressCaseKeysAccumulator: ArrayAccumulator.create()
+    suiteProgressCaseKeysAccumulator: null
+    if(listCases == false) {
+        corpusExecutionRequirements[planned.leaf.corpus] =
+            planned.leaf.executionRequirement
+        suiteProgressCaseKeysAccumulator = ArrayAccumulator.create()
+    }
 
     for(spec in Manifest.planCases(planned.plan)) {
         (Manifest.caseExpectation(spec) == "suite-native").ifFalse(() => {
@@ -500,38 +519,40 @@ for(planned in executionSuites) {
             )
         }
 
-        for(retainedCase in retainedCases) {
-            ArrayAccumulator.append(
-                logicalCaseReferencesAccumulator,
-                CaseRef.display(retainedCase)
-            )
+        logicalCaseCount =
+            logicalCaseCount + retainedCases.size()
 
-            metadata:
-                Array(
-                    executionSuiteIndex,
-                    spec
+        if(listCases == false) {
+            for(retainedCase in retainedCases) {
+                ArrayAccumulator.append(
+                    logicalCaseReferencesAccumulator,
+                    CaseRef.display(retainedCase)
                 )
-            metadata.freeze()
 
-            ArrayAccumulator.append(
-                logicalCaseMetadataAccumulator,
-                metadata
-            )
+                metadata:
+                    Array(
+                        executionSuiteIndex,
+                        spec
+                    )
+                metadata.freeze()
 
-            progressCaseKey:
-                Array(
-                    Manifest.casePath(spec),
-                    CasePlan.selector(retainedCase)
+                ArrayAccumulator.append(
+                    logicalCaseMetadataAccumulator,
+                    metadata
                 )
-            progressCaseKey.freeze()
 
-            ArrayAccumulator.append(
-                suiteProgressCaseKeysAccumulator,
-                progressCaseKey
-            )
+                progressCaseKey:
+                    Array(
+                        Manifest.casePath(spec),
+                        CasePlan.selector(retainedCase)
+                    )
+                progressCaseKey.freeze()
 
-            logicalCaseCount =
-                logicalCaseCount + 1
+                ArrayAccumulator.append(
+                    suiteProgressCaseKeysAccumulator,
+                    progressCaseKey
+                )
+            }
         }
     }
 
@@ -542,7 +563,7 @@ for(planned in executionSuites) {
         retainSuite = true
     })
 
-    if(retainSuite) {
+    if(retainSuite && (listCases == false)) {
         suite: {
             leaf: planned.leaf
             corpusBinding: planned.corpusBinding
@@ -551,20 +572,15 @@ for(planned in executionSuites) {
         }
         suite.freeze()
 
-        logicalExecutionSuites =
-            Array(
-                ...logicalExecutionSuites,
-                suite
-            )
+        ArrayAccumulator.append(logicalExecutionSuites, suite)
 
         suiteProgressCaseKeys:
             ArrayAccumulator.finish(suiteProgressCaseKeysAccumulator)
         suiteProgressCaseKeys.freeze()
-        logicalSuiteProgressCaseKeys =
-            Array(
-                ...logicalSuiteProgressCaseKeys,
-                suiteProgressCaseKeys
-            )
+        ArrayAccumulator.append(
+            logicalSuiteProgressCaseKeys,
+            suiteProgressCaseKeys
+        )
 
         executionSuiteIndex =
             executionSuiteIndex + 1
@@ -574,15 +590,25 @@ for(planned in executionSuites) {
 CaseSelection.requireComplete(caseSelection)
 
 logicalProjections: ArrayAccumulator.finish(logicalProjectionsAccumulator)
-logicalCaseMetadata: ArrayAccumulator.finish(logicalCaseMetadataAccumulator)
-logicalCaseReferences: ArrayAccumulator.finish(logicalCaseReferencesAccumulator)
-
-logicalExecutionSuites.freeze()
 logicalProjections.freeze()
-logicalCaseMetadata.freeze()
-logicalCaseReferences.freeze()
-logicalSuiteProgressCaseKeys.freeze()
-executionSuites = logicalExecutionSuites
+
+logicalCaseMetadata: null
+logicalCaseReferences: null
+
+if(listCases == false) {
+    logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)
+    logicalCaseMetadata = ArrayAccumulator.finish(logicalCaseMetadataAccumulator)
+    logicalCaseReferences =
+        ArrayAccumulator.finish(logicalCaseReferencesAccumulator)
+    logicalSuiteProgressCaseKeys =
+        ArrayAccumulator.finish(logicalSuiteProgressCaseKeys)
+
+    logicalExecutionSuites.freeze()
+    logicalCaseMetadata.freeze()
+    logicalCaseReferences.freeze()
+    logicalSuiteProgressCaseKeys.freeze()
+    executionSuites = logicalExecutionSuites
+}
 
 finalOutcome: null
 
@@ -593,6 +619,7 @@ if(listCases) {
     listingWriter: TextWriter(process.stdout(), process.stdoutEncoding())
     CaseSelection.writeListing(
         logicalProjections,
+        CaseSelection.listingReferences(caseSelection),
         listingWriter
     )
     listingWriter.writeLine("").value()

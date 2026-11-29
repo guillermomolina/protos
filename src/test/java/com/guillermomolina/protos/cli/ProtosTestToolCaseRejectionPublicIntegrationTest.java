@@ -25,95 +25,74 @@ import org.junit.jupiter.api.Test;
 /** TOOL009-G2 / D185 public `protos test --case CASE_REF` rejection before scheduling. */
 final class ProtosTestToolCaseRejectionPublicIntegrationTest
         extends ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
+    /*
+     * PERF048-A: one small public witness per distinct rejection stage, alternating listing and
+     * execution so both routes reach the shared validation barrier. The exhaustive invalid
+     * shard-option matrix is owned by the Protos fixture
+     * protos/tests/tooling/packages/tool002-lib011-options-adoption.protos, which exercises the
+     * real Options.parse; selection rejection by the Protos CaseSelection component tests.
+     */
     @Test
-    void invalidShardOptionsFailBeforeListingOrExecution() {
-        List<List<String>> invalid = new ArrayList<>(List.of(
-                List.of("--shard-count", "2"), List.of("--shard-run", "1"),
-                List.of("--shard-count"), List.of("--shard-run"),
-                List.of("--shard-count", "2", "--shard-run"),
-                List.of("--shard-run", "1", "--shard-count"),
-                List.of("--shard-count", "1", "--shard-run", "2"),
-                List.of("--shard-count", "2", "--shard-count", "2", "--shard-run", "1"),
-                List.of("--shard-count", "2", "--shard-run", "1", "--shard-run", "1"),
-                List.of("--shard-count=2"), List.of("--shard-run=1"),
-                List.of("--shard-count=2", "--shard-run=1"),
-                List.of("--shard-count=2", "--shard-run", "1"),
-                List.of("--shard-count", "2", "--shard-run=1")));
-        for (String value : List.of("0", "-1", "1.5", "abc", "", "1e2", "+1", " 1")) {
-            invalid.add(List.of("--shard-count", value, "--shard-run", "1"));
-            invalid.add(List.of("--shard-count", "4", "--shard-run", value));
+    void invalidOptionsFailBeforeExecution() {
+        assertRejected(false, List.of("--shard-count", "0", "--shard-run", "1"));
+    }
+
+    @Test
+    void invalidOptionsFailBeforeListing() {
+        assertRejected(true, List.of("--shard-count", "1", "--shard-run", "2"));
+    }
+
+    @Test
+    void invalidSourceSelectionFailsBeforeListing() {
+        assertRejected(true, List.of("--file", "protos/tests/library/uri/missing.protos"));
+    }
+
+    @Test
+    void malformedRefFailsBeforeExecution() {
+        assertRejected(false, List.of("--case", "uri/parse.protos::parse valid"));
+    }
+
+    @Test
+    void unsupportedRefVersionFailsBeforeListing() {
+        assertRejected(true, List.of("--case", "v2." + parseRef(2).substring("v1.".length())));
+    }
+
+    @Test
+    void repeatedExactRefFailsBeforeExecution() {
+        assertRejected(false, List.of("--case", parseRef(1), "--case", parseRef(1)));
+    }
+
+    @Test
+    void wellFormedUnknownRefFailsBeforeListing() {
+        assertRejected(true, List.of("--case", ref(CORPUS, PARSE_SOURCE, "missing")));
+    }
+
+    @Test
+    void refOutsideActiveFileScopeFailsBeforeExecution() {
+        assertRejected(false,
+                List.of("--case", ref(CORPUS, "uri/format.protos", "format constructed")));
+    }
+
+    @Test
+    void emptyShardCannotHideAnUnknownRefWhileListing() {
+        assertRejected(true, List.of("--case", ref(CORPUS, PARSE_SOURCE, "missing"),
+                "--shard-count", "9", "--shard-run", "9"));
+    }
+
+    @Test
+    void emptyShardCannotHideAnInvalidSelectorWhileExecuting() {
+        assertRejected(false, List.of("--directory", "protos/tests/library/uri/missing",
+                "--shard-count", "9", "--shard-run", "9"));
+    }
+
+    private static void assertRejected(boolean listing, List<String> options) {
+        List<String> arguments = new ArrayList<>(List.of("test", "--file", PARSE_FILE));
+        if (listing) {
+            arguments.add("--list-cases");
         }
-        for (List<String> options : invalid) {
-            assertRejectedWithAndWithoutListing(options);
-        }
-    }
-
-    @Test
-    void emptyShardCannotHideInvalidRefsOrSourceScopes() {
-        for (List<String> selection : List.of(
-                List.of("--case", ref(CORPUS, PARSE_SOURCE, "missing")),
-                List.of("--case", parseRef(1), "--case", parseRef(1)),
-                List.of("--case", "invalid"),
-                List.of("--case", "v2." + parseRef(1).substring(3)),
-                List.of("--case", ref(CORPUS, "uri/format.protos", "format constructed")),
-                List.of("--file", "protos/tests/library/uri/missing.protos"),
-                List.of("--directory", "protos/tests/library/uri/missing"))) {
-            List<String> options = new ArrayList<>(selection);
-            options.addAll(List.of("--shard-count", "9", "--shard-run", "9"));
-            assertRejectedWithAndWithoutListing(options);
-        }
-    }
-
-    private static void assertRejectedWithAndWithoutListing(List<String> options) {
-        for (boolean listing : new boolean[] {false, true}) {
-            List<String> arguments = new ArrayList<>(List.of("test", "--file", PARSE_FILE));
-            if (listing) {
-                arguments.add("--list-cases");
-            }
-            arguments.addAll(options);
-            R result = run(arguments.toArray(String[]::new));
-            assertFailsBeforeScheduling(result);
-            assertFalse(result.err().contains(" passed, "), result::err);
-        }
-    }
-
-    @Test
-    void repeatedExactRefFailsBeforeScheduling() {
-        assertFailsBeforeScheduling(
-                run("test", "--file", PARSE_FILE, "--case", parseRef(1), "--case", parseRef(1)));
-    }
-
-    @Test
-    void wellFormedUnknownRefFailsBeforeScheduling() {
-        assertFailsBeforeScheduling(
-                run("test", "--file", PARSE_FILE, "--case", ref(CORPUS, PARSE_SOURCE, "missing")));
-    }
-
-    @Test
-    void malformedRefFailsBeforeScheduling() {
-        assertFailsBeforeScheduling(
-                run("test", "--file", PARSE_FILE, "--case", "uri/parse.protos::parse valid"));
-    }
-
-    @Test
-    void unsupportedRefVersionFailsBeforeScheduling() {
-        assertFailsBeforeScheduling(
-                run(
-                        "test",
-                        "--file",
-                        PARSE_FILE,
-                        "--case",
-                        "v2." + parseRef(2).substring("v1.".length())));
-    }
-
-    @Test
-    void refOutsideActiveFileScopeFailsBeforeScheduling() {
-        assertFailsBeforeScheduling(
-                run(
-                        "test",
-                        "--file",
-                        PARSE_FILE,
-                        "--case",
-                        ref(CORPUS, "uri/format.protos", "format constructed")));
+        arguments.addAll(options);
+        R result = run(arguments.toArray(String[]::new));
+        assertFailsBeforeScheduling(result);
+        assertFalse(result.err().contains(" passed, "), result::err);
     }
 }

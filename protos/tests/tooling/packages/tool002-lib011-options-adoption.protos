@@ -115,30 +115,125 @@ Assertions.require(combined[5][0] == "v1.ab")
 Assertions.require(combined[6] == 4)
 Assertions.require(combined[7] == 2)
 
-for(args in Array(
+// PERF048-A: the exhaustive invalid shard-option matrix lives here, in Protos,
+// against the real Options.parse; the public CLI integration test keeps only
+// one representative per rejection route. Every combination is checked both
+// with and without --list-cases behind a real --file selector.
+invalidShardOptionSets: Array(
+    // Incomplete pairs.
     Array("--shard-run", "1"),
     Array("--shard-count", "2"),
+    // Missing values.
+    Array("--shard-count"),
+    Array("--shard-run"),
     Array("--shard-run", "1", "--shard-count"),
     Array("--shard-count", "2", "--shard-run"),
+    // Run greater than count.
+    Array("--shard-count", "1", "--shard-run", "2"),
+    // Repeated options.
     Array("--shard-count", "2", "--shard-count", "2", "--shard-run", "1"),
     Array("--shard-count", "2", "--shard-run", "1", "--shard-run", "1"),
-    Array("--shard-count", "1", "--shard-run", "2"),
+    // Unsupported attached forms.
     Array("--shard-count=2"),
     Array("--shard-run=1"),
     Array("--shard-count=2", "--shard-run=1"),
     Array("--shard-count=2", "--shard-run", "1"),
     Array("--shard-count", "2", "--shard-run=1")
-)) {
+)
+invalidShardNumbers: Array("0", "-1", "1.5", "abc", "", "1e2", "+1", " 1")
+for(invalid in invalidShardNumbers) {
+    invalidShardOptionSets = Array(
+        ...invalidShardOptionSets,
+        Array("--shard-count", invalid, "--shard-run", "1"),
+        Array("--shard-count", "4", "--shard-run", invalid)
+    )
+}
+
+shardSelectorPrefixes: Array(
+    Array("test", "--file", "protos/tests/library/uri/parse.protos"),
+    Array("test", "--file", "protos/tests/library/uri/parse.protos",
+        "--list-cases")
+)
+
+for(args in invalidShardOptionSets) {
     Assertions.signals(Error, () => { Options.parse(args) })
+    for(prefix in shardSelectorPrefixes) {
+        Assertions.signals(Error, () => {
+            Options.parse(Array(...prefix, ...args))
+        })
+    }
 }
-for(invalid in Array("0", "-1", "1.5", "abc", "", "1e2", "+1", " 1")) {
-    Assertions.signals(Error, () => {
-        Options.parse(Array("--shard-count", invalid, "--shard-run", "1"))
-    })
-    Assertions.signals(Error, () => {
-        Options.parse(Array("--shard-count", "4", "--shard-run", invalid))
-    })
+// Valid shard options still succeed behind the same selectors.
+for(prefix in shardSelectorPrefixes) {
+    parsed: Options.parse(Array(...prefix, "--shard-count", "0004",
+        "--shard-run", "0002"))
+    Assertions.require(parsed[2].size() == 1)
+    Assertions.require(parsed[6] == 4)
+    Assertions.require(parsed[7] == 2)
 }
+
+// Repeated selectors cross several accumulator carry boundaries: every
+// occurrence is kept, complete and in order, without duplicate removal.
+repeatedArguments: Array("test")
+expectedFiles: Array()
+expectedDirectories: Array()
+expectedCases: Array()
+repeatedCount: 37
+repeatedIndex: 0
+fileSuffix: ""
+while(repeatedIndex < repeatedCount) {
+    fileSuffix = fileSuffix + "f"
+    fileValue: "file-" + fileSuffix + ".protos"
+    // Directories repeat on purpose: equal values are not deduplicated.
+    directoryValue: "dir-a"
+    if(repeatedIndex.mod(2) == 1) { directoryValue = "dir-b" }
+    caseValue: "v1.ref" + fileSuffix
+    expectedFiles = Array(...expectedFiles, fileValue)
+    expectedDirectories = Array(...expectedDirectories, directoryValue)
+    expectedCases = Array(...expectedCases, caseValue)
+    repeatedArguments = Array(...repeatedArguments,
+        "--file", fileValue,
+        "--directory", directoryValue,
+        "--case", caseValue)
+    repeatedIndex = repeatedIndex + 1
+}
+
+checkRepeated: (parsed) => {
+    Assertions.require(parsed[2].size() == repeatedCount)
+    Assertions.require(parsed[3].size() == repeatedCount)
+    Assertions.require(parsed[5].size() == repeatedCount)
+    index: 0
+    while(index < repeatedCount) {
+        Assertions.require(parsed[2][index] == expectedFiles[index])
+        Assertions.require(parsed[3][index] == expectedDirectories[index])
+        Assertions.require(parsed[5][index] == expectedCases[index])
+        index = index + 1
+    }
+    for(values in Array(parsed[2], parsed[3], parsed[5])) {
+        Assertions.signals(Error, () => { values[0] = null })
+    }
+    null
+}
+
+firstRepeated: Options.parse(repeatedArguments)
+checkRepeated(firstRepeated)
+
+// An invalid parse in between retains no builder state.
+Assertions.signals(Error, () => {
+    Options.parse(Array(...repeatedArguments, "--shard-count", "2"))
+})
+
+secondRepeated: Options.parse(repeatedArguments)
+checkRepeated(secondRepeated)
+Assertions.require(firstRepeated[2] !== secondRepeated[2])
+Assertions.require(firstRepeated[3] !== secondRepeated[3])
+Assertions.require(firstRepeated[5] !== secondRepeated[5])
+checkRepeated(firstRepeated)
+
+empty: Options.parse(Array("test"))
+Assertions.require(empty[2].size() == 0)
+Assertions.require(empty[3].size() == 0)
+Assertions.require(empty[5].size() == 0)
 
 compatibility: Options.parse(Array("--foreign", "--jobs=9",
     "--resource-catalog=ignored", "--", "--shard-count", "2", "--shard-run", "1"))

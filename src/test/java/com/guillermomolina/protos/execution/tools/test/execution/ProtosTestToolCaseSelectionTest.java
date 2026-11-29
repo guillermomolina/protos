@@ -49,12 +49,24 @@ final class ProtosTestToolCaseSelectionTest {
             JSON: import("std:json/json")
             Accumulator: import("./ArrayAccumulator.protos")
 
+            // PERF048-A: listing references come from the real selection
+            // mechanism, retaining every entry of the already-selected projections.
+            listingReferences: (projections) => {
+                referenceSelection: Selection.begin(Array())
+                Selection.enableListingReferences(referenceSelection)
+                for(selected in projections) {
+                    Selection.retain(referenceSelection, Discovery.projectionPlan(selected))
+                }
+                Selection.requireComplete(referenceSelection)
+                Selection.listingReferences(referenceSelection)
+            }
+
             captureListing: (projections) => {
                 chunks: Accumulator.create()
                 writer: JSON.eventWriter((chunk) => {
                     Accumulator.append(chunks, chunk)
                 })
-                Selection.emitListing(projections, (event) => {
+                Selection.emitListing(projections, listingReferences(projections), (event) => {
                     writer.feed(event)
                 })
                 writer.finish()
@@ -553,12 +565,9 @@ final class ProtosTestToolCaseSelectionTest {
                             while(run <= count) {
                                 selection: Selection.beginWithShard(Array(), count, run)
                                 retained: Array()
-                                selectedProjections: Array()
                                 for(original in projections) {
                                     part: Selection.retain(selection, Discovery.projectionPlan(original))
                                     retained = Array(...retained, ...part)
-                                    selectedProjections = Array(...selectedProjections,
-                                        Selection.projection(original, part))
                                 }
                                 Selection.requireComplete(selection)
                                 Assertions.require(selection.active.not())
@@ -586,7 +595,6 @@ final class ProtosTestToolCaseSelectionTest {
                                     Assertions.require(found)
                                     index = index + 1
                                 }
-                                captureListing(selectedProjections)
                                 run = run + 1
                             }
                             Assertions.require(maximum - minimum <= 1)
@@ -628,7 +636,6 @@ final class ProtosTestToolCaseSelectionTest {
                                 Discovery.projectionSignature(projection))
                             Assertions.require(Discovery.projectionSignature(selected).size() == 3)
                             Assertions.require(Discovery.projectionPlan(selected)[0] === original)
-                            captureListing(Array(selected))
                         }
                         calls.value == 0
                         """);
@@ -772,17 +779,18 @@ final class ProtosTestToolCaseSelectionTest {
     }
 
     @Test
-    void bug043IncrementalListingPreservesEveryCaseAndDisplay() throws Exception {
+    void bug043ListingPreservesUnicodeAndEscapedSelectorsExactly() throws Exception {
         StringBuilder fixture = new StringBuilder(SUITE);
         StringBuilder expected = new StringBuilder("{\"schema\":\"protos.test.cases/v1\",\"cases\":[");
-        // Generated at test execution time; no large fixture or registered Cases are added.
-        String selectorPrefix = "quote\" backslash\\ comma, line\n tab\t ñ 😀 " + "x".repeat(4096);
+        // PERF048-A: a small exact V1 spelling regression; output admission beyond the
+        // single-write capacity is owned by ProtosTestToolStdoutCompletionTest.
+        String selectorPrefix = "quote\" backslash\\ comma, line\n tab\t ñ 😀 ";
         for (int projectionIndex = 0; projectionIndex < 2; projectionIndex++) {
             String path = "synthetic-" + projectionIndex + ".protos";
             fixture.append("\nsynthetic").append(projectionIndex)
                     .append(": Discovery.projectionFromModule(Array(\"corpus\", ")
                     .append(quoted(path)).append("), { tests: Array(\n");
-            for (int index = 0; index < 64; index++) {
+            for (int index = 0; index < 2; index++) {
                 String selector = selectorPrefix + index;
                 if (index > 0) {
                     fixture.append(",\n");
@@ -801,8 +809,6 @@ final class ProtosTestToolCaseSelectionTest {
         }
         expected.append("]}");
         String expectedDocument = expected.toString();
-        org.junit.jupiter.api.Assertions.assertTrue(
-                expectedDocument.getBytes(StandardCharsets.UTF_8).length > 1_048_576);
         fixture.append("""
 
                 observed: captureListing(Array(synthetic0, synthetic1))
@@ -812,7 +818,7 @@ final class ProtosTestToolCaseSelectionTest {
                 Assertions.require(parsed.value.size() == 2)
                 Assertions.require(parsed.value["schema"].value == "protos.test.cases/v1")
                 Assertions.require(parsed.value["cases"].kind == "array")
-                Assertions.require(parsed.value["cases"].value.size() == 128)
+                Assertions.require(parsed.value["cases"].value.size() == 4)
                 for(record in parsed.value["cases"].value) {
                     Assertions.require(record.kind == "object")
                     Assertions.require(record.value.size() == 2)
@@ -829,7 +835,7 @@ final class ProtosTestToolCaseSelectionTest {
     void bug043ListingAwaitsEveryWrite() throws Exception {
         assertTrue(SUITE + recordingWriterFixture() + """
 
-                result: Selection.writeListing(Array(projection), sink)
+                result: Selection.writeListing(Array(projection), listingReferences(Array(projection)), sink)
                 Assertions.require(result === null)
                 Assertions.require(state.started == 26)
                 Assertions.require(state.completed == state.started)
@@ -845,7 +851,7 @@ final class ProtosTestToolCaseSelectionTest {
 
                 state.failAt = 4
                 observed: Assertions.signals(Error, () => {
-                    Selection.writeListing(Array(projection), sink)
+                    Selection.writeListing(Array(projection), listingReferences(Array(projection)), sink)
                 })
                 Assertions.require(observed === stored)
                 Assertions.require(state.started == 4)
@@ -864,7 +870,7 @@ final class ProtosTestToolCaseSelectionTest {
 
                 state.failAt = 26
                 observed: Assertions.signals(Error, () => {
-                    Selection.writeListing(Array(projection), sink)
+                    Selection.writeListing(Array(projection), listingReferences(Array(projection)), sink)
                 })
                 Assertions.require(observed === stored)
                 Assertions.require(state.started == 26)
@@ -872,6 +878,252 @@ final class ProtosTestToolCaseSelectionTest {
                 Assertions.require(state.finished.not())
                 Assertions.require(state.output == expectedListing)
                 calls.value == 0
+                """);
+    }
+
+    /** PERF048-A: guest selection state retained alongside a second projection and corpus. */
+    private static final String CACHED_REFERENCES =
+            """
+
+            Assertions: import("std:test/assertions")
+            other:
+                Discovery.projectionFromModule(
+                    Array("other-corpus", "other.protos"),
+                    { tests: Array(TestValue("alpha", body), TestValue("beta", body)) }
+                )
+            otherCases: Discovery.projectionPlan(other)
+            sameSource:
+                Discovery.projectionFromModule(
+                    Array("corpus", "suite.protos",
+                        Array("project-tree", "project-a", "case", "case")),
+                    { tests: Array(TestValue("first", body)) }
+                )
+            sameSourceCases: Discovery.projectionPlan(sameSource)
+
+            // Runs the real selection over the ordered discovery projections and
+            // answers the retained entries, the selected projections (with their
+            // complete discovery signatures) and the cached listing references.
+            select: (refs, count, run, listing, sources) => {
+                selection: Selection.beginWithShard(refs, count, run)
+                if(listing) { Selection.enableListingReferences(selection) }
+                retained: Array()
+                projections: Array()
+                for(source in sources) {
+                    sourceRetained: Selection.retain(selection, Discovery.projectionPlan(source))
+                    retained = Array(...retained, ...sourceRetained)
+                    selected: source
+                    if(selection.active || selection.shardActive) {
+                        selected = Selection.projection(source, sourceRetained)
+                    }
+                    if(sourceRetained.size() > 0) {
+                        projections = Array(...projections, selected)
+                    }
+                }
+                Selection.requireComplete(selection)
+                references: null
+                if(listing) { references = Selection.listingReferences(selection) }
+                {
+                    selection: selection
+                    retained: retained
+                    projections: projections
+                    references: references
+                }
+            }
+
+            // Serializes exactly what the selection invocation produced: its
+            // selected projections and its own cached reference Array.
+            serialize: (outcome) => {
+                chunks: Accumulator.create()
+                writer: JSON.eventWriter((chunk) => {
+                    Accumulator.append(chunks, chunk)
+                })
+                Selection.emitListing(outcome.projections, outcome.references, (event) => {
+                    writer.feed(event)
+                })
+                writer.finish()
+                "".concat(...Accumulator.finish(chunks))
+            }
+
+            // Parses the serialized listing and checks schema, cardinality, order,
+            // references and displays against the original selection outcome.
+            listed: (outcome) => {
+                parsed: JSON.parse(serialize(outcome))
+                Assertions.require(parsed.kind == "object")
+                Assertions.require(parsed.value.size() == 2)
+                Assertions.require(parsed.value["schema"].value == "protos.test.cases/v1")
+                records: parsed.value["cases"].value
+                Assertions.require(records.size() == outcome.retained.size())
+                index: 0
+                for(record in records) {
+                    Assertions.require(record.value["ref"].value == outcome.references[index])
+                    Assertions.require(record.value["display"].value ==
+                        CaseRef.display(outcome.retained[index]))
+                    index = index + 1
+                }
+                records
+            }
+
+            sameReferences: (left, right) => {
+                same: left.size() == right.size()
+                index: 0
+                while(same && (index < left.size())) {
+                    same = left[index] == right[index]
+                    index = index + 1
+                }
+                same
+            }
+
+            matches: (outcome) => {
+                Assertions.require(outcome.references.size() == outcome.retained.size())
+                index: 0
+                for(entry in outcome.retained) {
+                    Assertions.require(outcome.references[index] == CaseRef.ref(entry))
+                    index = index + 1
+                }
+                Assertions.signals(Error, () => { outcome.references[0] = "changed" })
+                true
+            }
+            """;
+
+    @Test
+    void perf048ListingReferencesFollowRetainedEntriesExactly() throws Exception {
+        assertTrue(SUITE + CACHED_REFERENCES + """
+
+                sources: Array(projection, other, sameSource)
+
+                // Unfiltered accumulation across sources, corpora and distinct
+                // source authority associations.
+                unfiltered: select(Array(), null, null, true, sources)
+                Assertions.require(unfiltered.retained.size() == 6)
+                matches(unfiltered)
+                Assertions.require((CaseRef.ref(cases[0]) == CaseRef.ref(sameSourceCases[0])).not())
+                Assertions.require(CaseRef.display(cases[0]) == CaseRef.display(sameSourceCases[0]))
+                unfilteredRecords: listed(unfiltered)
+                Assertions.require(unfilteredRecords.size() == 6)
+                // Equal displays never collapse distinct authoritative identities.
+                Assertions.require(unfilteredRecords[0].value["display"].value ==
+                    unfilteredRecords[5].value["display"].value)
+                Assertions.require((unfilteredRecords[0].value["ref"].value ==
+                    unfilteredRecords[5].value["ref"].value).not())
+                Assertions.require(unfiltered.projections.size() == 3)
+                Assertions.require(unfiltered.projections[0] === projection)
+
+                // Reverse-order exact refs still follow canonical retention order.
+                exact: select(Array(CaseRef.ref(otherCases[1]), CaseRef.ref(cases[2]),
+                    CaseRef.ref(cases[0])), null, null, true, sources)
+                Assertions.require(exact.retained.size() == 3)
+                Assertions.require(exact.references[0] == CaseRef.ref(cases[0]))
+                Assertions.require(exact.references[1] == CaseRef.ref(cases[2]))
+                Assertions.require(exact.references[2] == CaseRef.ref(otherCases[1]))
+                matches(exact)
+                Assertions.require(listed(exact).size() == 3)
+                Assertions.require(exact.projections.size() == 2)
+                Assertions.require(Discovery.projectionSignature(exact.projections[0]) ===
+                    Discovery.projectionSignature(projection))
+
+                // Global shard filtering across every source boundary.
+                run: 1
+                while(run <= 4) {
+                    sharded: select(Array(), 4, run, true, sources)
+                    matches(sharded)
+                    run = run + 1
+                }
+                secondOfThree: select(Array(), 3, 2, true, sources)
+                Assertions.require(secondOfThree.retained.size() == 2)
+                Assertions.require(secondOfThree.retained[0] === cases[1])
+                Assertions.require(secondOfThree.retained[1] === otherCases[1])
+                matches(secondOfThree)
+                Assertions.require(listed(secondOfThree).size() == 2)
+                Assertions.require(secondOfThree.projections.size() == 2)
+
+                // Explicit unit sharding equals the unsharded listing.
+                unit: select(Array(), 1, 1, true, sources)
+                Assertions.require(sameReferences(unit.references, unfiltered.references))
+                Assertions.require(serialize(unit) == serialize(unfiltered))
+
+                // A valid empty shard retains no references.
+                empty: select(Array(CaseRef.ref(cases[0])), 9, 9, true, sources)
+                Assertions.require(empty.retained.size() == 0)
+                Assertions.require(empty.references.size() == 0)
+                Assertions.require(empty.projections.size() == 0)
+                Assertions.require(serialize(empty) ==
+                    "{\\"schema\\":\\"protos.test.cases/v1\\",\\"cases\\":[]}")
+
+                // Independent selection states never share references.
+                again: select(Array(), null, null, true, sources)
+                Assertions.require(again.references !== unfiltered.references)
+                Assertions.require(sameReferences(again.references, unfiltered.references))
+
+                // Execution-mode selection never allocates listing references.
+                execution: select(Array(), 4, 2, false, sources)
+                Assertions.require(execution.selection.listingReferences === null)
+                Assertions.require(execution.references === null)
+                Assertions.require(Selection.begin(Array()).listingReferences === null)
+
+                calls.value == 0
+                """);
+    }
+
+    @Test
+    void perf048ListingReferenceSelectionStillFailsClosed() throws Exception {
+        // Duplicate discovered refs remain a Tool authority error while listing:
+        // the first retention succeeds, the second one specifically signals.
+        assertTrue(SUITE + """
+
+                Assertions: import("std:test/assertions")
+                selection: Selection.beginWithShard(Array(), 9, 9)
+                Selection.enableListingReferences(selection)
+                Assertions.require(Selection.retain(selection, cases).size() == 0)
+                Assertions.signals(Error, () => { Selection.retain(selection, cases) })
+                calls.value == 0
+                """);
+        // The unknown ref would take selected position 1, outside shard 1 of 2,
+        // yet completeness still fails before any listing is published.
+        assertTrue(SUITE + """
+
+                Assertions: import("std:test/assertions")
+                outsideEntry: Discovery.projectionPlan(Discovery.projectionFromModule(
+                    Array("corpus", "elsewhere.protos"), { tests: Array(TestValue("x", body)) }))[0]
+                selection: Selection.beginWithShard(Array(CaseRef.ref(cases[1]),
+                    CaseRef.ref(outsideEntry)), 2, 1)
+                Selection.enableListingReferences(selection)
+                retained: Selection.retain(selection, cases)
+                Assertions.require(retained.size() == 1)
+                Assertions.require(retained[0] === cases[1])
+                published: { value: false }
+                Assertions.signals(Error, () => {
+                    Selection.requireComplete(selection)
+                    published.value = true
+                    Selection.listingReferences(selection)
+                })
+                Assertions.require(published.value == false)
+                references: Selection.listingReferences(selection)
+                Assertions.require(references.size() == 1)
+                Assertions.require(references[0] == CaseRef.ref(cases[1]))
+                calls.value == 0
+                """);
+    }
+
+    @Test
+    void perf048ListingRejectsMismatchedReferenceCardinalityBeforePublishing() throws Exception {
+        assertTrue(SUITE + """
+
+                Assertions: import("std:test/assertions")
+                events: { count: 0 }
+                references: listingReferences(Array(projection))
+                for(wrong in Array(Array(), Array(references[0]),
+                    Array(...references, references[0]))) {
+                    Assertions.signals(Error, () => {
+                        Selection.emitListing(Array(projection), wrong, (event) => {
+                            events.count = events.count + 1
+                        })
+                    })
+                }
+                Assertions.require(events.count == 0)
+                Selection.emitListing(Array(projection), references, (event) => {
+                    events.count = events.count + 1
+                })
+                (events.count == 25) && (calls.value == 0)
                 """);
     }
 
@@ -987,16 +1239,27 @@ final class ProtosTestToolCaseSelectionTest {
         return assertInstanceOf(ProtosStringValue.class, outcome.value()).value();
     }
 
-    private static ProtosExecutionOutcome execute(String source) throws Exception {
-        ProtosBundledToolModuleResolver resolver =
-                new ProtosBundledToolModuleResolver(
-                        "test",
-                        TOOL_ROOT,
-                        SHARED_ROOT,
-                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+    /** PERF031 class-local Prelude preparation; every invocation keeps a fresh activation. */
+    private static final class SharedPrelude {
+        private static final ProtosPrelude INSTANCE = create();
 
-        ProtosPrelude prelude =
-                new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+        private static ProtosPrelude create() {
+            try {
+                ProtosBundledToolModuleResolver resolver =
+                        new ProtosBundledToolModuleResolver(
+                                "test",
+                                TOOL_ROOT,
+                                SHARED_ROOT,
+                                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+                return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+            } catch (Exception exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
+    }
+
+    private static ProtosExecutionOutcome execute(String source) throws Exception {
+        ProtosPrelude prelude = SharedPrelude.INSTANCE;
 
         return ProtosTestExecutionSupport.execute(
                 source,

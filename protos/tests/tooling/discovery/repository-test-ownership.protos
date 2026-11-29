@@ -83,6 +83,175 @@ tests: Array(
         Assertions.require(Manifest.planCases(selected)[0] === second)
         Assertions.require(FileSelection.pathWithinDirectory("library/toml-extra/a.protos", "library/toml") == false)
     }),
+    // PERF048-A: precomputed lookup tables and normalize-once selection.
+    Test("every canonical scope and alias normalizes through the lookup tables", () => {
+        Assertions.require(Ownership.normalizeScope(null) == Ownership.normalizeScope("all"))
+        for(owner in Ownership.canonicalOwners) {
+            Assertions.require(Ownership.normalizeScope("library:" + owner) == "library:" + owner)
+            Assertions.require(Ownership.knownOwner(owner))
+        }
+        for(family in Array("math", "crypto", "network", "auth")) {
+            Assertions.require(Ownership.normalizeScope("library:" + family) == "library:" + family)
+            Assertions.require(Ownership.knownOwner(family) == false)
+        }
+        for(scope in Array("", "library:", "library:integer", "library:sha256",
+            "library:unknown", "CORE", " core", "core ", "All", "library:text/",
+            "library:math/", "library", "toml", "library:jwt", "library:ip-addresses")) {
+            Assertions.signals(Error, () => Ownership.normalizeScope(scope))
+            Assertions.signals(Error, () => Ownership.selectPlan(scope, conformance, Array(Array())))
+            Assertions.signals(Error, () => Ownership.sourceInScope(scope, conformance, "integer/a.protos"))
+        }
+        Assertions.signals(Error, () => Ownership.normalizeScope(1))
+        for(name in Array("unknown", "integer", "math/", "", "library/toml")) {
+            Assertions.require(Ownership.knownOwner(name) == false)
+        }
+    }),
+    Test("lookup-table ownership keeps exact boundaries and specificity", () => {
+        // Mixed conformance tree, including more-specific hierarchical owners.
+        for(pair in Array(
+            Array("library/text/plain.protos", "text"),
+            Array("library/text/base64url/roundtrip.protos", "text/base64url"),
+            Array("library/crypto/sha256/a.protos", "crypto/sha256"),
+            Array("library/math/integer/a.protos", "math/integer")
+        )) {
+            Assertions.require(Ownership.classify(conformance, pair[0]) == pair[1])
+        }
+        // Misleading common prefixes never match a sibling owner.
+        Assertions.require(Ownership.classify(conformance, "library/text/base64urlx/a.protos") == "text")
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/textual/a.protos"))
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/math/a.protos"))
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/crypto/sha2560/a.protos"))
+        // Dedicated library corpora.
+        for(owner in Ownership.canonicalOwners) {
+            Assertions.require(Ownership.classify("protos/corpus/library/" + owner, owner + "/a.protos") == owner)
+            Assertions.signals(Error, () => Ownership.classify("protos/corpus/library/" + owner, owner + "x/a.protos"))
+        }
+        Assertions.signals(Error, () => Ownership.classify("protos/corpus/library/uri", "uri-extra/a.protos"))
+        Assertions.signals(Error, () => Ownership.classify("protos/corpus/library/uri", "uri"))
+        // Parent corpora reject sources of independently registered descendants.
+        Assertions.signals(Error, () => Ownership.classify("protos/corpus/library/text", "text/base64url/a.protos"))
+        Assertions.require(Ownership.classify("protos/corpus/library/text", "text/base64urlx/a.protos") == "text")
+        // Core corpora.
+        for(corpusId in Ownership.coreCorpora) {
+            Assertions.require(Ownership.classify(corpusId, "anything/a.protos") === null)
+        }
+        // Unknown corpora, including near misses of registered ones.
+        for(corpusId in Array("protos/corpus/library/unknown", "protos/corpus/library/math",
+            "protos/corpus/library", "protos/corpus/actorx", "protos/corpus/package-tool")) {
+            Assertions.signals(Error, () => Ownership.classify(corpusId, "a.protos"))
+        }
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/unknown/a.protos"))
+    }),
+    Test("normalize-once selectPlan agrees with per-entry sourceInScope", () => {
+        entries: Array(
+            source("integer/first.protos"),
+            source("library/toml/ordinary.protos"),
+            source("library/math/integer/power.protos"),
+            source("library/text/plain.protos"),
+            source("library/text/base64url/roundtrip.protos"),
+            source("library/crypto/sha256/vectors.protos"),
+            source("library/network/resolvers/a.protos"),
+            source("library/auth/jwt/a.protos"),
+            source("integer/last.protos")
+        )
+        plan: Array(entries)
+        scopes: Array(null, "all", "core", "libraries", "library:math", "library:crypto",
+            "library:network", "library:auth", "library:text", "library:text/base64url")
+        for(owner in Ownership.canonicalOwners) {
+            scopes = Array(...scopes, "library:" + owner)
+        }
+        for(scope in scopes) {
+            first: Ownership.selectPlan(scope, conformance, plan)
+            second: Ownership.selectPlan(scope, conformance, plan)
+            selected: Manifest.planCases(first)
+            expected: Arrays.filter(entries, (entry) =>
+                Ownership.sourceInScope(scope, conformance, Manifest.casePath(entry)))
+            Assertions.require(selected.size() == expected.size())
+            index: 0
+            for(entry in selected) {
+                Assertions.require(entry === expected[index])
+                Assertions.require(Manifest.planCases(second)[index] === entry)
+                index = index + 1
+            }
+            Assertions.signals(Error, () => { selected[0] = null })
+        }
+        // Complete core/library partition with explicit family membership.
+        core: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
+        libraries: Manifest.planCases(Ownership.selectPlan(null, conformance, plan))
+        Assertions.require(libraries.size() == entries.size())
+        libraryOnly: Manifest.planCases(Ownership.selectPlan("libraries", conformance, plan))
+        Assertions.require((core.size() + libraryOnly.size()) == entries.size())
+        for(entry in core) { Assertions.require(Arrays.contains(libraryOnly, entry) == false) }
+        math: Manifest.planCases(Ownership.selectPlan("library:math", conformance, plan))
+        Assertions.require((math.size() == 1) && (math[0] === entries[2]))
+        text: Manifest.planCases(Ownership.selectPlan("library:text", conformance, plan))
+        Assertions.require((text.size() == 1) && (text[0] === entries[3]))
+        crypto: Manifest.planCases(Ownership.selectPlan("library:crypto", conformance, plan))
+        Assertions.require((crypto.size() == 1) && (crypto[0] === entries[5]))
+        // Invalid scopes fail even for an empty plan; invalid sources fail under all.
+        Assertions.signals(Error, () => Ownership.selectPlan("library:unknown", conformance, Array(Array())))
+        invalidSource: Array(Array(source("library/unknown/a.protos")))
+        Assertions.signals(Error, () => Manifest.planCases(Ownership.selectPlan("all", conformance, invalidSource)))
+        Assertions.signals(Error, () => Manifest.planCases(Ownership.selectPlan(null, conformance, invalidSource)))
+    }),
+    // PERF048-A: exact ownership of the real sources witnessed by the public scope CLI test.
+    Test("real witnessed sources keep exact scope membership", () => {
+        integerCorpus: "protos/corpus/library/math/integer"
+        coreSource: "boolean/if-true-if-false.protos"
+        tomlSource: "library/toml/roundtrip.protos"
+        markdownSource: "library/markdown/ast-contract.protos"
+        integerSource: "math/integer/power.protos"
+        Assertions.require(Ownership.classify(conformance, coreSource) === null)
+        Assertions.require(Ownership.classify(conformance, tomlSource) == "toml")
+        Assertions.require(Ownership.classify(conformance, markdownSource) == "markdown")
+        Assertions.require(Ownership.classify(integerCorpus, integerSource) == "math/integer")
+        Assertions.require(Ownership.sourceInScope("core", conformance, coreSource))
+        Assertions.require(Ownership.sourceInScope("libraries", conformance, coreSource) == false)
+        for(pair in Array(Array(tomlSource, "library:toml"), Array(markdownSource, "library:markdown"))) {
+            Assertions.require(Ownership.sourceInScope(pair[1], conformance, pair[0]))
+            Assertions.require(Ownership.sourceInScope("libraries", conformance, pair[0]))
+            Assertions.require(Ownership.sourceInScope("core", conformance, pair[0]) == false)
+        }
+        Assertions.require(Ownership.sourceInScope("library:toml", conformance, markdownSource) == false)
+        Assertions.require(Ownership.sourceInScope("library:markdown", conformance, tomlSource) == false)
+        for(scope in Array("library:math/integer", "library:math", "libraries")) {
+            Assertions.require(Ownership.sourceInScope(scope, integerCorpus, integerSource))
+        }
+        for(scope in Array("library:crypto", "core")) {
+            Assertions.require(Ownership.sourceInScope(scope, integerCorpus, integerSource) == false)
+        }
+        core: source(coreSource)
+        toml: source(tomlSource)
+        markdown: source(markdownSource)
+        entries: Array(toml, core, markdown)
+        plan: Array(entries)
+        for(scope in Array(null, "all")) {
+            selected: Manifest.planCases(Ownership.selectPlan(scope, conformance, plan))
+            Assertions.require(selected.size() == entries.size())
+            index: 0
+            for(entry in selected) {
+                Assertions.require(entry === entries[index])
+                index = index + 1
+            }
+        }
+        coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
+        Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
+        libraries: Manifest.planCases(Ownership.selectPlan("libraries", conformance, plan))
+        Assertions.require((libraries.size() == 2) && (libraries[0] === toml) && (libraries[1] === markdown))
+        tomlOnly: Manifest.planCases(Ownership.selectPlan("library:toml", conformance, plan))
+        Assertions.require((tomlOnly.size() == 1) && (tomlOnly[0] === toml))
+        markdownOnly: Manifest.planCases(Ownership.selectPlan("library:markdown", conformance, plan))
+        Assertions.require((markdownOnly.size() == 1) && (markdownOnly[0] === markdown))
+        integer: Manifest.caseSpec(Array(integerSource, "suite-native", "-"))
+        integerPlan: Array(Array(integer))
+        for(scope in Array(null, "all", "libraries", "library:math", "library:math/integer")) {
+            selected: Manifest.planCases(Ownership.selectPlan(scope, integerCorpus, integerPlan))
+            Assertions.require((selected.size() == 1) && (selected[0] === integer))
+        }
+        for(scope in Array("core", "library:crypto")) {
+            Assertions.require(Manifest.planCases(Ownership.selectPlan(scope, integerCorpus, integerPlan)).size() == 0)
+        }
+    }),
     Test("unselected source is never evaluated for discovery", () => {
         plan: Array(Array(source("integer/selected.protos"), source("library/toml/unselected.protos")))
         selected: Ownership.selectPlan("core", conformance, plan)

@@ -35,9 +35,20 @@ power: (base, exponent) => {
 ratio: (magnitude) => {
     mantissa: magnitude
     binaryExponent: 0
+    // Both chunk factors are exact powers of two, so scaling stays exact.
+    binaryChunk: 4294967296.0
+    inverseBinaryChunk: 1.0 / binaryChunk
+    while(mantissa <= inverseBinaryChunk) {
+        mantissa = mantissa * binaryChunk
+        binaryExponent = binaryExponent - 32
+    }
     while(mantissa < 1.0) {
         mantissa = mantissa * 2.0
         binaryExponent = binaryExponent - 1
+    }
+    while(mantissa >= binaryChunk) {
+        mantissa = mantissa / binaryChunk
+        binaryExponent = binaryExponent + 32
     }
     while(mantissa >= 2.0) {
         mantissa = mantissa / 2.0
@@ -56,12 +67,13 @@ ratio: (magnitude) => {
     [numerator, denominator]
 }
 
-candidate: (coefficient, exponent) => {
+// The scale is the exact Integer 10 raised to the absolute exponent.
+candidate: (coefficient, exponent, scale) => {
     exact: coefficient
     if(exponent >= 0) {
-        exact = coefficient * power(10, exponent)
+        exact = coefficient * scale
     } else {
-        exact = coefficient / power(10, 0 - exponent)
+        exact = coefficient / scale
     }
     // The canonical conversion rounds the whole exact quotient once.
     Float(exact)
@@ -85,6 +97,19 @@ shortestDecimal: (value) => {
     v: exact[1]
     order: 0
     // u/v stays exact; after normalization it is in [1, 10).
+    decimalChunk: 10000000000000000
+    scaledU: u * decimalChunk
+    while(scaledU <= v) {
+        u = scaledU
+        order = order - 16
+        scaledU = u * decimalChunk
+    }
+    scaledV: v * decimalChunk
+    while(u >= scaledV) {
+        v = scaledV
+        order = order + 16
+        scaledV = v * decimalChunk
+    }
     while(u < v) {
         u = u * 10
         order = order - 1
@@ -97,6 +122,12 @@ shortestDecimal: (value) => {
     coefficient: 0
     exponent: order
     found: false
+    scale: 1
+    if(order >= 0) {
+        scale = power(10, order)
+    } else {
+        scale = power(10, 0 - order)
+    }
     while((digits <= 17) && (found == false)) {
         exponent = order - digits + 1
         lower: u.div(v)
@@ -105,8 +136,11 @@ shortestDecimal: (value) => {
         if(remainder > 0) {
             upper = lower + 1
         }
-        below: candidate(lower, exponent) == magnitude
-        above: candidate(upper, exponent) == magnitude
+        below: candidate(lower, exponent, scale) == magnitude
+        above: below
+        if(remainder > 0) {
+            above = candidate(upper, exponent, scale) == magnitude
+        }
         if(below || above) {
             coefficient = lower
             if((below == false) || (above && ((remainder * 2 > v) ||
@@ -116,6 +150,14 @@ shortestDecimal: (value) => {
             found = true
         }
         u = u * 10
+        if((found == false) && (digits < 17)) {
+            // The next exponent is one lower; keep scale == 10 ^ abs(exponent).
+            if(exponent > 0) {
+                scale = scale.div(10)
+            } else {
+                scale = scale * 10
+            }
+        }
         digits = digits + 1
     }
     found.ifFalse(() => { Error().signal() })

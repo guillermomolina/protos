@@ -46,17 +46,24 @@ final class ProtosPackageRunDriverTest extends ProtosPackageRunDriverTestSupport
         assumeSecureConfinement(project);
         RecordingProvider provider = new RecordingProvider(Map.of());
         CapturingWritableBackend stdout = new CapturingWritableBackend();
+        List<ProtosPolyglotRuntimeHost> acquired = new ArrayList<>();
 
         ProtosExecutionOutcome outcome =
                 ProtosPackageRunDriver.execute(
-                        request(project, stdout),
-                        provider,
-                        generationOneOnlyStages());
+                        request(project, stdout), provider,
+                        ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
+                        ProtosStandaloneHostedExecution.ResolverGrant.NONE,
+                        ProtosStandaloneHostedExecution.EntropyGrant.NONE,
+                        ProtosStandaloneHostedExecution.ClockGrant.NONE,
+                        generationOneOnlyStages(),
+                        recordingHostFactory(acquired));
 
         assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state());
         assertEquals(String.valueOf("42"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(outcome.value()));
         assertEquals("argument-value\n", stdout.utf8());
         assertEquals(List.of(), provider.calls);
+        assertEquals(1, acquired.size());
+        assertHostClosed(acquired.get(0));
     }
 
     @Test
@@ -102,32 +109,6 @@ final class ProtosPackageRunDriverTest extends ProtosPackageRunDriverTestSupport
                 generationOneOnlyStages());
         assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state());
         assertEquals(Boolean.TRUE, outcome.value());
-        assertEquals(List.of(), provider.calls);
-    }
-
-    /**
-     * I169: the workspace-only route acquires exactly one RuntimeHost from the selected factory,
-     * shares it between preflight and the application, and closes it before returning.
-     */
-    @Test
-    void workspaceOnlyRouteAcquiresOneHostFromTheSelectedFactory() throws Exception {
-        Path project = workspaceProject("workspace-factory", "42\n");
-        RecordingProvider provider = new RecordingProvider(Map.of());
-        List<ProtosPolyglotRuntimeHost> acquired = new ArrayList<>();
-
-        ProtosExecutionOutcome outcome =
-                ProtosPackageRunDriver.execute(
-                        request(project, null), provider,
-                        ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
-                        ProtosStandaloneHostedExecution.ResolverGrant.NONE,
-                        ProtosStandaloneHostedExecution.EntropyGrant.NONE,
-                        ProtosStandaloneHostedExecution.ClockGrant.NONE,
-                        generationOneOnlyStages(),
-                        recordingHostFactory(acquired));
-
-        assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state());
-        assertEquals(1, acquired.size());
-        assertHostClosed(acquired.get(0));
         assertEquals(List.of(), provider.calls);
     }
 

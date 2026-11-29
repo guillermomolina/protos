@@ -20,81 +20,42 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** Repository scope integration, independently selectable by behavior. */
 final class ProtosTestToolRepositoryScopePublicIntegrationTest
         extends ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
-    private static R completeLibraryListing;
+    private static final String CORE_CONFORMANCE_FILE =
+            Path.of("protos", "tests", "conformance", "boolean", "if-true-if-false.protos").toString();
+    private static final String INTEGER_POWER_FILE =
+            Path.of("protos", "tests", "library", "math", "integer", "power.protos").toString();
 
-    private static synchronized R libraryRepositoryListing() throws Exception {
-        if (completeLibraryListing == null) {
-            R result = runInScope("libraries", "test", "--list-cases");
-            assertEquals(0, result.code(), result::err);
-            assertEquals("", result.err());
-            completeLibraryListing = result;
-        }
-        return completeLibraryListing;
+    /*
+     * PERF048-A: bounded real public CLI witnesses that the environment scope reaches the Protos
+     * ownership policy. Detailed core/library/family membership, incompatible scopes, entry
+     * identity, ordering and the exhaustive invalid-scope matrix are owned by the Protos fixture
+     * protos/tests/tooling/discovery/repository-test-ownership.protos.
+     */
+    @Test
+    void coreScopeRetainsACoreConformanceSource() throws Exception {
+        assertScopeRetainsListing(CORE_CONFORMANCE_FILE, "core");
     }
 
     @Test
-    void repositoryScopesPartitionTheUnfilteredPlanWithoutChangingOrder() throws Exception {
-        R fullResult = unfilteredRepositoryListing();
-        R coreResult = runInScope("core", "test", "--list-cases");
-        R libraryResult = libraryRepositoryListing();
-        assertEquals(0, coreResult.code(), coreResult::err);
-        List<ListedCase> full = completeListing(fullResult.out());
-        List<ListedCase> core = completeListing(coreResult.out());
-        List<ListedCase> libraries = completeListing(libraryResult.out());
-        Set<ListedCase> combined = new HashSet<>(core);
-        for (ListedCase entry : libraries) {
-            assertTrue(combined.add(entry), "core/library overlap");
-        }
-        assertEquals(new HashSet<>(full), combined);
-        assertEquals(core, full.stream().filter(new HashSet<>(core)::contains).toList());
-        assertEquals(libraries, full.stream().filter(new HashSet<>(libraries)::contains).toList());
-        // This existing harness also verifies every owner's complete source
-        // partition using the real Protos ownership implementation.
-        assertTrue(!registeredOwners().isEmpty());
+    void hierarchicalLibraryScopeRetainsTheIntegerSource() throws Exception {
+        assertScopeRetainsListing(INTEGER_POWER_FILE, "library:math/integer");
     }
 
-    @Test
-    void markdownScopeFollowsRegisteredMembership() throws Exception {
-        if (!registeredOwners().contains("markdown")) {
-            assertFailsBeforeScheduling(runInScope("library:markdown", "test", "--list-cases"));
-        } else {
-            R markdown = runInScope("library:markdown", "test", "--list-cases");
-            assertEquals(0, markdown.code(), markdown::err);
-            List<ListedCase> selected = completeListing(markdown.out());
-            List<ListedCase> libraries = completeListing(libraryRepositoryListing().out());
-            assertEquals(selected, libraries.stream().filter(new HashSet<>(selected)::contains).toList());
-        }
-    }
-
-    @Test
-    void tomlScopeRetainsTheCompleteOrdinaryAndOfficialCorpus() throws Exception {
-        assertCompleteLibrary("toml",
-                Path.of("protos", "tests", "conformance", "library", "toml"));
-    }
-
-    @Test
-    void hierarchicalLibraryScopeRetainsItsCompleteCorpus() throws Exception {
-        assertCompleteLibrary("math/integer",
-                Path.of("protos", "tests", "library", "math", "integer"));
-    }
-
-    private static void assertCompleteLibrary(String owner, Path directory) throws Exception {
-        R selected = runInScope("library:" + owner, "test", "--list-cases");
-        R authoritative = runInScope(null, "test", "--list-cases", "--directory", directory.toString());
+    /** The scope retains exactly the unfiltered focal listing of one real source. */
+    private static void assertScopeRetainsListing(String file, String scope) throws Exception {
+        R unfiltered = runInScope(null, "test", "--list-cases", "--file", file);
+        R selected = runInScope(scope, "test", "--list-cases", "--file", file);
+        assertEquals(0, unfiltered.code(), unfiltered::err);
+        assertEquals("", unfiltered.err());
+        assertTrue(unfiltered.out().contains("\"ref\":\"v1."), unfiltered::out);
         assertEquals(0, selected.code(), selected::err);
-        assertEquals(0, authoritative.code(), authoritative::err);
-        assertEquals(authoritative.out(), selected.out(), "complete corpus: " + owner);
-        List<ListedCase> entries = completeListing(selected.out());
-        List<ListedCase> libraries = completeListing(libraryRepositoryListing().out());
-        assertEquals(entries, libraries.stream().filter(new HashSet<>(entries)::contains).toList());
+        assertEquals("", selected.err());
+        assertEquals(unfiltered.out(), selected.out(), "scope " + scope + " over " + file);
     }
 
     @Test
@@ -103,45 +64,94 @@ final class ProtosTestToolRepositoryScopePublicIntegrationTest
         R unfiltered = runInScope(null, "test", "--list-cases", "--file", PARSE_FILE);
         assertEquals(0, selected.code(), selected::err);
         assertEquals(0, unfiltered.code(), unfiltered::err);
+        assertEquals("", selected.err());
+        assertEquals("", unfiltered.err());
+        assertEquals(document(PARSE_SELECTORS), selected.out());
         assertEquals(unfiltered.out(), selected.out());
+        // PERF048-A: absent and explicit `all` scope are the same unfiltered selection, witnessed
+        // with exact environment snapshots over the small URI source.
+        // The unfiltered result above is reused as the witness for its actual exact scope; only
+        // the complementary exact-environment invocation is launched.
+        String unfilteredExactScope = canRunInProcessForScope(null)
+                ? System.getenv("PROTOS_REPOSITORY_TEST_SCOPE")
+                : null;
+        R absent;
+        R all;
+        if (unfilteredExactScope == null) {
+            absent = unfiltered;
+            all = runInExactEnvironment("all", "test", "--list-cases", "--file", PARSE_FILE);
+        } else {
+            all = unfiltered;
+            absent = runInExactEnvironment(null, "test", "--list-cases", "--file", PARSE_FILE);
+        }
+        assertEquals(0, absent.code(), absent::err);
+        assertEquals(0, all.code(), all::err);
+        assertEquals(absent.out(), all.out());
+        assertEquals(absent.err(), all.err());
+        assertEquals(selected.out(), absent.out());
         assertFailsBeforeScheduling(runInScope("core", "test", "--list-cases", "--file", PARSE_FILE));
     }
 
     @Test
-    void repositoryScopeIntersectsExactCaseSelection() throws Exception {
-        R exact = runInScope("library:uri", "test", "--list-cases", "--case", parseRef(0));
-        assertEquals(0, exact.code(), exact::err);
-        assertEquals(document(PARSE_SELECTORS[0]), exact.out());
+    void bug044JvmToolOptionsDiagnosticIsSeparatedExactly() {
+        String diagnostic = "Picked up JAVA_TOOL_OPTIONS: -Xbatch" + System.lineSeparator();
+        String tool = "tool diagnostic" + System.lineSeparator() + "  second\tline ";
+        assertEquals("", separateJvmToolOptionsDiagnostic("", "-Xbatch"));
+        assertEquals("", separateJvmToolOptionsDiagnostic("", null));
+        assertEquals("", separateJvmToolOptionsDiagnostic(diagnostic, "-Xbatch"));
+        assertEquals(tool, separateJvmToolOptionsDiagnostic(diagnostic + tool, "-Xbatch"));
+        assertEquals(diagnostic + tool, separateJvmToolOptionsDiagnostic(diagnostic + tool, null));
+        assertEquals(diagnostic, separateJvmToolOptionsDiagnostic(diagnostic, "-Xbatch -Xint"));
+        String unrelated = "Picked up JAVA_TOOL_OPTIONS: -Xint" + System.lineSeparator();
+        assertEquals(unrelated, separateJvmToolOptionsDiagnostic(unrelated, "-Xbatch"));
+        assertEquals(tool + diagnostic, separateJvmToolOptionsDiagnostic(tool + diagnostic, "-Xbatch"));
+        assertEquals(diagnostic, separateJvmToolOptionsDiagnostic(diagnostic + diagnostic, "-Xbatch"));
+        assertTrue(equivalentRepositoryScope(null, "all"));
+        assertTrue(equivalentRepositoryScope("all", null));
+        assertTrue(!equivalentRepositoryScope("core", null));
+        assertTrue(!equivalentRepositoryScope("all", "libraries"));
+        Path root = Path.of("");
+        assertTrue(equivalentRepositoryHome(null, root));
+        assertTrue(equivalentRepositoryHome("", root));
+        assertTrue(equivalentRepositoryHome("  \t", root));
+        assertTrue(equivalentRepositoryHome(root.toAbsolutePath().toString(), root));
+        assertTrue(!equivalentRepositoryHome(
+                root.toAbsolutePath().resolve("different-root").toString(), root));
+        assertTrue(!equivalentRepositoryHome("invalid\u0000path", root));
     }
 
     @Test
     void repositoryScopeIntersectsDirectorySelection() throws Exception {
         String directory = Path.of(PARSE_FILE).getParent().toString();
-        R selected = runInScope("library:uri", "test", "--list-cases", "--directory", directory);
         R original = runInScope(null, "test", "--list-cases", "--directory", directory);
-        assertEquals(0, selected.code(), selected::err);
+        R selected = runInScope("library:uri", "test", "--list-cases", "--directory", directory);
         assertEquals(0, original.code(), original::err);
+        assertEquals("", original.err());
+        assertTrue(original.out().contains("\"ref\":\"v1."), original::out);
+        assertEquals(0, selected.code(), selected::err);
+        assertEquals("", selected.err());
         assertEquals(original.out(), selected.out());
     }
 
+    /*
+     * PERF048-A: one real execution composing repository scope, exact Case selection, sharding
+     * and progress. The references are supplied in reverse order; both share one unsharded
+     * positional parity, so sharding the unfiltered plan first would not yield one Case.
+     */
     @Test
-    void repositoryScopePreservesExecutionProgressAndExitStatus() throws Exception {
-        R execution = runInScope("library:uri", "test", "--file", PARSE_FILE, "--jobs", "1");
-        R original = runInScope(null, "test", "--file", PARSE_FILE, "--jobs", "1");
-        assertEquals(original.code(), execution.code());
-        assertEquals(original.out(), execution.out());
-        assertEquals(original.err(), execution.err());
+    void repositoryScopeIntersectsExactSelectionAndShardExecution() throws Exception {
+        R result = runInScope("library:uri", "test", "--case", parseRef(3), "--case", parseRef(1),
+                "--shard-count", "2", "--shard-run", "1", "--jobs", "1");
+        assertEquals(0, result.code(), result::err);
+        assertEquals(EXPECTED_BOOTSTRAP_STDOUT, result.out());
+        assertEquals(
+                "[library/uri] 0/1\n" + "[library/uri] 1/1 passed\n" + "1 passed, 0 failed\n",
+                result.err());
     }
 
     @Test
-    void invalidRepositoryScopesFailBeforeScheduling() throws Exception {
-        for (String scope : List.of("", "library:", "library:integer", "library:unknown", "core ")) {
-            assertFailsBeforeScheduling(runInScope(scope, "test", "--list-cases"));
-        }
-    }
-
-    private static List<String> registeredOwners() throws Exception {
-        return com.guillermomolina.protos.execution
-                .ProtosTestToolRepositoryCompletenessSupport.registeredLibraryOwners();
+    void invalidRepositoryScopeFailsBeforeScheduling() throws Exception {
+        assertFailsBeforeScheduling(
+                runInScope("library:unknown", "test", "--list-cases", "--file", PARSE_FILE));
     }
 }

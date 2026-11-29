@@ -45,6 +45,7 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1877,6 +1878,7 @@ final class ProtosFormatterToolBootstrapTest {
      */
     @Test
     void i176SourcePreservationRejectsContextualMatchRewrites() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String[][] canonicallyEquivalent = {
             // Dropped comment between entries.
             {"match(x) {\n    0: 1\n    // between\n    Any: 2\n}",
@@ -1924,7 +1926,7 @@ final class ProtosFormatterToolBootstrapTest {
                     canonicalOf(pair[1], version + 1),
                     "canonical semantics must not reveal the rewrite: " + pair[1]);
             assertPreservationRejects(pair[0], pair[1], version + 2);
-            assertGuestPreservation(pair[0], pair[1], false);
+            cases.add(preservationCase(pair[0], pair[1], false));
             version += 10;
         }
 
@@ -1941,9 +1943,10 @@ final class ProtosFormatterToolBootstrapTest {
                     canonicalOf(pair[0], version).equals(canonicalOf(pair[1], version + 1)),
                     pair[1]);
             assertPreservationRejects(pair[0], pair[1], version + 2);
-            assertGuestPreservation(pair[0], pair[1], false);
+            cases.add(preservationCase(pair[0], pair[1], false));
             version += 10;
         }
+        assertGuestPolicyBatch(cases);
     }
 
     private static void assertPreservationRejects(
@@ -1968,6 +1971,7 @@ final class ProtosFormatterToolBootstrapTest {
     @Test
     void i176PlacesEmbeddedTableAndColonCommentsOnTheirOwnBoundaries()
             throws Exception {
+        List<String[]> cases = new ArrayList<>();
         for (String source : List.of(
                 "match(x) { /* empty */ }",
                 "%{ /* empty */ }",
@@ -1995,8 +1999,9 @@ final class ProtosFormatterToolBootstrapTest {
             // Each source is already canonical: every comment must stay at
             // exactly its written token position.
             assertBoundaryPreservation(source, source + "\n");
-            assertGuestPreservation(source, formatOnce(source, 2500L), true);
+            cases.add(preservationCase(source, formatOnce(source, 2500L), true));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     /**
@@ -3419,20 +3424,23 @@ final class ProtosFormatterToolBootstrapTest {
     // with two independently bridged layouts, not whole-document acceptance.
     @Test
     void bug040GuestPolicyAcceptsIndependentLayoutsAndShiftedOffsets() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "{\n"
                 + "    mapping: %{\n"
                 + "        0: { first: 1\n// repeated\nsecond: 2 }\n"
                 + "        // repeated\n\n        1: 2\n    }\n"
                 + "    // repeated\n    last: 3\n}";
-        assertGuestPreservation(source, source, true);
-        assertGuestPreservation("Error().signal()", "Error().signal()", true);
-        assertGuestPreservation(source, "\n\n    " + source, true);
-        assertGuestPreservation("/* prefix */\na:1\n/* suffix */",
-                "/* prefix */\na:1\n/* suffix */", true);
+        cases.add(preservationCase(source, source, true));
+        cases.add(preservationCase("Error().signal()", "Error().signal()", true));
+        cases.add(preservationCase(source, "\n\n    " + source, true));
+        cases.add(preservationCase("/* prefix */\na:1\n/* suffix */",
+                "/* prefix */\na:1\n/* suffix */", true));
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyAcceptsExistingFormattingTransformations() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         for (String source : List.of(
                 "%{0:1 // trailing\n// first\n\n// second\n1:2\n\n2:3}",
                 "{first:1\n// repeated\nsecond:2\n// repeated\nthird:3}",
@@ -3442,12 +3450,14 @@ final class ProtosFormatterToolBootstrapTest {
                 "foo /* embedded */+bar",
                 "foo() /* trailing */ {body()}",
                 "if(ok){one()}else{two()}")) {
-            assertGuestPreservation(source, formatOnce(source, 4100L), true);
+            cases.add(preservationCase(source, formatOnce(source, 4100L), true));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyRejectsCommentLossAndRelocation() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         for (boolean map : List.of(true, false)) {
             String first = map ? "0: 1" : "first: 1";
             String second = map ? "1: 2" : "second: 2";
@@ -3469,98 +3479,106 @@ final class ProtosFormatterToolBootstrapTest {
                 source.replace("// second\n", "// second\n\n")
             };
             for (String candidate : candidates) {
-                assertGuestPreservation(source, candidate, false);
+                cases.add(preservationCase(source, candidate, false));
             }
         }
-        assertGuestPreservation(
+        cases.add(preservationCase(
                 "%{0:1\n// repeated\n1:2\n// repeated\n2:3}",
-                "%{0:1\n1:2\n// repeated\n// repeated\n2:3}", false);
+                "%{0:1\n1:2\n// repeated\n// repeated\n2:3}", false));
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyRejectsSeparatorAndTokenChanges() throws Exception {
-        assertGuestPreservation("%{0:1;1:2}", "%{0:1\n1:2}", false);
-        assertGuestPreservation("{first:1\nsecond:2}", "{first:1\n\nsecond:2}", false);
-        assertGuestPreservation("value:1", "value:2", false);
+        List<String[]> cases = new ArrayList<>();
+        cases.add(preservationCase("%{0:1;1:2}", "%{0:1\n1:2}", false));
+        cases.add(preservationCase("{first:1\nsecond:2}", "{first:1\n\nsecond:2}", false));
+        cases.add(preservationCase("value:1", "value:2", false));
         String source = "%{0:1\n1:2}";
         for (String field : List.of(
                 "this.context: \"OBJECT_BODY\"",
                 "preceding: candidateLayout.sequenceSeparators[0].following",
                 "following: candidateLayout.sequenceSeparators[0].preceding",
                 "kind: \"SEMICOLON\"", "blankLine: true")) {
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation.equivalent(originalLayout, candidateLayout {\n"
                             + "sequenceSeparators: [(candidateLayout.sequenceSeparators[0]) { "
-                            + field + " }]\n})", false);
+                            + field + " }]\n})", false));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyComparesEveryCommentFieldWithExistingBlankLineExceptions()
             throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "%{0:1 // trailing\n1:2}";
         for (String field : List.of(
                 "kind: \"BLOCK_COMMENT\"", "rawText: \"// changed\"",
                 "placement: \"OWN_LINE\"", "preceding: null", "following: null",
                 "boundaryKind: \"NONE\"; sequenceSeparatorKind: null",
                 "sequenceSeparatorKind: \"SEMICOLON\"", "blankLineAfter: true")) {
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation.equivalent(originalLayout, candidateLayout {\n"
                             + "comments: [(candidateLayout.comments[0]) { " + field + " }]\n})",
-                    false);
+                    false));
         }
         for (String placementSource : List.of(
                 source, "foo /* embedded */+bar", "/* prefix */ value:1")) {
-            assertGuestPolicy(placementSource, placementSource,
+            cases.add(policyCase(placementSource, placementSource,
                     "Preservation.equivalent(originalLayout, candidateLayout {\n"
                             + "comments: [(candidateLayout.comments[0]) {\n"
                             + "blankLineBefore: !candidateLayout.comments[0].blankLineBefore\n"
-                            + "}]\n})", true);
+                            + "}]\n})", true));
         }
         String ownLine = "%{0:1\n// own\n1:2}";
-        assertGuestPolicy(ownLine, ownLine,
+        cases.add(policyCase(ownLine, ownLine,
                 "Preservation.equivalent(originalLayout, candidateLayout {\n"
                         + "comments: [(candidateLayout.comments[0]) { blankLineBefore: true }]\n})",
-                false);
+                false));
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyComparesPathsStructurallyAndHandlesAbsence() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "%{0:{first:1\n// nested\nsecond:2}\n1:2}";
         String path = "originalLayout.comments[0].preceding";
         String candidatePath = "candidateLayout.comments[0].preceding";
-        assertGuestPolicy(source, source,
+        cases.add(policyCase(source, source,
                 "Preservation.structuralPathEquivalent(" + path + ", " + candidatePath + ")",
-                true);
-        assertGuestPolicy(source, source,
-                "Preservation.structuralPathEquivalent(null, null)", true);
-        assertGuestPolicy(source, source,
-                "Preservation.structuralPathEquivalent(null, " + candidatePath + ")", false);
-        assertGuestPolicy(source, source,
-                "Preservation.structuralPathEquivalent(" + path + ", null)", false);
+                true));
+        cases.add(policyCase(source, source,
+                "Preservation.structuralPathEquivalent(null, null)", true));
+        cases.add(policyCase(source, source,
+                "Preservation.structuralPathEquivalent(null, " + candidatePath + ")", false));
+        cases.add(policyCase(source, source,
+                "Preservation.structuralPathEquivalent(" + path + ", null)", false));
         for (String patch : List.of("root: \"other\"", "steps: []")) {
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation.structuralPathEquivalent(" + path + ", "
-                            + candidatePath + " { " + patch + " })", false);
+                            + candidatePath + " { " + patch + " })", false));
         }
         String copiedSteps = "modifiedSteps: [..." + candidatePath + ".steps]\n";
-        assertGuestPolicy(source, source,
+        cases.add(policyCase(source, source,
                 copiedSteps + "firstStep: modifiedSteps[0]\n"
                         + "modifiedSteps[0] = modifiedSteps[1]\n"
                         + "modifiedSteps[1] = firstStep\n"
                         + "Preservation.structuralPathEquivalent(" + path + ", "
-                        + candidatePath + " { steps: modifiedSteps })", false);
+                        + candidatePath + " { steps: modifiedSteps })", false));
         for (String stepPatch : List.of("role: \"other\"", "index: 42")) {
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     copiedSteps + "last: modifiedSteps.size() - 1\n"
                             + "modifiedSteps[last] = (modifiedSteps[last]) { " + stepPatch + " }\n"
                             + "Preservation.structuralPathEquivalent(" + path + ", "
-                            + candidatePath + " { steps: modifiedSteps })", false);
+                            + candidatePath + " { steps: modifiedSteps })", false));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyComparesRemainingOrderedProjectionFacts() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "f:x=>x\nfoo(){one()}\nif(ok){one()}else{two()}";
         String[][] checks = {
             {"structuralFormsEquivalent", "structuralForms", "kind: \"GROUP\""},
@@ -3575,24 +3593,26 @@ final class ProtosFormatterToolBootstrapTest {
             {"tokensEquivalent", "tokens", "type: \"STRING\""},
             {"tokensEquivalent", "tokens", "rawText: \"different\""}
         };
-        assertGuestPreservation(source, source, true);
+        cases.add(preservationCase(source, source, true));
         for (String[] check : checks) {
             String original = "originalLayout." + check[1] + "[0]";
             String candidate = "candidateLayout." + check[1] + "[0]";
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation." + check[0] + "([" + original + "], [("
-                            + candidate + ") { " + check[2] + " }])", false);
+                            + candidate + ") { " + check[2] + " }])", false));
         }
         for (String field : List.of("structuralForms", "closureForms",
                 "trailingClosures", "contextualElses", "tokens")) {
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation.equivalent(originalLayout, candidateLayout { "
-                            + field + ": [] })", false);
+                            + field + ": [] })", false));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicyPreservesOrderingOfEveryProjectionList() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "f:x=>x\ng:y=>y\nfoo(){one()}\nbar(){two()}\n"
                 + "if(ok){one()}else{two()}\nif(other){three()}else{four()}";
         String[][] checks = {
@@ -3606,14 +3626,16 @@ final class ProtosFormatterToolBootstrapTest {
         for (String[] check : checks) {
             String original = "originalLayout." + check[1];
             String candidate = "candidateLayout." + check[1];
-            assertGuestPolicy(source, source,
+            cases.add(policyCase(source, source,
                     "Preservation." + check[0] + "([" + original + "[0], " + original
-                            + "[1]], [" + candidate + "[1], " + candidate + "[0]])", false);
+                            + "[1]], [" + candidate + "[1], " + candidate + "[0]])", false));
         }
+        assertGuestPolicyBatch(cases);
     }
 
     @Test
     void bug040GuestPolicySignalsForMissingOrUnsupportedProjectionData() throws Exception {
+        List<String[]> cases = new ArrayList<>();
         String source = "%{0:1 // trailing\n1:2}";
         List<String> fields = List.of("tokens", "comments", "sequenceSeparators",
                 "structuralForms", "closureForms", "trailingClosures", "contextualElses");
@@ -3626,8 +3648,8 @@ final class ProtosFormatterToolBootstrapTest {
                 }
             }
             candidate.append('}');
-            assertGuestPolicyFailure(source,
-                    "Preservation.equivalent(originalLayout, " + candidate + ")");
+            cases.add(policyErrorCase(source,
+                    "Preservation.equivalent(originalLayout, " + candidate + ")"));
         }
         for (String patch : List.of(
                 "tokens: [{type: \"UNSUPPORTED\"; rawText: \"x\"}]",
@@ -3637,21 +3659,28 @@ final class ProtosFormatterToolBootstrapTest {
                 "comments: [{kind: \"LINE_COMMENT\"; rawText: \"// trailing\"}]",
                 "sequenceSeparators: [(candidateLayout.sequenceSeparators[0]) { preceding: null }]",
                 "structuralForms: [(candidateLayout.structuralForms[0]) { path: {root: \"program\"} }]")) {
-            assertGuestPolicyFailure(source,
-                    "Preservation.equivalent(originalLayout, candidateLayout { " + patch + " })");
+            cases.add(policyErrorCase(source,
+                    "Preservation.equivalent(originalLayout, candidateLayout { " + patch + " })"));
         }
-        assertGuestPolicyFailure(source,
-                "Preservation.structuralPathEquivalent({root: null; steps: []}, null)");
-        assertGuestPolicyFailure(source,
+        cases.add(policyErrorCase(source,
+                "Preservation.structuralPathEquivalent({root: null; steps: []}, null)"));
+        cases.add(policyErrorCase(source,
                 "Preservation.structuralPathEquivalent(null, {root: \"program\"; "
-                        + "steps: [{role: \"expression\"; index: \"invalid\"}]})");
+                        + "steps: [{role: \"expression\"; index: \"invalid\"}]})"));
         // A malformed later fact must not be masked by an earlier inequality.
-        assertGuestPolicyFailure(source,
+        cases.add(policyErrorCase(source,
                 "Preservation.equivalent(originalLayout, candidateLayout {\n"
-                        + "tokens: []\ncomments: [{}]\n})");
-        assertGuestPolicyFailure(source,
+                        + "tokens: []\ncomments: [{}]\n})"));
+        cases.add(policyErrorCase(source,
                 "Preservation.equivalent(originalLayout { tokens: [{type: \"UNSUPPORTED\"; rawText: \"x\"}] },"
-                        + " candidateLayout { tokens: [{type: \"UNSUPPORTED\"; rawText: \"x\"}] })");
+                        + " candidateLayout { tokens: [{type: \"UNSUPPORTED\"; rawText: \"x\"}] })"));
+        // PERF048-B: one representative malformed-data operation remains an independent
+        // uncaught root failure; the rest are batched under Assertions.signals.
+        String[] witness = cases.remove(0);
+        ProtosExecutionOutcome failed = guestPreservationOutcome(witness[0], witness[1], witness[2]);
+        assertEquals(ProtosExecutionOutcome.State.FAILED, failed.state(), witness[2]);
+        assertNotNull(failed.error(), witness[2]);
+        assertGuestPolicyBatch(cases);
     }
 
     private static void assertGuestPreservation(String original, String candidate, boolean expected)
@@ -3669,10 +3698,91 @@ final class ProtosFormatterToolBootstrapTest {
         assertEquals(expected, outcome.value(), operation);
     }
 
-    private static void assertGuestPolicyFailure(String source, String operation) throws Exception {
-        ProtosExecutionOutcome outcome = guestPreservationOutcome(source, source, operation);
-        assertEquals(ProtosExecutionOutcome.State.FAILED, outcome.state(), operation);
-        assertNotNull(outcome.error(), operation);
+    private static String[] preservationCase(String original, String candidate, boolean expected) {
+        return policyCase(original, candidate,
+                "Preservation.equivalent(originalLayout, candidateLayout)", expected);
+    }
+
+    private static String[] policyCase(
+            String original, String candidate, String operation, boolean expected) {
+        return new String[] {original, candidate, operation, String.valueOf(expected)};
+    }
+
+    private static String[] policyErrorCase(String source, String operation) {
+        return new String[] {source, source, operation, "error"};
+    }
+
+    /**
+     * PERF048-B: runs ordered {original, candidate, operation, expected} guest policy cases in one
+     * fresh hosted fixture. Every layout is independently constructed and projected through the
+     * actual bridge; every assertion runs in its own ordinary Protos Closure. Java only supplies
+     * projected input data; Preservation.protos owns the policy.
+     */
+    private static void assertGuestPolicyBatch(List<String[]> cases) throws Exception {
+        ProtosPrelude prelude = FormatterPrelude.INSTANCE;
+        try (ProtosHostedExecutionTestFixture fixture = ProtosHostedExecutionTestFixture.open(prelude)) {
+            List<Object> originals = new ArrayList<>(cases.size());
+            List<Object> candidates = new ArrayList<>(cases.size());
+            StringBuilder program = new StringBuilder(
+                    "Preservation: import(\"./Preservation.protos\")\n"
+                            + "Assertions: import(\"std:test/assertions\")\n");
+            for (int index = 0; index < cases.size(); index++) {
+                String[] policyCase = cases.get(index);
+                ProtosSourceLayoutView originalView = new ProtosStaticAnalysisCore().sourceLayout(
+                        new ProtosDocumentSnapshot(
+                                "memory:bug040-policy-original", 4200L, policyCase[0]));
+                ProtosSourceLayoutView candidateView = new ProtosStaticAnalysisCore().sourceLayout(
+                        new ProtosDocumentSnapshot(
+                                "memory:bug040-policy-candidate", 4201L, policyCase[1]));
+                ProtosObjectValue before = ProtosSourceLayoutToolBridge.project(originalView, prelude);
+                ProtosObjectValue after = ProtosSourceLayoutToolBridge.project(candidateView, prelude);
+                assertNotSame(before, after);
+                assertNotSame(slot(object(slot(before, "program")), "path"),
+                        slot(object(slot(after, "program")), "path"));
+                originals.add(before);
+                candidates.add(after);
+
+                String check;
+                switch (policyCase[3]) {
+                    case "true" -> check = "Assertions.require(operation() === true)\n";
+                    case "false" -> check = "Assertions.require(operation() === false)\n";
+                    case "error" -> check = "Assertions.signals(Error, operation)\n";
+                    default -> throw new IllegalArgumentException(policyCase[3]);
+                }
+                program.append("check").append(index).append(": () => {\n")
+                        .append("originalLayout: originalLayouts[").append(index).append("]\n")
+                        .append("candidateLayout: candidateLayouts[").append(index).append("]\n")
+                        .append("operation: () => {\n").append(policyCase[2]).append("\n}\n")
+                        .append(check)
+                        .append("}\n")
+                        .append("check").append(index).append("()\n");
+            }
+            program.append("true");
+            fixture.activation().context().createLocalSlot("originalLayouts", prelude.newArray(originals));
+            fixture.activation().context().createLocalSlot("candidateLayouts", prelude.newArray(candidates));
+            ProtosExecutionOutcome outcome = fixture.executeAsTool(
+                    "formatter", "bug040-preservation-policy-batch.protos", program);
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state(),
+                    () -> "Guest preservation policy batch failed: " + outcome.error()
+                            + "; trace=" + outcome.failureDiagnosticTrace());
+            assertEquals(Boolean.TRUE, outcome.value());
+        }
+    }
+
+    /** PERF048-B class-local formatter Prelude; every hosted fixture keeps its own Process. */
+    private static final class FormatterPrelude {
+        private static final ProtosPrelude INSTANCE = create();
+
+        private static ProtosPrelude create() {
+            try {
+                ProtosBundledToolModuleResolver resolver = new ProtosBundledToolModuleResolver(
+                        "formatter", TOOL_ROOT, TOOL_ROOT.resolveSibling("shared"),
+                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+                return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+            } catch (Exception exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
     }
 
     private static ProtosExecutionOutcome guestPreservationOutcome(
@@ -3681,10 +3791,7 @@ final class ProtosFormatterToolBootstrapTest {
                 new ProtosDocumentSnapshot("memory:bug040-policy-original", 4200L, original));
         ProtosSourceLayoutView candidateView = new ProtosStaticAnalysisCore().sourceLayout(
                 new ProtosDocumentSnapshot("memory:bug040-policy-candidate", 4201L, candidate));
-        ProtosBundledToolModuleResolver resolver = new ProtosBundledToolModuleResolver(
-                "formatter", TOOL_ROOT, TOOL_ROOT.resolveSibling("shared"),
-                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
-        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+        ProtosPrelude prelude = FormatterPrelude.INSTANCE;
         try (ProtosHostedExecutionTestFixture fixture = ProtosHostedExecutionTestFixture.open(prelude)) {
             ProtosObjectValue before = ProtosSourceLayoutToolBridge.project(originalView, prelude);
             ProtosObjectValue after = ProtosSourceLayoutToolBridge.project(candidateView, prelude);

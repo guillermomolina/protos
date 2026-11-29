@@ -331,43 +331,73 @@ final class ProtosTestToolTool011ProgressGroupingTest {
 
     @Test
     void unknownOrMalformedConformancePathsFailClosed() throws Exception {
-        assertFailed(conformanceGroupName("unknown/a.protos"));
-        assertFailed(conformanceGroupName("main/a.protos"));
-        assertFailed(conformanceGroupName("integer.protos"));
+        assertConformancePathsSignal(List.of("unknown/a.protos", "main/a.protos", "integer.protos"));
+        // PERF048-B: the class's one independent uncaught root failure witness.
+        assertFailed(
+                PRELUDE
+                        + "RepositorySuite.progressGroupName(conformance, \"unknown/a.protos\", \""
+                        + SELECTOR
+                        + "\")");
     }
 
     @Test
     void libraryPathsOutsideTheStandardLibraryGroupsFailClosed() throws Exception {
-        assertFailed(conformanceGroupName("library/xml/other/a.protos"));
-        assertFailed(conformanceGroupName("library/xml/official/a.protos"));
-        assertFailed(conformanceGroupName("library/xml/official/upstream/a.protos"));
-        assertFailed(conformanceGroupName("library/xml/official/suite/nested/a.protos"));
-        assertFailed(conformanceGroupName("library/a.protos"));
-        assertFailed(conformanceGroupName("library/unknown/a.protos"));
-        assertFailed(conformanceGroupName("library/toml/other/a.protos"));
-        assertFailed(conformanceGroupName("library/markdown/other/a.protos"));
-        assertFailed(conformanceGroupName("library/markdown/official/upstream/a.protos"));
+        assertConformancePathsSignal(
+                List.of(
+                        "library/xml/other/a.protos",
+                        "library/xml/official/a.protos",
+                        "library/xml/official/upstream/a.protos",
+                        "library/xml/official/suite/nested/a.protos",
+                        "library/a.protos",
+                        "library/unknown/a.protos",
+                        "library/toml/other/a.protos",
+                        "library/markdown/other/a.protos",
+                        "library/markdown/official/upstream/a.protos"));
     }
 
-    private static String conformanceGroupName(String path) {
-        return PRELUDE
-                + "RepositorySuite.progressGroupName(conformance, \""
-                + path
-                + "\", \""
-                + SELECTOR
-                + "\")";
+    /**
+     * PERF048-B: one ordinary Protos program checks that RepositorySuite rejects every path, each
+     * inside its own Closure under Assertions.signals.
+     */
+    private static void assertConformancePathsSignal(List<String> paths) throws Exception {
+        StringBuilder literal = new StringBuilder("Array(");
+        for (int index = 0; index < paths.size(); index++) {
+            literal.append(index == 0 ? "" : ", ").append('"').append(paths.get(index)).append('"');
+        }
+        literal.append(')');
+        assertEquals(
+                Boolean.TRUE,
+                completed(
+                        PRELUDE
+                                + "Assertions: import(\"std:test/assertions\")\n"
+                                + "for(path in "
+                                + literal
+                                + ") {\n"
+                                + "    Assertions.signals(Error, () => {\n"
+                                + "        RepositorySuite.progressGroupName(conformance, path, \""
+                                + SELECTOR
+                                + "\")\n"
+                                + "    })\n"
+                                + "}\n"
+                                + "true"));
     }
 
     @Test
     void ordinaryLeafOutsideRepositoryPrefixFailsClosed() throws Exception {
-        assertFailed(
-                PRELUDE
-                        + "RepositorySuite.progressGroupNames(SuiteGraph.leaf("
-                        + "\"other/actor\", \"protos/corpus/actor\", \"protos/test/actor\"), Array())");
-        assertFailed(
-                PRELUDE
-                        + "RepositorySuite.progressGroupNames(SuiteGraph.leaf("
-                        + "\"protos\", \"protos/corpus/actor\", \"protos/test/actor\"), Array())");
+        assertEquals(
+                Boolean.TRUE,
+                completed(
+                        PRELUDE
+                                + "Assertions: import(\"std:test/assertions\")\n"
+                                + "Assertions.signals(Error, () => {\n"
+                                + "    RepositorySuite.progressGroupNames(SuiteGraph.leaf("
+                                + "\"other/actor\", \"protos/corpus/actor\", \"protos/test/actor\"), Array())\n"
+                                + "})\n"
+                                + "Assertions.signals(Error, () => {\n"
+                                + "    RepositorySuite.progressGroupNames(SuiteGraph.leaf("
+                                + "\"protos\", \"protos/corpus/actor\", \"protos/test/actor\"), Array())\n"
+                                + "})\n"
+                                + "true"));
     }
 
     @Test
@@ -397,40 +427,30 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         assertEquals(expected.keySet(), groupLabels(result.err()));
         assertTrue(
                 result.err().endsWith(listed.size() + " passed, 0 failed\n"), result::err);
-    }
 
-    @Test
-    void exactSingleCaseDisplaysOnlyItsOwningGroup() {
-        String[] files = {
-            "--file", conformanceFile(VALUES_SOURCE),
-            "--file", conformanceFile(CONTROL_SOURCE)
-        };
+        // PERF048-B: the exact CONTROL_SOURCE Case comes from the same listing and
+        // still executes through the original two-file selection.
         String ref = null;
-        for (String[] entry : listCases(files)) {
+        for (String[] entry : listed) {
             if (entry[1].contains(":" + CONTROL_SOURCE + "::")) {
                 ref = entry[0];
                 break;
             }
         }
         assertNotNull(ref);
+        String[] files = {
+            "--file", conformanceFile(VALUES_SOURCE),
+            "--file", conformanceFile(CONTROL_SOURCE)
+        };
 
-        R result = run(concat(concat(new String[] {"test"}, files), new String[] {"--case", ref}));
+        R exact = run(concat(concat(new String[] {"test"}, files), new String[] {"--case", ref}));
 
-        assertEquals(0, result.code(), result::err);
+        assertEquals(0, exact.code(), exact::err);
         assertEquals(
                 "[conformance/control-concurrency] 0/1\n"
                         + "[conformance/control-concurrency] 1/1 passed\n"
                         + "1 passed, 0 failed\n",
-                result.err());
-    }
-
-    @Test
-    void listCasesStaysFreeOfProgress() {
-        R result = run("test", "--list-cases", "--file", conformanceFile(VALUES_SOURCE));
-
-        assertEquals(0, result.code());
-        assertEquals("", result.err());
-        assertTrue(result.out().startsWith("{\"schema\":\"protos.test.cases/v1\""));
+                exact.err());
     }
 
     private static Map<String, String> conformanceRoots() {
@@ -588,6 +608,9 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         R listing = run(concat(new String[] {"test", "--list-cases"}, selectors));
         assertEquals(0, listing.code(), listing::err);
         assertEquals("", listing.err());
+        // The listing-only contract: the schema document and no progress output.
+        assertTrue(listing.out().startsWith("{\"schema\":\"protos.test.cases/v1\""), listing::out);
+        assertTrue(groupLabels(listing.out()).isEmpty(), listing::out);
         List<String[]> cases = new ArrayList<>();
         Matcher matcher = LISTED_CASE.matcher(listing.out());
         while (matcher.find()) {
@@ -684,14 +707,27 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                 () -> "expected fail-closed result, value=" + outcome.value());
     }
 
+    /** PERF031 class-local Prelude preparation; every invocation keeps a fresh activation. */
+    private static final class SharedPrelude {
+        private static final ProtosPrelude INSTANCE = create();
+
+        private static ProtosPrelude create() {
+            try {
+                ProtosBundledToolModuleResolver resolver =
+                        new ProtosBundledToolModuleResolver(
+                                "test",
+                                TOOL_ROOT,
+                                TOOL_ROOT.resolveSibling("shared"),
+                                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+                return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+            } catch (Exception exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
+    }
+
     private static ProtosExecutionOutcome execute(String source) throws Exception {
-        ProtosBundledToolModuleResolver resolver =
-                new ProtosBundledToolModuleResolver(
-                        "test",
-                        TOOL_ROOT,
-                        TOOL_ROOT.resolveSibling("shared"),
-                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
-        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+        ProtosPrelude prelude = SharedPrelude.INSTANCE;
         return ProtosTestExecutionSupport.execute(source, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test"));
     }
 

@@ -268,6 +268,8 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                         null, null, null,
                         ProtosStandaloneHostedExecution.FilesystemGrant.directory(temp.resolve("missing")));
         try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
+            com.guillermomolina.protos.runtime.ProtosPrelude prelude =
+                    new ProtosCoreBootstrap().bootstrap(CORE, modules);
             for (boolean service : new boolean[] {false, true}) {
                 AtomicReference<ProtosProcessRuntime> process = new AtomicReference<>();
                 assertThrows(java.io.IOException.class, () -> {
@@ -285,8 +287,6 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 });
                 assertEquals(null, process.get());
                 // Provisioning prunes retired grants: only the new probe remains in host custody.
-                com.guillermomolina.protos.runtime.ProtosPrelude prelude =
-                        new ProtosCoreBootstrap().bootstrap(CORE, modules);
                 ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 probe.retireForRuntime();
@@ -302,6 +302,8 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
         assumeSecureConfinement(project);
         ProtosStandardLibraryModuleResolver standard = new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY);
         ProtosPackageExecutionPlan plan = ProtosWorkspacePackagePreflight.build(CORE, TOOL_ROOT, project, standard);
+        com.guillermomolina.protos.runtime.ProtosPrelude prelude =
+                new ProtosCoreBootstrap().bootstrap(CORE, standard);
         for (String failedPlane : List.of("entropyRetired", "clockRetired")) {
             try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
                 // Force the existing host's provisioning guard without adding a production seam.
@@ -315,8 +317,6 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                                 NetworkGrant.NONE, ResolverGrant.HOST_RESOLVER,
                                 EntropyGrant.HOST_ENTROPY, ClockGrant.HOST_CLOCK, host));
                 assertEquals(null, process.get());
-                com.guillermomolina.protos.runtime.ProtosPrelude prelude =
-                        new ProtosCoreBootstrap().bootstrap(CORE, standard);
                 ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 probe.retireForRuntime();

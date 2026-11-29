@@ -24,6 +24,7 @@ import com.guillermomolina.protos.cli.ProtosCli;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import java.io.ByteArrayOutputStream;
@@ -118,33 +119,23 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
                                 keys,
                                 PRELUDE
                                         + "assigned: RepositorySuite.progressGroupAssignment(http, keys)\n"
-                                        + "names: RepositorySuite.progressGroupNames(http, keys)\n"
-                                        + "owners: Arrays.map(keys, (key) => {\n"
-                                        + "    (casePath, selector): key\n"
-                                        + "    RepositorySuite.progressGroupName(http, casePath, selector)\n"
-                                        + "})\n"
-                                        + "indexed: Arrays.map(keys, (key) => {\n"
-                                        + "    (casePath, selector): key\n"
-                                        + "    RepositorySuite.progressGroupIndex(http, names, casePath, selector)\n"
-                                        + "})\n"
-                                        + "Array(assigned.names, names, owners, indexed, "
-                                        + "assigned.caseGroupIndexes)"));
+                                        + "Array(assigned, assigned.names, assigned.caseGroupIndexes)"));
 
-        List<String> names = strings(arrayAt(result, 0));
-        assertEquals(names, strings(arrayAt(result, 1)));
-        List<String> owners = strings(arrayAt(result, 2));
-        List<Integer> indexed = integers(arrayAt(result, 3));
-        List<Integer> assigned = integers(arrayAt(result, 4));
+        // PERF048-B: the production assignment is computed once over the complete
+        // ordered inventory; wrapper agreement is proven on a bounded fixture in
+        // onlyGroupsOwningRetainedCasesArePresented.
+        assertTrue(assertInstanceOf(ProtosObjectValue.class, result.indexedAt(0)).isFrozen());
+        List<String> names = strings(arrayAt(result, 1));
+        List<Integer> assigned = integers(arrayAt(result, 2));
+        assertTrue(arrayAt(result, 1).isFrozen());
+        assertTrue(arrayAt(result, 2).isFrozen());
 
-        // Index alignment with the original Cases: one group per Case, and the three
-        // entry points agree.
-        assertEquals(keys.size(), owners.size());
+        // Index alignment with the original Cases: one group per Case, owned by the
+        // independent source oracle.
         assertEquals(keys.size(), assigned.size());
-        assertEquals(indexed, assigned);
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (int index = 0; index < keys.size(); index++) {
-            String owner = owners.get(index);
-            assertEquals(names.get(assigned.get(index)), owner);
+            String owner = names.get(assigned.get(index));
             assertEquals(group(sourceName(keys.get(index)[0])), owner, keys.get(index)[1]);
             counts.merge(owner, 1, Integer::sum);
         }
@@ -186,62 +177,91 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
                 List.of(
                         new String[] {casePath("server-lifecycle"), "a"},
                         new String[] {casePath("request-head"), "b"},
-                        new String[] {casePath("server-lifecycle"), "c"});
+                        new String[] {casePath("server-lifecycle"), "c"},
+                        new String[] {casePath("client-request"), "d"},
+                        new String[] {casePath("request-head"), "e"});
+        // PERF048-B: the published wrappers agree with the single assignment on a
+        // bounded ordered fixture spanning several sources, repeated source keys and
+        // the empty selection, and the assignment is deterministic.
         ProtosArrayValue result =
                 assertInstanceOf(
                         ProtosArrayValue.class,
                         completed(
                                 keys,
                                 PRELUDE
+                                        + "Assertions: import(\"std:test/assertions\")\n"
                                         + "assigned: RepositorySuite.progressGroupAssignment(http, keys)\n"
+                                        + "again: RepositorySuite.progressGroupAssignment(http, keys)\n"
                                         + "empty: RepositorySuite.progressGroupAssignment(http, Array())\n"
+                                        + "names: RepositorySuite.progressGroupNames(http, keys)\n"
+                                        + "emptyNames: RepositorySuite.progressGroupNames(http, Array())\n"
+                                        + "caseIndex: 0\n"
+                                        + "for(key in keys) {\n"
+                                        + "    (casePath, selector): key\n"
+                                        + "    groupIndex: assigned.caseGroupIndexes[caseIndex]\n"
+                                        + "    Assertions.require(RepositorySuite.progressGroupName("
+                                        + "http, casePath, selector) == assigned.names[groupIndex])\n"
+                                        + "    Assertions.require(RepositorySuite.progressGroupIndex("
+                                        + "http, names, casePath, selector) == groupIndex)\n"
+                                        + "    caseIndex = caseIndex + 1\n"
+                                        + "}\n"
                                         + "Array(assigned.names, assigned.caseGroupIndexes, empty.names, "
-                                        + "empty.caseGroupIndexes)"));
-        assertEquals(
-                List.of(group("server-lifecycle"), group("request-head")),
-                strings(arrayAt(result, 0)));
-        assertEquals(List.of(0, 1, 0), integers(arrayAt(result, 1)));
+                                        + "empty.caseGroupIndexes, names, again.names, "
+                                        + "again.caseGroupIndexes, emptyNames)"));
+        List<String> expectedNames =
+                List.of(group("server-lifecycle"), group("request-head"), group("client-request"));
+        assertEquals(expectedNames, strings(arrayAt(result, 0)));
+        assertEquals(List.of(0, 1, 0, 2, 1), integers(arrayAt(result, 1)));
         assertEquals(List.of(), strings(arrayAt(result, 2)));
         assertEquals(List.of(), integers(arrayAt(result, 3)));
-        assertTrue(arrayAt(result, 0).isFrozen());
-        assertTrue(arrayAt(result, 1).isFrozen());
+        assertEquals(expectedNames, strings(arrayAt(result, 4)));
+        assertEquals(expectedNames, strings(arrayAt(result, 5)));
+        assertEquals(List.of(0, 1, 0, 2, 1), integers(arrayAt(result, 6)));
+        assertEquals(List.of(), strings(arrayAt(result, 7)));
+        for (int index = 0; index < 7; index++) {
+            assertTrue(arrayAt(result, index).isFrozen(), "result " + index + " must be frozen");
+        }
     }
 
     @Test
     void unknownAndMalformedHttpCasePathsFailClosed() throws Exception {
-        for (String path :
-                List.of(
-                        "",
-                        "http/",
-                        "http/unknown.protos",
-                        "request-head.protos",
-                        "http/request-head",
-                        "http//request-head.protos",
-                        "library/http/request-head.protos",
-                        "http/request-head.protos/")) {
-            assertFailed(
-                    PRELUDE + "RepositorySuite.progressGroupName(http, \"" + path + "\", \"t\")");
-            assertFailed(
-                    PRELUDE
-                            + "RepositorySuite.progressGroupAssignment(http, "
-                            + "Array(Array(\""
-                            + path
-                            + "\", \"t\")))");
-        }
-        assertFailed(PRELUDE + "RepositorySuite.progressGroupName(http, 5, \"t\")");
-        assertFailed(
+        // PERF048-B: the semantic matrix runs as one ordinary Protos program; every
+        // operation executes in its own Closure under Assertions.signals.
+        completed(
+                List.of(),
                 PRELUDE
-                        + "RepositorySuite.progressGroupIndex(http, Array(\""
+                        + "Assertions: import(\"std:test/assertions\")\n"
+                        + "paths: Array(\"\", \"http/\", \"http/unknown.protos\", "
+                        + "\"request-head.protos\", \"http/request-head\", "
+                        + "\"http//request-head.protos\", \"library/http/request-head.protos\", "
+                        + "\"http/request-head.protos/\")\n"
+                        + "for(path in paths) {\n"
+                        + "    Assertions.signals(Error, () => {\n"
+                        + "        RepositorySuite.progressGroupName(http, path, \"t\")\n"
+                        + "    })\n"
+                        + "    Assertions.signals(Error, () => {\n"
+                        + "        RepositorySuite.progressGroupAssignment(http, Array(Array(path, \"t\")))\n"
+                        + "    })\n"
+                        + "}\n"
+                        + "Assertions.signals(Error, () => {\n"
+                        + "    RepositorySuite.progressGroupName(http, 5, \"t\")\n"
+                        + "})\n"
+                        + "Assertions.signals(Error, () => {\n"
+                        + "    RepositorySuite.progressGroupIndex(http, Array(\""
                         + group("request-head")
                         + "\"), \""
                         + casePath("response-head")
-                        + "\", \"t\")");
-        // No monolithic catch-all group remains.
-        assertFailed(
-                PRELUDE
-                        + "RepositorySuite.progressGroupIndex(http, Array(\"library/http\"), \""
+                        + "\", \"t\")\n"
+                        + "})\n"
+                        // No monolithic catch-all group remains.
+                        + "Assertions.signals(Error, () => {\n"
+                        + "    RepositorySuite.progressGroupIndex(http, Array(\"library/http\"), \""
                         + casePath("request-head")
-                        + "\", \"t\")");
+                        + "\", \"t\")\n"
+                        + "})\n"
+                        + "true");
+        // One representative uncaught root failure keeps the hosted termination boundary.
+        assertFailed(PRELUDE + "RepositorySuite.progressGroupName(http, \"http/unknown.protos\", \"t\")");
     }
 
     @Test
@@ -283,8 +303,10 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
     @Test
     void fileSelectionPresentsOnlyItsOwnGroup() throws Exception {
         String file = HTTP_TESTS.resolve("response-head.protos").toString();
-        int cases = listCases("--file", file).size();
-        assertEquals(sourceCaseCount("response-head"), cases);
+        // PERF048-B: the complete listing test owns the declared inventory; the
+        // independent source oracle supplies the expected count.
+        int cases = sourceCaseCount("response-head");
+        assertTrue(cases > 0, "response-head must declare Cases");
 
         R result = run("test", "--file", file);
 
@@ -386,7 +408,7 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
     }
 
     private static Object completed(List<String[]> keys, String source) throws Exception {
-        ProtosPrelude prelude = newPrelude();
+        ProtosPrelude prelude = SharedPrelude.INSTANCE;
         ProtosActivation activation = com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test");
         List<ProtosArrayValue> elements = new ArrayList<>(keys.size());
         for (String[] key : keys) {
@@ -405,21 +427,30 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
 
     private static void assertFailed(String source) throws Exception {
         ProtosExecutionOutcome outcome =
-                ProtosTestExecutionSupport.execute(source, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(newPrelude(), "test"));
+                ProtosTestExecutionSupport.execute(source, com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(SharedPrelude.INSTANCE, "test"));
         assertEquals(
                 ProtosExecutionOutcome.State.FAILED,
                 outcome.state(),
                 () -> "expected fail-closed result, value=" + outcome.value());
     }
 
-    private static ProtosPrelude newPrelude() throws Exception {
-        ProtosBundledToolModuleResolver resolver =
-                new ProtosBundledToolModuleResolver(
-                        "test",
-                        TOOL_ROOT,
-                        TOOL_ROOT.resolveSibling("shared"),
-                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
-        return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+    /** PERF048-B class-local Prelude preparation; every invocation keeps a fresh activation. */
+    private static final class SharedPrelude {
+        private static final ProtosPrelude INSTANCE = create();
+
+        private static ProtosPrelude create() {
+            try {
+                ProtosBundledToolModuleResolver resolver =
+                        new ProtosBundledToolModuleResolver(
+                                "test",
+                                TOOL_ROOT,
+                                TOOL_ROOT.resolveSibling("shared"),
+                                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+                return new ProtosCoreBootstrap().bootstrap(CORE, resolver);
+            } catch (Exception exception) {
+                throw new ExceptionInInitializerError(exception);
+            }
+        }
     }
 
     private static R run(String... args) {

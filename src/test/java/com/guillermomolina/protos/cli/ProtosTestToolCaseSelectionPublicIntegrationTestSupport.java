@@ -76,126 +76,6 @@ abstract class ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
         return "v1." + HexFormat.of().formatHex(payload.getBytes(StandardCharsets.UTF_8));
     }
 
-    record ListedCase(String ref, String display, String serialized) {}
-
-    static String listingDocument(java.util.List<ListedCase> cases) {
-        StringBuilder result = new StringBuilder("{\"schema\":\"protos.test.cases/v1\",\"cases\":[");
-        for (ListedCase entry : cases) {
-            if (result.charAt(result.length() - 1) != '[') {
-                result.append(',');
-            }
-            result.append(entry.serialized());
-        }
-        return result.append("]}\n").toString();
-    }
-
-    /** Strict reader for this exact public schema, preserving each serialized record verbatim. */
-    static java.util.List<ListedCase> completeListing(String text) {
-        ListingCursor cursor = new ListingCursor(text);
-        cursor.take("{\"schema\":\"protos.test.cases/v1\",\"cases\":[");
-        java.util.List<ListedCase> result = new java.util.ArrayList<>();
-        if (!text.startsWith("]", cursor.offset)) {
-            boolean more = true;
-            while (more) {
-                int start = cursor.offset;
-                cursor.take("{\"ref\":");
-                String ref = cursor.string();
-                cursor.take(",\"display\":");
-                String display = cursor.string();
-                cursor.take("}");
-                result.add(new ListedCase(ref, display, text.substring(start, cursor.offset)));
-                more = text.startsWith(",", cursor.offset);
-                if (more) {
-                    cursor.take(",");
-                }
-            }
-        }
-        cursor.take("]}\n");
-        assertEquals(text.length(), cursor.offset, "trailing content after listing");
-        return result;
-    }
-
-    private static final class ListingCursor {
-        private final String text;
-        private int offset;
-
-        ListingCursor(String text) {
-            this.text = text;
-        }
-
-        void take(String expected) {
-            org.junit.jupiter.api.Assertions.assertTrue(text.startsWith(expected, offset),
-                    "invalid listing framing at " + offset);
-            offset += expected.length();
-        }
-
-        String string() {
-            take("\"");
-            StringBuilder decoded = new StringBuilder();
-            while (offset < text.length()) {
-                char ch = text.charAt(offset++);
-                if (ch == '"') {
-                    for (int index = 0; index < decoded.length(); index++) {
-                        char unit = decoded.charAt(index);
-                        if (Character.isHighSurrogate(unit)) {
-                            org.junit.jupiter.api.Assertions.assertTrue(
-                                    index + 1 < decoded.length()
-                                            && Character.isLowSurrogate(decoded.charAt(index + 1)),
-                                    "unpaired JSON surrogate");
-                            index++;
-                        } else {
-                            org.junit.jupiter.api.Assertions.assertFalse(
-                                    Character.isLowSurrogate(unit), "unpaired JSON surrogate");
-                        }
-                    }
-                    return decoded.toString();
-                }
-                org.junit.jupiter.api.Assertions.assertTrue(ch >= 0x20, "unescaped control");
-                if (ch == '\\') {
-                    org.junit.jupiter.api.Assertions.assertTrue(offset < text.length());
-                    char escape = text.charAt(offset++);
-                    switch (escape) {
-                        case '"', '\\', '/' -> decoded.append(escape);
-                        case 'b' -> decoded.append('\b');
-                        case 'f' -> decoded.append('\f');
-                        case 'n' -> decoded.append('\n');
-                        case 'r' -> decoded.append('\r');
-                        case 't' -> decoded.append('\t');
-                        case 'u' -> {
-                            org.junit.jupiter.api.Assertions.assertTrue(offset + 4 <= text.length());
-                            int value = 0;
-                            for (int i = 0; i < 4; i++) {
-                                char digit = text.charAt(offset++);
-                                int hex = "0123456789abcdef".indexOf(Character.toLowerCase(digit));
-                                org.junit.jupiter.api.Assertions.assertTrue(hex >= 0, "invalid JSON escape");
-                                value = value * 16 + hex;
-                            }
-                            decoded.append((char) value);
-                        }
-                        default -> throw new AssertionError("invalid JSON escape");
-                    }
-                } else {
-                    decoded.append(ch);
-                }
-            }
-            throw new AssertionError("unterminated JSON String");
-        }
-    }
-
-    private static R completeRepositoryListing;
-
-    // Both tests need the same immutable public output from this repository
-    // revision. Acquire it once; all scoped invocations remain independent.
-    static synchronized R unfilteredRepositoryListing() throws Exception {
-        if (completeRepositoryListing == null) {
-            R result = runInScope(null, "test", "--list-cases");
-            assertEquals(0, result.code(), result::err);
-            assertEquals("", result.err());
-            completeRepositoryListing = result;
-        }
-        return completeRepositoryListing;
-    }
-
     static R run(String... args) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -214,11 +94,70 @@ abstract class ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
                 err.toString(StandardCharsets.UTF_8));
     }
 
-    /** Fork only when the public CLI needs a different environment snapshot. */
+    /**
+     * Runs the public CLI under a semantically equivalent repository scope. The Test Tool treats an
+     * absent scope and explicit {@code all} as the same unfiltered selection, so either current
+     * value reuses the in-process CLI (with the same repository home authority the existing
+     * equal-scope reuse relies on); every non-equivalent scope still forks a real JVM.
+     */
     static R runInScope(String scope, String... args) throws Exception {
-        if (java.util.Objects.equals(scope, System.getenv("PROTOS_REPOSITORY_TEST_SCOPE"))) {
+        if (canRunInProcessForScope(scope)) {
             return run(args);
         }
+        return runInExactEnvironment(scope, args);
+    }
+
+    /**
+     * The in-process CLI is equivalent to the exact-environment child only when both the repository
+     * scope and the repository home (the child's explicit PROTOS_HOME, the working directory) agree.
+     */
+    static boolean canRunInProcessForScope(String scope) {
+        return equivalentRepositoryScope(scope, System.getenv("PROTOS_REPOSITORY_TEST_SCOPE"))
+                && equivalentRepositoryHome(System.getenv("PROTOS_HOME"), Path.of(""));
+    }
+
+    /**
+     * An absent or blank PROTOS_HOME resolves to the working directory; otherwise the configured path
+     * must name exactly the repository root. No canonicalization or symlink resolution is applied.
+     */
+    static boolean equivalentRepositoryHome(String configuredHome, Path repositoryRoot) {
+        if (configuredHome == null || configuredHome.isBlank()) {
+            return true;
+        }
+        try {
+            return Path.of(configuredHome).toAbsolutePath().equals(repositoryRoot.toAbsolutePath());
+        } catch (java.nio.file.InvalidPathException exception) {
+            return false;
+        }
+    }
+
+    static boolean equivalentRepositoryScope(String requested, String current) {
+        return java.util.Objects.equals(requested, current)
+                || (unfilteredRepositoryScope(requested) && unfilteredRepositoryScope(current));
+    }
+
+    private static boolean unfilteredRepositoryScope(String scope) {
+        return scope == null || "all".equals(scope);
+    }
+
+    static final String BUG044_JAVA_TOOL_OPTIONS = "-Xbatch";
+
+    /**
+     * BUG044: with the exact temporary {@code JAVA_TOOL_OPTIONS=-Xbatch} workaround, HotSpot may
+     * prepend one host diagnostic line to child stderr. Only that exact leading line is separated
+     * from the Tool's own stderr; everything else, including later identical text, is kept.
+     */
+    static String separateJvmToolOptionsDiagnostic(String stderr, String javaToolOptions) {
+        if (!BUG044_JAVA_TOOL_OPTIONS.equals(javaToolOptions)) {
+            return stderr;
+        }
+        String diagnostic =
+                "Picked up JAVA_TOOL_OPTIONS: " + BUG044_JAVA_TOOL_OPTIONS + System.lineSeparator();
+        return stderr.startsWith(diagnostic) ? stderr.substring(diagnostic.length()) : stderr;
+    }
+
+    /** Forks the real launcher with exactly this repository scope variable (absent when null). */
+    static R runInExactEnvironment(String scope, String... args) throws Exception {
         java.util.List<String> command = new java.util.ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
         // Match the launcher and Surefire's existing Truffle runtime admission.
@@ -243,7 +182,8 @@ abstract class ProtosTestToolCaseSelectionPublicIntegrationTestSupport {
             org.junit.jupiter.api.Assertions.assertTrue(
                     child.waitFor(180, java.util.concurrent.TimeUnit.SECONDS), "public CLI timed out");
             return new R(child.exitValue(), java.nio.file.Files.readString(stdout),
-                    java.nio.file.Files.readString(stderr));
+                    separateJvmToolOptionsDiagnostic(java.nio.file.Files.readString(stderr),
+                            builder.environment().get("JAVA_TOOL_OPTIONS")));
         } finally {
             if (child != null && child.isAlive()) {
                 child.destroyForcibly().waitFor();

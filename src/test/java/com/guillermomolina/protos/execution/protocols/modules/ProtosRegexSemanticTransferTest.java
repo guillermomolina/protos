@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -103,10 +104,22 @@ final class ProtosRegexSemanticTransferTest {
     private static final List<String> MATCH_SURFACE =
             List.of("captureCount", "group", "start", "end", "groups", "namedGroups");
 
+    @TempDir
+    static Path holderDirectory;
+
+    private static ProtosPrelude sharedPrelude;
+
+    @BeforeAll
+    static void prepareHolder() throws Exception {
+        Path holder = Files.writeString(
+                holderDirectory.resolve("holder.protos"), HOLDER_SOURCE);
+        sharedPrelude = prelude(holder);
+    }
+
     @Test
-    void regexMintsFrozenTrustedFamilyValuesWithUnchangedPrivateSurface(@TempDir Path dir)
+    void regexMintsFrozenTrustedFamilyValuesWithUnchangedPrivateSurface()
             throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             ProtosPrelude prelude = root.prelude().orElseThrow();
             ProtosSemanticTransferValue pattern = slot(root, "p");
@@ -142,9 +155,9 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void actorSpawnRequestAndReplyRebuildPatternAndMatchInTheirDestination(@TempDir Path dir)
+    void actorSpawnRequestAndReplyRebuildPatternAndMatchInTheirDestination()
             throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             assertEquals(
                     PATTERN_FACTS,
@@ -171,8 +184,8 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void parallelInputsAndResultsRebuildPatternAndMatch(@TempDir Path dir) throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+    void parallelInputsAndResultsRebuildPatternAndMatch() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             // An isolated P computation sees no Core bindings such as Array, so each probe
             // answers one scalar instead of an Array literal.
@@ -215,8 +228,8 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void recordsMaterializeIntoAFreshModuleStateLikeAPWorker(@TempDir Path dir) throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+    void recordsMaterializeIntoAFreshModuleStateLikeAPWorker() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             ProtosPrelude prelude = root.prelude().orElseThrow();
             for (String name : List.of("m", "p")) {
@@ -241,8 +254,8 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void aliasesStayAliasesAndEqualContentStaysDistinct(@TempDir Path dir) throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+    void aliasesStayAliasesAndEqualContentStaysDistinct() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             hosted.evaluatePersistent(
                     "<b>",
                     "worker: Actor.spawn(\"plat051b-holder\", \"holder\", 0)\n"
@@ -260,8 +273,8 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void payloadsAreInertSnapshotsWithoutSubjectProgramOrClosures(@TempDir Path dir) throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+    void payloadsAreInertSnapshotsWithoutSubjectProgramOrClosures() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             ProtosSemanticTransferValue pattern = slot(root, "p");
             ProtosSemanticTransferValue match = slot(root, "m");
@@ -354,8 +367,8 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void ordinaryLookalikesAndImpostorDescriptorsGainNoRegexAuthority(@TempDir Path dir) throws Exception {
-        try (ProtosHostedExecutionTestFixture hosted = open(dir)) {
+    void ordinaryLookalikesAndImpostorDescriptorsGainNoRegexAuthority() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = open()) {
             ProtosActivation root = hosted.activation();
             ProtosPrelude prelude = root.prelude().orElseThrow();
             Object copy =
@@ -381,10 +394,9 @@ final class ProtosRegexSemanticTransferTest {
     }
 
     @Test
-    void regexFamilyIsRegisteredOnceAndOrdinaryTransferNeverLoadsRegex(@TempDir Path dir) throws Exception {
+    void regexFamilyIsRegisteredOnceAndOrdinaryTransferNeverLoadsRegex() throws Exception {
         assertEquals(1, occurrencesUnder(MAIN, "new ProtosRegexSemanticTransferFamily("));
-        Path holder = Files.writeString(dir.resolve("holder.protos"), HOLDER_SOURCE);
-        try (ProtosHostedExecutionTestFixture hosted = ProtosHostedExecutionTestFixture.open(prelude(holder))) {
+        try (ProtosHostedExecutionTestFixture hosted = ProtosHostedExecutionTestFixture.open(sharedPrelude)) {
             ProtosActivation root = hosted.activation();
             assertEquals(String.valueOf("7"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(await(hosted, "((v) => { v }).parallel(7)")));
             assertEquals(String.valueOf("42"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(await(hosted,
@@ -407,9 +419,8 @@ final class ProtosRegexSemanticTransferTest {
         }
     }
 
-    private static ProtosHostedExecutionTestFixture open(Path dir) throws Exception {
-        Path holder = Files.writeString(dir.resolve("holder.protos"), HOLDER_SOURCE);
-        ProtosHostedExecutionTestFixture hosted = ProtosHostedExecutionTestFixture.open(prelude(holder));
+    private static ProtosHostedExecutionTestFixture open() throws Exception {
+        ProtosHostedExecutionTestFixture hosted = ProtosHostedExecutionTestFixture.open(sharedPrelude);
         hosted.activation().context().createLocalSlot("subject", new ProtosStringValue(SUBJECT));
         hosted.evaluatePersistent("<plat051-b>", SETUP);
         return hosted;

@@ -160,6 +160,41 @@ final class ProtosLoggingFacilityTest {
                     }) {
                 assertShortest(hosted, text, value);
             }
+            for (int exponent = -1056; exponent <= Double.MAX_EXPONENT; exponent += 32) {
+                assertShortestWithNeighbors(hosted, text, Math.scalb(1.0, exponent));
+            }
+            assertShortestWithNeighbors(hosted, text, Double.MIN_NORMAL);
+            assertShortestWithNeighbors(hosted, text, Double.MIN_VALUE);
+            assertShortestWithNeighbors(hosted, text, Double.MAX_VALUE);
+        }
+    }
+
+    @Test
+    void shortestDecimalPreservesDecimalChunkBoundaries() throws Exception {
+        try (ProtosHostedExecutionTestFixture hosted = decimalSource()) {
+            ProtosObjectValue text = decimalModule(hosted);
+            for (int exponent = -320; exponent <= 304; exponent += 16) {
+                assertShortestWithNeighbors(hosted, text, Double.parseDouble("1e" + exponent));
+            }
+            for (double value :
+                    new double[] {
+                        123.45678901234567,
+                        12.345678901234567,
+                        1.2345678901234567,
+                        0.12345678901234567,
+                        0.012345678901234567
+                    }) {
+                assertShortestWithNeighbors(hosted, text, value);
+            }
+        }
+    }
+
+    private static void assertShortestWithNeighbors(
+            ProtosHostedExecutionTestFixture hosted, ProtosObjectValue text, double value) {
+        for (double candidate : new double[] {Math.nextDown(value), value, Math.nextUp(value)}) {
+            if (Double.isFinite(candidate) && candidate > 0.0) {
+                assertShortest(hosted, text, candidate);
+            }
         }
     }
 

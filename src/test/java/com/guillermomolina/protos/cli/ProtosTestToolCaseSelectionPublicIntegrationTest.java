@@ -20,12 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
@@ -103,121 +97,78 @@ final class ProtosTestToolCaseSelectionPublicIntegrationTest
                 result.out());
     }
 
+    /**
+     * PERF048-A: representative public shard witnesses. Exhaustive partition arithmetic, huge
+     * counts, unions, ordering and repeatability are owned by the Protos CaseSelection component
+     * tests and the mandatory CI shard reconciliation.
+     */
     @Test
-    void listCasesWithRefOutsideActiveFileScopeFails() {
-        assertFailsBeforeScheduling(
-                run(
-                        "test",
-                        "--list-cases",
-                        "--file",
-                        PARSE_FILE,
-                        "--case",
-                        ref(CORPUS, "uri/format.protos", "format constructed")));
-    }
-
-    @Test
-    void twoShardsHaveExactRepeatableListingsIndependentOfJobs() {
-        for (int shard = 1; shard <= 2; shard++) {
-            String expected = document(PARSE_SELECTORS[shard - 1], PARSE_SELECTORS[shard + 1]);
-            for (String jobs : List.of("1", "4")) {
-                R result = run("test", "--list-cases", "--file", PARSE_FILE,
-                        "--shard-count", "2", "--shard-run", String.valueOf(shard), "--jobs", jobs);
-                assertEquals(0, result.code(), result::err);
-                assertEquals("", result.err());
-                assertEquals(expected, result.out());
-            }
-            R repeated = run("test", "--list-cases", "--file", PARSE_FILE,
-                    "--shard-count", "2", "--shard-run", String.valueOf(shard));
-            assertEquals(0, repeated.code(), repeated::err);
-            assertEquals("", repeated.err());
-            assertEquals(expected, repeated.out());
-        }
-    }
-
-    @Test
-    void unitSingleCaseAndEmptyShardsHaveExactDocuments() {
-        R unsharded = run("test", "--list-cases", "--file", PARSE_FILE);
+    void unitShardListsTheExactUnshardedDocument() {
         R unit = run("test", "--list-cases", "--file", PARSE_FILE,
                 "--shard-count", "1", "--shard-run", "1");
-        assertEquals(0, unsharded.code(), unsharded::err);
-        assertEquals("", unsharded.err());
-        assertEquals(0, unit.code(), unit::err);
-        assertEquals("", unit.err());
-        assertEquals(unsharded.out(), unit.out());
-        for (int shard = 1; shard <= 4; shard++) {
-            R result = run("test", "--list-cases", "--file", PARSE_FILE,
-                    "--shard-count", "4", "--shard-run", String.valueOf(shard));
-            assertEquals(0, result.code(), result::err);
-            assertEquals("", result.err());
-            assertEquals(document(PARSE_SELECTORS[shard - 1]), result.out());
-        }
-        for (String count : List.of("5", "9223372036854775809")) {
-            R empty = run("test", "--list-cases", "--file", PARSE_FILE,
-                    "--shard-count", count, "--shard-run", count);
-            assertEquals(0, empty.code(), empty::err);
-            assertEquals("", empty.err());
-            assertEquals(document(), empty.out());
-        }
+        assertListing(document(PARSE_SELECTORS), unit);
     }
 
     @Test
-    void reverseExactArgumentsAreShardedInSelectedPlanOrder() {
-        for (int shard = 1; shard <= 2; shard++) {
-            R result = run("test", "--list-cases", "--file", PARSE_FILE,
-                    "--case", parseRef(3), "--case", parseRef(0),
-                    "--shard-count", "2", "--shard-run", String.valueOf(shard));
-            assertEquals(0, result.code(), result::err);
-            assertEquals("", result.err());
-            assertEquals(document(PARSE_SELECTORS[shard == 1 ? 0 : 3]), result.out());
-        }
+    void bothPartitionsOfATwoWayShardAreExactAndIndependentOfJobs() {
+        assertListing(document(PARSE_SELECTORS[0], PARSE_SELECTORS[2]),
+                run("test", "--list-cases", "--file", PARSE_FILE,
+                        "--shard-count", "2", "--shard-run", "1", "--jobs", "1"));
+        assertListing(document(PARSE_SELECTORS[1], PARSE_SELECTORS[3]),
+                run("test", "--list-cases", "--file", PARSE_FILE,
+                        "--shard-count", "2", "--shard-run", "2", "--jobs", "1"));
+        assertListing(document(PARSE_SELECTORS[0], PARSE_SELECTORS[2]),
+                run("test", "--list-cases", "--file", PARSE_FILE,
+                        "--shard-count", "2", "--shard-run", "1", "--jobs", "4"));
     }
 
     @Test
-    void publicPartitionsCoverMultipleCorporaAndDirectorySelectionWithoutOverlap() {
-        // Deliberately reverse source arguments: the unsharded authoritative plan owns order.
-        assertPublicPartition(List.of("--file", COLORED_FORMATTER_FILE, "--file", PARSE_FILE), 3);
-        assertPublicPartition(List.of("--directory",
-                Path.of("protos", "tests", "library", "uri").toString()), 3);
+    void emptyShardListsTheExactEmptyDocument() {
+        assertListing(document(), run("test", "--list-cases", "--file", PARSE_FILE,
+                "--shard-count", "9223372036854775809", "--shard-run", "9223372036854775809"));
     }
 
-    private static void assertPublicPartition(List<String> scope, int count) {
-        List<String> arguments = new ArrayList<>(List.of("test", "--list-cases"));
-        arguments.addAll(scope);
-        List<String> complete = listedRefs(run(arguments.toArray(String[]::new)));
-        assertTrue(complete.size() > PARSE_SELECTORS.length);
-        assertEquals(complete.size(), new HashSet<>(complete).size());
-        Set<String> union = new HashSet<>();
-        int minimum = complete.size();
-        int maximum = 0;
-        for (int shard = 1; shard <= count; shard++) {
-            List<String> sharded = new ArrayList<>(arguments);
-            sharded.addAll(List.of("--shard-count", String.valueOf(count),
-                    "--shard-run", String.valueOf(shard)));
-            List<String> actual = listedRefs(run(sharded.toArray(String[]::new)));
-            List<String> expected = new ArrayList<>();
-            for (int index = shard - 1; index < complete.size(); index += count) {
-                expected.add(complete.get(index));
-            }
-            assertEquals(expected, actual);
-            for (String ref : actual) {
-                assertTrue(union.add(ref), () -> "Case assigned more than once: " + ref);
-            }
-            minimum = Math.min(minimum, actual.size());
-            maximum = Math.max(maximum, actual.size());
-        }
-        assertEquals(new HashSet<>(complete), union);
-        assertTrue(maximum - minimum <= 1);
-    }
-
-    private static List<String> listedRefs(R result) {
+    @Test
+    void multiCorpusSelectionListsBothSourcesInCasePlanOrder() {
+        // Deliberately reverse source arguments: the authoritative plan owns order.
+        R result = run("test", "--list-cases",
+                "--file", COLORED_FORMATTER_FILE, "--file", PARSE_FILE);
         assertEquals(0, result.code(), result::err);
         assertEquals("", result.err());
-        Matcher matches = Pattern.compile("\"ref\":\"(v1\\.[0-9a-f]+)\"").matcher(result.out());
-        List<String> refs = new ArrayList<>();
-        while (matches.find()) {
-            refs.add(matches.group(1));
-        }
-        return refs;
+        String parse = records(document(PARSE_SELECTORS));
+        String colored = records(
+                caseDocument(LOGGING_CORPUS, COLORED_FORMATTER_SOURCE, COLORED_FORMATTER_SELECTORS));
+        assertTrue(result.out().equals(listing(colored + "," + parse))
+                        || result.out().equals(listing(parse + "," + colored)),
+                result::out);
+    }
+
+    @Test
+    void directorySelectionListsTheFileSelectionInOrder() {
+        R result = run("test", "--list-cases",
+                "--directory", Path.of("protos", "tests", "library", "uri").toString());
+        assertEquals(0, result.code(), result::err);
+        assertEquals("", result.err());
+        assertTrue(result.out().startsWith("{\"schema\":\"protos.test.cases/v1\",\"cases\":["));
+        assertTrue(result.out().contains(records(document(PARSE_SELECTORS))), result::out);
+        assertTrue(result.out().length() > document(PARSE_SELECTORS).length());
+    }
+
+    private static void assertListing(String expected, R result) {
+        assertEquals(0, result.code(), result::err);
+        assertEquals("", result.err());
+        assertEquals(expected, result.out());
+    }
+
+    /** The comma-separated records of an exact listing document. */
+    private static String records(String document) {
+        String prefix = "{\"schema\":\"protos.test.cases/v1\",\"cases\":[";
+        assertTrue(document.startsWith(prefix) && document.endsWith("]}\n"));
+        return document.substring(prefix.length(), document.length() - "]}\n".length());
+    }
+
+    private static String listing(String records) {
+        return "{\"schema\":\"protos.test.cases/v1\",\"cases\":[" + records + "]}\n";
     }
 
     /** The exact `protos.test.cases/v1` document for selectors needing no JSON escaping. */

@@ -154,27 +154,20 @@ final class ProtosPackageToolContentIdentityTest extends ProtosPackageToolProtos
         Path root = contentIdentityRoot("unsupported");
         writeContentIdentityFile(root, "package.toml", new byte[0]);
 
-        String valid =
-                "7b84ceb16a689651d3de513f3aa9552554736735971ef9720a7818daff93c764";
+        assertExpected(
+                executeContentIdentity(
+                        root,
+                        "reject-expected-matrix.protos",
+                        Map.of(),
+                        true),
+                "true",
+                "content-identity/reject-expected-matrix.protos");
 
-        assertContentIdentityRejectsExpected(root, "future-package-tree-v2", "sha256", valid);
-        assertContentIdentityRejectsExpected(
-                root,
-                "protos-package-tree-v1",
-                "sha256",
-                "beb503347f64442d909b4848e69333a72f4d049d7f5b37c32f453f409641ef04");
         assertContentIdentityRejectsExpected(
                 root,
                 "protos-package-tree-v2",
                 "sha256",
                 "beb503347f64442d909b4848e69333a72f4d049d7f5b37c32f453f409641ef04");
-        assertContentIdentityRejectsExpected(root, "protos-package-tree-v2", "sha512", valid);
-        assertContentIdentityRejectsExpected(root, "protos-package-tree-v2", "sha256", "00");
-        assertContentIdentityRejectsExpected(
-                root,
-                "protos-package-tree-v2",
-                "sha256",
-                valid.substring(0, 63) + "A");
     }
 
     @Test
@@ -228,7 +221,7 @@ final class ProtosPackageToolContentIdentityTest extends ProtosPackageToolProtos
     void contentIdentityVaruintImplementationCoversFrozenArbitraryPrecisionBoundaries()
             throws Exception {
         try (ProtosHostedExecutionTestFixture hosted =
-                ProtosHostedExecutionTestFixture.open(newPackagePrelude())) {
+                ProtosHostedExecutionTestFixture.open(sharedPackageFixturePrelude())) {
             ProtosExecutionOutcome outcome =
                     executeFile(
                             TEST_ROOT.resolve("content-identity/varuint.protos"),

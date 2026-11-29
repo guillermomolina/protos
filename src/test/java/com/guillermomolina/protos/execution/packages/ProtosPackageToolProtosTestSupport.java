@@ -147,7 +147,7 @@ abstract class ProtosPackageToolProtosTestSupport {
             Map<String, String> stringBindings,
             boolean provisionFilesystem)
             throws Exception {
-        ProtosPrelude prelude = newPackagePrelude();
+        ProtosPrelude prelude = sharedPackageFixturePrelude();
 
         if (!provisionFilesystem) {
             try (ProtosHostedExecutionTestFixture hosted =
@@ -449,11 +449,15 @@ abstract class ProtosPackageToolProtosTestSupport {
     }
 
     // Holder for the immutable Package-flavored resolver configuration and its bootstrapped
-    // Core Prelude, initialized exactly once and used only by executeExternalCaptureFixture.
+    // Core Prelude, initialized once for execution-plan and content-identity fixtures.
     // The resolvers retain only fixed roots and the Prelude's shared standard graph is frozen.
     // It holds no project-tree backend, captured custody, hosted fixture, Process, activation,
     // or Actor module state: every invocation still opens its own hosted Process and fresh
     // activation and materializes its own captures into that activation.
+    protected static ProtosPrelude sharedPackageFixturePrelude() {
+        return SharedExecutionPlanCore.PRELUDE;
+    }
+
     private static final class SharedExecutionPlanCore {
         private static final ProtosPrelude PRELUDE = create();
 

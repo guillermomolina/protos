@@ -14,6 +14,7 @@
 // the specific language governing rights and limitations under the License.
 
 CommandLine: import("std:cli/command_line")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 optionError: () => {
     Error().signal()
@@ -148,6 +149,17 @@ commandSpec: CommandLine.command({
     subcommands: []
 })
 
+// Unsupported attached shard option prefixes; invariant, so built and frozen
+// once at module initialization.
+attachedShardPrefixes: Array(
+    Encoding.UTF8.encode("--shard-count="),
+    Encoding.UTF8.encode("--shard-run=")
+)
+for(prefix in attachedShardPrefixes) {
+    prefix.freeze()
+}
+attachedShardPrefixes.freeze()
+
 // LIB011-E adapter boundary.
 //
 // Generic CommandLine parsing stays strict. TOOL002 historically ignores every
@@ -161,66 +173,14 @@ commandSpec: CommandLine.command({
 // ignored exactly as before, except unsupported attached shard options fail.
 // The selected value-less --list-cases flag is projected alone.
 projectArguments: (arguments) => {
-    newBuilder: () => {
-        {
-            chunks: Map()
-            maxLevel: -1
-        }
-    }
-
-    carryChunk: null
-    carryChunk = (builder, chunk, level) => {
-        present: builder.chunks.containsKey(level)
-
-        if(present) {
-            left: builder.chunks[level]
-            builder.chunks.remove(level)
-            carryChunk(builder, Array(...left, ...chunk), level + 1)
-        }
-
-        present.ifFalse(() => {
-            builder.chunks[level] = chunk
-            if(level > builder.maxLevel) {
-                builder.maxLevel = level
-            }
-        })
-    }
-
-    appendBuilt: (builder, value) => {
-        carryChunk(builder, Array(value), 0)
-    }
-
-    collectChunks: null
-    collectChunks = (builder, level, result) => {
-        finalResult: result
-
-        if(level >= 0) {
-            nextResult: result
-            if(builder.chunks.containsKey(level)) {
-                nextResult = Array(...result, ...builder.chunks[level])
-            }
-            finalResult = collectChunks(builder, level - 1, nextResult)
-        }
-
-        finalResult
-    }
-
-    builder: newBuilder()
+    builder: ArrayAccumulator.create()
     expectingSelectedValue: false
-    attachedShardPrefixes: Array(
-        Encoding.UTF8.encode("--shard-count="),
-        Encoding.UTF8.encode("--shard-run=")
-    )
-    for(prefix in attachedShardPrefixes) {
-        prefix.freeze()
-    }
-    attachedShardPrefixes.freeze()
 
     for(argument in arguments) {
         wasExpectingSelectedValue: expectingSelectedValue
 
         if(wasExpectingSelectedValue) {
-            appendBuilt(builder, argument)
+            ArrayAccumulator.append(builder, argument)
             expectingSelectedValue = false
         }
 
@@ -251,17 +211,17 @@ projectArguments: (arguments) => {
             })
 
             if(selected) {
-                appendBuilt(builder, argument)
+                ArrayAccumulator.append(builder, argument)
                 expectingSelectedValue = true
             }
 
             if(argument === "--list-cases") {
-                appendBuilt(builder, argument)
+                ArrayAccumulator.append(builder, argument)
             }
         })
     }
 
-    collectChunks(builder, builder.maxLevel, Array())
+    ArrayAccumulator.finish(builder)
 }
 
 // D069/D099/D101 coordinated Test Tool option interpretation.
@@ -277,10 +237,10 @@ parse: (arguments) => {
 
     jobsValue: 1
     resourceCatalogPathValue: null
-    filePathValues: []
-    directoryPathValues: []
+    filePathValues: ArrayAccumulator.create()
+    directoryPathValues: ArrayAccumulator.create()
     listCasesValue: false
-    caseRefValues: []
+    caseRefValues: ArrayAccumulator.create()
     shardCountValue: null
     shardRunValue: null
 
@@ -302,17 +262,11 @@ parse: (arguments) => {
         }
 
         if(occurrence.key == "file") {
-            filePathValues = [
-                ...filePathValues,
-                occurrence.value
-            ]
+            ArrayAccumulator.append(filePathValues, occurrence.value)
         }
 
         if(occurrence.key == "directory") {
-            directoryPathValues = [
-                ...directoryPathValues,
-                occurrence.value
-            ]
+            ArrayAccumulator.append(directoryPathValues, occurrence.value)
         }
 
         if(occurrence.key == "listCases") {
@@ -320,10 +274,7 @@ parse: (arguments) => {
         }
 
         if(occurrence.key == "case") {
-            caseRefValues = [
-                ...caseRefValues,
-                occurrence.value
-            ]
+            ArrayAccumulator.append(caseRefValues, occurrence.value)
         }
     }
 
@@ -334,6 +285,9 @@ parse: (arguments) => {
         if(shardRunValue > shardCountValue) { optionError() }
     })
 
+    filePathValues = ArrayAccumulator.finish(filePathValues)
+    directoryPathValues = ArrayAccumulator.finish(directoryPathValues)
+    caseRefValues = ArrayAccumulator.finish(caseRefValues)
     filePathValues.freeze()
     directoryPathValues.freeze()
     caseRefValues.freeze()

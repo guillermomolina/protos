@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -189,7 +190,8 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         int retain = source.indexOf("CaseSelection.retain(", discovery);
         int projection = source.indexOf("CaseSelection.projection(", retain);
         int complete = source.indexOf("CaseSelection.requireComplete(caseSelection)", projection);
-        int listing = source.indexOf("CaseSelection.writeListing(\n        logicalProjections,\n        listingWriter\n    )", complete);
+        int listing = source.indexOf("CaseSelection.writeListing(\n        logicalProjections,\n"
+                + "        CaseSelection.listingReferences(caseSelection),\n        listingWriter\n    )", complete);
         int groups = source.indexOf("suiteGroupAssignments: Array()", complete);
         int scheduler = source.indexOf("logicalCompletions:", groups);
 
@@ -217,5 +219,95 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
                                 logicalProjections,
                 """.strip()));
         assertTrue(source.contains("if(logicalProjections.size() > 0) {"));
+    }
+
+    /** PERF048-A: listing and execution share discovery; execution-only work is mode-guarded. */
+    @Test
+    void listingReusesRetainedReferencesAndSkipsExecutionOnlyConstruction() throws Exception {
+        String source = Files.readString(MAIN, StandardCharsets.UTF_8);
+        String selection = Files.readString(
+                MAIN.resolveSibling("CaseSelection.protos"), StandardCharsets.UTF_8);
+
+        // Execution-only accumulators start absent and are created only outside listing.
+        assertTrue(source.contains("logicalExecutionSuites: null"));
+        assertTrue(source.contains("logicalCaseMetadataAccumulator: null"));
+        assertTrue(source.contains("logicalCaseReferencesAccumulator: null"));
+        assertTrue(source.contains("logicalSuiteProgressCaseKeys: null"));
+        assertTrue(source.contains("corpusExecutionRequirements: null"));
+        assertTrue(source.contains("logicalProjectionsAccumulator: ArrayAccumulator.create()"));
+        assertTrue(source.contains("logicalSourceSpecs: Map()"));
+        assertTrue(source.contains("""
+                if(listCases == false) {
+                    logicalExecutionSuites = ArrayAccumulator.create()
+                    logicalCaseMetadataAccumulator = ArrayAccumulator.create()
+                    logicalCaseReferencesAccumulator = ArrayAccumulator.create()
+                    logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
+                    corpusExecutionRequirements = Map()
+                }"""));
+
+        // Listing references are enabled only for listing, on the one shared state.
+        int state = source.indexOf("CaseSelection.beginWithShard(caseRefs, shardCount, shardRun)");
+        int enable = source.indexOf(
+                "listCases.ifTrue(() => {\n    CaseSelection.enableListingReferences(caseSelection)\n})");
+        int traversal = source.indexOf("for(planned in executionSuites)", state);
+        assertTrue(enable > state);
+        assertTrue(traversal > enable);
+        assertEquals(1, occurrences(source, "CaseSelection.enableListingReferences("));
+
+        // Per-suite and per-Case execution metadata is guarded by execution mode.
+        int perSuite = source.indexOf(
+                "    if(listCases == false) {\n        corpusExecutionRequirements[planned.leaf.corpus] =",
+                traversal);
+        int retain = source.indexOf("CaseSelection.retain(", traversal);
+        int perCase = source.indexOf("        if(listCases == false) {\n            for(retainedCase in retainedCases) {", retain);
+        int metadata = source.indexOf("logicalCaseMetadataAccumulator,\n                    metadata", perCase);
+        int progressKey = source.indexOf("suiteProgressCaseKeysAccumulator,\n                    progressCaseKey", perCase);
+        int suiteRecord = source.indexOf("if(retainSuite && (listCases == false)) {", perCase);
+        int complete = source.indexOf("CaseSelection.requireComplete(caseSelection)", suiteRecord);
+        assertTrue(perSuite > traversal);
+        assertTrue(retain > perSuite);
+        assertTrue(perCase > retain);
+        assertTrue(metadata > perCase);
+        assertTrue(progressKey > metadata);
+        assertTrue(suiteRecord > progressKey);
+        assertTrue(complete > suiteRecord);
+
+        // Execution-only finishing is guarded and follows completeness; listing
+        // consumes the retained references, and scheduling stays execution-only.
+        int finishing = source.indexOf(
+                "if(listCases == false) {\n    logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)",
+                complete);
+        int listing = source.indexOf("if(listCases) {", complete);
+        int references = source.indexOf("CaseSelection.listingReferences(caseSelection)", listing);
+        int executing = source.indexOf("listCases.ifFalse(() => {", listing);
+        int scheduler = source.indexOf("LogicalCaseRunner.run(", executing);
+        assertTrue(finishing > complete);
+        assertTrue(listing > finishing);
+        assertTrue(references > listing);
+        assertTrue(executing > references);
+        assertTrue(scheduler > executing);
+        assertEquals(1, occurrences(source, "logicalCompletions:"));
+        assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseMetadataAccumulator)"));
+        assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseReferencesAccumulator)"));
+        assertTrue(source.indexOf("CaseRef.ref(") < 0);
+
+        // The listing serializer emits the supplied refs instead of deriving them again.
+        int emit = selection.indexOf("emitListing: (projections, references, emit) => {");
+        assertTrue(emit >= 0);
+        assertTrue(selection.indexOf("CaseRef.ref(", emit) < 0);
+        assertTrue(selection.indexOf("references[referenceIndex]", emit) > emit);
+        assertTrue(selection.contains("writeListing: (projections, references, textWriter) => {"));
+        assertEquals(1, occurrences(selection, "CaseRef.ref("));
+        assertTrue(selection.contains("ArrayAccumulator.append(selection.listingReferences, ref)"));
+    }
+
+    private static int occurrences(String text, String needle) {
+        int count = 0;
+        int index = text.indexOf(needle);
+        while (index >= 0) {
+            count++;
+            index = text.indexOf(needle, index + needle.length());
+        }
+        return count;
     }
 }

@@ -42,7 +42,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -147,7 +146,6 @@ abstract class ProtosPackageRunDriverTestSupport {
 
     @TempDir Path temporaryRoot;
 
-    @BeforeAll
     static void digestExternalTemplates() throws Exception {
         a1Template = tree(templates.resolve("a1"), A1_MANIFEST, A1_API);
         a2Template = tree(templates.resolve("a2"), A2_MANIFEST, "this.value: 20\n");

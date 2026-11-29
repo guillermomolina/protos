@@ -138,12 +138,18 @@ def shard_result(count, index, jobs, complete_text, shard_text, log_text, exit_s
     require(type(index) is int and 1 <= index <= count, "invalid shard index")
     positive(jobs, "job count")
     require(type(exit_status) is int and exit_status >= 0, "invalid process exit status")
-    complete = [entry["ref"] for entry in listing_entries(complete_text)]
+    complete_records = listing_entries(complete_text)
+    complete = [entry["ref"] for entry in complete_records]
     require(bool(complete), "empty complete Case listing")
     # An empty shard listing is valid: the corpus may have fewer Cases than shards.
-    cases = [entry["ref"] for entry in listing_entries(shard_text)]
+    shard_records = listing_entries(shard_text)
+    cases = [entry["ref"] for entry in shard_records]
     summary = terminal_summary(log_text)
     reasons = []
+    # Validation only: the Test Tool alone assigned these Cases. Its complete
+    # ordered records (ref and display) must equal the complete listing's slice.
+    if shard_records != complete_records[index - 1::count]:
+        reasons.append("shard listing records differ from the complete listing's ordered partition")
     if exit_status != 0:
         reasons.append("nonzero process exit status %s" % exit_status)
     if summary["outcome"] != "completed":

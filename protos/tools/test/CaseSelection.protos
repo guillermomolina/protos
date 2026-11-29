@@ -27,6 +27,7 @@ JSON: import("std:json/json")
 Arrays: import("std:collections/array")
 Discovery: import("./Discovery.protos")
 CaseRef: import("./CaseRef.protos")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 selectionError: () => {
     Error().signal()
@@ -62,7 +63,24 @@ beginWithShard: (caseRefs, shardCount, shardRun) => {
         shardCount: shardCount
         shardRun: shardRun
         selectedPosition: 0
+        // PERF048-A: null unless the invocation lists Cases; then the refs
+        // `retain` already derived for retained entries, in retention order.
+        listingReferences: null
     }
+}
+
+// Listing-only: makes `retain` keep each retained entry's already-derived ref,
+// so the listing never derives a CaseRef a second time. Execution never calls
+// this, so it never allocates listing references.
+enableListingReferences: (selection) => {
+    selection.listingReferences = ArrayAccumulator.create()
+    null
+}
+
+// The retained refs in the exact order of the retained projection traversal.
+listingReferences: (selection) => {
+    references: ArrayAccumulator.finish(selection.listingReferences)
+    references.freeze()
 }
 
 // Records the refs of one discovered source's Cases and returns the retained
@@ -90,6 +108,10 @@ retain: (selection, cases) => {
                 selection.selectedPosition.mod(selection.shardCount) ==
                     selection.shardRun - 1
             selection.selectedPosition = selection.selectedPosition + 1
+        }
+
+        if(retained && (selection.listingReferences !== null)) {
+            ArrayAccumulator.append(selection.listingReferences, ref)
         }
 
         retained
@@ -124,13 +146,26 @@ requireComplete: (selection) => {
 // The selected plan is serialized incrementally because output admission is
 // finite. Each event write completes before the next event; individual encoded
 // scalars still have to fit the output facility's admission capacity.
-emitListing: (projections, emit) => {
+// `references` holds the CaseRef of every retained entry, flat and in
+// projection traversal order, as `listingReferences` returns it. Its
+// cardinality is checked before the first event is published.
+emitListing: (projections, references, emit) => {
     event: (kind, value) => {
         {
             kind: kind
             value: value
         }
     }
+
+    retainedCount: 0
+    for(selected in projections) {
+        retainedCount = retainedCount + Discovery.projectionPlan(selected).size()
+    }
+    (retainedCount == references.size()).ifFalse(() => {
+        selectionError()
+    })
+
+    referenceIndex: 0
 
     emit(event("objectStart", null))
     emit(event("name", "schema"))
@@ -142,7 +177,8 @@ emitListing: (projections, emit) => {
         for(entry in Discovery.projectionPlan(selected)) {
             emit(event("objectStart", null))
             emit(event("name", "ref"))
-            emit(event("string", CaseRef.ref(entry)))
+            emit(event("string", references[referenceIndex]))
+            referenceIndex = referenceIndex + 1
             emit(event("name", "display"))
             emit(event("string", CaseRef.display(entry)))
             emit(event("objectEnd", null))
@@ -154,10 +190,10 @@ emitListing: (projections, emit) => {
     null
 }
 
-writeListing: (projections, textWriter) => {
+writeListing: (projections, references, textWriter) => {
     stream: JSON.writeEvents(textWriter)
 
-    emitListing(projections, (event) => {
+    emitListing(projections, references, (event) => {
         stream.feed(event).value()
     })
 
