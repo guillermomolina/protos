@@ -1,0 +1,198 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private presentation classification of recognized lexer pieces.
+//!
+//! Roles are derived only from piece kinds and String escape spans; no parser
+//! or contextual heuristic is applied. Runs keep the original source text,
+//! never decoded String values, and adjacent runs of one role are merged.
+
+Kinds: import("./TokenKinds.protos")
+Utf8: import("./Utf8.protos")
+Builder: import("./ArrayBuilder.protos")
+
+PLAIN: "plain"
+COMMENT: "comment"
+STRING: "string"
+ESCAPE: "escape"
+NUMBER: "number"
+LANGUAGE_VARIABLE: "languageVariable"
+CONTROL: "control"
+LITERAL: "literal"
+OPERATOR: "operator"
+PUNCTUATION: "punctuation"
+INVALID: "invalid"
+
+roles: Map()
+roles[Kinds.IDENTIFIER] = PLAIN
+roles[Kinds.HORIZONTAL_WHITESPACE] = PLAIN
+roles[Kinds.NEWLINE] = PLAIN
+roles[Kinds.LINE_COMMENT] = COMMENT
+roles[Kinds.BLOCK_COMMENT] = COMMENT
+roles[Kinds.STRING] = STRING
+roles[Kinds.NUMBER] = NUMBER
+roles[Kinds.THIS] = LANGUAGE_VARIABLE
+roles[Kinds.CONTEXT] = LANGUAGE_VARIABLE
+roles[Kinds.SUPER] = CONTROL
+roles[Kinds.TRUE] = LITERAL
+roles[Kinds.FALSE] = LITERAL
+roles[Kinds.NULL] = LITERAL
+for(kind in [
+    Kinds.COLON, Kinds.EQUALS, Kinds.FAT_ARROW, Kinds.PLUS, Kinds.MINUS, Kinds.STAR,
+    Kinds.SLASH, Kinds.PERCENT, Kinds.BANG, Kinds.LESS, Kinds.LESS_EQUAL, Kinds.GREATER,
+    Kinds.GREATER_EQUAL, Kinds.DOUBLE_EQUALS, Kinds.TRIPLE_EQUALS, Kinds.NOT_EQUALS,
+    Kinds.NOT_EQUALS_2, Kinds.AND, Kinds.OR, Kinds.AMPERSAND, Kinds.PIPE, Kinds.TILDE,
+    Kinds.SHIFT_LEFT, Kinds.SHIFT_RIGHT, Kinds.CARET
+]) {
+    roles[kind] = OPERATOR
+}
+for(kind in [
+    Kinds.LPAREN, Kinds.RPAREN, Kinds.LBRACE, Kinds.RBRACE, Kinds.LBRACKET,
+    Kinds.RBRACKET, Kinds.DOT, Kinds.COMMA, Kinds.SEMICOLON, Kinds.ELLIPSIS
+]) {
+    roles[kind] = PUNCTUATION
+}
+roles[Kinds.ERROR] = INVALID
+roles.freeze()
+
+reservedKinds: Map()
+for(kind in [Kinds.THIS, Kinds.CONTEXT, Kinds.SUPER, Kinds.TRUE, Kinds.FALSE, Kinds.NULL]) {
+    reservedKinds[kind] = true
+}
+reservedKinds.freeze()
+
+isReserved: (kind) => {
+    reservedKinds.containsKey(kind)
+}
+
+// Balanced concatenation of parts [low, high), avoiding quadratic growth.
+joinRange: (parts, low, high) => {
+    result: ""
+    if((high - low) == 1) {
+        result = parts.get(low)
+    } else {
+        if(high > low) {
+            middle: (low + high).div(2)
+            result = joinRange(parts, low, middle) + joinRange(parts, middle, high)
+        }
+    }
+    result
+}
+
+newRun: (runRole, first, last, runText) => {
+    {
+        role: runRole
+        start: first
+        end: last
+        text: runText
+    }
+}
+
+// Answers a fresh Array of positive-length runs covering every non-EOF piece.
+classify: (pieces) => {
+    runs: Builder.create()
+    pendingRole: null
+    pendingStart: 0
+    pendingEnd: 0
+    // A run's first fragment is held directly; merge storage is allocated
+    // only when a second fragment joins the same run.
+    pendingText: null
+    merged: null
+
+    flush: () => {
+        (pendingRole === null).ifFalse(() => {
+            text: pendingText
+            (merged === null).ifFalse(() => {
+                text = joinRange(merged, 0, merged.size())
+            })
+            runs.add(newRun(pendingRole, pendingStart, pendingEnd, text))
+        })
+        pendingRole = null
+        pendingText = null
+        merged = null
+        null
+    }
+
+    push: (role, first, last, text) => {
+        if((pendingRole !== null) && (pendingRole == role) && (pendingEnd == first)) {
+            if(merged === null) {
+                merged = Builder.create()
+                merged.add(pendingText)
+            }
+            merged.add(text)
+            pendingEnd = last
+        } else {
+            flush()
+            pendingRole = role
+            pendingStart = first
+            pendingEnd = last
+            pendingText = text
+        }
+        null
+    }
+
+    // Splits a valid String piece at its absolute escape spans.
+    pushString: (piece) => {
+        bytes: Encoding.UTF8.encode(piece.rawText)
+        byteIndex: 0
+        scalarIndex: piece.start
+        segmentByte: 0
+        segmentScalar: piece.start
+        boundaries: Builder.create()
+        for(span in piece.escapeSpans) {
+            boundaries.add(span.start)
+            boundaries.add(span.end)
+        }
+        boundaries.add(piece.end)
+        position: 0
+        while(position < boundaries.size()) {
+            target: boundaries.get(position)
+            while(scalarIndex < target) {
+                byteIndex = byteIndex + Utf8.width(bytes[byteIndex])
+                scalarIndex = scalarIndex + 1
+            }
+            if(target > segmentScalar) {
+                role: STRING
+                if((position % 2) == 1) {
+                    role = ESCAPE
+                }
+                push(role, segmentScalar, target, Utf8.decodeInterval(bytes, segmentByte, byteIndex))
+            }
+            segmentByte = byteIndex
+            segmentScalar = target
+            position = position + 1
+        }
+        null
+    }
+
+    previousKind: ""
+    for(piece in pieces) {
+        kind: piece.kind
+        if((kind != Kinds.EOF) && (piece.end > piece.start)) {
+            role: roles[kind]
+            if((previousKind == Kinds.DOT) && isReserved(kind)) {
+                role = PLAIN
+            }
+            if((kind == Kinds.STRING) && (piece.escapeSpans.size() > 0)) {
+                pushString(piece)
+            } else {
+                push(role, piece.start, piece.end, piece.rawText)
+            }
+        }
+        previousKind = kind
+    }
+    flush()
+    runs.toArray()
+}

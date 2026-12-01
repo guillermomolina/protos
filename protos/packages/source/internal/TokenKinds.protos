@@ -1,0 +1,133 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private token-kind spellings and fixed lexical classifications.
+//!
+//! The ordinary kinds are the Core grammar tokens. HORIZONTAL_WHITESPACE,
+//! LINE_COMMENT, BLOCK_COMMENT and ERROR are tool pieces for lossless source
+//! partitions; they are not grammar tokens.
+
+IDENTIFIER: "IDENTIFIER"
+NUMBER: "NUMBER"
+STRING: "STRING"
+THIS: "THIS"
+CONTEXT: "CONTEXT"
+NULL: "NULL"
+TRUE: "TRUE"
+FALSE: "FALSE"
+SUPER: "SUPER"
+LPAREN: "LPAREN"
+RPAREN: "RPAREN"
+LBRACE: "LBRACE"
+RBRACE: "RBRACE"
+LBRACKET: "LBRACKET"
+RBRACKET: "RBRACKET"
+DOT: "DOT"
+COMMA: "COMMA"
+COLON: "COLON"
+SEMICOLON: "SEMICOLON"
+EQUALS: "EQUALS"
+FAT_ARROW: "FAT_ARROW"
+PLUS: "PLUS"
+MINUS: "MINUS"
+STAR: "STAR"
+SLASH: "SLASH"
+PERCENT: "PERCENT"
+BANG: "BANG"
+LESS: "LESS"
+LESS_EQUAL: "LESS_EQUAL"
+GREATER: "GREATER"
+GREATER_EQUAL: "GREATER_EQUAL"
+DOUBLE_EQUALS: "DOUBLE_EQUALS"
+TRIPLE_EQUALS: "TRIPLE_EQUALS"
+NOT_EQUALS: "NOT_EQUALS"
+NOT_EQUALS_2: "NOT_EQUALS_2"
+AND: "AND"
+OR: "OR"
+AMPERSAND: "AMPERSAND"
+PIPE: "PIPE"
+TILDE: "TILDE"
+SHIFT_LEFT: "SHIFT_LEFT"
+SHIFT_RIGHT: "SHIFT_RIGHT"
+ELLIPSIS: "ELLIPSIS"
+CARET: "CARET"
+NEWLINE: "NEWLINE"
+EOF: "EOF"
+
+HORIZONTAL_WHITESPACE: "HORIZONTAL_WHITESPACE"
+LINE_COMMENT: "LINE_COMMENT"
+BLOCK_COMMENT: "BLOCK_COMMENT"
+ERROR: "ERROR"
+
+// Exactly the six reserved spellings; every other identifier stays IDENTIFIER.
+reservedWords: Map()
+reservedWords["this"] = THIS
+reservedWords["context"] = CONTEXT
+reservedWords["super"] = SUPER
+reservedWords["true"] = TRUE
+reservedWords["false"] = FALSE
+reservedWords["null"] = NULL
+reservedWords.freeze()
+
+// The fixed standard symbolic tokens, keyed by complete maximal spelling.
+symbolicTokens: Map()
+symbolicTokens["=>"] = FAT_ARROW
+symbolicTokens["="] = EQUALS
+symbolicTokens["=="] = DOUBLE_EQUALS
+symbolicTokens["==="] = TRIPLE_EQUALS
+symbolicTokens["!="] = NOT_EQUALS
+symbolicTokens["!=="] = NOT_EQUALS_2
+symbolicTokens["<="] = LESS_EQUAL
+symbolicTokens[">="] = GREATER_EQUAL
+symbolicTokens["&&"] = AND
+symbolicTokens["||"] = OR
+symbolicTokens["+"] = PLUS
+symbolicTokens["-"] = MINUS
+symbolicTokens["*"] = STAR
+symbolicTokens["/"] = SLASH
+symbolicTokens["%"] = PERCENT
+symbolicTokens["<"] = LESS
+symbolicTokens[">"] = GREATER
+symbolicTokens["!"] = BANG
+symbolicTokens["^"] = CARET
+symbolicTokens["&"] = AMPERSAND
+symbolicTokens["|"] = PIPE
+symbolicTokens["~"] = TILDE
+symbolicTokens["<<"] = SHIFT_LEFT
+symbolicTokens[">>"] = SHIFT_RIGHT
+symbolicTokens.freeze()
+
+// Structural punctuation, keyed by ASCII scalar. `...` is recognized first.
+structuralTokens: Map()
+structuralTokens[40] = LPAREN
+structuralTokens[41] = RPAREN
+structuralTokens[123] = LBRACE
+structuralTokens[125] = RBRACE
+structuralTokens[91] = LBRACKET
+structuralTokens[93] = RBRACKET
+structuralTokens[46] = DOT
+structuralTokens[44] = COMMA
+structuralTokens[58] = COLON
+structuralTokens[59] = SEMICOLON
+structuralTokens.freeze()
+
+// The maximal symbolic candidate alphabet: ! $ % & * + - / < = > ? @ \ ^ | ~
+isOperatorCharacter: (scalar) => {
+    (scalar == 33) || (scalar == 36) || (scalar == 37) || (scalar == 38) ||
+        (scalar == 42) || (scalar == 43) || (scalar == 45) || (scalar == 47) ||
+        (scalar == 60) || (scalar == 61) || (scalar == 62) || (scalar == 63) ||
+        (scalar == 64) || (scalar == 92) || (scalar == 94) || (scalar == 124) ||
+        (scalar == 126)
+}

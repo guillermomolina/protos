@@ -1,0 +1,9 @@
+manifest-version = 1
+
+[package]
+id = "protos-source"
+version = "1.0.0"
+
+[exports]
+Lexer = "Lexer"
+Highlight = "Highlight"

@@ -1,0 +1,136 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private UTF-8 helpers over the valid encoding of a genuine String.
+//!
+//! Scalar decoding and scalar appending follow the established Regex scalar
+//! algorithms. Text is rebuilt with the standard UTF8 Encoding; because that
+//! decoder consumes one initial byte order mark, a fragment that begins with
+//! U+FEFF is decoded behind one synthetic mark so the original scalar is kept.
+
+emptyBytes: () => {
+    Encoding.UTF8.encode("")
+}
+
+// Number of bytes of the scalar whose leading byte is `lead`.
+width: (lead) => {
+    result: 1
+    if(lead >= 240) {
+        result = 4
+    } else {
+        if(lead >= 224) {
+            result = 3
+        } else {
+            if(lead >= 192) {
+                result = 2
+            }
+        }
+    }
+    result
+}
+
+// Scalar value encoded at byte `offset` of valid UTF-8 `bytes`.
+scalarAt: (bytes, offset) => {
+    lead: bytes[offset]
+    result: lead
+    if(lead >= 240) {
+        result = ((lead - 240) * 262144) + ((bytes[offset + 1] - 128) * 4096) +
+            ((bytes[offset + 2] - 128) * 64) + (bytes[offset + 3] - 128)
+    } else {
+        if(lead >= 224) {
+            result = ((lead - 224) * 4096) + ((bytes[offset + 1] - 128) * 64) +
+                (bytes[offset + 2] - 128)
+        } else {
+            if(lead >= 192) {
+                result = ((lead - 192) * 64) + (bytes[offset + 1] - 128)
+            }
+        }
+    }
+    result
+}
+
+// Appends the UTF-8 encoding of a valid Unicode scalar.
+appendScalar: (bytes, scalar) => {
+    if(scalar < 128) {
+        bytes.add(scalar)
+    } else {
+        if(scalar < 2048) {
+            bytes.add(192 + scalar.div(64))
+            bytes.add(128 + (scalar % 64))
+        } else {
+            if(scalar < 65536) {
+                bytes.add(224 + scalar.div(4096))
+                bytes.add(128 + (scalar.div(64) % 64))
+                bytes.add(128 + (scalar % 64))
+            } else {
+                bytes.add(240 + scalar.div(262144))
+                bytes.add(128 + (scalar.div(4096) % 64))
+                bytes.add(128 + (scalar.div(64) % 64))
+                bytes.add(128 + (scalar % 64))
+            }
+        }
+    }
+    null
+}
+
+// Appends the exact byte interval [first, last) of `source` to `target`.
+appendInterval: (target, source, first, last) => {
+    index: first
+    while(index < last) {
+        target.add(source[index])
+        index = index + 1
+    }
+    null
+}
+
+startsWithMark: (bytes, first, last) => {
+    ((last - first) >= 3) && (bytes[first] == 239) && (bytes[first + 1] == 187) &&
+        (bytes[first + 2] == 191)
+}
+
+// Decodes the exact byte interval [first, last) of valid UTF-8 `bytes`,
+// preserving an initial U+FEFF.
+decodeInterval: (bytes, first, last) => {
+    buffer: emptyBytes()
+    if(startsWithMark(bytes, first, last)) {
+        buffer.add(239)
+        buffer.add(187)
+        buffer.add(191)
+    }
+    appendInterval(buffer, bytes, first, last)
+    Encoding.UTF8.decode(buffer)
+}
+
+// Decodes a complete private buffer, preserving an initial U+FEFF.
+decodeBuffer: (buffer) => {
+    result: null
+    if(startsWithMark(buffer, 0, buffer.size())) {
+        result = decodeInterval(buffer, 0, buffer.size())
+    } else {
+        result = Encoding.UTF8.decode(buffer)
+    }
+    result
+}
+
+// Number of scalars encoded in the byte interval [first, last).
+scalarCount: (bytes, first, last) => {
+    count: 0
+    index: first
+    while(index < last) {
+        index = index + width(bytes[index])
+        count = count + 1
+    }
+    count
+}

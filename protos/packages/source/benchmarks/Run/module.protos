@@ -1,0 +1,139 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Benchmark harness entry (not exported). Run it as the root-package logical
+// entry from this package directory:
+//
+//     protos run --allow-clock benchmarks/Run [repetitions]
+//     protos run --allow-clock --allow-filesystem=<dir> benchmarks/Run [repetitions] <file>...
+//
+// Every workload is built before its measurement; the growing-combining
+// families build one identifier whose combining sequence grows with the size. Lexing and highlighting are
+// measured separately and their results are consumed. Clock authority is used
+// only here, when granted; without it the harness still validates results
+// and reports zero durations. Files named after the repetitions are read as
+// representative sources relative to the granted directory.
+
+Lexer: import("self:Lexer")
+Highlight: import("self:Highlight")
+Workloads: import("../Workloads.protos")
+
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+timed: context.hasSlot("clock")
+bound: 16777216
+
+JSON: import("std:json/json")
+
+// Decimal text of an Integer through the canonical JSON number encoding.
+decimal: (value) => {
+    JSON.encode(JSON.number(value, 0))
+}
+
+sample: () => {
+    result: 0
+    if(timed) {
+        result = clock.epochNanoseconds()
+    }
+    result
+}
+
+parseCount: (text) => {
+    value: 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        ((octet >= 48) && (octet <= 57)).ifFalse(() => {
+            Error().signal()
+        })
+        value = (value * 10) + (octet - 48)
+    }
+    value
+}
+
+checksum: 0
+
+measure: (label, source, repetitions) => {
+    round: 0
+    while(round < repetitions) {
+        before: sample()
+        lexed: Lexer.lex(source, recover: true, maxScalars: bound, maxPieces: bound)
+        middle: sample()
+        highlighted: Highlight.runs(source, maxScalars: bound, maxPieces: bound)
+        after: sample()
+        pieces: lexed.pieces.size()
+        runs: highlighted.runs.size()
+        (lexed.pieces[pieces - 1].end == source.size()).ifFalse(() => {
+            Error().signal()
+        })
+        checksum = checksum + pieces + runs + lexed.diagnostics.size()
+        writer.writeLine(label + " round=" + decimal(round) + " scalars=" + decimal(source.size()) +
+            " pieces=" + decimal(pieces) + " runs=" + decimal(runs) +
+            " diagnostics=" + decimal(lexed.diagnostics.size()) +
+            " lexNanos=" + decimal(middle - before) + " highlightNanos=" + decimal(after - middle)).value()
+        round = round + 1
+    }
+    null
+}
+
+arguments: process.args()
+repetitions: 3
+if(arguments.size() > 0) {
+    repetitions = parseCount(arguments[0])
+}
+
+for(family in Workloads.families) {
+    for(size in Workloads.sizes) {
+        source: Workloads.make(family, size)
+        measure(family + " bytes=" + decimal(size), source, repetitions)
+    }
+}
+
+Files: import("std:io/files")
+
+// Exact source text of granted bytes: an initial U+FEFF is decoded behind one
+// synthetic byte order mark so it is kept, and newlines are not normalized.
+exactText: (bytes) => {
+    buffer: bytes
+    if((bytes.size() >= 3) && (bytes[0] == 239) && (bytes[1] == 187) && (bytes[2] == 191)) {
+        buffer = Encoding.UTF8.encode("")
+        buffer.add(239)
+        buffer.add(187)
+        buffer.add(191)
+        for(octet in bytes) {
+            buffer.add(octet)
+        }
+    }
+    Encoding.UTF8.decode(buffer)
+}
+
+index: 1
+while(index < arguments.size()) {
+    path: Path.relative()
+    segment: Encoding.UTF8.encode("")
+    for(octet in Encoding.UTF8.encode(arguments[index] + "/")) {
+        if(octet == 47) {
+            (segment.size() == 0).ifFalse(() => {
+                path = path.child(Encoding.UTF8.decode(segment))
+            })
+            segment = Encoding.UTF8.encode("")
+        } else {
+            segment.add(octet)
+        }
+    }
+    source: exactText(Files.readAllBytes(filesystem, path).value())
+    measure("representative file=" + arguments[index], source, repetitions)
+    index = index + 1
+}
+
+writer.writeLine("BENCHMARK checksum=" + decimal(checksum) + " timed=" + decimal(timed.ifTrueIfFalse(() => { 1 }, () => { 0 }))).value()
+checksum

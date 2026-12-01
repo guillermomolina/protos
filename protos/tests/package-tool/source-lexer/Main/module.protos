@@ -1,0 +1,356 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Dependent-package fixture for the protos-source package. The package is
+// staged as the workspace member `source` by the Java tests and by the I185
+// scripts; it is never copied into this fixture. Sources are data: they
+// arrive as Base64url process arguments or as granted files and never become
+// executable guest source.
+//
+//   smoke                    bounded semantic checks, PASS/FAIL lines only
+//   isolation                package boundary, same-Actor caching and the
+//                            initial state of this Process's module objects
+//   lex <b64>...             framed records per source
+//   markdown <b64>...        framed records per `protos` fenced block
+//   files <path>...          framed records per granted file (exact bytes)
+//   markdown-files <path>... framed records per block of granted documents
+//
+// File modes need `--allow-filesystem=<dir>`; paths are relative to it.
+//
+// Framing (test-local, fail closed): each source is `INPUT i` (or
+// `BLOCK k <b64>` after `DOCUMENT i count`), then `STRICT OK n` with n `P`
+// lines or `STRICT REJECT code start end`, `RECOVER n d` with n `R` and d `D`
+// lines, `HIGHLIGHT n d` with n `H` and d `HD` lines, and `END`. The last line
+// of every framed mode is `DONE count`.
+
+Lexer: import("dep:source/Lexer")
+Highlight: import("dep:source/Highlight")
+Base64url: import("std:text/base64url")
+Markdown: import("std:markdown")
+Files: import("std:io/files")
+JSON: import("std:json/json")
+
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+emit: (line) => {
+    writer.writeLine(line).value()
+    null
+}
+
+decimal: (value) => {
+    JSON.encode(JSON.number(value, 0))
+}
+
+check: (name, condition) => {
+    (condition === true).ifFalse(() => {
+        emit("FAIL " + name)
+        fail()
+    })
+    emit("PASS " + name)
+    null
+}
+
+// Corpus records use explicit bounds above the default operation bounds.
+corpusScalars: 16777216
+corpusPieces: 16777217
+
+// Base64url of the UTF-8 encoding of `text`; "." for the empty String.
+field: (text) => {
+    result: "."
+    (text == "").ifFalse(() => {
+        result = Base64url.encode(Encoding.UTF8.encode(text))
+    })
+    result
+}
+
+// Exact String of UTF-8 `bytes`. The standard decoder consumes an initial
+// byte order mark, so an initial U+FEFF is decoded behind one synthetic mark
+// and kept. Newlines are never normalized.
+exactText: (bytes) => {
+    buffer: bytes
+    if((bytes.size() >= 3) && (bytes[0] == 239) && (bytes[1] == 187) && (bytes[2] == 191)) {
+        buffer = Encoding.UTF8.encode("")
+        buffer.add(239)
+        buffer.add(187)
+        buffer.add(191)
+        for(octet in bytes) {
+            buffer.add(octet)
+        }
+    }
+    Encoding.UTF8.decode(buffer)
+}
+
+// Exact bytes of a granted file named by a "/"-separated relative path.
+grantedText: (relative) => {
+    path: Path.relative()
+    segment: Encoding.UTF8.encode("")
+    for(octet in Encoding.UTF8.encode(relative + "/")) {
+        if(octet == 47) {
+            (segment.size() == 0).ifFalse(() => {
+                path = path.child(Encoding.UTF8.decode(segment))
+            })
+            segment = Encoding.UTF8.encode("")
+        } else {
+            segment.add(octet)
+        }
+    }
+    exactText(Files.readAllBytes(filesystem, path).value())
+}
+
+// "start:end,start:end" built as Bytes, or "-" when there are no escapes.
+spans: (piece) => {
+    result: "-"
+    (piece.escapeSpans.size() == 0).ifFalse(() => {
+        bytes: Encoding.UTF8.encode("")
+        first: true
+        for(span in piece.escapeSpans) {
+            first.ifFalse(() => {
+                bytes.add(44)
+            })
+            first = false
+            for(octet in Encoding.UTF8.encode(decimal(span.start) + ":" + decimal(span.end))) {
+                bytes.add(octet)
+            }
+        }
+        result = Encoding.UTF8.decode(bytes)
+    })
+    result
+}
+
+pieceLine: (tag, piece) => {
+    lexemeField: "N ."
+    (piece.lexeme === null).ifFalse(() => {
+        lexemeField = "S " + field(piece.lexeme)
+    })
+    tag + " " + piece.kind + " " + decimal(piece.start) + " " + decimal(piece.end) + " " +
+        field(piece.rawText) + " " + lexemeField + " " + spans(piece)
+}
+
+diagnosticLine: (tag, diagnostic) => {
+    tag + " " + diagnostic.code + " " + decimal(diagnostic.start) + " " + decimal(diagnostic.end)
+}
+
+records: (source) => {
+    strict: null
+    rejection: null
+    Lexer.LexicalError.handle(() => {
+        strict = Lexer.lex(source, maxScalars: corpusScalars, maxPieces: corpusPieces)
+    }, (error) => {
+        rejection = error
+        null
+    })
+    if(strict === null) {
+        emit("STRICT REJECT " + rejection.code + " " + decimal(rejection.start) + " " + decimal(rejection.end))
+    } else {
+        emit("STRICT OK " + decimal(strict.pieces.size()))
+        for(piece in strict.pieces) {
+            emit(pieceLine("P", piece))
+        }
+    }
+    recovered: Lexer.lex(source, recover: true, maxScalars: corpusScalars, maxPieces: corpusPieces)
+    emit("RECOVER " + decimal(recovered.pieces.size()) + " " + decimal(recovered.diagnostics.size()))
+    for(piece in recovered.pieces) {
+        emit(pieceLine("R", piece))
+    }
+    for(diagnostic in recovered.diagnostics) {
+        emit(diagnosticLine("D", diagnostic))
+    }
+    highlighted: Highlight.runs(source, maxScalars: corpusScalars, maxPieces: corpusPieces)
+    emit("HIGHLIGHT " + decimal(highlighted.runs.size()) + " " + decimal(highlighted.diagnostics.size()))
+    for(run in highlighted.runs) {
+        emit("H " + run.role + " " + decimal(run.start) + " " + decimal(run.end) + " " + field(run.text))
+    }
+    for(diagnostic in highlighted.diagnostics) {
+        emit(diagnosticLine("HD", diagnostic))
+    }
+    emit("END")
+    null
+}
+
+// Appends the values of `protos` fenced code blocks to `found`, in order.
+collectBlocks: null
+collectBlocks = (node, found) => {
+    if(node.kind == "codeBlock") {
+        info: node.info
+        if(String.recognizes(info)) {
+            word: Encoding.UTF8.encode("")
+            stop: false
+            for(octet in Encoding.UTF8.encode(info)) {
+                if((octet == 32) || (octet == 9)) {
+                    stop = true
+                }
+                stop.ifFalse(() => {
+                    word.add(octet)
+                })
+            }
+            if(Encoding.UTF8.decode(word) == "protos") {
+                found.add(node.value)
+            }
+        }
+    }
+    if(node.hasSlot("children")) {
+        for(child in node.children) {
+            collectBlocks(child, found)
+        }
+    }
+    null
+}
+
+// Emits the framed records of every `protos` block of the exact `document`;
+// the lexer input is the parser's code-block value.
+documentRecords: (ordinal, document) => {
+    found: { values: Map(); count: 0 }
+    collector: {
+        add: (value) => {
+            found.values[found.count] = value
+            found.count = found.count + 1
+            null
+        }
+    }
+    collectBlocks(Markdown.parse(document), collector)
+    emit("DOCUMENT " + decimal(ordinal) + " " + decimal(found.count))
+    block: 0
+    while(block < found.count) {
+        emit("BLOCK " + decimal(block) + " " + field(found.values[block]))
+        records(found.values[block])
+        block = block + 1
+    }
+    null
+}
+
+smoke: () => {
+    source: "x: 'caf\u{E9}\\n' + 0xFF // done\r\n\u{1D400} = \"\"\"\n  a\n  \"\"\""
+    result: Lexer.lex(source)
+    check("strict lexing succeeds", result.diagnostics.size() == 0)
+    parts: Array()
+    for(piece in result.pieces) {
+        parts = Array(...parts, piece.rawText)
+    }
+    check("lossless reconstruction", "".concat(...parts) == source)
+    check("string decoding", result.pieces[3].lexeme == "caf\u{E9}\n")
+    check("escape span", (result.pieces[3].escapeSpans[0].start == 8) && (result.pieces[3].escapeSpans[0].end == 10))
+    check("numeric spelling", result.pieces[7].lexeme == "0xFF")
+    check("supplementary identifier", (result.pieces[11].kind == "IDENTIFIER") && (result.pieces[11].start == 28))
+    check("triple string value", result.pieces[15].lexeme == "a")
+    check("eof position", result.pieces[result.pieces.size() - 1].start == source.size())
+    nonNfc: Lexer.LexicalError.handle(() => { Lexer.lex("e\u{301}"); null }, (error) => { error.code })
+    check("non-NFC identifier rejected", nonNfc == "NON_NFC_IDENTIFIER")
+    check("unicode start property", Lexer.lex("\u{65E5}\u{672C}").pieces[0].kind == "IDENTIFIER")
+    recovered: Lexer.lex("a @ 'b", recover: true)
+    check("recovery diagnostics", recovered.diagnostics.size() == 2)
+    check("recovery error piece", recovered.pieces[2].kind == "ERROR")
+    roles: ""
+    for(run in Highlight.runs("this.true 'a\\tb' @").runs) {
+        roles = roles + run.role + ";"
+    }
+    check("highlight classification", roles == "languageVariable;punctuation;plain;string;escape;string;plain;invalid;")
+    limit: Lexer.LexerLimitError.handle(() => { Lexer.lex("abc", maxScalars: 2); null }, (error) => { error.limit })
+    check("source limit", limit == "maxScalars")
+    pieceLimit: Lexer.LexerLimitError.handle(() => { Lexer.lex("a b", maxPieces: 3); null }, (error) => { error.limit })
+    check("piece limit", pieceLimit == "maxPieces")
+    check("empty source", Lexer.lex("", maxScalars: 0, maxPieces: 1).pieces.size() == 1)
+    check("bom preserved", Lexer.lex("'\u{FEFF}'").pieces[0].lexeme == "\u{FEFF}")
+    check("separate results", Lexer.lex("a").pieces !== Lexer.lex("a").pieces)
+    // This fixture runs without grants: the ordinary capability bindings are
+    // genuinely absent, and lexing still works.
+    check("no filesystem authority", !context.hasSlot("filesystem"))
+    check("no network authority", !context.hasSlot("network"))
+    check("no clock authority", !context.hasSlot("clock"))
+    check("no entropy authority", !context.hasSlot("entropy"))
+    check("executable-looking source is not executed",
+        Lexer.lex("process.exit(1)\nfail()").pieces.size() == 11)
+    boundary()
+    emit("SOURCE-LEXER-SMOKE PASS")
+    0
+}
+
+// Package boundary and same-Actor caching. Independent Context isolation is
+// not claimed here: a caller observes `MARKER ABSENT` in a fresh Process after
+// another Process has set the marker.
+boundary: () => {
+    check("module identity is cached within the Actor", import("dep:source/Lexer") === Lexer)
+    check("highlight module identity", import("dep:source/Highlight") === Highlight)
+    hidden: true
+    for(specifier in ["dep:source/internal", "dep:source/tests/Run", "dep:source/Scanner"]) {
+        reached: Error.handle(() => {
+            import(specifier)
+            true
+        }, (error) => {
+            false
+        })
+        if(reached) {
+            hidden = false
+        }
+    }
+    check("private sources are not dependency exports", hidden)
+    check("no lexer private surface", !Lexer.hasSlot("Scanner"))
+    null
+}
+
+isolation: () => {
+    boundary()
+    if(Lexer.LexicalError.hasSlot("isolationMarker")) {
+        emit("MARKER PRESENT")
+    } else {
+        emit("MARKER ABSENT")
+    }
+    Lexer.LexicalError.isolationMarker: true
+    check("marker set in this Process", Lexer.LexicalError.hasSlot("isolationMarker"))
+    emit("SOURCE-LEXER-ISOLATION PASS")
+    null
+}
+
+arguments: process.args()
+mode: arguments[0]
+outcome: 0
+known: false
+if(mode == "smoke") {
+    known = true
+    outcome = smoke()
+}
+if(mode == "isolation") {
+    known = true
+    isolation()
+}
+if((mode == "lex") || (mode == "files")) {
+    known = true
+    index: 1
+    while(index < arguments.size()) {
+        emit("INPUT " + decimal(index - 1))
+        if(mode == "lex") {
+            records(exactText(Base64url.decode(arguments[index])))
+        } else {
+            records(grantedText(arguments[index]))
+        }
+        index = index + 1
+    }
+    emit("DONE " + decimal(arguments.size() - 1))
+}
+if((mode == "markdown") || (mode == "markdown-files")) {
+    known = true
+    index: 1
+    while(index < arguments.size()) {
+        if(mode == "markdown") {
+            documentRecords(index - 1, exactText(Base64url.decode(arguments[index])))
+        } else {
+            documentRecords(index - 1, grantedText(arguments[index]))
+        }
+        index = index + 1
+    }
+    emit("DONE " + decimal(arguments.size() - 1))
+}
+known.ifFalse(() => {
+    fail()
+})
+outcome

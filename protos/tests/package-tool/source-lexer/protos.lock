@@ -1,0 +1,7 @@
+lock-format 1
+resolver-version 1
+resolution-input protos-resolution-input-v1 sha256:f5a33966e2e22626bebca57d16b5db703ecdf0ce6b4f48b1ebc774193f5a191c
+
+root workspace "source-lexer-fixture"
+workspace-member "source" workspace "protos-source"
+dependency workspace "source-lexer-fixture" alias "source" target workspace "protos-source"

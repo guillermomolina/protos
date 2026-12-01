@@ -5,6 +5,12 @@
 `src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin` is generated
 from the Unicode Character Database, Version 17.0.0.
 
+`protos/packages/source/internal/UnicodeData.protos` is a generated guest data
+carrier holding the byte-identical payload of `unicode17.bin`, encoded as
+unpadded Base64url by `tools/generate_unicode17_data.py`. It contains Unicode
+data only and is subject to the same notice below; the Protos Adaptive Public
+License notice does not apply to that generated data.
+
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE

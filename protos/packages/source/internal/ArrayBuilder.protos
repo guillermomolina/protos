@@ -1,0 +1,101 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private accumulation of ordinary values into a fresh ordinary Array.
+//!
+//! Core Arrays have a fixed indexed length, so values are kept in bounded
+//! fixed-capacity Array chunks addressed by chunk index; a chunk is allocated
+//! only when the previous one is full, and no prefix is ever copied again.
+//! Indexed access resolves the chunk by quotient and the slot by remainder.
+//! `toArray()` allocates one fresh exact-length Array and copies only the
+//! populated elements, so unused capacity and the internal storage never
+//! escape.
+
+CHUNK: 64
+
+// Allocates a fresh base Array with `count` indexed null placeholders.
+sized: null
+sized = (count) => {
+    result: Array()
+    if(count > 0) {
+        half: sized(count.div(2))
+        result = Array(...half, ...half)
+        if((count % 2) == 1) {
+            result = Array(...result, null)
+        }
+    }
+    result
+}
+
+emptyChunk: sized(CHUNK)
+emptyChunk.freeze()
+
+// Answers a private builder. The builder itself never escapes the package.
+create: () => {
+    chunks: Map()
+    count: 0
+
+    requireIndex: (index) => {
+        (Integer.recognizes(index) && (index >= 0) && (index < count)).ifFalse(() => {
+            Error().signal()
+        })
+        null
+    }
+
+    builder: {
+        add: (value) => {
+            slot: count % CHUNK
+            if(slot == 0) {
+                chunks[count.div(CHUNK)] = Array(...emptyChunk)
+            }
+            chunks[count.div(CHUNK)][slot] = value
+            count = count + 1
+            null
+        }
+        size: () => {
+            count
+        }
+        get: (index) => {
+            requireIndex(index)
+            chunks[index.div(CHUNK)][index % CHUNK]
+        }
+        put: (index, value) => {
+            requireIndex(index)
+            chunks[index.div(CHUNK)][index % CHUNK] = value
+            null
+        }
+        last: () => {
+            requireIndex(count - 1)
+            chunks[(count - 1).div(CHUNK)][(count - 1) % CHUNK]
+        }
+        toArray: () => {
+            result: sized(count)
+            index: 0
+            chunkIndex: 0
+            while(index < count) {
+                chunk: chunks[chunkIndex]
+                slot: 0
+                while((slot < CHUNK) && (index < count)) {
+                    result[index] = chunk[slot]
+                    slot = slot + 1
+                    index = index + 1
+                }
+                chunkIndex = chunkIndex + 1
+            }
+            result
+        }
+    }
+    builder
+}

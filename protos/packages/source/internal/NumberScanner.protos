@@ -1,0 +1,138 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private numeric literal recognition.
+//!
+//! Recognizes decimal integers, fractions and exponents, and binary, octal and
+//! hexadecimal integers with single `_` separators between digits, using ASCII
+//! digits only. The lexeme is never converted to a number. Once a numeric
+//! literal has begun, a malformed continuation is a lexical error and is never
+//! split into otherwise valid tokens: the malformed region extends over the
+//! attempted literal and its adjacent identifier-like continuation.
+
+Unicode: import("./Unicode.protos")
+Errors: import("./Errors.protos")
+
+isDecimalDigit: (scalar) => {
+    (scalar >= 48) && (scalar <= 57)
+}
+
+isDigitFor: (scalar, radix) => {
+    result: false
+    if(radix == 10) {
+        result = (scalar >= 48) && (scalar <= 57)
+    }
+    if(radix == 16) {
+        result = ((scalar >= 48) && (scalar <= 57)) || ((scalar >= 97) && (scalar <= 102)) ||
+            ((scalar >= 65) && (scalar <= 70))
+    }
+    if(radix == 2) {
+        result = (scalar == 48) || (scalar == 49)
+    }
+    if(radix == 8) {
+        result = (scalar >= 48) && (scalar <= 55)
+    }
+    result
+}
+
+// Radix selected by the scalar after a leading `0`, or 0 for none.
+radixAfterZero: (scalar) => {
+    result: 0
+    if((scalar == 120) || (scalar == 88)) {
+        result = 16
+    }
+    if((scalar == 98) || (scalar == 66)) {
+        result = 2
+    }
+    if((scalar == 111) || (scalar == 79)) {
+        result = 8
+    }
+    result
+}
+
+// Reads digits of `radix` with single separators. Answers false when no digit
+// was read or a separator is not followed by a digit; the cursor then stays at
+// the offending position.
+readSeparated: (cursor, radix) => {
+    ok: true
+    consumed: false
+    going: true
+    while(going && isDigitFor(cursor.peek(), radix)) {
+        consumed = true
+        cursor.advanceAscii(1)
+        if(cursor.peek() == 95) {
+            if(isDigitFor(cursor.peekAt(1), radix)) {
+                cursor.advanceAscii(1)
+            } else {
+                ok = false
+                going = false
+            }
+        }
+    }
+    ok && consumed
+}
+
+// Recognizes the numeric literal at the cursor, which is at a decimal digit.
+// Answers null for a valid NUMBER, otherwise the diagnostic code; in both
+// cases the cursor ends at the end of the recognized region.
+scan: (cursor) => {
+    ok: true
+    radix: 0
+    if(cursor.peek() == 48) {
+        radix = radixAfterZero(cursor.peekAt(1))
+    }
+
+    if(radix > 0) {
+        cursor.advanceAscii(2)
+        ok = readSeparated(cursor, radix)
+        if(ok) {
+            next: cursor.peek()
+            if((next == 46) && isDecimalDigit(cursor.peekAt(1))) {
+                // An attempted radix fraction belongs to the invalid region.
+                ok = false
+                cursor.advanceAscii(1)
+            } else {
+                if(Unicode.isIdentifierContinue(next)) {
+                    ok = false
+                }
+            }
+        }
+    } else {
+        ok = readSeparated(cursor, 10)
+        if(ok && (cursor.peek() == 46) && isDecimalDigit(cursor.peekAt(1))) {
+            cursor.advanceAscii(1)
+            ok = readSeparated(cursor, 10)
+        }
+        if(ok && ((cursor.peek() == 101) || (cursor.peek() == 69))) {
+            cursor.advanceAscii(1)
+            if((cursor.peek() == 43) || (cursor.peek() == 45)) {
+                cursor.advanceAscii(1)
+            }
+            ok = readSeparated(cursor, 10)
+        }
+        if(ok && Unicode.isIdentifierContinue(cursor.peek())) {
+            ok = false
+        }
+    }
+
+    result: null
+    if(!ok) {
+        while(Unicode.isIdentifierContinue(cursor.peek())) {
+            cursor.advance()
+        }
+        result = Errors.INVALID_NUMERIC_LITERAL
+    }
+    result
+}

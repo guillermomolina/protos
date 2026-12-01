@@ -1,0 +1,117 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private per-operation source cursor.
+//!
+//! The source String is encoded once. The cursor keeps the byte offset and the
+//! scalar offset of the current position together, offers bounded lookahead,
+//! and rebuilds exact text intervals. It never parses or executes the source.
+
+Utf8: import("./Utf8.protos")
+
+create: (source) => {
+    sourceBytes: Encoding.UTF8.encode(source)
+    byteLimit: sourceBytes.size()
+    bytePosition: 0
+    scalarPosition: 0
+
+    // Byte offset `count` scalars after byte offset `from`, or -1 past the end.
+    skipFrom: (from, count) => {
+        position: from
+        remaining: count
+        while((remaining > 0) && (position < byteLimit)) {
+            position = position + Utf8.width(sourceBytes[position])
+            remaining = remaining - 1
+        }
+        if(remaining > 0) {
+            position = -1
+        }
+        position
+    }
+
+    cursor: {
+        bytes: () => {
+            sourceBytes
+        }
+        byteSize: () => {
+            byteLimit
+        }
+        atEnd: () => {
+            bytePosition >= byteLimit
+        }
+        byteOffset: () => {
+            bytePosition
+        }
+        scalarOffset: () => {
+            scalarPosition
+        }
+        // Current scalar, or -1 at the end of the source.
+        peek: () => {
+            result: -1
+            if(bytePosition < byteLimit) {
+                lead: sourceBytes[bytePosition]
+                result = lead
+                if(lead >= 128) {
+                    result = Utf8.scalarAt(sourceBytes, bytePosition)
+                }
+            }
+            result
+        }
+        // Scalar `distance` scalars ahead (bounded lookahead), or -1.
+        peekAt: (distance) => {
+            position: skipFrom(bytePosition, distance)
+            result: -1
+            if((position >= 0) && (position < byteLimit)) {
+                result = Utf8.scalarAt(sourceBytes, position)
+            }
+            result
+        }
+        advance: () => {
+            if(bytePosition < byteLimit) {
+                bytePosition = bytePosition + Utf8.width(sourceBytes[bytePosition])
+                scalarPosition = scalarPosition + 1
+            }
+            null
+        }
+        // Advances over `count` single-byte (ASCII) scalars already inspected.
+        advanceAscii: (count) => {
+            bytePosition = bytePosition + count
+            scalarPosition = scalarPosition + count
+            null
+        }
+        // Scalar length (0, 1 or 2) of the logical newline at the cursor.
+        newlineLength: () => {
+            result: 0
+            if(bytePosition < byteLimit) {
+                lead: sourceBytes[bytePosition]
+                if(lead == 10) {
+                    result = 1
+                }
+                if(lead == 13) {
+                    result = 1
+                    if(((bytePosition + 1) < byteLimit) && (sourceBytes[bytePosition + 1] == 10)) {
+                        result = 2
+                    }
+                }
+            }
+            result
+        }
+        // Exact source text of the byte interval [first, last).
+        text: (first, last) => {
+            Utf8.decodeInterval(sourceBytes, first, last)
+        }
+    }
+    cursor
+}

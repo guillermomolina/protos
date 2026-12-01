@@ -1,0 +1,14 @@
+manifest-version = 1
+
+[package]
+id = "source-lexer-fixture"
+version = "1.0.0"
+
+[exports]
+Main = "Main"
+
+[dependencies.source]
+path = "source"
+
+[workspace]
+members = ["source"]

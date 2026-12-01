@@ -1,0 +1,2 @@
+# Exact-byte lexer fixtures: never convert line endings or flag CR/NUL bytes.
+* -text -whitespace

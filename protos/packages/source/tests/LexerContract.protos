@@ -1,0 +1,197 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Lexer operation contract: result shape, partition, independence, arguments,
+// inclusive limits, fresh failures and absence of source execution.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Lexer: import("self:Lexer")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+sample: "x: (a, b) => {\r\n    a + 0x1F // sum\r    \"t\\n\" /* c */\n}\n"
+
+tests: [
+    Test("empty source answers exactly one EOF piece", () => {
+        result: Lexer.lex("")
+        require(result.pieces.size() == 1)
+        require(result.diagnostics.size() == 0)
+        eof: result.pieces[0]
+        require(eof.kind == "EOF")
+        require((eof.start == 0) && (eof.end == 0))
+        require((eof.rawText == "") && (eof.lexeme == ""))
+        require(eof.escapeSpans.size() == 0)
+    }),
+    Test("strict result is a lossless scalar partition", () => {
+        result: Lexer.lex(sample)
+        require(result.diagnostics.size() == 0)
+        Support.checkPartition(sample, result)
+    }),
+    Test("piece records carry exactly the approved lexemes", () => {
+        pieces: Lexer.lex("a 1_0 'x' \r\n// c").pieces
+        require(pieces[0].lexeme == "a")
+        require(pieces[1].kind == "HORIZONTAL_WHITESPACE")
+        require(pieces[1].lexeme === null)
+        require(pieces[2].lexeme == "1_0")
+        require(pieces[4].rawText == "'x'")
+        require(pieces[4].lexeme == "x")
+        require(pieces[6].kind == "NEWLINE")
+        require(pieces[6].rawText == "\r\n")
+        require(pieces[6].lexeme == "\n")
+        require(pieces[7].kind == "LINE_COMMENT")
+        require(pieces[7].lexeme === null)
+        require(pieces[8].kind == "EOF")
+    }),
+    Test("supplementary scalars count as one position", () => {
+        source: "'\u{1F600}' \u{10437}x"
+        pieces: Lexer.lex(source).pieces
+        require((pieces[0].start == 0) && (pieces[0].end == 3))
+        require(pieces[0].lexeme == "\u{1F600}")
+        require((pieces[2].start == 4) && (pieces[2].end == 6))
+        require(pieces[2].kind == "IDENTIFIER")
+        require(pieces[3].start == source.size())
+        Support.checkPartition(source, Lexer.lex(source))
+    }),
+    Test("results are fresh and independent", () => {
+        first: Lexer.lex("a 'b\\n'")
+        second: Lexer.lex("a 'b\\n'")
+        require(first !== second)
+        require(first.pieces !== second.pieces)
+        require(first.pieces[0] !== second.pieces[0])
+        require(first.pieces[2].escapeSpans !== second.pieces[2].escapeSpans)
+        first.pieces[0].kind = "CHANGED"
+        first.pieces[2].escapeSpans[0].start = 99
+        first.pieces[1] = null
+        require(second.pieces[0].kind == "IDENTIFIER")
+        require(second.pieces[2].escapeSpans[0].start == 4)
+        require(second.pieces[1].kind == "HORIZONTAL_WHITESPACE")
+        third: Lexer.lex("a 'b\\n'")
+        require(third.pieces[0].kind == "IDENTIFIER")
+        require(third.pieces[2].escapeSpans[0].start == 4)
+    }),
+    Test("every failure signals a fresh LexicalError occurrence", () => {
+        first: Support.rejection("@")
+        second: Support.rejection("@")
+        require(first !== second)
+        require(first !== Lexer.LexicalError)
+        require(first.code == "INVALID_SYMBOLIC_OPERATOR")
+        require((first.start == 0) && (first.end == 1))
+        handled: Lexer.LexicalError.handle(() => {
+            Lexer.lex("a\u{0}")
+        }, (error) => {
+            error
+        })
+        require(handled.code == "UNEXPECTED_SCALAR")
+        require((handled.start == 1) && (handled.end == 2))
+    }),
+    Test("argument domains are exact and never coerced", () => {
+        Assertions.signals(Error, () => { Lexer.lex(null) })
+        Assertions.signals(Error, () => { Lexer.lex(42) })
+        Assertions.signals(Error, () => { Lexer.lex(Encoding.UTF8.encode("a")) })
+        Assertions.signals(Error, () => { Lexer.lex("a", recover: 1) })
+        Assertions.signals(Error, () => { Lexer.lex("a", recover: null) })
+        Assertions.signals(Error, () => { Lexer.lex("a", maxScalars: -1) })
+        Assertions.signals(Error, () => { Lexer.lex("a", maxScalars: 1.0) })
+        Assertions.signals(Error, () => { Lexer.lex("a", maxScalars: "1") })
+        Assertions.signals(Error, () => { Lexer.lex("a", maxPieces: 0) })
+        Assertions.signals(Error, () => { Lexer.lex("a", maxPieces: 2.5) })
+        domain: Assertions.signals(Error, () => { Lexer.lex(7) })
+        matchedLexical: false
+        Error.handle(() => {
+            Lexer.LexicalError.handle(() => {
+                domain.signal()
+            }, (error) => {
+                matchedLexical = true
+                null
+            })
+        }, (error) => {
+            null
+        })
+        require(!matchedLexical)
+    }),
+    Test("source limit is inclusive and checked before scanning", () => {
+        require(Lexer.lex("", maxScalars: 0, maxPieces: 1).pieces.size() == 1)
+        require(Lexer.lex("abc", maxScalars: 3).pieces.size() == 2)
+        failure: Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("abcd", maxScalars: 3)
+        })
+        require(failure.limit == "maxScalars")
+        require(failure.maximum == 3)
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("@@@@", maxScalars: 3)
+        })
+        huge: 100000000000000000000000000000
+        require(Lexer.lex("a", maxScalars: huge, maxPieces: huge).pieces.size() == 2)
+    }),
+    Test("piece limit is inclusive and always reserves EOF", () => {
+        require(Lexer.lex("a", maxPieces: 2).pieces.size() == 2)
+        tight: Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("a", maxPieces: 1)
+        })
+        require(tight.limit == "maxPieces")
+        require(tight.maximum == 1)
+        require(Lexer.lex("a b", maxPieces: 4).pieces.size() == 4)
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("a b", maxPieces: 3)
+        })
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("@ @", recover: true, maxPieces: 3)
+        })
+        first: Assertions.signals(Lexer.LexerLimitError, () => { Lexer.lex("ab", maxScalars: 1) })
+        second: Assertions.signals(Lexer.LexerLimitError, () => { Lexer.lex("ab", maxScalars: 1) })
+        require(first !== second)
+    }),
+    Test("piece limit boundaries for valid and malformed regions", () => {
+        require(Lexer.lex("a@", recover: true, maxPieces: 3).pieces.size() == 3)
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("a@", recover: true, maxPieces: 2)
+        })
+        recovered: Lexer.lex("@ @", recover: true, maxPieces: 4)
+        require(recovered.pieces.size() == 4)
+        require(recovered.diagnostics.size() == 2)
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("@", recover: true, maxPieces: 1)
+        })
+        require(Lexer.lex("'x' \n", maxPieces: 4).pieces.size() == 4)
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("'x' \n", maxPieces: 3)
+        })
+    }),
+    Test("strict lexical failure keeps precedence over the piece limit", () => {
+        failure: Support.rejection("@")
+        require(failure.code == "INVALID_SYMBOLIC_OPERATOR")
+        precedence: Assertions.signals(Lexer.LexicalError, () => {
+            Lexer.lex("@", maxPieces: 1)
+        })
+        require((precedence.start == 0) && (precedence.end == 1))
+        Assertions.signals(Lexer.LexicalError, () => {
+            Lexer.lex("a\u{A0}", maxPieces: 2)
+        })
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex("a b\u{A0}", maxPieces: 2)
+        })
+    }),
+    Test("executable-looking source is only recognized", () => {
+        source: "fail()\nimport(\"std:io\")\nprocess.exit(1)\nx = Error().signal()\n"
+        result: Lexer.lex(source)
+        Support.checkPartition(source, result)
+        require(result.pieces[0].lexeme == "fail")
+    })
+]
+tests.freeze()

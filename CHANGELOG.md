@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.259-SNAPSHOT
+
+- **I185.** Add the first-party `protos-source` package (`protos/packages/source/`): a lossless Protos-native lexer (`Lexer.lex`) and presentation classifier (`Highlight.runs`) written entirely in Protos, with Unicode 17.0.0 XID properties, exact NFC validation, scalar positions, strict and recovering operation sharing one recognition, inclusive resource limits and package-local Error prototypes. No production Java changes.
+- Generate the package's Unicode data carrier from the existing `unicode17.bin` with `tools/generate_unicode17_data.py --guest-carrier-from-binary` (byte-identical payload, unchanged binary format) and record it in `THIRD_PARTY_NOTICES.md`.
+- Add package-local Protos contracts, a bounded single-run Java differential test against the existing Java lexer with an opt-in exhaustive corpus gate (`-Dprotos.sourceLexer.exhaustive=true`), exact-byte fidelity fixtures, a sectioned manual Unicode/corpus conformance script, an installed-distribution smoke script and lexer benchmarks.
+
 ## 0.4.258-SNAPSHOT
 
 - **BUG044 (partial).** Reduce interpreter call stack overhead through typed direct calls, specialized invocation Task preparation and elimination of redundant direct-call cache parameters and bindings.

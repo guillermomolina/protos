@@ -1,0 +1,440 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private Unicode 17.0.0 lexical algorithms: XID_Start and XID_Continue
+//! membership, canonical combining classes, canonical decomposition and
+//! composition, and exact NFC validation of identifier spellings.
+//!
+//! The tables are decoded once per Actor from the generated data carrier. The
+//! carrier is trusted generated package data; any structural inconsistency
+//! fails visibly instead of producing approximate Unicode behavior.
+
+Base64url: import("std:text/base64url")
+Arrays: import("std:collections/array")
+Data: import("./UnicodeData.protos")
+Builder: import("./ArrayBuilder.protos")
+
+MAX_SCALAR: 1114111
+S_BASE: 44032
+L_BASE: 4352
+V_BASE: 4449
+T_BASE: 4519
+L_COUNT: 19
+V_COUNT: 21
+T_COUNT: 28
+N_COUNT: 588
+S_COUNT: 11172
+
+corrupt: () => {
+    Error().signal()
+}
+
+// Reconstructs the exact binary payload from independent unpadded chunks.
+payload: Encoding.UTF8.encode("")
+for(chunk in Data.chunks) {
+    for(octet in Base64url.decode(chunk)) {
+        payload.add(octet)
+    }
+}
+(payload.size() == Data.byteCount).ifFalse(() => {
+    corrupt()
+})
+
+// Sequential big-endian reader with bounds checked before every read.
+readOffset: 0
+requireAvailable: (count) => {
+    if((count < 0) || ((readOffset + count) > payload.size())) {
+        corrupt()
+    }
+    null
+}
+readWord: () => {
+    requireAvailable(4)
+    value: (payload[readOffset] << 24) | (payload[readOffset + 1] << 16) |
+        (payload[readOffset + 2] << 8) | payload[readOffset + 3]
+    readOffset = readOffset + 4
+    value
+}
+readScalar: () => {
+    value: readWord()
+    (value > MAX_SCALAR).ifTrue(() => {
+        corrupt()
+    })
+    value
+}
+frozen: (array) => {
+    array.freeze()
+    array
+}
+
+// Reads `count` ascending, disjoint inclusive ranges of `width` words each.
+readRanges: (width) => {
+    count: readWord()
+    requireAvailable(count * width * 4)
+    values: Builder.sized(count * width)
+    previous: -1
+    index: 0
+    while(index < count) {
+        low: readScalar()
+        high: readScalar()
+        ((low > previous) && (high >= low)).ifFalse(() => {
+            corrupt()
+        })
+        values[index * width] = low
+        values[(index * width) + 1] = high
+        if(width == 3) {
+            combining: readWord()
+            ((combining >= 1) && (combining <= 254)).ifFalse(() => {
+                corrupt()
+            })
+            values[(index * width) + 2] = combining
+        }
+        previous = high
+        index = index + 1
+    }
+    frozen(values)
+}
+
+header: [readWord(), readWord(), readWord(), readWord()]
+((header[0] == 1347694903) && (header[1] == 17) && (header[2] == 0) && (header[3] == 0)).ifFalse(() => {
+    corrupt()
+})
+(Data.version == "17.0.0").ifFalse(() => {
+    corrupt()
+})
+
+xidStartRanges: readRanges(2)
+xidContinueRanges: readRanges(2)
+combiningRanges: readRanges(3)
+
+decompositionCount: readWord()
+decompositionEntryCount: readWord()
+requireAvailable((decompositionCount * 8) + (decompositionEntryCount * 4))
+decompositionScalars: Builder.sized(decompositionCount)
+decompositionOffsets: Builder.sized(decompositionCount + 1)
+decompositionData: Builder.sized(decompositionEntryCount)
+decompositionCursor: 0
+decompositionIndex: 0
+decompositionPrevious: -1
+while(decompositionIndex < decompositionCount) {
+    composite: readScalar()
+    length: readWord()
+    ((composite > decompositionPrevious) && (length >= 1) &&
+        ((decompositionCursor + length) <= decompositionEntryCount)).ifFalse(() => {
+        corrupt()
+    })
+    decompositionScalars[decompositionIndex] = composite
+    decompositionOffsets[decompositionIndex] = decompositionCursor
+    part: 0
+    while(part < length) {
+        decompositionData[decompositionCursor] = readScalar()
+        decompositionCursor = decompositionCursor + 1
+        part = part + 1
+    }
+    decompositionPrevious = composite
+    decompositionIndex = decompositionIndex + 1
+}
+(decompositionCursor == decompositionEntryCount).ifFalse(() => {
+    corrupt()
+})
+decompositionOffsets[decompositionCount] = decompositionCursor
+frozen(decompositionScalars)
+frozen(decompositionOffsets)
+frozen(decompositionData)
+
+compositionCount: readWord()
+requireAvailable(compositionCount * 12)
+compositionKeys: Builder.sized(compositionCount)
+compositionValues: Builder.sized(compositionCount)
+compositionIndex: 0
+compositionPrevious: -1
+while(compositionIndex < compositionCount) {
+    first: readScalar()
+    second: readScalar()
+    composed: readScalar()
+    key: (first * 2097152) + second
+    (key > compositionPrevious).ifFalse(() => {
+        corrupt()
+    })
+    compositionKeys[compositionIndex] = key
+    compositionValues[compositionIndex] = composed
+    compositionPrevious = key
+    compositionIndex = compositionIndex + 1
+}
+frozen(compositionKeys)
+frozen(compositionValues)
+
+// The binary must be consumed exactly.
+(readOffset == payload.size()).ifFalse(() => {
+    corrupt()
+})
+payload = null
+
+// Binary search over ascending disjoint ranges of `width` values each.
+rangeIndex: (ranges, width, scalar) => {
+    low: 0
+    high: ranges.size().div(width) - 1
+    found: -1
+    while((found < 0) && (low <= high)) {
+        middle: (low + high).div(2)
+        if(scalar < ranges[width * middle]) {
+            high = middle - 1
+        } else {
+            if(scalar > ranges[(width * middle) + 1]) {
+                low = middle + 1
+            } else {
+                found = middle
+            }
+        }
+    }
+    found
+}
+
+// Binary search in an ascending Array of Integers; answers the index or -1.
+sortedIndex: (values, key) => {
+    low: 0
+    high: values.size() - 1
+    found: -1
+    while((found < 0) && (low <= high)) {
+        middle: (low + high).div(2)
+        candidate: values[middle]
+        if(key < candidate) {
+            high = middle - 1
+        } else {
+            if(key > candidate) {
+                low = middle + 1
+            } else {
+                found = middle
+            }
+        }
+    }
+    found
+}
+
+isXidStart: (scalar) => {
+    rangeIndex(xidStartRanges, 2, scalar) >= 0
+}
+
+isXidContinue: (scalar) => {
+    rangeIndex(xidContinueRanges, 2, scalar) >= 0
+}
+
+combiningClass: (scalar) => {
+    result: 0
+    if(scalar >= 768) {
+        found: rangeIndex(combiningRanges, 3, scalar)
+        if(found >= 0) {
+            result = combiningRanges[(found * 3) + 2]
+        }
+    }
+    result
+}
+
+// Fresh Array with the full canonical decomposition of `scalar`, including
+// algorithmic Hangul decomposition; a scalar without one maps to itself.
+canonicalDecomposition: (scalar) => {
+    output: Builder.create()
+    appendDecomposition(output, scalar)
+    output.toArray()
+}
+
+appendDecomposition: (output, scalar) => {
+    syllable: scalar - S_BASE
+    if((syllable >= 0) && (syllable < S_COUNT)) {
+        output.add(L_BASE + syllable.div(N_COUNT))
+        output.add(V_BASE + (syllable % N_COUNT).div(T_COUNT))
+        trailing: syllable % T_COUNT
+        if(trailing != 0) {
+            output.add(T_BASE + trailing)
+        }
+    } else {
+        found: -1
+        if(scalar >= 192) {
+            found = sortedIndex(decompositionScalars, scalar)
+        }
+        if(found < 0) {
+            output.add(scalar)
+        } else {
+            index: decompositionOffsets[found]
+            last: decompositionOffsets[found + 1]
+            while(index < last) {
+                appendDecomposition(output, decompositionData[index])
+                index = index + 1
+            }
+        }
+    }
+    null
+}
+
+// Primary composite of the pair, including Hangul composition, or -1.
+canonicalComposition: (first, second) => {
+    result: -1
+    leading: first - L_BASE
+    vowel: second - V_BASE
+    syllable: first - S_BASE
+    trailing: second - T_BASE
+    if((leading >= 0) && (leading < L_COUNT) && (vowel >= 0) && (vowel < V_COUNT)) {
+        result = S_BASE + (((leading * V_COUNT) + vowel) * T_COUNT)
+    } else {
+        if((syllable >= 0) && (syllable < S_COUNT) && ((syllable % T_COUNT) == 0) &&
+            (trailing > 0) && (trailing < T_COUNT)) {
+            result = first + trailing
+        } else {
+            found: sortedIndex(compositionKeys, (first * 2097152) + second)
+            if(found >= 0) {
+                result = compositionValues[found]
+            }
+        }
+    }
+    result
+}
+
+// Reorders every maximal run of non-starters by combining class with a stable
+// sort. Runs never cross a starter, and an already ordered run is untouched.
+canonicalOrder: (sequence) => {
+    count: sequence.size()
+    index: 0
+    while(index < count) {
+        runStart: index
+        ordered: true
+        previousClass: 0
+        while((index < count) && (combiningClass(sequence.get(index)) != 0)) {
+            current: combiningClass(sequence.get(index))
+            if(current < previousClass) {
+                ordered = false
+            }
+            previousClass = current
+            index = index + 1
+        }
+        if(!ordered) {
+            run: Builder.sized(index - runStart)
+            position: runStart
+            while(position < index) {
+                run[position - runStart] = sequence.get(position)
+                position = position + 1
+            }
+            sorted: Arrays.sort(run, (left, right) => {
+                combiningClass(left) < combiningClass(right)
+            })
+            position = runStart
+            while(position < index) {
+                sequence.put(position, sorted[position - runStart])
+                position = position + 1
+            }
+        }
+        if(index == runStart) {
+            index = index + 1
+        }
+    }
+    null
+}
+
+// Canonical composition of a canonically ordered decomposition, applying the
+// blocking rule: a mark composes with the last starter only when no
+// intervening character has class zero or a class at least its own.
+canonicalCompose: (sequence) => {
+    output: Builder.create()
+    starterIndex: -1
+    intervening: false
+    lastClass: 0
+    index: 0
+    count: sequence.size()
+    while(index < count) {
+        current: sequence.get(index)
+        currentClass: combiningClass(current)
+        composed: -1
+        if((starterIndex >= 0) && (!intervening || (lastClass < currentClass))) {
+            composed = canonicalComposition(output.get(starterIndex), current)
+        }
+        if(composed >= 0) {
+            output.put(starterIndex, composed)
+        } else {
+            if(currentClass == 0) {
+                starterIndex = output.size()
+                intervening = false
+            } else {
+                intervening = true
+            }
+            lastClass = currentClass
+            output.add(current)
+        }
+        index = index + 1
+    }
+    output
+}
+
+// Answers whether the scalar Array `scalars` is already in Unicode NFC. The
+// input is never modified or normalized in place.
+isNfc: (scalars) => {
+    allAscii: true
+    for(scalar in scalars) {
+        if(scalar >= 128) {
+            allAscii = false
+        }
+    }
+    result: true
+    if(!allAscii) {
+        decomposed: Builder.create()
+        for(scalar in scalars) {
+            appendDecomposition(decomposed, scalar)
+        }
+        canonicalOrder(decomposed)
+        composed: canonicalCompose(decomposed)
+        result = composed.size() == scalars.size()
+        index: 0
+        while(result && (index < scalars.size())) {
+            result = composed.get(index) == scalars[index]
+            index = index + 1
+        }
+    }
+    result
+}
+
+// ASCII membership derived once from the decoded tables, so the lexical hot
+// path avoids a binary search for ASCII scalars without a second table.
+asciiStart: Builder.sized(128)
+asciiContinue: Builder.sized(128)
+asciiScalar: 0
+while(asciiScalar < 128) {
+    asciiStart[asciiScalar] = isXidStart(asciiScalar)
+    asciiContinue[asciiScalar] = isXidContinue(asciiScalar)
+    asciiScalar = asciiScalar + 1
+}
+frozen(asciiStart)
+frozen(asciiContinue)
+
+// Identifier start: `_` or XID_Start.
+isIdentifierStart: (scalar) => {
+    result: false
+    if((scalar >= 0) && (scalar < 128)) {
+        result = (scalar == 95) || asciiStart[scalar]
+    }
+    if(scalar >= 128) {
+        result = isXidStart(scalar)
+    }
+    result
+}
+
+// Identifier continuation: `_` or XID_Continue (XID_Start is a subset).
+isIdentifierContinue: (scalar) => {
+    result: false
+    if((scalar >= 0) && (scalar < 128)) {
+        result = (scalar == 95) || asciiContinue[scalar]
+    }
+    if(scalar >= 128) {
+        result = isXidContinue(scalar) || isXidStart(scalar)
+    }
+    result
+}
