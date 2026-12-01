@@ -355,6 +355,24 @@ class ValidationImpactTest(unittest.TestCase):
                              data["library_validation"])
             IMPACT.validate_requirements(data)
 
+    def test_html_library_ownership_and_uri_dependency_closure(self):
+        for path in ("protos/lib/html/module.protos",
+                     "protos/lib/html/internal/Serializer.protos",
+                     "protos/tests/conformance/library/html/construction.protos"):
+            self.assertEqual("html", IMPACT.library_owner(path))
+            data = IMPACT.classify_paths([path], top_level_closure=True).to_dict()
+            self.assertEqual("SELECTIVE", data["validation_impact"])
+            self.assertEqual(["html"], data["library_validation"])
+            IMPACT.validate_requirements(data)
+        self.assertEqual(["html", "http", "uri"], IMPACT.library_closure(["uri"]))
+        self.assertIn("http", IMPACT.LIBRARY_DEPENDENTS["uri"])
+        self.assertIn("html", IMPACT.LIBRARY_DEPENDENTS["uri"])
+        self.assertEqual(["markdown"], IMPACT.library_closure(["markdown"]))
+        self.assertEqual(["html"], IMPACT.library_closure(["html"]))
+        data = IMPACT.classify_paths(["protos/lib/uri/module.protos"], top_level_closure=True).to_dict()
+        self.assertEqual("SELECTIVE", data["validation_impact"])
+        self.assertEqual(["html", "http", "uri"], data["library_validation"])
+
     def test_core_closure_does_not_require_unrelated_libraries(self):
         data = IMPACT.classify_paths(["protos/lib/core/Object.protos"], top_level_closure=True).to_dict()
         self.assertEqual("CORE", data["validation_impact"])

@@ -252,6 +252,33 @@ tests: Array(
             Assertions.require(Manifest.planCases(Ownership.selectPlan(scope, integerCorpus, integerPlan)).size() == 0)
         }
     }),
+    // I179: std:html conformance sources belong to the html library owner.
+    Test("html library ownership and scope membership", () => {
+        htmlSource: "library/html/construction.protos"
+        tomlSource: "library/toml/roundtrip.protos"
+        coreSource: "boolean/if-true-if-false.protos"
+        Assertions.require(Ownership.classify(conformance, htmlSource) == "html")
+        Assertions.require(Ownership.normalizeScope("library:html") == "library:html")
+        Assertions.require(Ownership.sourceInScope("library:html", conformance, htmlSource))
+        Assertions.require(Ownership.sourceInScope("libraries", conformance, htmlSource))
+        Assertions.require(Ownership.sourceInScope("all", conformance, htmlSource))
+        Assertions.require(Ownership.sourceInScope("core", conformance, htmlSource) == false)
+        for(scope in Array("library:markdown", "library:uri", "library:xml", "library:toml")) {
+            Assertions.require(Ownership.sourceInScope(scope, conformance, htmlSource) == false)
+        }
+        Assertions.require(Ownership.sourceInScope("library:html", conformance, tomlSource) == false)
+        html: source(htmlSource)
+        toml: source(tomlSource)
+        core: source(coreSource)
+        plan: Array(Array(core, html, toml))
+        htmlOnly: Manifest.planCases(Ownership.selectPlan("library:html", conformance, plan))
+        Assertions.require((htmlOnly.size() == 1) && (htmlOnly[0] === html))
+        Assertions.require(Manifest.casePath(htmlOnly[0]) == htmlSource)
+        libraries: Manifest.planCases(Ownership.selectPlan("libraries", conformance, plan))
+        Assertions.require((libraries.size() == 2) && (libraries[0] === html) && (libraries[1] === toml))
+        coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
+        Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
+    }),
     Test("unselected source is never evaluated for discovery", () => {
         plan: Array(Array(source("integer/selected.protos"), source("library/toml/unselected.protos")))
         selected: Ownership.selectPlan("core", conformance, plan)

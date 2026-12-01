@@ -1,0 +1,91 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: contextual escaping.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+tests: [
+    Test("exact text escaping", () => {
+        Assertions.require(Html.escapeText("a&b<c>d") == "a&amp;b&lt;c&gt;d")
+        Assertions.require(Html.escapeText("\"'") == "\"'")
+        Assertions.require(Html.escapeText("a\rb\nc\td") == "a&#13;b\nc\td")
+    }),
+    Test("exact double-quoted attribute escaping", () => {
+        Assertions.require(Html.escapeAttribute("a&b<c>d") == "a&amp;b&lt;c&gt;d")
+        Assertions.require(Html.escapeAttribute("\"") == "&quot;")
+        Assertions.require(Html.escapeAttribute("'") == "&#39;")
+        Assertions.require(Html.escapeAttribute("\r") == "&#13;")
+    }),
+    Test("NUL is rejected in both contexts", () => {
+        Assertions.signals(Error, () => { Html.escapeText("a\u{0}b") })
+        Assertions.signals(Error, () => { Html.escapeAttribute("\u{0}") })
+        Assertions.signals(Error, () => { Html.render(Html.p("\u{0}")) })
+        Assertions.signals(Error, () => { Html.render(Html.p(%{"title": "\u{0}"})) })
+    }),
+    Test("non-String arguments are rejected", () => {
+        for(value in Array(null, 1, 1.5, true, Array("a"), %{})) {
+            Assertions.signals(Error, () => { Html.escapeText(value) })
+            Assertions.signals(Error, () => { Html.escapeAttribute(value) })
+        }
+        true
+    }),
+    Test("escaped-looking input remains ordinary text", () => {
+        Assertions.require(Html.escapeText("&amp;") == "&amp;amp;")
+        Assertions.require(Html.escapeAttribute("&quot;") == "&amp;quot;")
+        Assertions.require(Html.escapeText("&#60;") == "&amp;#60;")
+    }),
+    Test("supplementary scalars and combining sequences are preserved", () => {
+        Assertions.require(Html.escapeText("\u{1F600}<") == "\u{1F600}&lt;")
+        combined: "e\u{301}"
+        Assertions.require(Html.escapeText(combined) == combined)
+        Assertions.require(Html.escapeText(combined).size() == 2)
+        Assertions.require(Html.escapeText("\u{e9}") != combined)
+        Assertions.require(Html.escapeText("\u{e9}").size() == 1)
+    }),
+    Test("leading and embedded U+FEFF are preserved", () => {
+        leading: Html.escapeText("\u{feff}a")
+        Assertions.require(leading.size() == 2)
+        Assertions.require(leading == "\u{feff}a")
+        Assertions.require(Html.escapeAttribute("a\u{feff}&") == "a\u{feff}&amp;")
+        Assertions.require(Html.render("\u{feff}") == "\u{feff}")
+        Assertions.require(Html.render(Html.fragment("\u{feff}", "\u{feff}")).size() == 2)
+    }),
+    Test("empty Strings", () => {
+        Assertions.require(Html.escapeText("") == "")
+        Assertions.require(Html.escapeAttribute("") == "")
+        Assertions.require(Html.render("") == "")
+        Assertions.require(Html.render(Html.p(%{"title": ""})) == "<p title=\"\"></p>")
+    }),
+    Test("repeated adjacent replacement characters in both contexts", () => {
+        sample: "&&<<>>\r\r\"\"''"
+        text: "&amp;&amp;&lt;&lt;&gt;&gt;&#13;&#13;\"\"''"
+        attribute: "&amp;&amp;&lt;&lt;&gt;&gt;&#13;&#13;&quot;&quot;&#39;&#39;"
+        Assertions.require(Html.escapeText(sample) == text)
+        Assertions.require(Html.escapeAttribute(sample) == attribute)
+        Assertions.require(Html.render(sample) == text)
+        Assertions.require(Html.render(Html.p(%{"title": sample})) == "<p title=\"".concat(attribute, "\"></p>"))
+        Assertions.require(Html.escapeText("\u{feff}&&\u{1F600}") == "\u{feff}&amp;&amp;\u{1F600}")
+    }),
+    Test("public escaping and serialization use identical rules", () => {
+        sample: "<a href=\"x\">'&\r\u{1F600}\u{feff}"
+        Assertions.require(Html.render(sample) == Html.escapeText(sample))
+        Assertions.require(Html.render(Html.p(sample)) == "<p>".concat(Html.escapeText(sample), "</p>"))
+        Assertions.require(Html.render(Html.p(%{"title": sample})) == "<p title=\"".concat(Html.escapeAttribute(sample), "\"></p>"))
+    })
+]
+tests.freeze()

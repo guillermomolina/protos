@@ -1,0 +1,175 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Structured HTML generation: ordinary frozen node data, one contextual
+//! escaping kernel, conservative URI admission and one bounded compact
+//! serializer. This module neither parses nor sanitizes arbitrary HTML, grants
+//! no authority, and offers no raw-HTML or permissive mode.
+
+Nodes: import("./internal/Nodes.protos")
+Escape: import("./internal/Escape.protos")
+Serializer: import("./internal/Serializer.protos")
+
+// The omitted `limits` argument: one private frozen empty Map, so every
+// default applies.
+noLimits: Map()
+noLimits.freeze()
+
+/// Prototype for a fresh HTML rendering resource-limit failure.
+this.HtmlLimitError: Error {}
+
+/// Answers a fresh frozen element node. `name` must be an admitted lowercase
+/// element name. A normal standard Map in the first item position supplies the
+/// attributes; every other item is a child: a String or an HTML node.
+this.element: (name, ...items) => Nodes.element(name, items)
+
+/// Answers a fresh frozen fragment node whose ordered children emit no markup.
+this.fragment: (...children) => Nodes.fragment(children)
+
+/// Answers a fresh frozen doctype node, admitted only as the root or as the
+/// first direct child of a root fragment.
+this.doctype: () => Nodes.doctype()
+
+/// Answers `text` escaped for HTML text content: & < > and U+000D.
+/// U+0000 signals an Error; every other scalar is preserved unchanged.
+this.escapeText: (text) => Escape.escape(text, false)
+
+/// Answers `text` escaped for a double-quoted attribute value: the text
+/// replacements plus the double quote and apostrophe.
+this.escapeAttribute: (text) => Escape.escape(text, true)
+
+/// Validates and serializes `root` to a fresh compact HTML String. `limits` is
+/// a normal standard Map with optional maxOutputBytes, maxDepth, maxNodes and
+/// maxWork Integers. Invalid structure or configuration signals an ordinary
+/// Error; resource excess signals a fresh HtmlLimitError. No partial output.
+this.render: (root, limits: noLimits) => Serializer.render(root, limits, HtmlLimitError)
+
+// Tag-specific constructors share the generic element construction.
+/// Answers a fresh frozen `html` element; see `element`.
+this.html: (...items) => Nodes.element("html", items)
+/// Answers a fresh frozen `head` element; see `element`.
+this.head: (...items) => Nodes.element("head", items)
+/// Answers a fresh frozen `body` element; see `element`.
+this.body: (...items) => Nodes.element("body", items)
+/// Answers a fresh frozen `title` element; see `element`.
+this.title: (...items) => Nodes.element("title", items)
+/// Answers a fresh frozen `meta` element; see `element`.
+this.meta: (...items) => Nodes.element("meta", items)
+/// Answers a fresh frozen `link` element; see `element`.
+this.link: (...items) => Nodes.element("link", items)
+/// Answers a fresh frozen `header` element; see `element`.
+this.header: (...items) => Nodes.element("header", items)
+/// Answers a fresh frozen `footer` element; see `element`.
+this.footer: (...items) => Nodes.element("footer", items)
+/// Answers a fresh frozen `main` element; see `element`.
+this.main: (...items) => Nodes.element("main", items)
+/// Answers a fresh frozen `nav` element; see `element`.
+this.nav: (...items) => Nodes.element("nav", items)
+/// Answers a fresh frozen `section` element; see `element`.
+this.section: (...items) => Nodes.element("section", items)
+/// Answers a fresh frozen `article` element; see `element`.
+this.article: (...items) => Nodes.element("article", items)
+/// Answers a fresh frozen `aside` element; see `element`.
+this.aside: (...items) => Nodes.element("aside", items)
+/// Answers a fresh frozen `div` element; see `element`.
+this.div: (...items) => Nodes.element("div", items)
+/// Answers a fresh frozen `span` element; see `element`.
+this.span: (...items) => Nodes.element("span", items)
+/// Answers a fresh frozen `p` element; see `element`.
+this.p: (...items) => Nodes.element("p", items)
+/// Answers a fresh frozen `h1` element; see `element`.
+this.h1: (...items) => Nodes.element("h1", items)
+/// Answers a fresh frozen `h2` element; see `element`.
+this.h2: (...items) => Nodes.element("h2", items)
+/// Answers a fresh frozen `h3` element; see `element`.
+this.h3: (...items) => Nodes.element("h3", items)
+/// Answers a fresh frozen `h4` element; see `element`.
+this.h4: (...items) => Nodes.element("h4", items)
+/// Answers a fresh frozen `h5` element; see `element`.
+this.h5: (...items) => Nodes.element("h5", items)
+/// Answers a fresh frozen `h6` element; see `element`.
+this.h6: (...items) => Nodes.element("h6", items)
+/// Answers a fresh frozen `a` element; see `element`.
+this.a: (...items) => Nodes.element("a", items)
+/// Answers a fresh frozen `img` element; see `element`.
+this.img: (...items) => Nodes.element("img", items)
+/// Answers a fresh frozen `strong` element; see `element`.
+this.strong: (...items) => Nodes.element("strong", items)
+/// Answers a fresh frozen `em` element; see `element`.
+this.em: (...items) => Nodes.element("em", items)
+/// Answers a fresh frozen `b` element; see `element`.
+this.b: (...items) => Nodes.element("b", items)
+/// Answers a fresh frozen `i` element; see `element`.
+this.i: (...items) => Nodes.element("i", items)
+/// Answers a fresh frozen `del` element; see `element`.
+this.del: (...items) => Nodes.element("del", items)
+/// Answers a fresh frozen `s` element; see `element`.
+this.s: (...items) => Nodes.element("s", items)
+/// Answers a fresh frozen `small` element; see `element`.
+this.small: (...items) => Nodes.element("small", items)
+/// Answers a fresh frozen `mark` element; see `element`.
+this.mark: (...items) => Nodes.element("mark", items)
+/// Answers a fresh frozen `code` element; see `element`.
+this.code: (...items) => Nodes.element("code", items)
+/// Answers a fresh frozen `pre` element; see `element`.
+this.pre: (...items) => Nodes.element("pre", items)
+/// Answers a fresh frozen `blockquote` element; see `element`.
+this.blockquote: (...items) => Nodes.element("blockquote", items)
+/// Answers a fresh frozen `ul` element; see `element`.
+this.ul: (...items) => Nodes.element("ul", items)
+/// Answers a fresh frozen `ol` element; see `element`.
+this.ol: (...items) => Nodes.element("ol", items)
+/// Answers a fresh frozen `li` element; see `element`.
+this.li: (...items) => Nodes.element("li", items)
+/// Answers a fresh frozen `dl` element; see `element`.
+this.dl: (...items) => Nodes.element("dl", items)
+/// Answers a fresh frozen `dt` element; see `element`.
+this.dt: (...items) => Nodes.element("dt", items)
+/// Answers a fresh frozen `dd` element; see `element`.
+this.dd: (...items) => Nodes.element("dd", items)
+/// Answers a fresh frozen `table` element; see `element`.
+this.table: (...items) => Nodes.element("table", items)
+/// Answers a fresh frozen `caption` element; see `element`.
+this.caption: (...items) => Nodes.element("caption", items)
+/// Answers a fresh frozen `thead` element; see `element`.
+this.thead: (...items) => Nodes.element("thead", items)
+/// Answers a fresh frozen `tbody` element; see `element`.
+this.tbody: (...items) => Nodes.element("tbody", items)
+/// Answers a fresh frozen `tfoot` element; see `element`.
+this.tfoot: (...items) => Nodes.element("tfoot", items)
+/// Answers a fresh frozen `tr` element; see `element`.
+this.tr: (...items) => Nodes.element("tr", items)
+/// Answers a fresh frozen `th` element; see `element`.
+this.th: (...items) => Nodes.element("th", items)
+/// Answers a fresh frozen `td` element; see `element`.
+this.td: (...items) => Nodes.element("td", items)
+/// Answers a fresh frozen `br` element; see `element`.
+this.br: (...items) => Nodes.element("br", items)
+/// Answers a fresh frozen `hr` element; see `element`.
+this.hr: (...items) => Nodes.element("hr", items)
+/// Answers a fresh frozen `wbr` element; see `element`.
+this.wbr: (...items) => Nodes.element("wbr", items)
+/// Answers a fresh frozen `figure` element; see `element`.
+this.figure: (...items) => Nodes.element("figure", items)
+/// Answers a fresh frozen `figcaption` element; see `element`.
+this.figcaption: (...items) => Nodes.element("figcaption", items)
+/// Answers a fresh frozen `details` element; see `element`.
+this.details: (...items) => Nodes.element("details", items)
+/// Answers a fresh frozen `summary` element; see `element`.
+this.summary: (...items) => Nodes.element("summary", items)
+/// Answers a fresh frozen `input` element; see `element`.
+this.input: (...items) => Nodes.element("input", items)
+/// Answers a fresh frozen `label` element; see `element`.
+this.label: (...items) => Nodes.element("label", items)

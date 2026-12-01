@@ -198,6 +198,9 @@ Domain owners:
 - spec/semantics/XML.md — secure DTD-free XML 1.0 Standard Library processing,
   namespace-aware data records, incremental parsing and serialization,
   resource budgets, and explicit text-I/O composition (D268-R1).
+- spec/semantics/HTML.md — std:html structured HTML generation, ordinary
+  frozen node data, contextual escaping, compact serialization, conservative
+  URI admission and deterministic resource limits (D267-C1-R1).
 - spec/semantics/MATCHING.md — matching protocol, matcher outcomes,
   structural projection.
 - spec/io/IO_CORE.md — cross-cutting I/O capability, commitment, lifecycle,

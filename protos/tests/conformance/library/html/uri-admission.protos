@@ -1,0 +1,207 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: conservative URI admission for URI attributes.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+admitted: (uri) => {
+    attributes: Map()
+    attributes["href"] = uri
+    expected: "<a href=\"".concat(Html.escapeAttribute(uri), "\">x</a>")
+    Assertions.require(Html.render(Html.a(attributes, "x")) == expected)
+}
+
+rejected: (uri) => {
+    attributes: Map()
+    attributes["href"] = uri
+    Assertions.signals(Error, () => { Html.a(attributes) })
+    Assertions.signals(Error, () => {
+        Html.render({ kind: "element"; name: "a"; attributes: attributes; children: Array() })
+    })
+}
+
+tests: [
+    Test("approved admitted examples", () => {
+        for(uri in Array(
+            "https://protoslang.com/docs", "http://example.com/page", "/docs/guide",
+            "guide.html", "./guide.html", "../guide.html", "?page=2", "#installation",
+            "docs/file%20name.html"
+        )) { admitted(uri) }
+        true
+    }),
+    Test("approved rejected examples", () => {
+        for(uri in Array(
+            "", "//example.com", "javascript:example", "data:example", "file:example",
+            "mailto:example", "https:example.com", "https://user@example.com",
+            "https://example.com/%ZZ", "%2e%2e/docs", "/docs%2fother", "/docs%5cother"
+        )) { rejected(uri) }
+        true
+    }),
+    Test("every URI attribute uses the same admission", () => {
+        Assertions.require(Html.render(Html.img(%{"src": "./a.png"})) == "<img src=\"./a.png\">")
+        Assertions.require(Html.render(Html.link(%{"href": "/s.css"})) == "<link href=\"/s.css\">")
+        Assertions.signals(Error, () => { Html.img(%{"src": "javascript:x"}) })
+        Assertions.signals(Error, () => { Html.link(%{"href": "data:x"}) })
+        Assertions.signals(Error, () => { Html.blockquote(%{"cite": "//x.com"}) })
+        Assertions.signals(Error, () => { Html.del(%{"cite": "file:x"}) })
+        Assertions.signals(Error, () => { Html.a(%{"href": null}) })
+        Assertions.signals(Error, () => { Html.a(%{"href": 1}) })
+    }),
+    Test("uppercase HTTP and HTTPS schemes", () => {
+        admitted("HTTP://example.com/")
+        admitted("HTTPS://example.com/x")
+        admitted("hTtPs://example.com")
+        rejected("JAVASCRIPT:x")
+        rejected("ftp://example.com/")
+        rejected("ws://example.com/")
+    }),
+    Test("absolute references require an authority with a nonempty host", () => {
+        rejected("http:/path")
+        rejected("http:")
+        rejected("http://")
+        rejected("https://:443/")
+        rejected("http:?q")
+    }),
+    Test("credentials are rejected", () => {
+        rejected("https://user:pass@example.com/")
+        rejected("https://@example.com/")
+        rejected("https://user%40x@example.com/")
+    }),
+    Test("ports", () => {
+        admitted("https://example.com:1/")
+        admitted("https://example.com:65535/")
+        admitted("http://example.com:8080")
+        rejected("https://example.com:0/")
+        rejected("https://example.com:65536/")
+        rejected("https://example.com:/")
+        rejected("https://example.com:99999999999999999999/")
+        rejected("https://example.com:8a/")
+    }),
+    Test("port boundaries and representations", () => {
+        admitted("https://example.com:65535/")
+        rejected("https://example.com:65536/")
+        admitted("https://example.com:00080/")
+        Assertions.require(Html.render(Html.a(%{"href": "https://example.com:00080/"})) == "<a href=\"https://example.com:00080/\"></a>")
+        rejected("https://example.com:0000/")
+        rejected("https://example.com:123456789012345678901234567890/")
+    }),
+    Test("DNS label restrictions", () => {
+        admitted("https://a.b-c.example.com/")
+        admitted("https://EXAMPLE.com/")
+        admitted("https://localhost/")
+        admitted("https://a1.example/")
+        rejected("https://example.com./")
+        rejected("https://.example.com/")
+        rejected("https://a..b/")
+        rejected("https://-a.com/")
+        rejected("https://a-.com/")
+        rejected("https://ex_ample.com/")
+        rejected("https://ex%61mple.com/")
+        rejected("https://ex!ample.com/")
+    }),
+    Test("numeric final host labels are rejected", () => {
+        rejected("https://example.123/")
+        rejected("https://123/")
+        rejected("https://example.0x1f/")
+        rejected("https://example.0X/")
+        rejected("https://example.0x/")
+        rejected("https://example.0X/")
+        rejected("https://example.0x1/")
+        rejected("https://example.09/")
+        admitted("https://example.0xg/")
+        admitted("https://123.example/")
+        admitted("https://example.1a/")
+    }),
+    Test("IPv4, IPv6 and encoded IDN hosts are rejected", () => {
+        rejected("http://127.0.0.1/")
+        rejected("http://[::1]/")
+        rejected("http://[2001:db8::1]:80/")
+        rejected("https://xn--bcher-kva.example/")
+        rejected("https://www.XN--bcher-kva.example/")
+        rejected("https://b\u{fc}cher.example/")
+    }),
+    Test("literal and encoded controls, spaces and backslashes", () => {
+        rejected("/a b")
+        rejected("/a\tb")
+        rejected("/a\nb")
+        rejected("/a\u{7f}")
+        rejected("/a%00")
+        rejected("/a%0a")
+        rejected("?q=%0D")
+        rejected("#%1f")
+        rejected("/a%7F")
+        rejected("/a\\b")
+        rejected("\\\\example.com")
+        rejected("https:\\\\example.com")
+        rejected("/caf\u{e9}")
+        admitted("/a%20b")
+        admitted("/a%7e")
+    }),
+    Test("protocol-relative references", () => {
+        rejected("//example.com/x")
+        rejected("//")
+        admitted("/")
+    }),
+    Test("malformed percent encodings", () => {
+        rejected("/a%")
+        rejected("/a%2")
+        rejected("/a%g0")
+        rejected("?a=%")
+        rejected("#%zz")
+    }),
+    Test("encoded path dots, separators and percent signs in both cases", () => {
+        for(encoded in Array("%2e", "%2E", "%2f", "%2F", "%5c", "%5C", "%25")) {
+            rejected("/a".concat(encoded, "b"))
+            rejected("a".concat(encoded))
+            rejected("https://example.com/".concat(encoded))
+        }
+        admitted("?q=%2f%2e%25")
+        admitted("#%2F")
+    }),
+    Test("relative query-only and fragment-only references", () => {
+        admitted("?")
+        admitted("#")
+        admitted("?a=1&b=2#c")
+        admitted("#section-2")
+        rejected("a:b")
+    }),
+    Test("admitted spelling is preserved exactly", () => {
+        uri: "HTTPS://Example.COM:0443/A/./b/../c?Q=%7e#F"
+        Assertions.require(Html.render(Html.a(%{"href": uri})) == "<a href=\"HTTPS://Example.COM:0443/A/./b/../c?Q=%7e#F\"></a>")
+    }),
+    Test("ampersands in admitted query Strings are escaped", () => {
+        Assertions.require(Html.render(Html.a(%{"href": "/s?a=1&b=2"})) == "<a href=\"/s?a=1&amp;b=2\"></a>")
+    }),
+    Test("exact length boundary 2048", () => {
+        admitted("/".concat(repeat("a", 2047)))
+        rejected("/".concat(repeat("a", 2048)))
+    })
+]
+tests.freeze()

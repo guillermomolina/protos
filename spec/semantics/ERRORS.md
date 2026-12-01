@@ -457,6 +457,7 @@ standard prototype listed above.
 | `TlsError` | `Error` | `std:tls/client` / `../io/TLS.md` §9 |
 | `JwtError` | `Error` | `std:auth/jwt` / `../auth/JWT.md` |
 | `MarkdownLimitError` | `Error` | `std:markdown` / `MARKDOWN.md` |
+| `HtmlLimitError` | `Error` | `std:html` / `HTML.md` |
 | `XmlError` | `Error` | `std:xml/xml` / `XML.md` |
 | `ResolutionError` | `Error` | `std:network/resolvers` / `../io/NETWORK.md` §14.7 |
 

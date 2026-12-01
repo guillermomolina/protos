@@ -1,0 +1,131 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: compact serialization.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+page: () => {
+    Html.fragment(
+        Html.doctype(),
+        Html.html(%{"lang": "en"},
+            Html.head(Html.meta(%{"charset": "utf-8"}), Html.title("T")),
+            Html.body(Html.main(Html.h1("Protos"), Html.p("x"))))
+    )
+}
+
+tests: [
+    Test("complete compact document", () => {
+        Assertions.require(Html.render(page()) == "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>T</title></head><body><main><h1>Protos</h1><p>x</p></main></body></html>")
+    }),
+    Test("ordered child serialization", () => {
+        Assertions.require(Html.render(Html.p("a", Html.b("b"), "c", Html.fragment("d", "e"), "f")) == "<p>a<b>b</b>cdef</p>")
+    }),
+    Test("attributes are ordered by ASCII name", () => {
+        node: Html.div(%{"id": "a"; "class": "b"; "data-x": "c"; "aria-label": "d"; "data-a1": "e"; "hidden": true})
+        Assertions.require(Html.render(node) == "<div aria-label=\"d\" class=\"b\" data-a1=\"e\" data-x=\"c\" hidden id=\"a\"></div>")
+    }),
+    Test("Boolean true emits the name and false omits it", () => {
+        Assertions.require(Html.render(Html.details(%{"open": true}, Html.summary("s"))) == "<details open><summary>s</summary></details>")
+        Assertions.require(Html.render(Html.details(%{"open": false})) == "<details></details>")
+        Assertions.require(Html.render(Html.ol(%{"reversed": true})) == "<ol reversed></ol>")
+        Assertions.require(Html.render(Html.p(%{"hidden": false})) == "<p></p>")
+        Assertions.require(Html.render(Html.input(%{"type": "checkbox"; "checked": true; "disabled": true})) == "<input checked disabled type=\"checkbox\">")
+        Assertions.require(Html.render(Html.input(%{"type": "checkbox"; "checked": false; "disabled": true})) == "<input disabled type=\"checkbox\">")
+    }),
+    Test("every admitted void element emits only its opening tag", () => {
+        Assertions.require(Html.render(Html.br()) == "<br>")
+        Assertions.require(Html.render(Html.hr()) == "<hr>")
+        Assertions.require(Html.render(Html.wbr()) == "<wbr>")
+        Assertions.require(Html.render(Html.img(%{"src": "/a.png"; "alt": "A"})) == "<img alt=\"A\" src=\"/a.png\">")
+        Assertions.require(Html.render(Html.link(%{"rel": "stylesheet"; "href": "/s.css"})) == "<link href=\"/s.css\" rel=\"stylesheet\">")
+        Assertions.require(Html.render(Html.meta(%{"name": "description"; "content": "c"})) == "<meta content=\"c\" name=\"description\">")
+        Assertions.require(Html.render(Html.input(%{"type": "checkbox"; "disabled": true})) == "<input disabled type=\"checkbox\">")
+    }),
+    Test("void elements reject children", () => {
+        Assertions.signals(Error, () => { Html.br("") })
+        Assertions.signals(Error, () => { Html.hr(Html.fragment()) })
+        Assertions.signals(Error, () => { Html.img(%{"alt": "a"}, "x") })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "br"; attributes: %{}; children: Array("") }) })
+    }),
+    Test("textual and URI attribute contexts", () => {
+        Assertions.require(Html.render(Html.a(%{"href": "/x?a=1&b=2"; "rel": "next"; "hreflang": "en"; "type": "text/html"}, "x")) == "<a href=\"/x?a=1&amp;b=2\" hreflang=\"en\" rel=\"next\" type=\"text/html\">x</a>")
+        Assertions.require(Html.render(Html.blockquote(%{"cite": "https://example.com/q"}, "q")) == "<blockquote cite=\"https://example.com/q\">q</blockquote>")
+        Assertions.require(Html.render(Html.del(%{"cite": "#c"}, "d")) == "<del cite=\"#c\">d</del>")
+        Assertions.require(Html.render(Html.th(%{"colspan": "2"; "rowspan": "1"; "scope": "col"; "headers": "h"; "align": "left"}, "t")) == "<th align=\"left\" colspan=\"2\" headers=\"h\" rowspan=\"1\" scope=\"col\">t</th>")
+        Assertions.require(Html.render(Html.td(%{"align": "right"}, "t")) == "<td align=\"right\">t</td>")
+        Assertions.require(Html.render(Html.li(%{"value": "4"}, "t")) == "<li value=\"4\">t</li>")
+        Assertions.require(Html.render(Html.label(%{"for": "box"}, "t")) == "<label for=\"box\">t</label>")
+        Assertions.require(Html.render(Html.img(%{"width": "1"; "height": "2"; "loading": "lazy"})) == "<img height=\"2\" loading=\"lazy\" width=\"1\">")
+        Assertions.require(Html.render(Html.link(%{"type": "text/css"; "media": "print"})) == "<link media=\"print\" type=\"text/css\">")
+        Assertions.require(Html.render(Html.p(%{"lang": "en"; "dir": "ltr"; "role": "note"; "title": "a\"b"})) == "<p dir=\"ltr\" lang=\"en\" role=\"note\" title=\"a&quot;b\"></p>")
+    }),
+    Test("title admits only Strings", () => {
+        Assertions.require(Html.render(Html.title("a<b", "c")) == "<title>a&lt;bc</title>")
+        Assertions.signals(Error, () => { Html.title(Html.b("x")) })
+        Assertions.signals(Error, () => { Html.title(Html.fragment("x")) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "title"; attributes: %{}; children: Array(Html.fragment("x")) }) })
+    }),
+    Test("root doctype and doctype first in a root fragment", () => {
+        Assertions.require(Html.render(Html.doctype()) == "<!DOCTYPE html>")
+        Assertions.require(Html.render(Html.fragment(Html.doctype(), Html.html())) == "<!DOCTYPE html><html></html>")
+    }),
+    Test("nested or misplaced doctype is rejected", () => {
+        Assertions.signals(Error, () => { Html.div(Html.doctype()) })
+        Assertions.signals(Error, () => { Html.fragment(Html.html(), Html.doctype()) })
+        Assertions.signals(Error, () => { Html.render(Html.div(Html.fragment(Html.doctype()))) })
+        Assertions.signals(Error, () => { Html.render(Html.fragment(Html.fragment(Html.doctype()))) })
+        Assertions.signals(Error, () => { Html.render({ kind: "fragment"; children: Array("", { kind: "doctype" }) }) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "html"; attributes: %{}; children: Array({ kind: "doctype" }) }) })
+    }),
+    Test("pre initial line feed compensation", () => {
+        Assertions.require(Html.render(Html.pre("\nx")) == "<pre>\n\nx</pre>")
+        Assertions.require(Html.render(Html.pre("x\n")) == "<pre>x\n</pre>")
+        Assertions.require(Html.render(Html.pre("\r\nx")) == "<pre>&#13;\nx</pre>")
+        Assertions.require(Html.render(Html.pre(Html.code("\nx"))) == "<pre><code>\nx</code></pre>")
+        Assertions.require(Html.render(Html.pre()) == "<pre></pre>")
+        Assertions.require(Html.render(Html.fragment(Html.pre("a"), "\nb")) == "<pre>a</pre>\nb")
+    }),
+    Test("pre compensation follows empty leading children and fragments", () => {
+        Assertions.require(Html.render(Html.pre("", "\nx")) == "<pre>\n\nx</pre>")
+        Assertions.require(Html.render(Html.pre(Html.fragment("", Html.fragment()), Html.fragment("\nx"))) == "<pre>\n\nx</pre>")
+        Assertions.require(Html.render(Html.pre(%{"class": "c"}, Html.fragment(""), "\n")) == "<pre class=\"c\">\n\n</pre>")
+        Assertions.require(Html.render(Html.pre("x", "\ny")) == "<pre>x\ny</pre>")
+    }),
+    Test("repeated shared subtrees serialize independently", () => {
+        shared: Html.span("x")
+        Assertions.require(Html.render(Html.div(shared, shared, Html.p(shared))) == "<div><span>x</span><span>x</span><p><span>x</span></p></div>")
+    }),
+    Test("independent sequential renders do not mutate input", () => {
+        attributes: %{"id": "i"}
+        node: Html.div(attributes, Html.p("a"))
+        first: Html.render(node)
+        second: Html.render(node)
+        Assertions.require(first == second)
+        Assertions.require(first == "<div id=\"i\"><p>a</p></div>")
+        Assertions.require(node.children.size() == 1)
+        Assertions.require(node.attributes.size() == 1)
+        Assertions.require(attributes.size() == 1)
+        open: { kind: "element"; name: "div"; attributes: %{"id": "x"}; children: Array("a") }
+        Html.render(open)
+        Assertions.require(open.children.size() == 1)
+        Assertions.require(open.attributes.size() == 1)
+        open.children = Array("b")
+        Assertions.require(Html.render(open) == "<div id=\"x\">b</div>")
+    })
+]
+tests.freeze()

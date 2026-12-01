@@ -1,0 +1,175 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: exact inclusive resource limits and logical work.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+limited: (root, name, value) => {
+    limits: Map()
+    limits[name] = value
+    Html.render(root, limits: limits)
+}
+
+exceeds: (root, name, value) => {
+    caught: Assertions.signals(Html.HtmlLimitError, () => { limited(root, name, value) })
+    Assertions.require(caught.parent() === Html.HtmlLimitError)
+    caught
+}
+
+invalid: (limits) => {
+    caught: Assertions.signals(Error, () => { Html.render("x", limits: limits) })
+    Assertions.require(caught.parent() !== Html.HtmlLimitError)
+}
+
+// Every limit is inclusive: `value` succeeds and `value - 1` fails.
+boundary: (root, name, value) => {
+    Assertions.require(limited(root, name, value) == Html.render(root))
+    exceeds(root, name, value - 1)
+}
+
+tests: [
+    Test("default limits", () => {
+        Assertions.require(Html.render(Html.div("x")) == "<div>x</div>")
+        Assertions.require(Html.render(Html.div("x"), limits: %{}) == "<div>x</div>")
+        Assertions.require(Html.render(Html.div("x"), limits: %{"maxOutputBytes": 8388608; "maxDepth": 128; "maxNodes": 262144; "maxWork": 33554432}) == "<div>x</div>")
+    }),
+    Test("partial limit configuration", () => {
+        Assertions.require(limited(Html.div("x"), "maxDepth", 1) == "<div>x</div>")
+        Assertions.require(Html.render(Html.div("x"), limits: %{"maxNodes": 2; "maxWork": 18}) == "<div>x</div>")
+    }),
+    Test("invalid configurations signal ordinary Error", () => {
+        invalid(%{"maxDepthh": 1})
+        invalid(%{"maxdepth": 1})
+        invalid(%{1: 1})
+        invalid(%{"maxDepth": null})
+        invalid(%{"maxDepth": 1.0})
+        invalid(%{"maxDepth": "1"})
+        invalid(%{"maxDepth": true})
+        invalid(%{"maxDepth": -1})
+        invalid(%{"maxDepth": 129})
+        invalid(%{"maxNodes": 0})
+        invalid(%{"maxNodes": 262145})
+        invalid(%{"maxWork": 0})
+        invalid(%{"maxWork": 33554433})
+        invalid(%{"maxOutputBytes": -1})
+        invalid(%{"maxOutputBytes": 8388609})
+        invalid(%{"maxOutputBytes": 99999999999999999999999})
+        invalid(null)
+        invalid({ maxDepth: 1 })
+        invalid(Array())
+    }),
+    Test("exact accepted ranges", () => {
+        Assertions.require(limited("", "maxOutputBytes", 0) == "")
+        Assertions.require(limited("x", "maxDepth", 0) == "x")
+        Assertions.require(limited("x", "maxNodes", 1) == "x")
+        Assertions.require(limited("", "maxWork", 1) == "")
+    }),
+    Test("configuration is validated before serialization", () => {
+        invalid(%{"maxDepth": 0; "unknown": 1})
+        Assertions.signals(Error, () => { Html.render({ kind: "bad" }, limits: %{"maxNodes": 0}) })
+    }),
+    Test("inclusive output-byte boundary and UTF-8 counting", () => {
+        boundary(Html.div("x"), "maxOutputBytes", 12)
+        boundary(Html.p("\u{e9}"), "maxOutputBytes", 9)
+        boundary(Html.p("\u{1F600}"), "maxOutputBytes", 11)
+        boundary(Html.p("&"), "maxOutputBytes", 12)
+    }),
+    Test("depth zero and exact depth boundary", () => {
+        Assertions.require(limited(Html.div(), "maxDepth", 0) == "<div></div>")
+        boundary(Html.div(Html.p("x")), "maxDepth", 2)
+        boundary(Html.fragment(Html.fragment("")), "maxDepth", 2)
+    }),
+    Test("fragments and empty Strings count as nodes", () => {
+        boundary(Html.fragment("", ""), "maxNodes", 3)
+        boundary(Html.div(Html.fragment(), ""), "maxNodes", 3)
+    }),
+    Test("shared subtree occurrences count independently", () => {
+        shared: Html.span("x")
+        boundary(Html.div(shared, shared), "maxNodes", 5)
+    }),
+    Test("exact 18-work-unit div fixture", () => {
+        boundary(Html.div("x"), "maxWork", 18)
+    }),
+    Test("omitted Boolean attribute work accounting", () => {
+        boundary(Html.details(%{"open": false}), "maxWork", 32)
+        boundary(Html.details(%{"open": true}), "maxWork", 37)
+    }),
+    Test("element-name, attribute-name and String value accounting", () => {
+        boundary(Html.p(%{"id": "ab"}, ""), "maxWork", 23)
+        boundary(Html.blockquote(), "maxWork", 1 + 10 + 25)
+        boundary(Html.p(%{"title": "\u{e9}"}), "maxWork", 1 + 1 + 1 + 5 + 1 + 18)
+    }),
+    Test("escaped output-byte accounting", () => {
+        boundary(Html.p("&"), "maxWork", 16)
+        boundary(Html.p(%{"title": "'"}, ""), "maxWork", 2 + 1 + 5 + 1 + 1 + 21)
+    }),
+    // Independent expectation: 1 node + 3 name scalars + 5 entries (the false
+    // Boolean included) + 26 attribute-name scalars + 5 value scalars + 52
+    // output bytes = 92 work units.
+    Test("many admitted attributes are charged exactly once", () => {
+        node: Html.div(%{"data-b": "2"; "aria-x": "yy"; "data-a": "1"; "hidden": false; "id": "z"})
+        expected: "<div aria-x=\"yy\" data-a=\"1\" data-b=\"2\" id=\"z\"></div>"
+        Assertions.require(expected.size() == 52)
+        Assertions.require(Html.render(node) == expected)
+        boundary(node, "maxWork", 92)
+        boundary(node, "maxOutputBytes", 52)
+    }),
+    // 2 nodes + 1 name scalar + 1 entry + 5 name scalars + 1 value scalar +
+    // 1 text scalar + 24 output bytes (each supplementary scalar is 4 bytes).
+    Test("supplementary Unicode scalar versus UTF-8 output accounting", () => {
+        node: Html.p(%{"title": "\u{1F600}"}, "\u{1F600}")
+        Assertions.require(Html.render(node) == "<p title=\"\u{1F600}\">\u{1F600}</p>")
+        boundary(node, "maxOutputBytes", 24)
+        boundary(node, "maxWork", 35)
+    }),
+    // 2 nodes + 3 name scalars + 2 text scalars + 14 output bytes = 21.
+    Test("pre compensation output and work accounting", () => {
+        node: Html.pre("\nx")
+        Assertions.require(Html.render(node) == "<pre>\n\nx</pre>")
+        boundary(node, "maxOutputBytes", 14)
+        boundary(node, "maxWork", 21)
+    }),
+    Test("empty output and single empty String node", () => {
+        Assertions.require(limited("", "maxOutputBytes", 0) == "")
+        Assertions.require(limited("", "maxNodes", 1) == "")
+        Assertions.require(limited("", "maxWork", 1) == "")
+        Assertions.require(limited(Html.fragment(), "maxOutputBytes", 0) == "")
+        exceeds(Html.fragment(""), "maxNodes", 1)
+        exceeds(Html.p(), "maxOutputBytes", 6)
+    }),
+    Test("fresh HtmlLimitError occurrences", () => {
+        first: exceeds(Html.div("x"), "maxWork", 17)
+        second: exceeds(Html.div("x"), "maxWork", 17)
+        Assertions.require(first !== second)
+        Assertions.require(first !== Html.HtmlLimitError)
+    }),
+    Test("ordinary Error and HtmlLimitError are distinct", () => {
+        caught: Assertions.signals(Error, () => { Html.render(Html.div("x"), limits: %{"maxWork": 17}) })
+        Assertions.require(caught.parent() === Html.HtmlLimitError)
+        structural: Assertions.signals(Error, () => { Html.render({ kind: "nope" }) })
+        Assertions.require(structural.parent() !== Html.HtmlLimitError)
+    }),
+    Test("failure produces no partial output and leaves later renders intact", () => {
+        node: Html.div(Html.p("a"), Html.p("b"))
+        result: null
+        Assertions.signals(Html.HtmlLimitError, () => { result = Html.render(node, limits: %{"maxOutputBytes": 10}) })
+        Assertions.require(result === null)
+        Assertions.require(Html.render(node) == "<div><p>a</p><p>b</p></div>")
+    })
+]
+tests.freeze()

@@ -219,6 +219,8 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         paths.add("library/toml/official/suite/tool011.protos");
         paths.add("library/markdown/tool011.protos");
         paths.add("library/markdown/official/suite/tool011.protos");
+        paths.add("library/html/tool011.protos");
+        paths.add("library/html/construction.protos");
         int synthetic = paths.size();
 
         for (String line : Files.readAllLines(CONFORMANCE_MANIFEST, StandardCharsets.UTF_8)) {
@@ -526,7 +528,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         }
         for (String data : List.of(
                 "library/json", "library/text", "library/test", "library/runtime",
-                "library/inspect")) {
+                "library/inspect", "library/html")) {
             if (directory.equals(data) || directory.startsWith(data + "/")) {
                 return "conformance/standard-library/data-text-test";
             }

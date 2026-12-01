@@ -327,3 +327,11 @@ library/markdown/official/suite/commonmark/CommonMark-Soft-line-breaks.protos	su
 library/markdown/official/suite/commonmark/CommonMark-Tabs.protos	suite-native	-
 library/markdown/official/suite/commonmark/CommonMark-Textual-content.protos	suite-native	-
 library/markdown/official/suite/commonmark/CommonMark-Thematic-breaks.protos	suite-native	-
+library/html/import-surface.protos	suite-native	-
+library/html/construction.protos	suite-native	-
+library/html/escaping.protos	suite-native	-
+library/html/serialization.protos	suite-native	-
+library/html/security.protos	suite-native	-
+library/html/uri-admission.protos	suite-native	-
+library/html/limits.protos	suite-native	-
+library/html/stress.protos	suite-native	-

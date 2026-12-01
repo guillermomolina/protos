@@ -1,0 +1,87 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: exact std:html public surface.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+tags: Array(
+    "html", "head", "body", "title", "meta", "link",
+    "header", "footer", "main", "nav", "section", "article", "aside",
+    "div", "span", "p", "h1", "h2", "h3", "h4", "h5", "h6", "a", "img",
+    "strong", "em", "b", "i", "del", "s", "small", "mark",
+    "code", "pre", "blockquote", "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td",
+    "br", "hr", "wbr", "figure", "figcaption", "details", "summary",
+    "input", "label"
+)
+operations: Array("element", "fragment", "doctype", "escapeText", "escapeAttribute", "render", "HtmlLimitError")
+
+tests: [
+    Test("exact public own export names", () => {
+        Assertions.require(tags.size() == 58)
+        Assertions.require(Html.slotNames().size() == operations.size() + tags.size())
+        for(name in operations) { Assertions.require(Html.hasSlot(name)) }
+        for(name in Html.slotNames()) {
+            known: false
+            for(candidate in operations) { if(candidate == name) { known = true } }
+            for(candidate in tags) { if(candidate == name) { known = true } }
+            Assertions.require(known)
+        }
+        true
+    }),
+    Test("every approved tag constructor builds its own element", () => {
+        for(name in tags) {
+            Assertions.require(Html.hasSlot(name))
+            node: null
+            if(name == "meta") {
+                node = Html.slotValue(name)(%{"charset": "utf-8"})
+                Assertions.require(Html.render(node) == "<meta charset=\"utf-8\">")
+            }
+            if(name == "input") {
+                node = Html.slotValue(name)(%{"type": "checkbox"; "disabled": true})
+                Assertions.require(Html.render(node) == "<input disabled type=\"checkbox\">")
+            }
+            if(node === null) { node = Html.slotValue(name)() }
+            Assertions.require(node.kind == "element")
+            Assertions.require(node.name == name)
+        }
+        true
+    }),
+    Test("no private implementation exports", () => {
+        for(name in Array("Nodes", "Rules", "Links", "Escape", "Limits", "Serializer", "Uri", "Arrays", "noLimits", "script", "style", "raw")) {
+            Assertions.require(Html.hasSlot(name) == false)
+        }
+        true
+    }),
+    Test("ordinary import identity", () => {
+        first: import("std:html")
+        second: import("std:html")
+        Assertions.require(first === second)
+        Assertions.require(first.slotValue("div") === second.slotValue("div"))
+        Assertions.require(first.HtmlLimitError === second.HtmlLimitError)
+    }),
+    Test("HtmlLimitError immediate parent is Error", () => {
+        Assertions.require(Html.HtmlLimitError.parent() === Error)
+    }),
+    Test("no global HTML Core or Prelude binding", () => {
+        Assertions.signals(SlotNotFound, () => { HtmlLimitError })
+        Assertions.signals(SlotNotFound, () => { escapeText })
+        Assertions.signals(SlotNotFound, () => { doctype })
+    })
+]
+tests.freeze()

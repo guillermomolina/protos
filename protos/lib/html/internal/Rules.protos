@@ -1,0 +1,198 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The single admitted HTML element and attribute vocabulary, shared by node
+//! construction and serialization. The vocabulary is intentionally bounded;
+//! admission does not validate browser content models.
+Links: import("./Links.protos")
+Limits: import("./Limits.protos")
+Arrays: import("std:collections/array")
+
+elementNames: Array(
+    "html", "head", "body", "title", "meta", "link",
+    "header", "footer", "main", "nav", "section", "article", "aside",
+    "div", "span", "p",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "a", "img",
+    "strong", "em", "b", "i", "del", "s", "small", "mark",
+    "code", "pre", "blockquote",
+    "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td",
+    "br", "hr", "wbr",
+    "figure", "figcaption", "details", "summary",
+    "input", "label"
+)
+elementNames.freeze()
+
+lookup: (...names) => {
+    result: Map()
+    for(name in names) { result[name] = true }
+    result.freeze()
+}
+
+elements: lookup(...elementNames)
+voids: lookup("br", "hr", "img", "input", "link", "meta", "wbr")
+globalNames: Array("id", "class", "title", "lang", "dir", "role")
+globalNames.freeze()
+
+// element -> attribute -> "string", "boolean" or "uri".
+kinds: Map()
+for(name in elementNames) {
+    table: Map()
+    for(attribute in globalNames) { table[attribute] = "string" }
+    table["hidden"] = "boolean"
+    kinds[name] = table
+}
+add: (element, kind, ...names) => {
+    for(name in names) { kinds[element][name] = kind }
+}
+add("meta", "string", "charset", "name", "content")
+add("link", "string", "rel", "type", "media")
+add("link", "uri", "href")
+add("a", "string", "rel", "hreflang", "type")
+add("a", "uri", "href")
+add("img", "string", "alt", "width", "height", "loading")
+add("img", "uri", "src")
+add("ol", "string", "start", "type")
+add("ol", "boolean", "reversed")
+add("li", "string", "value")
+add("th", "string", "colspan", "rowspan", "scope", "headers", "align")
+add("td", "string", "colspan", "rowspan", "headers", "align")
+add("label", "string", "for")
+add("input", "string", "type")
+add("input", "boolean", "checked", "disabled")
+add("details", "boolean", "open")
+add("blockquote", "uri", "cite")
+add("del", "uri", "cite")
+for(name in elementNames) { kinds[name].freeze() }
+kinds.freeze()
+
+metaNames: lookup("description", "author", "viewport", "robots", "keywords", "theme-color")
+linkRelations: lookup("stylesheet", "canonical", "alternate")
+alignments: lookup("left", "center", "right")
+
+isElement: (name) => { String.recognizes(name) && elements.containsKey(name) }
+isVoid: (name) => { voids.containsKey(name) }
+
+// data-* and aria-* names: the prefix and one or more of [a-z0-9-].
+extension: (name) => {
+    source: Encoding.UTF8.encode(name)
+    if(source.size() <= 5) { ^false }
+    if(source[4] != 45) { ^false }
+    data: (source[0] == 100) && (source[1] == 97) && (source[2] == 116) && (source[3] == 97)
+    aria: (source[0] == 97) && (source[1] == 114) && (source[2] == 105) && (source[3] == 97)
+    if((data || aria) == false) { ^false }
+    index: 5
+    while(index < source.size()) {
+        octet: source[index]
+        allowed: ((octet >= 97) && (octet <= 122)) || ((octet >= 48) && (octet <= 57)) || (octet == 45)
+        if(allowed == false) { ^false }
+        index = index + 1
+    }
+    true
+}
+
+kindOf: (element, name) => {
+    String.recognizes(name).ifFalse(() => { fail() })
+    table: kinds[element]
+    if(table.containsKey(name)) { ^table[name] }
+    if(extension(name)) { ^"string" }
+    fail()
+}
+
+// An ordinary Array of `count` null placeholders, built by doubling.
+sized: null
+sized = (count) => {
+    result: Array()
+    if(count > 0) {
+        half: sized(count.div(2))
+        result = Array(...half, ...half)
+        if((count % 2) == 1) {
+            result = Array(...result, null)
+        }
+    }
+    result
+}
+
+// ASCII ordering over prepared Bytes keys; an exact prefix orders first.
+precedes: (left, right) => {
+    index: 0
+    while((index < left.size()) && (index < right.size())) {
+        if(left[index] != right[index]) { ^(left[index] < right[index]) }
+        index = index + 1
+    }
+    left.size() < right.size()
+}
+
+// The single attribute admission traversal. Every entry is checked against the
+// vocabulary and its value rules, then handed to `visit(name, kind, value)`;
+// the cross-attribute element restrictions are checked last. Signals an
+// ordinary Error for any non-admitted name, value, or combination.
+traverse: (element, attributes, visit) => {
+    attributes.each((name, value) => {
+        kind: kindOf(element, name)
+        if(kind == "boolean") {
+            ((value === true) || (value === false)).ifFalse(() => { fail() })
+        }
+        if(kind == "string") { String.recognizes(value).ifFalse(() => { fail() }) }
+        if(kind == "uri") { Links.admit(value) }
+        visit(name, kind, value)
+    })
+    has: (name) => { attributes.containsKey(name) }
+    if(element == "meta") {
+        charset: has("charset")
+        named: has("name") || has("content")
+        if(charset == named) { fail() }
+        if(charset && (attributes["charset"] != "utf-8")) { fail() }
+        if(named) {
+            (has("name") && has("content")).ifFalse(() => { fail() })
+            metaNames.containsKey(attributes["name"]).ifFalse(() => { fail() })
+        }
+    }
+    if((element == "link") && has("rel")) {
+        linkRelations.containsKey(attributes["rel"]).ifFalse(() => { fail() })
+    }
+    if(element == "input") {
+        (has("type") && (attributes["type"] == "checkbox")).ifFalse(() => { fail() })
+        (has("disabled") && (attributes["disabled"] === true)).ifFalse(() => { fail() })
+    }
+    if(has("align")) { alignments.containsKey(attributes["align"]).ifFalse(() => { fail() }) }
+}
+
+// Construction-time admission: validation only, nothing collected or sorted.
+validate: (element, attributes) => {
+    traverse(element, attributes, (name, kind, value) => { null })
+    attributes
+}
+
+// Render-time preparation. Each admitted entry is charged to the render
+// accounting `state` (one unit, its name scalars and, for a String value, its
+// value scalars; a false Boolean is charged although it emits nothing) before
+// its ordering key is encoded. Answers entries [key, name, kind, value]
+// ordered by ASCII name.
+prepare: (element, attributes, state) => {
+    count: attributes.size()
+    Limits.workRoom(state, count)
+    result: sized(count)
+    index: 0
+    traverse(element, attributes, (name, kind, value) => {
+        units: 1 + name.size()
+        if(kind != "boolean") { units = units + value.size() }
+        Limits.work(state, units)
+        result[index] = Array(Encoding.UTF8.encode(name), name, kind, value)
+        index = index + 1
+    })
+    Arrays.sort(result, (left, right) => precedes(left[0], right[0]))
+}

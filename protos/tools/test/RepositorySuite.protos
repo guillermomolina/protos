@@ -322,7 +322,7 @@ conformanceProgressGroups: Array(
     ),
     conformanceProgressGroup(
         "conformance/standard-library/data-text-test",
-        Array("library/json", "library/text", "library/test", "library/runtime", "library/inspect"),
+        Array("library/json", "library/text", "library/test", "library/runtime", "library/inspect", "library/html"),
         Array()
     ),
     conformanceProgressGroup(

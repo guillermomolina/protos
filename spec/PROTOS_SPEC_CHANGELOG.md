@@ -23,6 +23,14 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.521] - 2026-12-01
+
+### D267-C1-R1 / I179 — Structured HTML Standard Library
+
+- Add primary owner `semantics/HTML.md` for the ordinary `std:html` MODULE: exact public exports and bounded element/attribute vocabulary, frozen ordinary node data, contextual escaping, conservative `std:uri`-based URI admission, compact deterministic serialization, inclusive resource limits with deterministic logical work, and failure semantics.
+- Add the normative owner reference in `PROTOS_LANGUAGE_SPEC.md` without introducing a Core type, Prelude binding, grammar change or authority.
+- Register module-local `HtmlLimitError` directly under `Error` in `semantics/ERRORS.md`.
+
 ## [0.1.520] - 2026-11-28
 
 ### D268-R1 / I182-A — Secure namespace-aware XML Standard Library contract

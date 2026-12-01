@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.260-SNAPSHOT
+
+- **I179.** Add the ordinary-Protos `std:html` Standard Library (D267-C1-R1): tag-specific and generic constructors over frozen structured nodes, one shared contextual escaping kernel, conservative URI admission over `std:uri`, a single iterative bounded serializer with resource checks before materialization, and `HtmlLimitError`, with conformance tests, guide, example, and Test Tool ownership, progress-group and validation-impact registration.
+- Bind the omitted `render` limits to a private frozen empty Map: the runtime does not yet evaluate Map construction as a default argument expression.
+
 ## 0.4.259-SNAPSHOT
 
 - **I185.** Add the first-party `protos-source` package (`protos/packages/source/`): a lossless Protos-native lexer (`Lexer.lex`) and presentation classifier (`Highlight.runs`) written entirely in Protos, with Unicode 17.0.0 XID properties, exact NFC validation, scalar positions, strict and recovering operation sharing one recognition, inclusive resource limits and package-local Error prototypes. No production Java changes.

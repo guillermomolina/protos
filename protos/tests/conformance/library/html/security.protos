@@ -1,0 +1,167 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: untrusted-data security contract.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+rejectsAttribute: (element, name, value) => {
+    attributes: Map()
+    attributes[name] = value
+    Assertions.signals(Error, () => { Html.element(element, attributes) })
+    Assertions.signals(Error, () => {
+        Html.render({ kind: "element"; name: element; attributes: attributes; children: Array() })
+    })
+}
+
+tests: [
+    Test("hostile HTML-looking Strings remain escaped text", () => {
+        hostile: "<script>alert(1)</script><img src=x onerror=y>"
+        Assertions.require(Html.render(Html.p(hostile)) == "<p>&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=y&gt;</p>")
+        Assertions.require(Html.render(Html.title("</title><script>")) == "<title>&lt;/title&gt;&lt;script&gt;</title>")
+    }),
+    Test("attribute delimiters are contained", () => {
+        Assertions.require(Html.render(Html.p(%{"title": "\" onclick=\"x' y"})) == "<p title=\"&quot; onclick=&quot;x&#39; y\"></p>")
+    }),
+    Test("raw wrappers and non-String scalar content are rejected", () => {
+        for(value in Array(null, 1, -1, 1.5, true, false, Array("<b>"), %{"html": "<b>"}, { html: "<b>" }, { kind: "raw"; value: "<b>" })) {
+            Assertions.signals(Error, () => { Html.div(value) })
+            Assertions.signals(Error, () => { Html.render({ kind: "fragment"; children: Array(value) }) })
+        }
+        Assertions.signals(Error, () => { Html.render(null) })
+        Assertions.signals(Error, () => { Html.render(42) })
+    }),
+    Test("unsupported element names are rejected", () => {
+        for(name in Array("script", "style", "iframe", "object", "embed", "base", "template", "svg", "math", "form", "button", "textarea", "select")) {
+            Assertions.signals(Error, () => { Html.element(name) })
+            Assertions.signals(Error, () => { Html.render({ kind: "element"; name: name; attributes: %{}; children: Array() }) })
+        }
+        true
+    }),
+    Test("uppercase and malformed names are rejected", () => {
+        for(name in Array("P", "Div", " div", "div ", "h7", "")) {
+            Assertions.signals(Error, () => { Html.element(name) })
+        }
+        for(name in Array("ID", "Class", "data-X", "aria-Label", "data-", "aria-", "data_x", "data-x y", "data-é", "", " id")) {
+            rejectsAttribute("div", name, "v")
+        }
+        attributes: Map()
+        attributes[1] = "v"
+        Assertions.signals(Error, () => { Html.div(attributes) })
+    }),
+    Test("unknown attributes, event handlers and dangerous attributes are rejected", () => {
+        for(name in Array("onclick", "onload", "onerror", "onmouseover", "style", "srcdoc", "srcset", "http-equiv", "action", "formaction", "target", "href", "src", "xmlns", "unknown")) {
+            rejectsAttribute("div", name, "x")
+        }
+        rejectsAttribute("a", "target", "_blank")
+        rejectsAttribute("img", "srcset", "a.png 1x")
+        rejectsAttribute("meta", "http-equiv", "refresh")
+        rejectsAttribute("p", "open", true)
+        rejectsAttribute("img", "href", "/x")
+    }),
+    Test("exact data-* and aria-* admission", () => {
+        Assertions.require(Html.render(Html.span(%{"data-a": "1"; "data-a-b-9": "2"; "aria-hidden": "true"; "data--": "3"})) == "<span aria-hidden=\"true\" data--=\"3\" data-a=\"1\" data-a-b-9=\"2\"></span>")
+        Assertions.signals(Error, () => { Html.span(%{"data-a": 1}) })
+        Assertions.signals(Error, () => { Html.span(%{"aria-hidden": true}) })
+    }),
+    Test("String and Boolean attribute value admission", () => {
+        for(value in Array(null, 1, true, Array("x"), %{})) {
+            rejectsAttribute("div", "id", value)
+        }
+        for(value in Array("true", "false", null, 1, "")) {
+            rejectsAttribute("div", "hidden", value)
+        }
+        true
+    }),
+    Test("exact meta restrictions", () => {
+        Html.meta(%{"charset": "utf-8"})
+        Html.meta(%{"charset": "utf-8"; "id": "m"})
+        for(name in Array("description", "author", "viewport", "robots", "keywords", "theme-color")) {
+            Html.meta(%{"name": name; "content": "c"})
+        }
+        Assertions.signals(Error, () => { Html.meta() })
+        Assertions.signals(Error, () => { Html.meta(%{"charset": "UTF-8"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"charset": "latin1"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"charset": "utf-8"; "name": "author"; "content": "c"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"name": "author"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"content": "c"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"name": "refresh"; "content": "0"}) })
+        Assertions.signals(Error, () => { Html.meta(%{"name": "Author"; "content": "c"}) })
+    }),
+    Test("exact link.rel restrictions", () => {
+        for(rel in Array("stylesheet", "canonical", "alternate")) {
+            Html.link(%{"rel": rel; "href": "/x"})
+        }
+        for(rel in Array("preload", "icon", "import", "Stylesheet", "stylesheet canonical", "")) {
+            Assertions.signals(Error, () => { Html.link(%{"rel": rel}) })
+        }
+        true
+    }),
+    Test("disabled checkbox restrictions", () => {
+        Html.input(%{"type": "checkbox"; "disabled": true})
+        Assertions.signals(Error, () => { Html.input() })
+        Assertions.signals(Error, () => { Html.input(%{"type": "checkbox"}) })
+        Assertions.signals(Error, () => { Html.input(%{"type": "checkbox"; "disabled": false}) })
+        Assertions.signals(Error, () => { Html.input(%{"type": "text"; "disabled": true}) })
+        Assertions.signals(Error, () => { Html.input(%{"type": "Checkbox"; "disabled": true}) })
+        Assertions.signals(Error, () => { Html.input(%{"disabled": true}) })
+        Assertions.signals(Error, () => { Html.input(%{"type": "checkbox"; "disabled": true; "checked": "checked"}) })
+        Assertions.signals(Error, () => { Html.input(%{"type": "checkbox"; "disabled": true; "value": "x"}) })
+    }),
+    Test("exact table align admission", () => {
+        for(align in Array("left", "center", "right")) {
+            Html.th(%{"align": align})
+            Html.td(%{"align": align})
+        }
+        for(align in Array("justify", "Left", "", "char")) {
+            Assertions.signals(Error, () => { Html.td(%{"align": align}) })
+        }
+        rejectsAttribute("tr", "align", "left")
+        rejectsAttribute("td", "scope", "col")
+    }),
+    Test("Closure children never execute", () => {
+        ran: false
+        content: () => { ran = true; "x" }
+        Assertions.signals(Error, () => { Html.div(content) })
+        Assertions.signals(Error, () => { Html.render({ kind: "fragment"; children: Array(content) }) })
+        Assertions.signals(Error, () => { Html.render(content) })
+        Assertions.require(ran == false)
+    }),
+    Test("direct and indirect cycles are rejected", () => {
+        direct: { kind: "fragment"; children: Array() }
+        direct.children = Array(direct)
+        Assertions.signals(Error, () => { Html.render(direct) })
+        first: { kind: "element"; name: "div"; attributes: %{}; children: Array() }
+        second: { kind: "fragment"; children: Array(first) }
+        first.children = Array("a", second)
+        Assertions.signals(Error, () => { Html.render(first) })
+        Assertions.signals(Error, () => { Html.render(Html.p(second)) })
+    }),
+    Test("ordinary DAGs are admitted", () => {
+        leaf: Html.em("e")
+        middle: Html.fragment(leaf, leaf)
+        Assertions.require(Html.render(Html.div(middle, middle)) == "<div><em>e</em><em>e</em><em>e</em><em>e</em></div>")
+    }),
+    Test("malformed structural nodes are rejected before interpretation", () => {
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "a"; attributes: %{"href": "javascript:x"}; children: Array() }) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "p"; attributes: %{"onclick": "x"}; children: Array() }) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "p"; attributes: { id: "x" }; children: Array() }) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "p"; attributes: %{}; children: Array(1) }) })
+        Assertions.signals(Error, () => { Html.render({ kind: "text"; value: "x" }) })
+    })
+]
+tests.freeze()

@@ -50,7 +50,8 @@ canonicalOwners: Array(
     "http",
     "tls",
     "ffi",
-    "markdown"
+    "markdown",
+    "html"
 )
 canonicalOwners.freeze()
 coreCorpora: Array(

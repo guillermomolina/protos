@@ -1,0 +1,149 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: structured node construction.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Html: import("std:html")
+
+tests: [
+    Test("generic and tag-specific constructors agree", () => {
+        generic: Html.element("p", %{"id": "x"}, "text")
+        specific: Html.p(%{"id": "x"}, "text")
+        Assertions.require(generic.kind == "element")
+        Assertions.require(generic.name == "p")
+        Assertions.require(generic.attributes["id"] == "x")
+        Assertions.require(generic.children.size() == 1)
+        Assertions.require(Html.render(generic) == Html.render(specific))
+        Assertions.require(generic !== specific)
+    }),
+    Test("extracted constructors are ordinary Closures", () => {
+        div: Html.div
+        h1: Html.h1
+        Assertions.require(Html.render(div(h1("Title"))) == "<div><h1>Title</h1></div>")
+    }),
+    Test("empty element has empty fresh containers", () => {
+        node: Html.div()
+        Assertions.require(node.attributes.size() == 0)
+        Assertions.require(node.children.size() == 0)
+        Assertions.require(node.slotNames().size() == 4)
+        Assertions.require(Html.render(node) == "<div></div>")
+    }),
+    Test("optional first-position Map supplies attributes", () => {
+        node: Html.span(%{"class": "c"}, "a", "b")
+        Assertions.require(node.attributes["class"] == "c")
+        Assertions.require(node.children.size() == 2)
+    }),
+    Test("a later Map is never an attribute bag", () => {
+        Assertions.signals(Error, () => { Html.div("a", %{"id": "x"}) })
+        Assertions.signals(Error, () => { Html.div(%{"id": "x"}, %{"class": "y"}) })
+    }),
+    Test("children keep their exact order", () => {
+        node: Html.ul(Html.li("1"), Html.li("2"), Html.li("3"))
+        Assertions.require(node.children[0].children[0] == "1")
+        Assertions.require(node.children[2].children[0] == "3")
+        Assertions.require(Html.render(node) == "<ul><li>1</li><li>2</li><li>3</li></ul>")
+    }),
+    Test("fresh node identity and fresh containers", () => {
+        attributes: %{"id": "x"}
+        first: Html.div(attributes, "a")
+        second: Html.div(attributes, "a")
+        Assertions.require(first !== second)
+        Assertions.require(first.attributes !== attributes)
+        Assertions.require(first.attributes !== second.attributes)
+        Assertions.require(first.children !== second.children)
+        fragment: Html.fragment("a")
+        Assertions.require(fragment.slotNames().size() == 2)
+        Assertions.require(Html.fragment() !== Html.fragment())
+        Assertions.require(Html.doctype() !== Html.doctype())
+        Assertions.require(Html.doctype().slotNames().size() == 1)
+    }),
+    Test("newly created node and containers are frozen", () => {
+        node: Html.div(%{"id": "x"}, "a")
+        Assertions.signals(Error, () => { node.kind = "fragment" })
+        Assertions.signals(Error, () => { node.attributes["id"] = "y" })
+        Assertions.signals(Error, () => { node.attributes["class"] = "y" })
+        Assertions.signals(Error, () => { node.children[0] = "b" })
+        fragment: Html.fragment("a")
+        Assertions.signals(Error, () => { fragment.children[0] = "b" })
+        Assertions.signals(Error, () => { Html.doctype().kind = "element" })
+    }),
+    Test("caller-owned inputs remain unchanged and unfrozen", () => {
+        attributes: %{"id": "x"}
+        items: Array("a", "b")
+        node: Html.div(attributes, ...items)
+        attributes["class"] = "later"
+        items[0] = "changed"
+        Assertions.require(attributes.size() == 2)
+        Assertions.require(node.attributes.size() == 1)
+        Assertions.require(node.children[0] == "a")
+        Assertions.require(Html.render(node) == "<div id=\"x\">ab</div>")
+    }),
+    Test("freezing is shallow", () => {
+        child: { kind: "fragment"; children: Array("a") }
+        node: Html.div(child)
+        Assertions.require(node.children[0] === child)
+        child.children = Array("b")
+        Assertions.require(Html.render(node) == "<div>b</div>")
+    }),
+    Test("compatible independently constructed structural data", () => {
+        element: { kind: "element"; name: "em"; attributes: %{"class": "k"}; children: Array("x") }
+        fragment: { kind: "fragment"; children: Array(element, "y") }
+        Assertions.require(Html.render(fragment) == "<em class=\"k\">x</em>y")
+        Assertions.require(Html.render(Html.p(fragment)) == "<p><em class=\"k\">x</em>y</p>")
+        Assertions.require(Html.render({ kind: "doctype" }) == "<!DOCTYPE html>")
+    }),
+    Test("invalid element names and malformed records", () => {
+        for(name in Array("script", "DIV", "Div", "", "svg", "math", "my-element")) {
+            Assertions.signals(Error, () => { Html.element(name) })
+        }
+        Assertions.signals(Error, () => { Html.element(null) })
+        Assertions.signals(Error, () => { Html.element(1) })
+        for(record in Array(
+            { kind: "element"; name: "div"; attributes: %{}; children: Array(); extra: 1 },
+            { kind: "element"; name: "div"; attributes: %{} },
+            { kind: "element"; name: "div"; attributes: Array(); children: Array() },
+            { kind: "element"; name: "div"; attributes: %{}; children: %{} },
+            { kind: "element"; name: "blink"; attributes: %{}; children: Array() },
+            { kind: "fragment" },
+            { kind: "fragment"; children: "x" },
+            { kind: "doctype"; name: "html" },
+            { kind: "comment"; children: Array() },
+            { kind: 1 },
+            { name: "div" }
+        )) {
+            Assertions.signals(Error, () => { Html.render(record) })
+            Assertions.signals(Error, () => { Html.div(record) })
+        }
+        true
+    }),
+    Test("reusable components are ordinary Closures", () => {
+        card: (title, ...body) => {
+            Html.section(%{"class": "card"}, Html.h2(title), ...body)
+        }
+        node: card("T", Html.p("a"), Html.p("b"))
+        Assertions.require(Html.render(node) == "<section class=\"card\"><h2>T</h2><p>a</p><p>b</p></section>")
+    }),
+    Test("variadic arguments and ordinary spread", () => {
+        names: Array("x", "y", "z")
+        list: Html.ol(%{"start": "3"}, ...Arrays.map(names, (name) => Html.li(name)))
+        Assertions.require(Html.render(list) == "<ol start=\"3\"><li>x</li><li>y</li><li>z</li></ol>")
+        Assertions.require(Html.render(Html.fragment(...names)) == "xyz")
+        Assertions.require(Html.render(Html.element("p", ...names)) == "<p>xyz</p>")
+    })
+]
+tests.freeze()

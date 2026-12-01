@@ -1,0 +1,157 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Conservative URI admission for HTML URI attributes. Admission only decides
+//! whether a String may appear in such an attribute: it authenticates no
+//! destination, performs no network, DNS, HTTP, or filesystem access, and
+//! never resolves, normalizes, or rewrites the admitted spelling.
+Uri: import("std:uri")
+
+maximumSize: 2048
+
+lower: (octet) => {
+    if((octet >= 65) && (octet <= 90)) { ^(octet + 32) }
+    octet
+}
+digit: (octet) => { (octet >= 48) && (octet <= 57) }
+letter: (octet) => { (octet >= 97) && (octet <= 122) }
+hex: (octet) => {
+    if(digit(octet)) { ^(octet - 48) }
+    folded: lower(octet)
+    if((folded >= 97) && (folded <= 102)) { ^(folded - 87) }
+    -1
+}
+
+// ASCII case-insensitive comparison against a lowercase ASCII literal.
+same: (text, literal) => {
+    left: Encoding.UTF8.encode(text)
+    right: Encoding.UTF8.encode(literal)
+    if(left.size() != right.size()) { ^false }
+    index: 0
+    while(index < left.size()) {
+        if(lower(left[index]) != right[index]) { ^false }
+        index = index + 1
+    }
+    true
+}
+
+// Literal spaces, ASCII controls, backslashes, malformed percent triplets and
+// percent-encoded control octets are rejected over the complete input.
+screen: (source) => {
+    index: 0
+    while(index < source.size()) {
+        octet: source[index]
+        if((octet <= 32) || (octet >= 127) || (octet == 92)) { fail() }
+        if(octet == 37) {
+            if(index + 2 >= source.size()) { fail() }
+            high: hex(source[index + 1])
+            low: hex(source[index + 2])
+            if((high < 0) || (low < 0)) { fail() }
+            value: high * 16 + low
+            if((value < 32) || (value == 127)) { fail() }
+            index = index + 2
+        }
+        index = index + 1
+    }
+}
+
+// Encoded dots, separators, backslashes and percent signs are ambiguous in a path.
+screenPath: (path) => {
+    source: Encoding.UTF8.encode(path)
+    index: 0
+    while(index < source.size()) {
+        if(source[index] == 37) {
+            value: hex(source[index + 1]) * 16 + hex(source[index + 2])
+            if((value == 46) || (value == 47) || (value == 92) || (value == 37)) { fail() }
+            index = index + 2
+        }
+        index = index + 1
+    }
+}
+
+// Conventional ASCII DNS labels only: no IP literal, IDN, or numeric final label.
+screenHost: (host) => {
+    source: Encoding.UTF8.encode(host)
+    if(source.size() == 0) { fail() }
+    start: 0
+    index: 0
+    last: 0
+    while(index <= source.size()) {
+        if((index == source.size()) || (source[index] == 46)) {
+            if(index == start) { fail() }
+            if((source[start] == 45) || (source[index - 1] == 45)) { fail() }
+            if((index - start >= 4) && (lower(source[start]) == 120) && (lower(source[start + 1]) == 110) &&
+                (source[start + 2] == 45) && (source[start + 3] == 45)) { fail() }
+            last = start
+            start = index + 1
+        }
+        if(index < source.size()) {
+            octet: lower(source[index])
+            ((octet == 46) || (octet == 45) || digit(octet) || letter(octet)).ifFalse(() => { fail() })
+        }
+        index = index + 1
+    }
+    numeric: true
+    scan: last
+    while(scan < source.size()) {
+        if(digit(source[scan]) == false) { numeric = false }
+        scan = scan + 1
+    }
+    if((source.size() - last >= 2) && (source[last] == 48) && (lower(source[last + 1]) == 120)) {
+        numeric = true
+        scan = last + 2
+        while(scan < source.size()) {
+            if(hex(source[scan]) < 0) { numeric = false }
+            scan = scan + 1
+        }
+    }
+    if(numeric) { fail() }
+}
+
+screenPort: (port) => {
+    if(port === null) { ^null }
+    source: Encoding.UTF8.encode(port)
+    if(source.size() == 0) { fail() }
+    value: 0
+    for(octet in source) {
+        digit(octet).ifFalse(() => { fail() })
+        value = value * 10 + (octet - 48)
+        if(value > 65535) { fail() }
+    }
+    if(value < 1) { fail() }
+}
+
+// Answers the exact admitted String or signals an ordinary Error.
+admit: (text) => {
+    String.recognizes(text).ifFalse(() => { fail() })
+    size: text.size()
+    if((size == 0) || (size > maximumSize)) { fail() }
+    source: Encoding.UTF8.encode(text)
+    screen(source)
+    if((source.size() >= 2) && (source[0] == 47) && (source[1] == 47)) { fail() }
+    reference: Uri.parse(text)
+    if(reference.scheme === null) {
+        if(reference.host !== null) { fail() }
+    }
+    if(reference.scheme !== null) {
+        (same(reference.scheme, "http") || same(reference.scheme, "https")).ifFalse(() => { fail() })
+        if(reference.host === null) { fail() }
+        if(reference.userInfo !== null) { fail() }
+        screenHost(reference.host)
+        screenPort(reference.port)
+    }
+    screenPath(reference.path)
+    text
+}

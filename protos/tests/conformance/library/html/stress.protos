@@ -1,0 +1,160 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I179 / D267-C1-R1: bounded stress over locally authored fixtures.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Html: import("std:html")
+JSON: import("std:json/json")
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+decimal: (value) => { JSON.encode(JSON.number(value, 0)) }
+
+// 1024 distinct data-* attributes; `ascending` selects the insertion order.
+manyAttributes: (ascending) => {
+    attributes: Map()
+    index: 0
+    while(index < 1024) {
+        position: index
+        if(ascending == false) { position = 1023 - index }
+        attributes["data-k".concat(decimal(position))] = "v"
+        index = index + 1
+    }
+    attributes
+}
+
+nested: (levels) => {
+    node: "x"
+    count: 0
+    while(count < levels) {
+        node = Html.div(node)
+        count = count + 1
+    }
+    node
+}
+
+tests: [
+    Test("deep structures up to the default depth", () => {
+        expected: repeat("<div>", 128).concat("x", repeat("</div>", 128))
+        Assertions.require(Html.render(nested(128)) == expected)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(nested(129)) })
+    }),
+    Test("many siblings", () => {
+        items: Array("i")
+        while(items.size() < 4096) { items = Array(...items, ...items) }
+        siblings: Arrays.map(items, (text) => Html.li(text))
+        rendered: Html.render(Html.ul(...siblings))
+        Assertions.require(rendered.size() == 4 + 4096 * 10 + 5)
+    }),
+    Test("repeated shared subtrees", () => {
+        node: Html.b("s")
+        count: 0
+        while(count < 12) {
+            node = Html.fragment(node, node)
+            count = count + 1
+        }
+        rendered: Html.render(node)
+        Assertions.require(rendered.size() == 4096 * 8)
+        Assertions.require(rendered == repeat("<b>s</b>", 4096))
+    }),
+    Test("large textual content", () => {
+        text: repeat("abcdefgh", 16384)
+        Assertions.require(Html.render(Html.p(text)) == "<p>".concat(text, "</p>"))
+    }),
+    Test("large Unicode content", () => {
+        text: repeat("\u{e9}\u{1F600}e\u{301}\u{feff}", 8192)
+        rendered: Html.render(Html.p(text))
+        Assertions.require(rendered == "<p>".concat(text, "</p>"))
+        Assertions.require(rendered.size() == 7 + text.size())
+    }),
+    Test("large escapable content", () => {
+        text: repeat("<&>\"'", 16384)
+        Assertions.require(Html.render(text) == repeat("&lt;&amp;&gt;\"'", 16384))
+        Assertions.require(Html.render(Html.p(%{"title": text})) == "<p title=\"".concat(repeat("&lt;&amp;&gt;&quot;&#39;", 16384), "\"></p>"))
+    }),
+    Test("resource rejection before large output materialization", () => {
+        text: repeat("<", 65536)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.p(text), limits: %{"maxOutputBytes": 1024}) })
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.p(text), limits: %{"maxWork": 70000}) })
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.p(%{"title": text}), limits: %{"maxOutputBytes": 1024}) })
+    }),
+    Test("independent repeated invocations are deterministic", () => {
+        document: Html.article(%{"id": "a"; "class": "c"; "data-k": "v"}, Html.h1("T"), Html.p("\u{e9}<"))
+        first: Html.render(document)
+        index: 0
+        while(index < 20) {
+            Assertions.require(Html.render(document) == first)
+            index = index + 1
+        }
+        Assertions.require(first == "<article class=\"c\" data-k=\"v\" id=\"a\"><h1>T</h1><p>\u{e9}&lt;</p></article>")
+    }),
+    // Each entry emits ` data-kN="v"`: 11 octets plus the digits of N, and the
+    // digits of 0..1023 total 2986.
+    Test("many distinct data attributes", () => {
+        attributes: manyAttributes(true)
+        node: Html.div(attributes)
+        Assertions.require(node.attributes.size() == 1024)
+        Assertions.require(attributes.size() == 1024)
+        rendered: Html.render(node)
+        Assertions.require(rendered.size() == 4 + 1024 * 11 + 2986 + 1 + 6)
+        Assertions.require(Html.render(node) == rendered)
+        Assertions.require(Html.render(Html.div(manyAttributes(false))) == rendered)
+        prefix: "<div data-k0=\"v\" data-k1=\"v\" data-k10=\"v\" data-k100=\"v\" data-k1000=\"v\" data-k1001=\"v\""
+        index: 0
+        while(index < prefix.size()) {
+            Assertions.require(rendered[index] == prefix[index])
+            index = index + 1
+        }
+        Assertions.require(attributes.size() == 1024)
+        attributes["data-later"] = "open"
+        Assertions.require(Html.render(node) == rendered)
+    }),
+    Test("insufficient limits over large valid inputs leave later renders intact", () => {
+        node: Html.div(manyAttributes(true))
+        expected: Html.render(node)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxWork": 5000}) })
+        Assertions.require(Html.render(node) == expected)
+        text: repeat("x", 65536)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.p(text), limits: %{"maxOutputBytes": 65536}) })
+        Assertions.require(Html.render(Html.p(text)) == "<p>".concat(text, "</p>"))
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.p(%{"title": text}), limits: %{"maxOutputBytes": 65536}) })
+        Assertions.require(Html.render(Html.p(%{"title": text})) == "<p title=\"".concat(text, "\"></p>"))
+    }),
+    Test("earlier caller-owned inputs survive failures", () => {
+        attributes: %{"id": "keep"}
+        items: Array("a", Html.em("b"))
+        node: Html.div(attributes, ...items)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxNodes": 2}) })
+        Assertions.signals(Error, () => { Html.div(attributes, ...items, 1) })
+        Assertions.require(attributes.size() == 1)
+        Assertions.require(items.size() == 2)
+        attributes["more"] = "open"
+        Assertions.require(Html.render(node) == "<div id=\"keep\">a<em>b</em></div>")
+    })
+]
+tests.freeze()
