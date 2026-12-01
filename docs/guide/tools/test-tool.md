@@ -449,6 +449,31 @@ The repository Makefile provides separate development gates:
 | `make test-protos-foreign` | Independent foreign-provider validation |
 | `make test-all` | Exhaustive Java, Protos and foreign-provider validation |
 | `make check-all` | Existing check controls followed by exhaustive validation |
+| `make test-smoke` | Selected Java smoke methods followed by complete Core/non-library Protos validation |
+| `make test-java-smoke` | Bounded Java/JUnit smoke selection |
+| `make test-java-core` | Complete ordinary Core Java/JUnit coverage |
+| `make test-java-libs` | Complete ordinary Standard Library Java/JUnit coverage |
+| `make test-java` | Complete ordinary Java/JUnit coverage |
+
+Local scoped-target contracts:
+
+- `make test-smoke` is the fast local feedback entry point.
+- The Java smoke selection contains 40 existing methods across 22 test classes.
+- The Protos portion of `make test-smoke` is the complete Core corpus, not a
+  sampled corpus.
+- The Java Core (`make test-java-core`) and Java Standard Library
+  (`make test-java-libs`) selections are complementary.
+- Java scope ownership is maintained in the Makefile and is independent of the
+  Java source-directory layout.
+- Core retains the existing serial-only Java test lane.
+- The Java Standard Library selection does not execute the corresponding
+  ordinary Protos Standard Library corpora. Use the existing
+  `make test-protos-lib LIB=...` target for a particular Protos library.
+- The new local targets do not replace required integrated validation.
+- Do not put Maven selector overrides (such as `-Dtest=...`) in `MVN_FLAGS` when
+  invoking the fixed-scope targets.
+- Distributed CI continues using its existing complete Java coverage and
+  sharding protocol.
 
 Individual owners include hierarchical names such as `math/integer`,
 `math/linear-algebra`, `crypto/sha256`, `crypto/hmac_sha256`, `text/base64url`

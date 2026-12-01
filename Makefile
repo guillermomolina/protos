@@ -69,6 +69,121 @@ JAVA_SERIAL_TESTS := ProtosI026FDapBehaviorTest,ProtosI026FDapTransportTest,Prot
 JAVA_SERIAL_TEST_EXCLUDES := **/ProtosI026FDapBehaviorTest.java,**/ProtosI026FDapTransportTest.java,**/ProtosI116OptimizedDapAcceptanceTest.java,**/ProtosAud007DapPortOwnershipTest.java,**/ProtosTestToolPerf017AdmissionTest.java,**/ProtosWorkspaceRunCliTest.java
 JAVA_PARALLEL_EXCLUDES := $(JAVA_SERIAL_TEST_EXCLUDES)
 JAVA_STRESS_TESTS := ProtosJsonParserStress
+
+# TEST012: Standard Library ownership of ordinary Java tests. Core is the
+# complement of this list within the ordinary suite; source layout is irrelevant.
+JAVA_LIBRARY_TEST_CLASSES := \
+	ProtosTlsClientEngineTest \
+	ProtosTlsTrustTest \
+	ProtosTlsClientIntegrationTest \
+	ProtosHttpClientIntegrationTest \
+	ProtosHttpHostFactoryIntegrationTest \
+	ProtosHttpHostIntegrationTest \
+	ProtosHttpLearningMaterialIntegrationTest \
+	ProtosHttpServerIntegrationTest \
+	ProtosHttpUrlClientIntegrationTest \
+	ProtosHmacSha256FacilityTest \
+	ProtosHmacSha256IntegrationTest \
+	ProtosPasswordArgon2VectorsTest \
+	ProtosPasswordFutureHandoffTest \
+	ProtosPasswordHostedIntegrationTest \
+	ProtosPasswordKdfExecutorTest \
+	ProtosPasswordModuleIntegrationTest \
+	ProtosResolverAuthorityTest \
+	ProtosResolverBackendTest \
+	ProtosResolverLookupFlowTest \
+	ProtosI164ResolverCliTest \
+	ProtosNetworkingIpAddressesModuleTest \
+	ProtosNetworkingIpEndpointsModuleTest \
+	ProtosStandardIpFamilyPlacementTest \
+	ProtosStandardBufferedByteIoPlacementTest \
+	ProtosStandardBufferedByteIoProtocolTest \
+	ProtosBufferedByteIoPlat031FoundationTest \
+	ProtosPerf006Plat031BufferedReaderCPrimeTest \
+	ProtosPerf006Plat031BufferedWriterCPrimeTest \
+	ProtosFilesystemLibraryConformanceTest \
+	ProtosLoggingFacilityTest \
+	ProtosRegexSemanticTransferTest \
+	ProtosRegexUnicodeFacilityTest \
+	ProtosRuntimeMetadataEmbeddingTest \
+	ProtosRuntimeMetadataFacilityTest \
+	ProtosInspectEmbeddingTest \
+	ProtosInspectFacilityTest \
+	ProtosCli010InspectTest \
+	ProtosUriModuleTest \
+	ProtosMathIntegerModuleTest \
+	ProtosMathModuleTest \
+	ProtosMathSqrtAccuracyTest \
+	ProtosStandardLinearAlgebraProtocolTest \
+	ProtosI123CpuKernelEligibilityTest \
+	ProtosCollectionsArrayAlgorithmsModuleTest \
+	ProtosCollectionsArrayReduceSortModuleTest \
+	ProtosCollectionsSetAlgebraModuleTest \
+	ProtosCollectionsSetModuleTest \
+	ProtosCollectionsSetMutationModuleTest \
+	ProtosCsvModuleTest \
+	ProtosJsonDataModelModuleTest \
+	ProtosTomlClosureConformanceTest \
+	ProtosTomlDataModelModuleTest \
+	ProtosTomlEncoderDeepContainerRegressionTest \
+	ProtosTomlParserArrayOfTablesRegressionTest \
+	ProtosTomlParserFlatDocumentRegressionTest \
+	ProtosTomlParserLexicalKeyRegressionTest \
+	ProtosTomlParserLexicalStringTriviaRegressionTest \
+	ProtosTomlParserNestedValueRegressionTest \
+	ProtosTomlParserPathRegressionTest \
+	ProtosTomlParserFloatTemporalRegressionTest \
+	ProtosTomlParserIntegerRegressionTest \
+	ProtosCommandLineModuleTest \
+	ProtosCommandLineSpecModuleTest \
+	ProtosCommandLineResultModelTest \
+	ProtosLib029SqliteLifecycleTest
+
+JAVA_TEST_EMPTY :=
+JAVA_TEST_SPACE := $(JAVA_TEST_EMPTY) $(JAVA_TEST_EMPTY)
+JAVA_TEST_COMMA := ,
+
+JAVA_LIBRARY_TEST_SELECTORS := $(subst $(JAVA_TEST_SPACE),$(JAVA_TEST_COMMA),$(strip $(JAVA_LIBRARY_TEST_CLASSES)))
+
+JAVA_LIBRARY_TEST_EXCLUDES := $(subst $(JAVA_TEST_SPACE),$(JAVA_TEST_COMMA),$(strip $(foreach class,$(JAVA_LIBRARY_TEST_CLASSES),**/$(class).java)))
+
+JAVA_CORE_PARALLEL_EXCLUDES := $(JAVA_PARALLEL_EXCLUDES),$(JAVA_LIBRARY_TEST_EXCLUDES)
+
+# TEST012: exact Java smoke method selection (40 methods, 22 Core classes).
+# The backslash keeps GNU Make from treating `#` as a comment.
+JAVA_SMOKE_TEST_METHODS := \
+	ProtosLexerTest\#lexesExactlyTheSixReservedWords+rejectsMalformedCommittedNumericSequences \
+	ProtosParserFoundationTest\#parsesFoundationPrimaryExpressionsAcrossLogicalLines+parseErrorsCarryTheUnexpectedTokenSpan \
+	ProtosParserMatchTest\#i176ParsesBasicContextualMatch \
+	CanonicalizerFoundationTest\#canonicalizesProgramSequenceInSourceOrder \
+	CanonicalizerCallTest\#lowersMemberCallToCanonicalSend+lowersContextualWhileToOrdinaryWhileTrueSend \
+	ProtosSourceCompilerTest\#compilesCompleteSourceThroughParserCanonicalizerAndBytecodeLowerer+compiledObjectSourceUsesOrdinaryObjectExecution+boundedSourceCompilationPreservesClosureInvocation \
+	CanonicalObjectExecutionTest\#bareObjectUsesObjectAsParentAndReturnsConstructedObject \
+	CanonicalExplicitMemberMutationExecutionTest\#explicitCreationCreatesLocalSlotAndReturnsRhs+explicitAssignmentUpdatesLocalSlotAndReturnsRhs \
+	ProtosPolymorphicInvocationTest\#objectCallAnswersExactCustomConstructIdentity+nestedCallInsideClosureUsesCallableLowering \
+	CanonicalClosureMaterializationTest\#closureCapturesCurrentThenExistingLexicalContextsByReference+closureMaterializationDoesNotExecuteItsBody \
+	ProtosLongRepresentationTest\#canonicalizesTheEntireSignedLongRangeToTheLongRepresentation+smallArithmeticStaysSmallAndOverflowPromotesExactly \
+	ProtosFloatInteropTest\#finiteFloatExportsOnlyExactNumericConversions+negativeZeroPreservesSignAndNeverClaimsIntegralConversion \
+	ProtosCoreBootstrapTest\#bootstrapsContextPrototypeFromDistributableCoreSource+publishesTheCompleteSharedStandardGraphFrozen \
+	ProtosActorBootstrapTest\#canonicalBootstrapLoadsActorLocalModuleAndInstallsExactBehavior+executionDomainCarriesCurrentActorReferenceWithoutGlobalState \
+	ProtosParallelPolyglotContextRoutingTest\#siblingAndNestedPUseTheOwningProcessContext \
+	ProtosStandardFutureProtocolTest\#firstTerminalWinsUnderRace \
+	ProtosStandardPolyglotEmbeddingTest\#standardJavaExampleExecutesATopLevelClosure+twoContextsAreIndependent+guestFloatAndBooleanRoundTripsPreserveTheirOrigin \
+	ProtosCliTest\#cliPrintRunsProtosSourceThroughProcessStdoutWithoutDoubleEcho+printArityFailuresAreOrdinaryProtosErrors \
+	ProtosTestToolCaseSelectionPublicIntegrationTest\#listCasesProjectsAuthoritativeCasePlanWithoutProgress+listCasesComposesWithExactSelectionInCasePlanOrder \
+	ProtosByteIoReadDeliveryTest\#callbackInsideTheBackendCallKeepsItsSynchronousBehavior+duplicateLateCallbacksHaveOneSemanticEffect \
+	ProtosStandardLibraryModuleResolverTest\#importAnswersThePublicObjectCachedPerActor \
+	ProtosArrayInteropTest\#arrayExportsExactDenseIndexedState+arrayInteropIsReadOnlyEvenWhenGuestArrayIsMutable
+
+JAVA_SMOKE_TEST_SELECTORS := $(subst $(JAVA_TEST_SPACE),$(JAVA_TEST_COMMA),$(strip $(JAVA_SMOKE_TEST_METHODS)))
+
+# TEST012: class-parallel JUnit settings for the local scoped targets.
+JAVA_LOCAL_PARALLEL_FLAGS = \
+	-Djunit.jupiter.execution.parallel.enabled=true \
+	-Djunit.jupiter.execution.parallel.mode.default=same_thread \
+	-Djunit.jupiter.execution.parallel.mode.classes.default=concurrent \
+	-Djunit.jupiter.execution.parallel.config.strategy=fixed \
+	-Djunit.jupiter.execution.parallel.config.fixed.parallelism=$(JAVA_TEST_JOBS)
 # TEST008: retained current-run log and slow-test guard for `make test-java`.
 JAVA_TEST_LOG := target/test-java.log
 JAVA_SUREFIRE_REPORTS := target/surefire-reports
@@ -124,7 +239,7 @@ TRUFFLE_ROOT_SELECTOR ?=
 TRUFFLE_ROOT_EXPANSION ?= method
 TRUFFLE_ROOT_DUMP_LEVEL ?= 1
 
-.PHONY: prepare-java-test-shards prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native clean-native build-posix-process-library
+.PHONY: prepare-java-test-shards prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-java-core test-java-libs test-java-smoke test-smoke test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native clean-native build-posix-process-library
 
 help:
 	@printf '%s\n' \
@@ -142,7 +257,11 @@ help:
 		'  make test-native    Rebuild Native and run CLI regression + Native TLS JUnit' \
 		'  make clean-native   Remove Native-specific build and test artifacts' \
 		'  make test           Run Java, core Protos and foreign-provider tests' \
+		'  make test-smoke       Run Java smoke tests and complete Protos Core tests' \
+		'  make test-java-smoke  Run the selected Java/JUnit smoke methods' \
 		'  make test-java      Run the ordinary Java/JUnit test suite' \
+		'  make test-java-core   Run all ordinary Core Java/JUnit tests' \
+		'  make test-java-libs   Run all ordinary Standard Library Java/JUnit tests' \
 		'  make test-java-stress  Run explicit Java stress validation' \
 		'  make check-local-range-index-pe  Static LocalRangeAccessor PE-index guard:' \
 		'                      self-tests, baseline and PE-reachability checks' \
@@ -249,6 +368,50 @@ clean-native:
 	rm -rf target/native
 	rm -f $(NATIVE_INIT_ARGS)
 	rm -rf $(NATIVE_TLS_TESTS_BIN) $(NATIVE_TLS_TEST_REPORTS) $(NATIVE_TLS_TEST_IDS)
+
+# TEST012: complete local Core JUnit coverage, preserving the serial lane.
+test-java-core:
+	rm -rf target/java-test-reports/local-core-parallel target/java-test-reports/local-core-serial
+	$(MVN) $(MVN_FLAGS) \
+		$(JAVA_LOCAL_PARALLEL_FLAGS) \
+		"-Dsurefire.excludes=$(JAVA_CORE_PARALLEL_EXCLUDES)" \
+		-Dprotos.surefire.reports=$(abspath target/java-test-reports/local-core-parallel) \
+		-DfailIfNoTests=true \
+		test
+	$(MVN) $(MVN_FLAGS) \
+		-Djunit.jupiter.execution.parallel.enabled=false \
+		"-Dtest=$(JAVA_SERIAL_TESTS)" \
+		-Dprotos.surefire.reports=$(abspath target/java-test-reports/local-core-serial) \
+		-DfailIfNoTests=true \
+		-Dsurefire.failIfNoSpecifiedTests=true \
+		test
+
+# TEST012: complete local Standard Library JUnit coverage.
+test-java-libs:
+	rm -rf target/java-test-reports/local-libs
+	$(MVN) $(MVN_FLAGS) \
+		$(JAVA_LOCAL_PARALLEL_FLAGS) \
+		"-Dtest=$(JAVA_LIBRARY_TEST_SELECTORS)" \
+		-Dprotos.surefire.reports=$(abspath target/java-test-reports/local-libs) \
+		-DfailIfNoTests=true \
+		-Dsurefire.failIfNoSpecifiedTests=true \
+		test
+
+# TEST012: bounded local JUnit smoke coverage.
+test-java-smoke:
+	rm -rf target/java-test-reports/local-smoke
+	$(MVN) $(MVN_FLAGS) \
+		$(JAVA_LOCAL_PARALLEL_FLAGS) \
+		"-Dtest=$(JAVA_SMOKE_TEST_SELECTORS)" \
+		-Dprotos.surefire.reports=$(abspath target/java-test-reports/local-smoke) \
+		-DfailIfNoTests=true \
+		-Dsurefire.failIfNoSpecifiedTests=true \
+		test
+
+# TEST012: fast local feedback with full Protos Core coverage.
+test-smoke:
+	$(MAKE) --no-print-directory test-java-smoke
+	$(MAKE) --no-print-directory test-protos PROTOS_TEST_SHARD_COUNT=1 PROTOS_TEST_SHARD_INDEX=1
 
 # Recursive phases serialize Java and shared artifact preparation even under -j.
 test test-all test-selective:

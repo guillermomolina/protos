@@ -307,6 +307,12 @@ provider validation, preparing the packaged Protos artifact once.
 supported unambiguous family, including its complete registered corpus.
 - `make test-all`: exhaustive integrated Java, Protos and foreign-provider validation.
 - `make check-all`: existing `make check` controls followed by `make test-all`.
+- `make test-smoke`: fast local feedback using the bounded Java smoke selection
+and the complete unsharded core/non-library Protos suite.
+- `make test-java-smoke`: bounded selection of existing Java/JUnit methods.
+- `make test-java-core`: complete ordinary Core Java/JUnit coverage, preserving
+the serial-only lane.
+- `make test-java-libs`: complete ordinary Standard Library Java/JUnit coverage.
 
 `CORE` identifies ordinary integrated validation; `SELECTIVE` adds all libraries in
 the conservative affected dependency closure. A library outside that closure is
@@ -319,6 +325,10 @@ Follow **Interactive validation handoff** from cheapest evidence to required
 integrated validation. Accumulate focal evidence and do not repeatedly request
 expensive gates after each intermediate edit. Pay for the final required gate
 after the definitive delta and dependency closure are stable.
+`make test-smoke`, `make test-java-smoke`, `make test-java-core` and
+`make test-java-libs` MAY provide early focused feedback before paying for the
+integrated validation required by the definitive affected scope; they never
+replace or waive it.
 
 Expensive validation belongs to exact candidate bytes and relevant dependency 
 state. A pure credential/network/push retry does not invalidate already-passing 

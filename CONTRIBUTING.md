@@ -89,6 +89,29 @@ coverage. Ordinary validation includes
 local slow-test telemetry and reduced-contention confirmation. CI timing remains
 advisory; test outcomes determine acceptance.
 
+For fast local feedback during development, use:
+
+```bash
+make test-smoke
+```
+
+It runs a bounded selection of existing Java/JUnit smoke methods followed by the
+complete core/non-library Protos suite. Combine it with complete focused tests for
+the affected component. Java scope targets are also available:
+
+```bash
+make test-java-core
+make test-java-libs
+make test-java-smoke
+```
+
+`make test-java-core` and `make test-java-libs` cover complementary halves of the
+ordinary Java suite. These targets provide early feedback only: smoke success does
+not show that all Java tests or all Standard Library tests passed, and none of
+these targets replaces the integrated acceptance evidence (`make test`,
+`make test-all`, `make check`, `make check-all`, Native validation) that the
+change's impact requires.
+
 GitHub Actions runs independent `prepare`, `compilerability`, `java-parallel`,
 `java-serial`, `protos-plan`, `protos-suite`, `protos-foreign`, and `native-image`
 jobs followed by `aggregate`. Preparation compiles test classes without running them and publishes
