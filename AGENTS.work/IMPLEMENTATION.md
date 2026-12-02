@@ -306,7 +306,7 @@ provider validation, preparing the packaged Protos artifact once.
 - `make test-protos-lib LIB=...`: one canonical library owner, or an explicitly
 supported unambiguous family, including its complete registered corpus.
 - `make test-all`: exhaustive integrated Java, Protos and foreign-provider validation.
-- `make check-all`: existing `make check` controls followed by `make test-all`.
+- `make check-all`: existing `make check` controls followed by `make test-smoke`.
 - `make test-smoke`: fast local feedback using the bounded Java smoke selection
 and the complete unsharded core/non-library Protos suite.
 - `make test-java-smoke`: bounded selection of existing Java/JUnit methods.

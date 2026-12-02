@@ -211,4 +211,88 @@ while(infraPassed && (infraIndex < infraExpected.size())) {
     infraIndex = infraIndex + 1
 }
 
-passed && infraPassed && lifecyclePassed
+// Owner-derived progress groups retain exact failure attribution.
+RepositorySuite: import("./RepositorySuite.protos")
+SuiteGraph: import("./SuiteGraph.protos")
+Arrays: import("std:collections/array")
+
+conformanceLeaf: Arrays.filter(
+    SuiteGraph.flattenLeaves(RepositorySuite.root),
+    (leaf) => leaf.id == "protos/conformance"
+)[0]
+
+ownerKeys: Array(
+    Array("library/html/construction.protos", "fixture/failure"),
+    Array("library/json/import-surface.protos", "fixture/success")
+)
+
+ownerAssignment:
+    RepositorySuite.progressGroupAssignment(
+        conformanceLeaf,
+        ownerKeys
+    )
+
+ownerLines: Array()
+
+emitOwner: (line) => {
+    ownerLines = Array(...ownerLines, line)
+    null
+}
+
+htmlIndex: ownerAssignment.caseGroupIndexes[0]
+jsonIndex: ownerAssignment.caseGroupIndexes[1]
+
+jsonState:
+    Progress.begin(ownerAssignment.names[jsonIndex], 1, emitOwner)
+
+htmlState:
+    Progress.begin(ownerAssignment.names[htmlIndex], 1, emitOwner)
+
+ownerObservers: Map()
+ownerObservers[jsonIndex] = Progress.observer(jsonState)
+ownerObservers[htmlIndex] = Progress.observer(htmlState)
+
+ownerFailureReference:
+    "protos/corpus/conformance:library/html/construction.protos::fixture/failure"
+
+ownerObservers[htmlIndex](
+    failSpec,
+    failEvaluation,
+    false,
+    ownerFailureReference
+)
+
+ownerObservers[jsonIndex](
+    passSpec,
+    passEvaluation,
+    false
+)
+
+Progress.finishPhase(jsonState, false)
+Progress.finishPhase(htmlState, false)
+
+Progress.finishInvocation(
+    Array(jsonState, htmlState),
+    "completed",
+    emitOwner
+)
+
+ownerExpected: Array(
+    "[conformance/standard-library/json] 0/1",
+    "[conformance/standard-library/html] 0/1",
+    "[conformance/standard-library/html] FAIL " + ownerFailureReference,
+    "[conformance/standard-library/json] 1/1 passed",
+    "[conformance/standard-library/html] 1/1 failed=1",
+    "1 passed, 1 failed"
+)
+
+ownerPassed: (htmlIndex != jsonIndex) &&
+    (ownerLines.size() == ownerExpected.size())
+
+ownerIndex: 0
+while(ownerPassed && (ownerIndex < ownerExpected.size())) {
+    ownerPassed = ownerLines[ownerIndex] == ownerExpected[ownerIndex]
+    ownerIndex = ownerIndex + 1
+}
+
+passed && infraPassed && lifecyclePassed && ownerPassed

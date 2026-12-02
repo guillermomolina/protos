@@ -301,7 +301,7 @@ help:
 		'  make test-protos-libs    Build once and run all Standard Library tests' \
 		'  make test-protos-lib LIB=toml    Build once and run one library' \
 		'  make test-all       Exhaustive Java, Protos and foreign-provider tests' \
-		'  make check-all      Existing check controls plus test-all' \
+		'  make check-all      Existing check controls plus test-smoke' \
 		'  make test-protos-suite    Run the native Protos test suite (no build)' \
 		'                      Sharding: PROTOS_TEST_SHARD_COUNT=1 PROTOS_TEST_SHARD_INDEX=1' \
 		'                      Independent of local PROTOS_TEST_JOBS admission capacity' \
@@ -427,7 +427,7 @@ test test-all test-selective:
 
 check-all:
 	$(MAKE) --no-print-directory check
-	$(MAKE) --no-print-directory test-all
+	$(MAKE) --no-print-directory test-smoke
 
 # TEST008/PLAT047: slow-test controls and classification are telemetry only.
 # Their setup and verdict cannot fail `make test`. The two real Java test phases

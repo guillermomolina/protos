@@ -68,20 +68,31 @@ final class ProtosTestToolTool011ProgressGroupingTest {
     /** Selector used where only the casePath matters; TOOL012 subdivides toml-official by it. */
     private static final String SELECTOR = "invalid/tool011/case";
 
-    /** Conformance groups independent of retained Cases (TOOL012 toml-official is not). */
-    private static final List<String> CONFORMANCE_GROUPS =
+    private static final String STANDARD_LIBRARY_GROUP = "conformance/standard-library/";
+
+    private static final String MARKDOWN_OFFICIAL = "conformance/standard-library/markdown-official";
+
+    /** Fixed Core conformance groups preceding the Standard Library section. */
+    private static final List<String> CORE_GROUPS_BEFORE_LIBRARIES =
             List.of(
                     "conformance/values",
                     "conformance/object-model",
                     "conformance/control-concurrency",
-                    "conformance/io",
-                    "conformance/standard-library/toml",
-                    "conformance/standard-library/markdown",
-                    "conformance/standard-library/xml",
-                    "conformance/standard-library/collections",
-                    "conformance/standard-library/data-text-test",
-                    "conformance/language-surface",
-                    "conformance/regression-maturity");
+                    "conformance/io");
+
+    /** Fixed Core conformance groups following the Standard Library section. */
+    private static final List<String> CORE_GROUPS_AFTER_LIBRARIES =
+            List.of("conformance/language-surface", "conformance/regression-maturity");
+
+    /**
+     * Conformance groups independent of retained Cases: the Core descriptors only. Library groups,
+     * official subgroups included, appear only when they own a retained Case.
+     */
+    private static final List<String> CORE_CONFORMANCE_GROUPS = coreConformanceGroups();
+
+    /** Independently specified owner-derived names of representative ordinary library paths. */
+    private static final Map<String, String> REPRESENTATIVE_LIBRARY_GROUPS =
+            representativeLibraryGroups();
 
     /** Every accepted current non-library first casePath component and its owning group. */
     private static final Map<String, String> CONFORMANCE_ROOTS = conformanceRoots();
@@ -154,12 +165,13 @@ final class ProtosTestToolTool011ProgressGroupingTest {
 
         Map<String, List<String>> actual = leafGroups(pairs);
         Map<String, List<String>> expected = new LinkedHashMap<>();
-        expected.put("protos/conformance", CONFORMANCE_GROUPS);
+        expected.put("protos/conformance", CORE_CONFORMANCE_GROUPS);
         ORDINARY_LEAF_GROUPS.forEach((id, name) -> expected.put(id, emptyPlanGroups(id, name)));
 
         assertEquals(expected, actual);
         // LIB025: the subdivided HTTP leaf presents no group without retained Cases.
-        assertEquals(42, actual.values().stream().mapToInt(List::size).sum());
+        // TOOL016: an empty conformance plan presents no empty library group.
+        assertEquals(37, actual.values().stream().mapToInt(List::size).sum());
     }
 
     @Test
@@ -186,7 +198,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
             List<String> names = strings(arrayAt(pair, 1));
             order.add(id);
             if (id.equals("protos/conformance")) {
-                assertEquals(CONFORMANCE_GROUPS, names);
+                assertEquals(CORE_CONFORMANCE_GROUPS, names);
             } else {
                 assertEquals(emptyPlanGroups(id, ORDINARY_LEAF_GROUPS.get(id)), names, id);
             }
@@ -213,7 +225,13 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         paths.add("library/xml/official/suite/reject-03.protos");
         paths.add("library/xml/official/suite/profile-reject-26.protos");
         paths.add("library/text/tool011.protos");
+        paths.add("library/text/base64url/tool011.protos");
+        paths.add("library/text/base64urlx/tool011.protos");
         paths.add("library/test/nested/tool011.protos");
+        paths.add("library/runtime/tool011.protos");
+        paths.add("library/inspect/tool011.protos");
+        paths.add("library/math/integer/tool011.protos");
+        paths.add("library/crypto/sha256/tool011.protos");
         paths.add("library/toml/tool011.protos");
         paths.add("library/toml/official/tool011.protos");
         paths.add("library/toml/official/suite/tool011.protos");
@@ -221,6 +239,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         paths.add("library/markdown/official/suite/tool011.protos");
         paths.add("library/html/tool011.protos");
         paths.add("library/html/construction.protos");
+        paths.addAll(REPRESENTATIVE_LIBRARY_GROUPS.keySet());
         int synthetic = paths.size();
 
         for (String line : Files.readAllLines(CONFORMANCE_MANIFEST, StandardCharsets.UTF_8)) {
@@ -240,40 +259,54 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         }
         literal.append(')');
 
-        ProtosArrayValue names =
+        // Each entry pairs the production progress name with the authoritative owner
+        // answered by the hosted Protos ownership classifier (null for Core).
+        ProtosArrayValue pairs =
                 assertInstanceOf(
                         ProtosArrayValue.class,
                         completed(
                                 PRELUDE
+                                        + "Ownership: import(\"./RepositoryTestOwnership.protos\")\n"
                                         + "Arrays.map("
                                         + literal
-                                        + ", (path) => RepositorySuite.progressGroupName("
+                                        + ", (path) => Array(RepositorySuite.progressGroupName("
                                         + "conformance, path, \""
                                         + SELECTOR
-                                        + "\"))"));
+                                        + "\"), Ownership.classify(conformance.corpus, path)))"));
 
-        assertEquals(paths.size(), names.indexedSize());
+        assertEquals(paths.size(), pairs.indexedSize());
         Set<String> observedGroups = new LinkedHashSet<>();
         for (int index = 0; index < paths.size(); index++) {
             String path = paths.get(index);
-            String expected = expectedConformanceGroup(path);
+            ProtosArrayValue pair = arrayAt(pairs, index);
+            Object ownerValue = pair.indexedAt(1);
+            String owner =
+                    ownerValue instanceof ProtosStringValue string ? string.value() : null;
+            assertEquals(path.startsWith("library/"), owner != null, path);
+            String expected = expectedConformanceGroup(path, owner);
             assertNotNull(expected, () -> "unclassified current conformance root: " + path);
-            assertEquals(expected, stringAt(names, index), path);
+            assertEquals(expected, stringAt(pair, 0), path);
+            String representative = REPRESENTATIVE_LIBRARY_GROUPS.get(path);
+            if (representative != null) {
+                assertEquals(representative, stringAt(pair, 0), path);
+            }
             observedGroups.add(expected);
         }
-        Set<String> expectedGroups = new LinkedHashSet<>(CONFORMANCE_GROUPS);
-        expectedGroups.add(TOML_OFFICIAL + "/invalid/tool011");
-        expectedGroups.add(
-                "conformance/standard-library/markdown-official/invalid/tool011");
-        expectedGroups.add(XML_OFFICIAL + "/accept-00");
-        expectedGroups.add(XML_OFFICIAL + "/reject-03");
-        expectedGroups.add(XML_OFFICIAL + "/profile-reject-26");
-        for (String path : paths.subList(synthetic, paths.size())) {
-            if (path.substring(0, path.lastIndexOf('/')).equals("library/xml/official/suite")) {
-                expectedGroups.add(expectedConformanceGroup(path));
-            }
+        assertTrue(observedGroups.containsAll(CORE_CONFORMANCE_GROUPS), observedGroups::toString);
+        assertTrue(observedGroups.containsAll(REPRESENTATIVE_LIBRARY_GROUPS.values()));
+        for (String expected :
+                List.of(
+                        TOML_OFFICIAL + "/invalid/tool011",
+                        MARKDOWN_OFFICIAL + "/invalid/tool011",
+                        XML_OFFICIAL + "/accept-00",
+                        XML_OFFICIAL + "/reject-03",
+                        XML_OFFICIAL + "/profile-reject-26",
+                        STANDARD_LIBRARY_GROUP + "toml",
+                        STANDARD_LIBRARY_GROUP + "markdown",
+                        STANDARD_LIBRARY_GROUP + "xml")) {
+            assertTrue(observedGroups.contains(expected), expected);
         }
-        assertEquals(expectedGroups, observedGroups);
+        assertFalse(observedGroups.contains(STANDARD_LIBRARY_GROUP + "data-text-test"));
     }
 
     @Test
@@ -310,13 +343,17 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                                         Array(assignment.names, Arrays.map(assignment.caseGroupIndexes, (index) => assignment.names[index]))
                                         """));
 
-        List<String> expected = new ArrayList<>(CONFORMANCE_GROUPS);
-        expected.add(4, TOML_OFFICIAL + "/invalid/array");
-        expected.add(6, "conformance/standard-library/markdown-official/commonmark/blocks");
-        expected.addAll(8, List.of(
+        // Only groups owning a retained Case follow the fixed Core descriptors;
+        // each official block keeps its position and precedes its ordinary group.
+        List<String> expected = new ArrayList<>(CORE_GROUPS_BEFORE_LIBRARIES);
+        expected.add(TOML_OFFICIAL + "/invalid/array");
+        expected.add(MARKDOWN_OFFICIAL + "/commonmark/blocks");
+        expected.addAll(List.of(
                 XML_OFFICIAL + "/reject-03",
                 XML_OFFICIAL + "/accept-00",
-                XML_OFFICIAL + "/profile-reject-26"));
+                XML_OFFICIAL + "/profile-reject-26",
+                STANDARD_LIBRARY_GROUP + "xml"));
+        expected.addAll(CORE_GROUPS_AFTER_LIBRARIES);
         assertEquals(expected, strings(arrayAt(result, 0)));
         assertEquals(
                 List.of(
@@ -333,7 +370,14 @@ final class ProtosTestToolTool011ProgressGroupingTest {
 
     @Test
     void unknownOrMalformedConformancePathsFailClosed() throws Exception {
-        assertConformancePathsSignal(List.of("unknown/a.protos", "main/a.protos", "integer.protos"));
+        assertConformancePathsSignal(
+                List.of(
+                        "unknown/a.protos",
+                        "main/a.protos",
+                        "integer.protos",
+                        "integer//a.protos",
+                        "/integer/a.protos",
+                        ""));
         // PERF048-B: the class's one independent uncaught root failure witness.
         assertFailed(
                 PRELUDE
@@ -354,7 +398,13 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                         "library/unknown/a.protos",
                         "library/toml/other/a.protos",
                         "library/markdown/other/a.protos",
-                        "library/markdown/official/upstream/a.protos"));
+                        "library/markdown/official/a.protos",
+                        "library/markdown/official/upstream/a.protos",
+                        "library/xml/official/suite/a.txt",
+                        "library/textual/a.protos",
+                        "library/htmlx/a.protos",
+                        "library/math/a.protos",
+                        "library/toml-extra/a.protos"));
     }
 
     /**
@@ -455,6 +505,120 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                 exact.err());
     }
 
+    /**
+     * TOOL016: real sources of formerly grouped libraries present under their owner-derived groups,
+     * in canonical owner order, for a selected, an exact-Case and a sharded invocation.
+     */
+    @Test
+    void representativeLibrarySourcesPresentOwnerDerivedGroups() {
+        // Source, in canonical owner presentation order, and its owner-derived group.
+        Map<String, String> sources = new LinkedHashMap<>();
+        sources.put("library/json/import-surface.protos", STANDARD_LIBRARY_GROUP + "json");
+        sources.put("library/text/ansi.protos", STANDARD_LIBRARY_GROUP + "text");
+        sources.put("library/test/assertions-require.protos", STANDARD_LIBRARY_GROUP + "test");
+        sources.put("library/runtime/info.protos", STANDARD_LIBRARY_GROUP + "runtime");
+        sources.put("library/html/construction.protos", STANDARD_LIBRARY_GROUP + "html");
+        List<String> selectorList = new ArrayList<>();
+        for (String source : List.of(
+                "library/html/construction.protos",
+                "library/json/import-surface.protos",
+                "library/text/ansi.protos",
+                "library/runtime/info.protos",
+                "library/test/assertions-require.protos")) {
+            selectorList.add("--file");
+            selectorList.add(conformanceFile(source));
+        }
+        String[] selectors = selectorList.toArray(String[]::new);
+        List<String[]> listed = listCases(selectors);
+
+        Map<String, Integer> expected = expectedGroupTotals(listed, sources);
+        assertEquals(listed.size(), expected.values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(List.copyOf(sources.values()), List.copyOf(expected.keySet()));
+
+        R result = run(concat(new String[] {"test"}, selectors));
+
+        assertEquals(0, result.code(), result::err);
+        Map<String, Integer> groups = groupStarts(result.err());
+        assertEquals(List.copyOf(expected.keySet()), List.copyOf(groups.keySet()));
+        assertEquals(expected, groups);
+        assertEquals(expected.keySet(), groupLabels(result.err()));
+        assertFalse(result.err().contains("data-text-test"), result::err);
+        assertTrue(
+                result.err().endsWith(listed.size() + " passed, 0 failed\n"), result::err);
+
+        // The exact Case comes from the same listing.
+        String ref = null;
+        for (String[] entry : listed) {
+            if (entry[1].contains(":library/html/construction.protos::")) {
+                ref = entry[0];
+                break;
+            }
+        }
+        assertNotNull(ref);
+        R exact = run(concat(concat(new String[] {"test"}, selectors), new String[] {"--case", ref}));
+        assertEquals(0, exact.code(), exact::err);
+        assertEquals(
+                "[conformance/standard-library/html] 0/1\n"
+                        + "[conformance/standard-library/html] 1/1 passed\n"
+                        + "1 passed, 0 failed\n",
+                exact.err());
+
+        // Each shard lists the ordered round-robin projection of the unsharded listing;
+        // the shards are complete and pairwise disjoint.
+        List<String> shardOne = new ArrayList<>();
+        List<String> shardTwo = new ArrayList<>();
+        for (int index = 0; index < listed.size(); index++) {
+            (index % 2 == 0 ? shardOne : shardTwo).add(listed.get(index)[0]);
+        }
+        String[] firstShard = {"--shard-count", "2", "--shard-run", "1"};
+        List<String[]> firstListed = listCases(concat(selectors, firstShard));
+        List<String[]> secondListed =
+                listCases(concat(selectors, new String[] {"--shard-count", "2", "--shard-run", "2"}));
+        assertEquals(shardOne, refs(firstListed));
+        assertEquals(shardTwo, refs(secondListed));
+        Set<String> union = new LinkedHashSet<>(refs(firstListed));
+        for (String shardRef : refs(secondListed)) {
+            assertTrue(union.add(shardRef), shardRef);
+        }
+        assertEquals(new LinkedHashSet<>(refs(listed)), union);
+
+        // One representative shard executes; its group totals match its own listing.
+        Map<String, Integer> shardExpected = expectedGroupTotals(firstListed, sources);
+        R shard = run(concat(concat(new String[] {"test"}, selectors), firstShard));
+        assertEquals(0, shard.code(), shard::err);
+        Map<String, Integer> shardGroups = groupStarts(shard.err());
+        assertEquals(List.copyOf(shardExpected.keySet()), List.copyOf(shardGroups.keySet()));
+        assertEquals(shardExpected, shardGroups);
+        assertEquals(shardExpected.keySet(), groupLabels(shard.err()));
+        assertTrue(
+                shard.err().endsWith(firstListed.size() + " passed, 0 failed\n"), shard::err);
+    }
+
+    /** Ordered group totals of a listing, in the order of `sources`, omitting empty groups. */
+    private static Map<String, Integer> expectedGroupTotals(
+            List<String[]> listed, Map<String, String> sources) {
+        Map<String, Integer> totals = new LinkedHashMap<>();
+        int counted = 0;
+        for (Map.Entry<String, String> source : sources.entrySet()) {
+            int count =
+                    countDisplayed(listed, "protos/corpus/conformance:" + source.getKey() + "::");
+            if (count > 0) {
+                totals.put(source.getValue(), count);
+            }
+            counted += count;
+        }
+        assertEquals(listed.size(), counted);
+        return totals;
+    }
+
+    private static List<String> refs(List<String[]> listed) {
+        List<String> refs = new ArrayList<>();
+        for (String[] entry : listed) {
+            refs.add(entry[0]);
+        }
+        return refs;
+    }
+
     private static Map<String, String> conformanceRoots() {
         Map<String, String> roots = new LinkedHashMap<>();
         for (String root :
@@ -497,8 +661,12 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         return Map.copyOf(roots);
     }
 
-    /** Test-side oracle mirroring the ratified TOOL011 conformance policy. */
-    private static String expectedConformanceGroup(String path) {
+    /**
+     * Test-side oracle of the conformance presentation policy. The ordinary library owner is the
+     * authoritative one answered by the hosted Protos classifier; this oracle never reimplements
+     * ownership, only the official-corpus subdivision contracts and the Core descriptors.
+     */
+    private static String expectedConformanceGroup(String path, String owner) {
         String directory = path.substring(0, path.lastIndexOf('/'));
         if (directory.equals("library/xml")) {
             return "conformance/standard-library/xml";
@@ -522,21 +690,40 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         if (directory.equals("library/toml")) {
             return "conformance/standard-library/toml";
         }
-        if (directory.equals("library/collections")
-                || directory.startsWith("library/collections/")) {
-            return "conformance/standard-library/collections";
-        }
-        for (String data : List.of(
-                "library/json", "library/text", "library/test", "library/runtime",
-                "library/inspect", "library/html")) {
-            if (directory.equals(data) || directory.startsWith(data + "/")) {
-                return "conformance/standard-library/data-text-test";
-            }
-        }
         if (path.startsWith("library/")) {
-            return null;
+            if (owner == null
+                    || owner.equals("toml")
+                    || owner.equals("markdown")
+                    || owner.equals("xml")) {
+                return null;
+            }
+            return STANDARD_LIBRARY_GROUP + owner;
         }
         return CONFORMANCE_ROOTS.get(path.substring(0, path.indexOf('/')));
+    }
+
+    private static List<String> coreConformanceGroups() {
+        List<String> groups = new ArrayList<>(CORE_GROUPS_BEFORE_LIBRARIES);
+        groups.addAll(CORE_GROUPS_AFTER_LIBRARIES);
+        return List.copyOf(groups);
+    }
+
+    private static Map<String, String> representativeLibraryGroups() {
+        Map<String, String> groups = new LinkedHashMap<>();
+        groups.put("library/html/construction.protos", "conformance/standard-library/html");
+        groups.put("library/json/parser-positive.protos", "conformance/standard-library/json");
+        groups.put("library/text/ansi.protos", "conformance/standard-library/text");
+        groups.put("library/test/assertions-require.protos", "conformance/standard-library/test");
+        groups.put("library/runtime/info.protos", "conformance/standard-library/runtime");
+        groups.put("library/inspect/authorization.protos", "conformance/standard-library/inspect");
+        groups.put("library/collections/example.protos", "conformance/standard-library/collections");
+        groups.put(
+                "library/text/base64url/example.protos",
+                "conformance/standard-library/text/base64url");
+        groups.put(
+                "library/crypto/sha256/example.protos",
+                "conformance/standard-library/crypto/sha256");
+        return groups;
     }
 
     /**

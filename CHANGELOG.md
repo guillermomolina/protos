@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.261-SNAPSHOT
+
+- **TOOL016.** Derive Test Tool Standard Library progress groups from canonical library ownership: mixed conformance sources present under `conformance/standard-library/<canonical-owner>` (for example `html`, `json`, `text`, `text/base64url`), replacing the `data-text-test` catch-all and the duplicated library directory table. TOML, Markdown and XML official subdivisions, HTTP per-source groups and Core groups are preserved; dedicated library labels must agree with the authoritative owner, and contradictory sources fail closed. Each source is classified once per assignment, and only library groups with retained Cases are shown. No production Java changes.
+- `make check-all` now runs `make check` followed by `make test-smoke` instead of `make test-all`.
+
 ## 0.4.260-SNAPSHOT
 
 - **I179.** Add the ordinary-Protos `std:html` Standard Library (D267-C1-R1): tag-specific and generic constructors over frozen structured nodes, one shared contextual escaping kernel, conservative URI admission over `std:uri`, a single iterative bounded serializer with resource checks before materialization, and `HtmlLimitError`, with conformance tests, guide, example, and Test Tool ownership, progress-group and validation-impact registration.

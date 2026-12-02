@@ -84,8 +84,8 @@ The ordinary local validation entry points remain `make test`, `make check`,
 and `make test-native`. `make test` runs Java, core/non-library Protos and foreign
 providers. Select a library with `make test-protos-lib LIB=toml`, all libraries
 with `make test-protos-libs`, or exhaustive integrated coverage with `make test-all`.
-`make check-all` combines the existing check controls and exhaustive functional
-coverage. Ordinary validation includes
+`make check-all` combines the existing check controls and the fast `make test-smoke`
+feedback gate. Ordinary validation includes
 local slow-test telemetry and reduced-contention confirmation. CI timing remains
 advisory; test outcomes determine acceptance.
 

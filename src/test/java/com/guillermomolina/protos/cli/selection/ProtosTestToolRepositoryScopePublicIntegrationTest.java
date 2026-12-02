@@ -29,6 +29,9 @@ final class ProtosTestToolRepositoryScopePublicIntegrationTest
             Path.of("protos", "tests", "conformance", "boolean", "if-true-if-false.protos").toString();
     private static final String INTEGER_POWER_FILE =
             Path.of("protos", "tests", "library", "math", "integer", "power.protos").toString();
+    private static final String HTML_CONSTRUCTION_FILE =
+            Path.of("protos", "tests", "conformance", "library", "html", "construction.protos")
+                    .toString();
 
     /*
      * PERF048-A: bounded real public CLI witnesses that the environment scope reaches the Protos
@@ -147,6 +150,29 @@ final class ProtosTestToolRepositoryScopePublicIntegrationTest
         assertEquals(
                 "[library/uri] 0/1\n" + "[library/uri] 1/1 passed\n" + "1 passed, 0 failed\n",
                 result.err());
+    }
+
+    /*
+     * TOOL016: a library scope over a mixed conformance source presents only the owner-derived
+     * group of its retained Cases, with totals matching the scoped listing.
+     */
+    @Test
+    void htmlScopePresentsOnlyItsOwnerDerivedGroup() throws Exception {
+        R listing = runInScope("library:html", "test", "--list-cases", "--file", HTML_CONSTRUCTION_FILE);
+        assertEquals(0, listing.code(), listing::err);
+        assertEquals("", listing.err());
+        int cases = listing.out().split("\"ref\":\"v1\\.", -1).length - 1;
+        assertTrue(cases > 0, listing::out);
+
+        R result = runInScope("library:html", "test", "--file", HTML_CONSTRUCTION_FILE);
+        assertEquals(0, result.code(), result::err);
+        String group = "[conformance/standard-library/html] ";
+        assertTrue(result.err().startsWith(group + "0/" + cases + "\n"), result::err);
+        assertTrue(result.err().contains(group + cases + "/" + cases + " passed\n"), result::err);
+        assertTrue(result.err().endsWith(cases + " passed, 0 failed\n"), result::err);
+        for (String line : result.err().split("\n")) {
+            assertTrue(!line.startsWith("[") || line.startsWith(group), line);
+        }
     }
 
     @Test

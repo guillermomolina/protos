@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -114,6 +115,13 @@ com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActiv
         assertTrue(repositorySuite.contains("\"conformance/values\""));
         assertTrue(repositorySuite.contains("\"conformance/regression-maturity\""));
         assertTrue(repositorySuite.contains("repositoryLeafIdPrefix: \"protos/\""));
+        // TOOL016: library groups derive from canonical ownership; no ordinary library
+        // directory taxonomy or catch-all group remains in the presentation policy.
+        assertFalse(repositorySuite.contains("data-text-test"));
+        assertFalse(repositorySuite.contains("\"library/json\""));
+        assertFalse(repositorySuite.contains("\"library/collections\""));
+        assertTrue(repositorySuite.contains("RepositoryTestOwnership.classify(leaf.corpus, casePath)"));
+        assertTrue(repositorySuite.contains("RepositoryTestOwnership.canonicalOwners"));
     }
 
     private static int occurrences(String text, String needle) {

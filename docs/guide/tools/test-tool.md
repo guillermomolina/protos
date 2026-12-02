@@ -448,7 +448,7 @@ The repository Makefile provides separate development gates:
 | `make test-protos-lib LIB=markdown` | Complete Markdown corpus when registered |
 | `make test-protos-foreign` | Independent foreign-provider validation |
 | `make test-all` | Exhaustive Java, Protos and foreign-provider validation |
-| `make check-all` | Existing check controls followed by exhaustive validation |
+| `make check-all` | Existing check controls followed by `make test-smoke` |
 | `make test-smoke` | Selected Java smoke methods followed by complete Core/non-library Protos validation |
 | `make test-java-smoke` | Bounded Java/JUnit smoke selection |
 | `make test-java-core` | Complete ordinary Core Java/JUnit coverage |
@@ -704,6 +704,34 @@ Guest `stdout` and `stderr` remain private captured streams for the individual
 case execution. Test Tool progress is written on the Tool's own standard-error
 channel.
 
+Repository progress groups are human-readable diagnostics. They are not a
+selection mechanism and do not transport CaseRefs.
+
+Standard Library conformance sources in the mixed conformance tree present under
+their authoritative library owner:
+
+```text
+conformance/standard-library/<canonical-owner>
+```
+
+for example:
+
+```text
+conformance/standard-library/html
+conformance/standard-library/json
+conformance/standard-library/text
+conformance/standard-library/text/base64url
+```
+
+The owner comes from the existing repository ownership classifier, the same one
+behind `PROTOS_REPOSITORY_TEST_SCOPE`, and keeps the complete canonical owner,
+including qualified hierarchical owners. An ordinary library registered through
+that classifier needs no separate progress descriptor. Unknown library sources
+fail closed. Within the Standard Library section, which sits between
+`conformance/io` and `conformance/language-surface`, the TOML, Markdown and XML
+blocks come first, each official subdivision before its ordinary group, and
+every other library group follows in canonical owner order.
+
 Repository XML conformance progress uses `conformance/standard-library/xml`
 for sources directly in `library/xml`. Official sources directly in
 `library/xml/official/suite` use `conformance/standard-library/xml-official/<source>`,
@@ -711,13 +739,23 @@ where `<source>` is the authoritative filename without `.protos`, for example
 `accept-00`, `reject-03` or `profile-reject-26`. The 1983 official Tests are
 projected into 33 sources with at most 64 Tests per source. Only official sources
 with retained Cases contribute subgroups, in first-retained-Case order within
-the descriptor's position. Catalog identities and selector directories do not
-determine these subgroup names. TOML and Markdown retain selector-directory
-subdivision. Unknown XML subdirectories fail closed.
+the XML block. Catalog identities and selector directories do not
+determine these subgroup names. TOML and Markdown official Cases keep their
+selector-directory subdivision, and ordinary TOML and Markdown sources must lie
+directly in `library/toml` or `library/markdown`. Unknown TOML, Markdown and
+XML subdirectories fail closed.
+
+The dedicated HTTP corpus keeps one group per admitted source, such as
+`library/http/request-head`. Every other dedicated corpus keeps its label
+derived from its suite, such as `library/uri` or `library/math/integer`, and
+that label must agree with the authoritative owner of each source. Core
+conformance groups such as `conformance/values` are unchanged.
 
 Grouping is presentation only, after existing file, directory, scope, Case and
-shard selection; it changes no Case identity, scheduling, Process isolation or
-result classification. The maintainer reported the ordinary XML scope passing
+shard selection; only groups with retained Cases are displayed. It is
+independent of execution ownership and changes no Case identity, scheduling,
+Process isolation or result classification. The maintainer reported the
+ordinary XML scope passing
 105/105 under the former `data-text-test` label (117 seconds). On 2026-11-28
 the maintainer reported 2088/2088 passing in 157.435 seconds using the ordinary
 Test Tool with `--jobs 8`, including all 33 official groups and the ordinary XML

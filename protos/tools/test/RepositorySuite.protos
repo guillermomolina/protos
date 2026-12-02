@@ -13,12 +13,13 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! TOOL005-B2 explicit repository suite membership and TOOL011 repository
-//! progress grouping policy.
+//! Explicit repository suite membership and repository progress grouping
+//! policy.
 
 SuiteGraph: import("./SuiteGraph.protos")
 RepositoryTestOwnership: import("./RepositoryTestOwnership.protos")
 Arrays: import("std:collections/array")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 root: SuiteGraph.suite(
     "protos/repository",
@@ -196,55 +197,66 @@ root: SuiteGraph.suite(
 // select a CorpusId, ExecutionRequirementId, schedule, Process or Case identity.
 // Every policy violation fails closed; there is no catch-all group.
 //
-// A selector-subdivided conformance group presents no group under its own
-// name. Each of its Cases presents under "<name>/<directory>", where directory
-// is the Case's D153 selector without its final segment (for toml-official,
-// the upstream toml-test direction and directory such as "invalid/array",
-// "encoder/spec-1.1.0" or, for root-level Cases, "valid"), keeping every group
-// within 100 Logical Cases without a per-Case table or a dependency on
-// scheduling.
+// Source ownership is never decided here. Every retained casePath is first
+// classified by RepositoryTestOwnership.classify, the sole library owner
+// authority, against the corpus of its leaf. Presentation then follows the
+// owner:
+//
+// - A conformance source without a library owner is Core and presents under
+//   exactly one Core descriptor below, matched by its directory.
+// - A conformance source with an ordinary library owner presents under
+//   "conformance/standard-library/<owner>", using the complete canonical owner,
+//   so a library registered through the canonical owners needs no progress
+//   entry here.
+// - The official TOML, Markdown and XML corpora are presentation-only
+//   subdivisions of their owner, applied after classification. Their ordinary
+//   group admits only sources directly in "library/<owner>"; any other
+//   directory below the owner fails closed. TOML and Markdown official Cases
+//   present under "<official>/<directory>", where directory is the Case's D153
+//   selector without its final segment (for TOML, the upstream toml-test
+//   direction and directory such as "invalid/array", "encoder/spec-1.1.0" or,
+//   for root-level Cases, "valid"), keeping every group within 100 Logical
+//   Cases. Official XML sources present under "<official>/<source>", where
+//   source is the authoritative filename without ".protos".
+// - The HTTP leaf presents one group per admitted suite source.
+// - Any other leaf presents under its SuiteId without the exact "protos/"
+//   prefix; a library leaf's label must agree with "library/<owner>" of every
+//   retained source.
+//
+// Group order is fixed by presentationLayout: the Core descriptors before the
+// Standard Library section, then the official and ordinary groups of each
+// official-corpus owner, then every other owner in canonical owner order, then
+// the remaining Core descriptors. Subdivided groups appear in order of first
+// retained Case within their position. Core descriptors are always named;
+// library groups appear only when they own a retained Case.
 
 repositoryLeafIdPrefix: "protos/"
 conformanceLeafId: "protos/conformance"
+httpLeafId: "protos/library/http"
+libraryDirectoryPrefix: "library/"
+standardLibraryGroupPrefix: "conformance/standard-library/"
+sourceExtension: ".protos"
 
 policyError: () => {
     Error().signal()
 }
 
-// One conformance progress group. A casePath belongs to it when the path's
-// directory equals or lies below one of `subtrees`, or equals exactly one of
-// `directories`.
-progressGroupDescriptor: (name, subtrees, directories, subdivided, sourceSubdivided: false) => {
+// One Core conformance progress group. A casePath belongs to it when the
+// path's directory equals or lies below one of `subtrees`.
+coreProgressGroup: (name, subtrees) => {
     subtreeValues: Array(...subtrees)
     subtreeValues.freeze()
-    directoryValues: Array(...directories)
-    directoryValues.freeze()
 
     descriptor: {
         name: name
         subtrees: subtreeValues
-        directories: directoryValues
-        subdivided: subdivided
-        sourceSubdivided: sourceSubdivided
     }
     descriptor.freeze()
 }
 
-conformanceProgressGroup: (name, subtrees, directories) => {
-    progressGroupDescriptor(name, subtrees, directories, false)
-}
-
-// Membership is matched exactly as for conformanceProgressGroup; only
-// presentation is subdivided by selector directory.
-subdividedConformanceProgressGroup: (name, subtrees) => {
-    progressGroupDescriptor(name, subtrees, Array(), true)
-}
-
-// The single ordered source of truth for both conformance group order and
-// membership by the directory of the authoritative Manifest.casePath. Every
-// conformance casePath must match exactly one descriptor.
-conformanceProgressGroups: Array(
-    conformanceProgressGroup(
+// Core descriptors presented before the Standard Library section.
+coreProgressGroupsBeforeLibraries: Array(
+    coreProgressGroup(
         "conformance/values",
         Array(
             "integer",
@@ -257,10 +269,9 @@ conformanceProgressGroups: Array(
             "number",
             "string",
             "bytes"
-        ),
-        Array()
+        )
     ),
-    conformanceProgressGroup(
+    coreProgressGroup(
         "conformance/object-model",
         Array(
             "call",
@@ -270,82 +281,127 @@ conformanceProgressGroups: Array(
             "matching",
             "execution-context",
             "modules"
-        ),
-        Array()
+        )
     ),
-    conformanceProgressGroup(
+    coreProgressGroup(
         "conformance/control-concurrency",
-        Array("error", "control", "future"),
-        Array()
+        Array("error", "control", "future")
     ),
-    conformanceProgressGroup(
+    coreProgressGroup(
         "conformance/io",
-        Array("path", "encoding", "text-reader", "text-writer", "network"),
-        Array()
-    ),
-    subdividedConformanceProgressGroup(
-        "conformance/standard-library/toml-official",
-        Array("library/toml/official")
-    ),
-    // Only sources directly in library/toml; library/toml/official has its own
-    // group, and any other library/toml subdirectory fails closed.
-    conformanceProgressGroup(
-        "conformance/standard-library/toml",
-        Array(),
-        Array("library/toml")
-    ),
-    subdividedConformanceProgressGroup(
-        "conformance/standard-library/markdown-official",
-        Array("library/markdown/official/suite")
-    ),
-    conformanceProgressGroup(
-        "conformance/standard-library/markdown",
-        Array(),
-        Array("library/markdown")
-    ),
-    progressGroupDescriptor(
-        "conformance/standard-library/xml-official",
-        Array(),
-        Array("library/xml/official/suite"),
-        true,
-        true
-    ),
-    conformanceProgressGroup(
-        "conformance/standard-library/xml",
-        Array(),
-        Array("library/xml")
-    ),
-    conformanceProgressGroup(
-        "conformance/standard-library/collections",
-        Array("library/collections"),
-        Array()
-    ),
-    conformanceProgressGroup(
-        "conformance/standard-library/data-text-test",
-        Array("library/json", "library/text", "library/test", "library/runtime", "library/inspect", "library/html"),
-        Array()
-    ),
-    conformanceProgressGroup(
-        "conformance/language-surface",
-        Array("core-surface", "surface-sugar"),
-        Array()
-    ),
-    conformanceProgressGroup(
-        "conformance/regression-maturity",
-        Array("regression", "maturity"),
-        Array()
+        Array("path", "encoding", "text-reader", "text-writer", "network")
     )
 )
-conformanceProgressGroups.freeze()
+coreProgressGroupsBeforeLibraries.freeze()
+
+// Core descriptors presented after the Standard Library section.
+coreProgressGroupsAfterLibraries: Array(
+    coreProgressGroup(
+        "conformance/language-surface",
+        Array("core-surface", "surface-sugar")
+    ),
+    coreProgressGroup(
+        "conformance/regression-maturity",
+        Array("regression", "maturity")
+    )
+)
+coreProgressGroupsAfterLibraries.freeze()
+
+coreProgressGroups: Array(...coreProgressGroupsBeforeLibraries, ...coreProgressGroupsAfterLibraries)
+coreProgressGroups.freeze()
+
+// An official-corpus presentation exception of one canonical owner. Its
+// official sources lie in `officialDirectory` or, when `officialSubtree`,
+// below it; `sourceSubdivided` selects per-source rather than per-selector
+// subgroups.
+officialPresentation: (owner, officialDirectory, officialSubtree, sourceSubdivided) => {
+    RepositoryTestOwnership.knownOwner(owner).ifFalse(() => {
+        policyError()
+    })
+
+    presentation: {
+        owner: owner
+        name: standardLibraryGroupPrefix + owner + "-official"
+        directory: officialDirectory
+        subtree: officialSubtree
+        sourceSubdivided: sourceSubdivided
+    }
+    presentation.freeze()
+}
+
+// Ordered: each owner's block keeps this relative position.
+officialPresentations: Array(
+    officialPresentation("toml", "library/toml/official", true, false),
+    officialPresentation("markdown", "library/markdown/official/suite", true, false),
+    officialPresentation("xml", "library/xml/official/suite", false, true)
+)
+officialPresentations.freeze()
+
+officialPresentationByOwner: Map()
+for(presentation in officialPresentations) {
+    officialPresentationByOwner[presentation.owner] = presentation
+}
+officialPresentationByOwner.freeze()
+
+// The ordered conformance presentation positions. `fixedNames` holds, per
+// position, the Core group name always presented there, or null for a
+// position presenting only the library groups owning a retained Case. The
+// position Maps are lookups only; order comes from `fixedNames`.
+buildPresentationLayout: () => {
+    fixedNames: ArrayAccumulator.create()
+    corePositions: Map()
+    officialPositions: Map()
+    ownerPositions: Map()
+    position: 0
+
+    for(group in coreProgressGroupsBeforeLibraries) {
+        corePositions[group.name] = position
+        ArrayAccumulator.append(fixedNames, group.name)
+        position = position + 1
+    }
+    for(presentation in officialPresentations) {
+        officialPositions[presentation.owner] = position
+        ownerPositions[presentation.owner] = position + 1
+        ArrayAccumulator.append(fixedNames, null)
+        ArrayAccumulator.append(fixedNames, null)
+        position = position + 2
+    }
+    for(owner in RepositoryTestOwnership.canonicalOwners) {
+        if(officialPresentationByOwner.containsKey(owner) == false) {
+            ownerPositions[owner] = position
+            ArrayAccumulator.append(fixedNames, null)
+            position = position + 1
+        }
+    }
+    for(group in coreProgressGroupsAfterLibraries) {
+        corePositions[group.name] = position
+        ArrayAccumulator.append(fixedNames, group.name)
+        position = position + 1
+    }
+
+    names: ArrayAccumulator.finish(fixedNames)
+    names.freeze()
+    corePositions.freeze()
+    officialPositions.freeze()
+    ownerPositions.freeze()
+
+    layout: {
+        fixedNames: names
+        corePositions: corePositions
+        officialPositions: officialPositions
+        ownerPositions: ownerPositions
+    }
+    layout.freeze()
+}
+
+presentationLayout: buildPresentationLayout()
 
 isConformanceLeaf: (leaf) => {
     leaf.id == conformanceLeafId
 }
 
-// LIB025: the HTTP leaf presents one progress group per suite source. This is
-// presentation only, after TOOL012; Case identity and the leaf are unchanged.
-httpLeafId: "protos/library/http"
-
+// The HTTP leaf presents one progress group per suite source. This is
+// presentation only; Case identity and the leaf are unchanged.
 // Exact authoritative casePath -> progress group name. No catch-all.
 httpProgressGroups: [
     ["http/request-head.protos", "library/http/request-head"],
@@ -457,26 +513,8 @@ pathDirectory: (casePath) => {
     directory
 }
 
-groupOwnsDirectory: (group, directory) => {
-    owns: false
-    for(subtree in group.subtrees) {
-        if(directory == subtree) {
-            owns = true
-        }
-        if(hasPrefix(directory, subtree + "/")) {
-            owns = true
-        }
-    }
-    for(exact in group.directories) {
-        if(directory == exact) {
-            owns = true
-        }
-    }
-    owns
-}
-
-// TOOL012: the directory of a D153 selector, under the same fail-closed rules
-// as a casePath directory, with a non-empty final segment.
+// The directory of a D153 selector, under the same fail-closed rules as a
+// casePath directory, with a non-empty final segment.
 selectorDirectory: (selector) => {
     (selector.size() > 0).ifFalse(() => {
         policyError()
@@ -487,153 +525,240 @@ selectorDirectory: (selector) => {
     pathDirectory(selector)
 }
 
-// A conformance casePath must match exactly one descriptor.
-conformanceDescriptorIndex: (casePath) => {
-    directory: pathDirectory(casePath)
-    matches: Array()
-    descriptorIndex: 0
-
-    for(group in conformanceProgressGroups) {
-        if(groupOwnsDirectory(group, directory)) {
-            matches = Array(...matches, descriptorIndex)
-        }
-        descriptorIndex = descriptorIndex + 1
+// The authoritative filename of casePath, in `directory`, without its exact
+// ".protos" suffix.
+sourceBasename: (casePath, directory) => {
+    filename: substringFrom(casePath, directory.size() + 1)
+    (filename.size() > sourceExtension.size()).ifFalse(() => {
+        policyError()
+    })
+    (substringFrom(filename, filename.size() - sourceExtension.size()) == sourceExtension).ifFalse(() => {
+        policyError()
+    })
+    basename: ""
+    index: 0
+    while(index < (filename.size() - sourceExtension.size())) {
+        basename = basename + filename[index]
+        index = index + 1
     }
+    basename
+}
 
+// The selector-independent presentation of one source: its layout position
+// and either its complete group `name` or, for a selector-subdivided group,
+// the `selectorBase` each Case's selector directory is appended to.
+sourcePresentationRecord: (position, name, selectorBase) => {
+    presentation: {
+        position: position
+        name: name
+        selectorBase: selectorBase
+    }
+    presentation.freeze()
+}
+
+coreSourcePresentation: (directory) => {
+    matches: Arrays.filter(coreProgressGroups, (group) => {
+        Arrays.any(group.subtrees, (subtree) => {
+            (directory == subtree) || hasPrefix(directory, subtree + "/")
+        })
+    })
     (matches.size() == 1).ifFalse(() => {
         policyError()
     })
-    matches[0]
+    name: matches[0].name
+    sourcePresentationRecord(presentationLayout.corePositions[name], name, null)
 }
 
-caseGroupName: (group, casePath, selector) => {
-    name: group.name
-    if(group.subdivided) {
-        suffix: null
-        if(group.sourceSubdivided) {
-            directory: pathDirectory(casePath)
-            filename: substringFrom(casePath, directory.size() + 1)
-            extension: ".protos"
-            (filename.size() > extension.size()).ifFalse(() => {
-                policyError()
-            })
-            (substringFrom(filename, filename.size() - extension.size()) == extension).ifFalse(() => {
-                policyError()
-            })
-            suffix = ""
-            index: 0
-            while(index < (filename.size() - extension.size())) {
-                suffix = suffix + filename[index]
-                index = index + 1
-            }
+// Applies the official-corpus admission rules of an already-classified owner.
+librarySourcePresentation: (owner, casePath, directory) => {
+    ordinaryName: standardLibraryGroupPrefix + owner
+    presentation: null
+
+    if(officialPresentationByOwner.containsKey(owner)) {
+        official: officialPresentationByOwner[owner]
+        officialPosition: presentationLayout.officialPositions[owner]
+        if(directory == (libraryDirectoryPrefix + owner)) {
+            presentation =
+                sourcePresentationRecord(presentationLayout.ownerPositions[owner], ordinaryName, null)
         }
-        group.sourceSubdivided.ifFalse(() => {
-            suffix = selectorDirectory(selector)
-        })
-        name = name + "/" + suffix
+        inOfficial: directory == official.directory
+        if(official.subtree && hasPrefix(directory, official.directory + "/")) {
+            inOfficial = true
+        }
+        if(inOfficial && official.sourceSubdivided) {
+            presentation =
+                sourcePresentationRecord(
+                    officialPosition,
+                    official.name + "/" + sourceBasename(casePath, directory),
+                    null
+                )
+        }
+        if(inOfficial && (official.sourceSubdivided == false)) {
+            presentation = sourcePresentationRecord(officialPosition, null, official.name)
+        }
+        if(presentation === null) {
+            policyError()
+        }
+    } else {
+        presentation =
+            sourcePresentationRecord(presentationLayout.ownerPositions[owner], ordinaryName, null)
     }
+
+    presentation
+}
+
+conformanceSourcePresentation: (leaf, casePath) => {
+    directory: pathDirectory(casePath)
+    owner: RepositoryTestOwnership.classify(leaf.corpus, casePath)
+    presentation: null
+    if(owner === null) {
+        presentation = coreSourcePresentation(directory)
+    } else {
+        presentation = librarySourcePresentation(owner, casePath, directory)
+    }
+    presentation
+}
+
+httpSourcePresentation: (leaf, casePath) => {
+    owner: RepositoryTestOwnership.classify(leaf.corpus, casePath)
+    if(owner === null) {
+        policyError()
+    }
+    (owner == "http").ifFalse(() => {
+        policyError()
+    })
+    sourcePresentationRecord(0, httpProgressGroupName(casePath), null)
+}
+
+// The SuiteId-derived label is presentation only; it must agree with the
+// authoritative owner and never stands in for it.
+dedicatedSourcePresentation: (leaf, casePath) => {
+    label: ordinaryProgressGroupName(leaf)
+    owner: RepositoryTestOwnership.classify(leaf.corpus, casePath)
+    if(owner === null) {
+        if(hasPrefix(label, libraryDirectoryPrefix)) {
+            policyError()
+        }
+    } else {
+        (label == (libraryDirectoryPrefix + owner)).ifFalse(() => {
+            policyError()
+        })
+    }
+    sourcePresentationRecord(0, label, null)
+}
+
+// Classifies one source of a leaf: ownership, special-corpus admission and
+// presentation position, independent of any selector.
+sourcePresentation: (leaf, casePath) => {
+    String.recognizes(casePath).ifFalse(() => {
+        policyError()
+    })
+    presentation: null
+    if(isConformanceLeaf(leaf)) {
+        presentation = conformanceSourcePresentation(leaf, casePath)
+    }
+    if(isHttpLeaf(leaf)) {
+        presentation = httpSourcePresentation(leaf, casePath)
+    }
+    (isConformanceLeaf(leaf) || isHttpLeaf(leaf)).ifFalse(() => {
+        presentation = dedicatedSourcePresentation(leaf, casePath)
+    })
+    presentation
+}
+
+// The group name of one Case of an already-classified source.
+presentationName: (presentation, selector) => {
+    name: presentation.name
+    (presentation.selectorBase === null).ifFalse(() => {
+        name = presentation.selectorBase + "/" + selectorDirectory(selector)
+    })
     name
+}
+
+// Per position, the group name always presented there, or null. The HTTP
+// leaf has one position without a fixed name; an ordinary leaf always
+// presents its SuiteId-derived label.
+leafFixedNames: (leaf) => {
+    fixedNames: null
+    if(isConformanceLeaf(leaf)) {
+        fixedNames = presentationLayout.fixedNames
+    }
+    if(isHttpLeaf(leaf)) {
+        fixedNames = Array(null)
+    }
+    (isConformanceLeaf(leaf) || isHttpLeaf(leaf)).ifFalse(() => {
+        fixedNames = Array(ordinaryProgressGroupName(leaf))
+    })
+    fixedNames
 }
 
 /// Answers the progress grouping one repository leaf presents for `caseKeys`,
 /// its final retained Logical Cases in plan order, each an
 /// Array(casePath, selector), as a frozen object with `names`, the ordered
 /// progress group names, and `caseGroupIndexes`, aligned with `caseKeys`, the
-/// index within `names` of the group owning each Case. Conformance names follow
-/// descriptor order; a subdivided descriptor contributes its subgroup names in
-/// order of first retained Case, so only subgroups owning a retained Case
-/// appear.
-// PERF031-F: every casePath is matched against the descriptors exactly once,
-// subgroup names are collected in a single pass over `caseKeys`, and
-// membership tests use local Maps keyed by name under the same `==` String
-// equality the linear searches used. No Map iteration order is consumed; all
-// presentation order comes from descriptor order and Case order.
+/// index within `names` of the group owning each Case. Names follow the
+/// presentation layout; within one position, groups appear in order of first
+/// retained Case, so only library groups owning a retained Case appear.
+// Every distinct casePath is classified exactly once, through a Map local to
+// this assignment, and every source is validated before any selector is
+// examined or any group is presented. Logical Cases are never deduplicated or
+// reordered; only group names are. Names accumulate per position without
+// prefix copying, and name-to-index resolution uses a local Map. No Map
+// iteration order is consumed.
 progressGroupAssignment: (leaf, caseKeys) => {
-    names: null
-    caseGroupIndexes: null
+    fixedNames: leafFixedNames(leaf)
 
-    if(isConformanceLeaf(leaf)) {
-        // Every casePath is validated against the descriptors before any
-        // selector is examined.
-        caseDescriptorIndexes: Arrays.map(caseKeys, (key) => {
-            (casePath, ignoredSelector): key
-            conformanceDescriptorIndex(casePath)
+    sources: Map()
+    casePresentations: Arrays.map(caseKeys, (key) => {
+        (casePath, ignoredSelector): key
+        sources.containsKey(casePath).ifFalse(() => {
+            sources[casePath] = sourcePresentation(leaf, casePath)
         })
+        sources[casePath]
+    })
 
-        caseNames: Arrays.map(caseKeys, (ignored) => null)
-        descriptorSubgroups: Arrays.map(conformanceProgressGroups, (ignored) => Array())
-        descriptorSeen: Arrays.map(conformanceProgressGroups, (ignored) => Map())
-
-        caseIndex: 0
-        for(key in caseKeys) {
-            caseDescriptorIndex: caseDescriptorIndexes[caseIndex]
-            caseGroup: conformanceProgressGroups[caseDescriptorIndex]
-            (casePath, selector): key
-            caseName: caseGroupName(caseGroup, casePath, selector)
-            caseNames[caseIndex] = caseName
-            if(caseGroup.subdivided) {
-                seen: descriptorSeen[caseDescriptorIndex]
-                seen.containsKey(caseName).ifFalse(() => {
-                    seen[caseName] = true
-                    descriptorSubgroups[caseDescriptorIndex] =
-                        Array(...descriptorSubgroups[caseDescriptorIndex], caseName)
-                })
-            }
-            caseIndex = caseIndex + 1
-        }
-
-        // Descriptor order, deduplicated against every earlier name exactly
-        // as the former linear search over the accumulated names did.
-        names = Array()
-        known: Map()
-        descriptorIndex: 0
-        for(group in conformanceProgressGroups) {
-            group.subdivided.ifFalse(() => {
-                names = Array(...names, group.name)
-                // The lowest index answers a repeated name, as findIndex did.
-                known.containsKey(group.name).ifFalse(() => {
-                    known[group.name] = names.size() - 1
-                })
-            })
-            if(group.subdivided) {
-                for(name in descriptorSubgroups[descriptorIndex]) {
-                    known.containsKey(name).ifFalse(() => {
-                        names = Array(...names, name)
-                        known[name] = names.size() - 1
-                    })
-                }
-            }
-            descriptorIndex = descriptorIndex + 1
-        }
-
-        caseGroupIndexes = Arrays.map(caseNames, (name) => {
-            known.containsKey(name).ifFalse(() => {
-                policyError()
-            })
-            known[name]
+    positionNames: Arrays.map(fixedNames, (ignored) => ArrayAccumulator.create())
+    seen: Map()
+    caseNameAccumulator: ArrayAccumulator.create()
+    caseIndex: 0
+    for(key in caseKeys) {
+        (ignoredCasePath, selector): key
+        presentation: casePresentations[caseIndex]
+        caseName: presentationName(presentation, selector)
+        ArrayAccumulator.append(caseNameAccumulator, caseName)
+        seen.containsKey(caseName).ifFalse(() => {
+            seen[caseName] = true
+            ArrayAccumulator.append(positionNames[presentation.position], caseName)
         })
+        caseIndex = caseIndex + 1
     }
-    if(isHttpLeaf(leaf)) {
-        // Names in order of first retained Case; only groups owning a
-        // retained Case appear.
-        names = Array()
-        known: Map()
-        // Every casePath is validated before any group is presented.
-        caseNames: Arrays.map(caseKeys, (key) => {
-            (casePath, ignoredSelector): key
-            httpProgressGroupName(casePath)
-        })
-        for(name in caseNames) {
-            known.containsKey(name).ifFalse(() => {
-                names = Array(...names, name)
-                known[name] = names.size() - 1
+    caseNames: ArrayAccumulator.finish(caseNameAccumulator)
+
+    nameAccumulator: ArrayAccumulator.create()
+    nameIndexes: Map()
+    nameCount: 0
+    position: 0
+    for(fixedName in fixedNames) {
+        presented: Array(fixedName)
+        if(fixedName === null) {
+            presented = ArrayAccumulator.finish(positionNames[position])
+        }
+        for(name in presented) {
+            nameIndexes.containsKey(name).ifFalse(() => {
+                nameIndexes[name] = nameCount
+                ArrayAccumulator.append(nameAccumulator, name)
+                nameCount = nameCount + 1
             })
         }
-        caseGroupIndexes = Arrays.map(caseNames, (name) => known[name])
+        position = position + 1
     }
-    (isConformanceLeaf(leaf) || isHttpLeaf(leaf)).ifFalse(() => {
-        names = Array(ordinaryProgressGroupName(leaf))
-        caseGroupIndexes = Arrays.map(caseKeys, (ignored) => 0)
+    names: ArrayAccumulator.finish(nameAccumulator)
+
+    caseGroupIndexes: Arrays.map(caseNames, (name) => {
+        nameIndexes.containsKey(name).ifFalse(() => {
+            policyError()
+        })
+        nameIndexes[name]
     })
 
     names.freeze()
@@ -655,24 +780,7 @@ progressGroupNames: (leaf, caseKeys) => {
 /// Answers the name of the progress group owning one Case of a leaf, identified
 /// by its authoritative casePath and D153 selector.
 progressGroupName: (leaf, casePath, selector) => {
-    name: null
-
-    if(isConformanceLeaf(leaf)) {
-        name =
-            caseGroupName(
-                conformanceProgressGroups[conformanceDescriptorIndex(casePath)],
-                casePath,
-                selector
-            )
-    }
-    if(isHttpLeaf(leaf)) {
-        name = httpProgressGroupName(casePath)
-    }
-    (isConformanceLeaf(leaf) || isHttpLeaf(leaf)).ifFalse(() => {
-        name = ordinaryProgressGroupName(leaf)
-    })
-
-    name
+    presentationName(sourcePresentation(leaf, casePath), selector)
 }
 
 /// Answers the index, within `names` as answered by progressGroupNames, of the

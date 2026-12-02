@@ -274,13 +274,33 @@ final class ProtosTestToolLib025HttpProgressGroupingTest {
                                 PRELUDE
                                         + "regex: Arrays.filter(leaves, (leaf) => "
                                         + "leaf.id == \"protos/library/regex\")[0]\n"
+                                        + "Assertions: import(\"std:test/assertions\")\n"
+                                        // TOOL016: a dedicated leaf label never stands in for
+                                        // the authoritative owner of a contradictory source.
+                                        + "Assertions.signals(Error, () => {\n"
+                                        + "    RepositorySuite.progressGroupName(regex, "
+                                        + "\"http/request-head.protos\", \"t\")\n"
+                                        + "})\n"
+                                        + "Assertions.signals(Error, () => {\n"
+                                        + "    RepositorySuite.progressGroupAssignment(regex, "
+                                        + "Array(Array(\"http/request-head.protos\", \"t\")))\n"
+                                        + "})\n"
+                                        + "mislabeled: SuiteGraph.leaf(\"protos/library/regex\", "
+                                        + "\"protos/corpus/library/http\", \"protos/test/ordinary\")\n"
+                                        + "Assertions.signals(Error, () => {\n"
+                                        + "    RepositorySuite.progressGroupName(mislabeled, "
+                                        + "\"http/request-head.protos\", \"t\")\n"
+                                        + "})\n"
+                                        + "foreignHttp: SuiteGraph.leaf(\"protos/library/http\", "
+                                        + "\"protos/corpus/library/regex\", \"protos/test/ordinary\")\n"
+                                        + "Assertions.signals(Error, () => {\n"
+                                        + "    RepositorySuite.progressGroupName(foreignHttp, "
+                                        + "\"regex/request-head.protos\", \"t\")\n"
+                                        + "})\n"
                                         + "Array(RepositorySuite.progressGroupName(regex, "
                                         + "\"regex/compile.protos\", \"t\"), "
-                                        + "RepositorySuite.progressGroupNames(regex, Array())[0], "
-                                        + "RepositorySuite.progressGroupName(regex, "
-                                        + "\"http/request-head.protos\", \"t\"))"));
-        assertEquals(
-                List.of("library/regex", "library/regex", "library/regex"), strings(result));
+                                        + "RepositorySuite.progressGroupNames(regex, Array())[0])"));
+        assertEquals(List.of("library/regex", "library/regex"), strings(result));
     }
 
     @Test

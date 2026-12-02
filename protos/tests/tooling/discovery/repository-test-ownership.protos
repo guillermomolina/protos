@@ -24,9 +24,73 @@ Audit: import("./RepositoryCorpusAudit.protos")
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Arrays: import("std:collections/array")
+SuiteGraph: import("./SuiteGraph.protos")
+Suite: import("./RepositorySuite.protos")
 
 source: (path) => Manifest.caseSpec(Array(path, "suite-native", "-"))
 conformance: "protos/corpus/conformance"
+
+// Progress presentation over authoritative ownership.
+libraryGroup: (owner) => "conformance/standard-library/" + owner
+repositoryLeaf: (id) => Arrays.filter(SuiteGraph.flattenLeaves(Suite.root), (leaf) => leaf.id == id)[0]
+conformanceLeaf: repositoryLeaf("protos/conformance")
+coreGroupsBefore: Array("conformance/values", "conformance/object-model",
+    "conformance/control-concurrency", "conformance/io")
+coreGroupsAfter: Array("conformance/language-surface", "conformance/regression-maturity")
+tomlOfficial: "conformance/standard-library/toml-official"
+markdownOfficial: "conformance/standard-library/markdown-official"
+xmlOfficial: "conformance/standard-library/xml-official"
+
+requireStrings: (actual, expected) => {
+    Assertions.require(actual.size() == expected.size())
+    index: 0
+    for(value in expected) {
+        Assertions.require(actual[index] == value)
+        index = index + 1
+    }
+}
+
+// Checks one assignment position by position against `expectedCaseNames`,
+// the single-Case lookups, a repeated assignment and the published names.
+requireAssignment: (leaf, keys, expectedNames, expectedCaseNames) => {
+    assignment: Suite.progressGroupAssignment(leaf, keys)
+    again: Suite.progressGroupAssignment(leaf, keys)
+    requireStrings(assignment.names, expectedNames)
+    requireStrings(again.names, expectedNames)
+    requireStrings(Suite.progressGroupNames(leaf, keys), expectedNames)
+    Assertions.require(assignment.caseGroupIndexes.size() == keys.size())
+    unique: Map()
+    for(name in assignment.names) {
+        Assertions.require(unique.containsKey(name) == false)
+        unique[name] = true
+    }
+    totals: Arrays.map(assignment.names, (ignored) => 0)
+    caseIndex: 0
+    for(key in keys) {
+        (casePath, selector): key
+        groupIndex: assignment.caseGroupIndexes[caseIndex]
+        Assertions.require((groupIndex >= 0) && (groupIndex < assignment.names.size()))
+        Assertions.require(again.caseGroupIndexes[caseIndex] == groupIndex)
+        Assertions.require(assignment.names[groupIndex] == expectedCaseNames[caseIndex])
+        Assertions.require(Suite.progressGroupName(leaf, casePath, selector) == expectedCaseNames[caseIndex])
+        Assertions.require(Suite.progressGroupIndex(leaf, assignment.names, casePath, selector) == groupIndex)
+        totals[groupIndex] = totals[groupIndex] + 1
+        caseIndex = caseIndex + 1
+    }
+    sum: 0
+    totalIndex: 0
+    for(name in assignment.names) {
+        expectedTotal: Arrays.filter(expectedCaseNames, (caseName) => caseName == name).size()
+        Assertions.require(totals[totalIndex] == expectedTotal)
+        sum = sum + totals[totalIndex]
+        totalIndex = totalIndex + 1
+    }
+    Assertions.require(sum == keys.size())
+    Assertions.signals(Error, () => { assignment.names[0] = "changed" })
+    Assertions.signals(Error, () => { assignment.caseGroupIndexes[0] = 0 })
+    Assertions.signals(Error, () => { assignment.names = Array() })
+    assignment
+}
 
 tests: Array(
     Test("mixed and dedicated corpus ownership", () => {
@@ -278,6 +342,315 @@ tests: Array(
         Assertions.require((libraries.size() == 2) && (libraries[0] === html) && (libraries[1] === toml))
         coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
         Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
+    }),
+    Test("every canonical ordinary owner derives its progress group name", () => {
+        // Direct sources only, so the official TOML, Markdown and XML
+        // subdivisions never apply; future owners are covered automatically.
+        for(owner in Ownership.canonicalOwners) {
+            path: "library/" + owner + "/ordinary.protos"
+            Assertions.require(Ownership.classify(conformance, path) == owner)
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "group/case") == libraryGroup(owner))
+            keys: Array(Array(path, "group/first"), Array(path, "group/second"))
+            requireAssignment(conformanceLeaf, keys,
+                Array(...coreGroupsBefore, libraryGroup(owner), ...coreGroupsAfter),
+                Array(libraryGroup(owner), libraryGroup(owner)))
+        }
+        // The empty assignment presents the Core groups only.
+        requireStrings(Suite.progressGroupNames(conformanceLeaf, Array()),
+            Array(...coreGroupsBefore, ...coreGroupsAfter))
+    }),
+    Test("hierarchical owners keep their complete qualified group names", () => {
+        for(triple in Array(
+            Array("library/text/a.protos", "text", "conformance/standard-library/text"),
+            Array("library/text/base64url/a.protos", "text/base64url", "conformance/standard-library/text/base64url"),
+            Array("library/text/base64urlx/a.protos", "text", "conformance/standard-library/text"),
+            Array("library/math/integer/a.protos", "math/integer", "conformance/standard-library/math/integer"),
+            Array("library/math/linear-algebra/a.protos", "math/linear-algebra", "conformance/standard-library/math/linear-algebra"),
+            Array("library/crypto/sha256/a.protos", "crypto/sha256", "conformance/standard-library/crypto/sha256"),
+            Array("library/crypto/hmac_sha256/a.protos", "crypto/hmac_sha256", "conformance/standard-library/crypto/hmac_sha256"),
+            Array("library/network/ip-endpoints/a.protos", "network/ip-endpoints", "conformance/standard-library/network/ip-endpoints"),
+            Array("library/auth/jwt/a.protos", "auth/jwt", "conformance/standard-library/auth/jwt"),
+            Array("library/html/construction.protos", "html", "conformance/standard-library/html"),
+            Array("library/json/parser-positive.protos", "json", "conformance/standard-library/json"),
+            Array("library/text/ansi.protos", "text", "conformance/standard-library/text"),
+            Array("library/test/assertions-require.protos", "test", "conformance/standard-library/test"),
+            Array("library/runtime/info.protos", "runtime", "conformance/standard-library/runtime"),
+            Array("library/inspect/authorization.protos", "inspect", "conformance/standard-library/inspect"),
+            Array("library/collections/example.protos", "collections", "conformance/standard-library/collections"),
+            Array("library/collections/nested/example.protos", "collections", "conformance/standard-library/collections")
+        )) {
+            (path, owner, name): triple
+            Assertions.require(Ownership.classify(conformance, path) == owner)
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "group/case") == name)
+        }
+    }),
+    Test("mixed assignment aligns every Case with its exact group", () => {
+        tomlOfficialSource: "library/toml/official/suite/example.protos"
+        keys: Array(
+            Array("library/json/parser-positive.protos", "json/first"),
+            Array("boolean/lazy-binary.protos", "boolean/first"),
+            Array("library/html/construction.protos", "html/first"),
+            Array("library/text/ansi.protos", "text/first"),
+            Array("library/json/parser-positive.protos", "json/second"),
+            Array("library/xml/official/suite/reject-03.protos", "catalog/first"),
+            Array("library/text/base64url/roundtrip.protos", "base64url/first"),
+            Array("library/test/assertions-require.protos", "test/first"),
+            Array(tomlOfficialSource, "invalid/array/one"),
+            Array("library/runtime/info.protos", "runtime/first"),
+            Array("error/fail.protos", "error/first"),
+            Array("library/inspect/authorization.protos", "inspect/first"),
+            Array("library/collections/example.protos", "collections/first"),
+            Array("library/toml/roundtrip.protos", "toml/first"),
+            Array("library/markdown/ast-contract.protos", "markdown/first"),
+            Array("library/xml/parser-positive.protos", "xml/first"),
+            Array("library/markdown/official/suite/example.protos", "commonmark/blocks/one"),
+            Array("library/xml/official/suite/accept-00.protos", "catalog/second"),
+            Array(tomlOfficialSource, "valid/root"),
+            Array("library/toml/official/suite/other.protos", "invalid/array/two"),
+            Array("library/html/construction.protos", "html/second"),
+            Array("library/xml/official/suite/reject-03.protos", "different/catalog/third")
+        )
+        expectedCaseNames: Array(
+            libraryGroup("json"),
+            "conformance/values",
+            libraryGroup("html"),
+            libraryGroup("text"),
+            libraryGroup("json"),
+            xmlOfficial + "/reject-03",
+            libraryGroup("text/base64url"),
+            libraryGroup("test"),
+            tomlOfficial + "/invalid/array",
+            libraryGroup("runtime"),
+            "conformance/control-concurrency",
+            libraryGroup("inspect"),
+            libraryGroup("collections"),
+            libraryGroup("toml"),
+            libraryGroup("markdown"),
+            libraryGroup("xml"),
+            markdownOfficial + "/commonmark/blocks",
+            xmlOfficial + "/accept-00",
+            tomlOfficial + "/valid",
+            tomlOfficial + "/invalid/array",
+            libraryGroup("html"),
+            xmlOfficial + "/reject-03"
+        )
+        // Official subgroups precede their ordinary group in first-retained-Case
+        // order; other owners follow in canonical owner order.
+        expectedNames: Array(
+            ...coreGroupsBefore,
+            tomlOfficial + "/invalid/array",
+            tomlOfficial + "/valid",
+            libraryGroup("toml"),
+            markdownOfficial + "/commonmark/blocks",
+            libraryGroup("markdown"),
+            xmlOfficial + "/reject-03",
+            xmlOfficial + "/accept-00",
+            libraryGroup("xml"),
+            libraryGroup("collections"),
+            libraryGroup("json"),
+            libraryGroup("text"),
+            libraryGroup("test"),
+            libraryGroup("runtime"),
+            libraryGroup("inspect"),
+            libraryGroup("text/base64url"),
+            libraryGroup("html"),
+            ...coreGroupsAfter
+        )
+        assignment: requireAssignment(conformanceLeaf, keys, expectedNames, expectedCaseNames)
+        // Cases of one source share their group; distinct Cases stay distinct.
+        Assertions.require(assignment.caseGroupIndexes[0] == assignment.caseGroupIndexes[4])
+        Assertions.require(assignment.caseGroupIndexes[2] == assignment.caseGroupIndexes[20])
+        Assertions.require(assignment.caseGroupIndexes[8] == assignment.caseGroupIndexes[19])
+        Assertions.require(assignment.caseGroupIndexes[8] != assignment.caseGroupIndexes[18])
+    }),
+    Test("retained Case order and presentation group order are independent", () => {
+        keys: Array(
+            Array("library/html/construction.protos", "html/first"),
+            Array("library/text/base64url/roundtrip.protos", "base64url/first"),
+            Array("library/json/import-surface.protos", "json/first"),
+            Array("library/collections/example.protos", "collections/first"),
+            Array("library/html/construction.protos", "html/second"),
+            Array("library/xml/official/suite/profile-reject-26.protos", "flat"),
+            Array("library/xml/official/suite/accept-00.protos", "flat")
+        )
+        assignment: requireAssignment(conformanceLeaf, keys,
+            Array(...coreGroupsBefore,
+                xmlOfficial + "/profile-reject-26", xmlOfficial + "/accept-00",
+                libraryGroup("collections"), libraryGroup("json"),
+                libraryGroup("text/base64url"), libraryGroup("html"),
+                ...coreGroupsAfter),
+            Array(libraryGroup("html"), libraryGroup("text/base64url"), libraryGroup("json"),
+                libraryGroup("collections"), libraryGroup("html"),
+                xmlOfficial + "/profile-reject-26", xmlOfficial + "/accept-00"))
+        expectedIndexes: Array(9, 8, 7, 6, 9, 4, 5)
+        Assertions.require(assignment.caseGroupIndexes.size() == expectedIndexes.size())
+        position: 0
+        for(expectedIndex in expectedIndexes) {
+            Assertions.require(assignment.caseGroupIndexes[position] == expectedIndex)
+            position = position + 1
+        }
+    }),
+    Test("scoped selections present only the groups of their retained Cases", () => {
+        pairs: Array(
+            Array("integer/first.protos", "conformance/values"),
+            Array("library/html/construction.protos", libraryGroup("html")),
+            Array("library/json/parser-positive.protos", libraryGroup("json")),
+            Array("library/text/ansi.protos", libraryGroup("text")),
+            Array("library/text/base64url/roundtrip.protos", libraryGroup("text/base64url")),
+            Array("library/math/integer/power.protos", libraryGroup("math/integer")),
+            Array("library/math/linear-algebra/a.protos", libraryGroup("math/linear-algebra")),
+            Array("library/crypto/sha256/vectors.protos", libraryGroup("crypto/sha256")),
+            Array("library/toml/roundtrip.protos", libraryGroup("toml")),
+            Array("error/last.protos", "conformance/control-concurrency")
+        )
+        expectedByPath: Map()
+        for(pair in pairs) {
+            expectedByPath[pair[0]] = pair[1]
+        }
+        entries: Arrays.map(pairs, (pair) => source(pair[0]))
+        plan: Array(entries)
+        coreNames: Array(...coreGroupsBefore, ...coreGroupsAfter)
+        for(scope in Array("all", "core", "libraries", "library:html", "library:json",
+            "library:text", "library:text/base64url", "library:math", "library:crypto")) {
+            selected: Manifest.planCases(Ownership.selectPlan(scope, conformance, plan))
+            expectedSelection: Arrays.filter(entries, (entry) =>
+                Ownership.sourceInScope(scope, conformance, Manifest.casePath(entry)))
+            Assertions.require(selected.size() == expectedSelection.size())
+            // Two Logical Cases per retained source.
+            keys: Array()
+            expectedCaseNames: Array()
+            index: 0
+            for(entry in selected) {
+                Assertions.require(entry === expectedSelection[index])
+                path: Manifest.casePath(entry)
+                keys = Array(...keys, Array(path, "scope/first"), Array(path, "scope/second"))
+                expectedCaseNames = Array(...expectedCaseNames, expectedByPath[path], expectedByPath[path])
+                index = index + 1
+            }
+            assignment: Suite.progressGroupAssignment(conformanceLeaf, keys)
+            Assertions.require(assignment.caseGroupIndexes.size() == keys.size())
+            caseIndex: 0
+            for(key in keys) {
+                Assertions.require(assignment.names[assignment.caseGroupIndexes[caseIndex]] == expectedCaseNames[caseIndex])
+                caseIndex = caseIndex + 1
+            }
+            // Every presented library group owns a retained Case; only the
+            // fixed Core groups may be empty.
+            for(name in assignment.names) {
+                Assertions.require(Arrays.contains(coreNames, name) || Arrays.contains(expectedCaseNames, name))
+            }
+        }
+        // A parent scope never retains an independently registered descendant.
+        text: Manifest.planCases(Ownership.selectPlan("library:text", conformance, plan))
+        Assertions.require((text.size() == 1) && (Manifest.casePath(text[0]) == "library/text/ansi.protos"))
+        textNames: Suite.progressGroupNames(conformanceLeaf, Array(Array(Manifest.casePath(text[0]), "a/b")))
+        Assertions.require(Arrays.contains(textNames, libraryGroup("text")))
+        Assertions.require(Arrays.contains(textNames, libraryGroup("text/base64url")) == false)
+        html: Manifest.planCases(Ownership.selectPlan("library:html", conformance, plan))
+        requireStrings(Suite.progressGroupNames(conformanceLeaf, Array(Array(Manifest.casePath(html[0]), "a/b"))),
+            Array(...coreGroupsBefore, libraryGroup("html"), ...coreGroupsAfter))
+    }),
+    Test("dedicated and HTTP leaves reconcile their labels with authoritative ownership", () => {
+        for(pair in Array(
+            Array("protos/library/uri", "uri/parse.protos"),
+            Array("protos/library/regex", "regex/compile.protos"),
+            Array("protos/library/math/integer", "math/integer/power.protos"),
+            Array("protos/library/text/base64url", "text/base64url/roundtrip.protos"),
+            Array("protos/library/crypto/hmac_sha256", "crypto/hmac_sha256/a.protos")
+        )) {
+            (id, path): pair
+            leaf: repositoryLeaf(id)
+            label: "library/" + Ownership.classify(leaf.corpus, path)
+            Assertions.require(("protos/" + label) == id)
+            Assertions.require(Suite.progressGroupName(leaf, path, "a/b") == label)
+            requireAssignment(leaf, Array(Array(path, "a/b"), Array(path, "c")), Array(label), Array(label, label))
+        }
+        actor: repositoryLeaf("protos/actor")
+        Assertions.require(Suite.progressGroupName(actor, "anything/a.protos", "a") == "actor")
+        http: repositoryLeaf("protos/library/http")
+        requireAssignment(http,
+            Array(Array("http/server-response.protos", "a"), Array("http/request-head.protos", "b"),
+                Array("http/server-response.protos", "c")),
+            Array("library/http/server-response", "library/http/request-head"),
+            Array("library/http/server-response", "library/http/request-head", "library/http/server-response"))
+        Assertions.require(Suite.progressGroupNames(http, Array()).size() == 0)
+        // A detached parent library leaf keeps its own sources.
+        textLeaf: SuiteGraph.leaf("protos/library/text", "protos/corpus/library/text", "protos/test/ordinary")
+        Assertions.require(Suite.progressGroupName(textLeaf, "text/base64urlx/a.protos", "a") == "library/text")
+    }),
+    Test("progress presentation fails closed on unknown or contradictory sources", () => {
+        for(path in Array(
+            "library/unknown/a.protos",
+            "library/a.protos",
+            "library/textual/a.protos",
+            "library/htmlx/a.protos",
+            "library/toml-extra/a.protos",
+            "library/math/a.protos",
+            "unknown/a.protos",
+            "main/a.protos",
+            "integer.protos",
+            "",
+            "integer//a.protos",
+            "/integer/a.protos",
+            "library/xml/other/a.protos",
+            "library/xml/official/a.protos",
+            "library/xml/official/upstream/a.protos",
+            "library/xml/official/suite/nested/a.protos",
+            "library/xml/official/suite/a.txt",
+            "library/toml/other/a.protos",
+            "library/markdown/other/a.protos",
+            "library/markdown/official/a.protos",
+            "library/markdown/official/upstream/a.protos"
+        )) {
+            Assertions.signals(Error, () => Suite.progressGroupName(conformanceLeaf, path, "group/case"))
+            Assertions.signals(Error, () => Suite.progressGroupAssignment(conformanceLeaf, Array(Array(path, "group/case"))))
+            // A valid Case never shields an invalid one in the same assignment.
+            Assertions.signals(Error, () => Suite.progressGroupAssignment(conformanceLeaf,
+                Array(Array("integer/a.protos", "group/case"), Array(path, "group/case"))))
+        }
+        Assertions.signals(Error, () => Suite.progressGroupName(conformanceLeaf, 5, "group/case"))
+        // Malformed selectors where selector subdivision applies.
+        for(path in Array("library/toml/official/suite/a.protos", "library/markdown/official/suite/a.protos")) {
+            for(selector in Array("", "flat", "a/", "/a", "a//b")) {
+                Assertions.signals(Error, () => Suite.progressGroupName(conformanceLeaf, path, selector))
+                Assertions.signals(Error, () => Suite.progressGroupAssignment(conformanceLeaf, Array(Array(path, selector))))
+            }
+        }
+        // Unknown corpus behind a conformance or dedicated presentation.
+        unknownConformance: SuiteGraph.leaf("protos/conformance", "protos/corpus/unknown", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(unknownConformance, "integer/a.protos", "a/b"))
+        unknownDedicated: SuiteGraph.leaf("protos/library/uri", "protos/corpus/unknown", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(unknownDedicated, "uri/a.protos", "a/b"))
+        // Contradictory dedicated corpus/source and leaf/owner combinations.
+        regex: repositoryLeaf("protos/library/regex")
+        Assertions.signals(Error, () => Suite.progressGroupName(regex, "http/request-head.protos", "t"))
+        Assertions.signals(Error, () => Suite.progressGroupAssignment(regex, Array(Array("http/request-head.protos", "t"))))
+        Assertions.signals(Error, () => Suite.progressGroupName(repositoryLeaf("protos/library/uri"), "json/a.protos", "t"))
+        mislabeled: SuiteGraph.leaf("protos/library/regex", "protos/corpus/library/uri", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(mislabeled, "uri/a.protos", "t"))
+        coreAsLibrary: SuiteGraph.leaf("protos/library/actor", "protos/corpus/actor", "protos/test/actor")
+        Assertions.signals(Error, () => Suite.progressGroupName(coreAsLibrary, "anything/a.protos", "t"))
+        libraryAsCore: SuiteGraph.leaf("protos/actor", "protos/corpus/library/uri", "protos/test/actor")
+        Assertions.signals(Error, () => Suite.progressGroupName(libraryAsCore, "uri/a.protos", "t"))
+        // Dedicated parent corpora reject independently registered descendants.
+        textLeaf: SuiteGraph.leaf("protos/library/text", "protos/corpus/library/text", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(textLeaf, "text/base64url/a.protos", "t"))
+        Assertions.require(Suite.progressGroupName(textLeaf, "text/a.protos", "t") == "library/text")
+        // A family alias is not a registered corpus.
+        familyLeaf: SuiteGraph.leaf("protos/library/crypto", "protos/corpus/library/crypto", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(familyLeaf, "crypto/sha256/a.protos", "t"))
+        // HTTP admits only its explicit sources, and only from the HTTP owner.
+        http: repositoryLeaf("protos/library/http")
+        for(path in Array("http/unknown.protos", "http/nested/request-head.protos", "library/http/request-head.protos")) {
+            Assertions.signals(Error, () => Suite.progressGroupName(http, path, "t"))
+        }
+        foreignHttp: SuiteGraph.leaf("protos/library/http", "protos/corpus/library/uri", "protos/test/ordinary")
+        Assertions.signals(Error, () => Suite.progressGroupName(foreignHttp, "uri/request-head.protos", "t"))
+        // A Case whose group is absent from the supplied names.
+        Assertions.signals(Error, () => Suite.progressGroupIndex(conformanceLeaf,
+            Array("conformance/values"), "library/html/construction.protos", "a/b"))
+        Assertions.signals(Error, () => Suite.progressGroupIndex(conformanceLeaf,
+            Array("conformance/standard-library/data-text-test"), "library/json/parser-positive.protos", "a/b"))
     }),
     Test("unselected source is never evaluated for discovery", () => {
         plan: Array(Array(source("integer/selected.protos"), source("library/toml/unselected.protos")))
