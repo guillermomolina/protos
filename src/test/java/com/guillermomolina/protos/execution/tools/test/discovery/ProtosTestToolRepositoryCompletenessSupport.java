@@ -124,7 +124,14 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
      * the foreign-provider mechanism. No TestPlan can register a source here.
      */
     static final List<String> SPECIALIZED_TREES =
-            List.of("tooling/", "parser/", "filesystem/", "cli/", "foreign-provider/");
+            List.of(
+                    "tooling/",
+                    "parser/",
+                    "filesystem/",
+                    "cli/",
+                    "foreign-provider/",
+                    // ProtosI185LexerDifferentialTest owns these exact-byte inputs.
+                    "package-tool/source-lexer/fidelity/");
 
     /** Auxiliary modules imported by suite-native sources; they declare no Tests of their own. */
     static final Map<String, String> AUXILIARY_MODULES =
@@ -278,6 +285,7 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
             boolean declares = declaresSuiteNativeTests(source.getValue());
             if (declares
                     && PRODUCTION_TREES.stream().anyMatch(path::startsWith)
+                    && SPECIALIZED_TREES.stream().noneMatch(path::startsWith)
                     && !path.equals(TCP_ABORT_FIXTURE)
                     && projectDataCorpus(path) == null) {
                 intended.add(path);

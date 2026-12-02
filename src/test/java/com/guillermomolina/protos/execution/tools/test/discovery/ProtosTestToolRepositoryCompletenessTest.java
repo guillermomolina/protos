@@ -222,6 +222,40 @@ final class ProtosTestToolRepositoryCompletenessTest {
     }
 
     @Test
+    void lexerFidelityInputsBelongToSpecializedTests() throws Exception {
+        String fixture =
+                "package-tool/source-lexer/fidelity/nested/test010-input.protos";
+
+        Inventory inventory =
+                ProtosTestToolRepositoryCompletenessSupport.classify(
+                        Map.of(fixture, SUITE_NATIVE_SOURCE));
+
+        assertTrue(inventory.intended().isEmpty());
+        assertEquals(List.of(fixture), inventory.physical());
+        assertEquals(
+                List.of(fixture),
+                inventory.exclusions().stream().map(Exclusion::path).toList());
+
+        AuditOutcome outcome = audit(inventory);
+        assertEquals("", outcome.report());
+        assertEquals(0, outcome.registeredSourceCount());
+        assertEquals(1, outcome.exclusionCount());
+
+        String neighbor =
+                "package-tool/source-lexer/fidelity-other/test010-new-suite.protos";
+
+        Inventory neighboringInventory =
+                ProtosTestToolRepositoryCompletenessSupport.classify(
+                        Map.of(neighbor, SUITE_NATIVE_SOURCE));
+
+        assertEquals(List.of(neighbor), neighboringInventory.intended());
+        assertTrue(neighboringInventory.exclusions().isEmpty());
+        assertEquals(
+                "MISSING_REGISTRATION " + neighbor + "\n",
+                audit(neighboringInventory).report());
+    }
+
+    @Test
     void distinctProjectAuthoritiesMayReuseSource() throws Exception {
         String source = "package-tool/resolution-root/fixtures/workspace.protos";
         Map<String, String> sources = new LinkedHashMap<>();
