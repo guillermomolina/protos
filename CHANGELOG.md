@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.263-SNAPSHOT
+
+- **BUG047.** Correct contextual return lookahead for complete mutation targets containing reserved member names or continuation newlines after DOT.
+- Share member-name recognition between non-consuming lookahead and ordinary parsing, preserving balanced postfix chains, source spans, diagnostics and genuine non-local returns.
+- Add structural parser regressions for assignment, slot creation, reserved members, continuation layout and malformed candidates.
+
 ## 0.4.262-SNAPSHOT
 
 - **I181-A.** Implement the independently granted monotonic Timing capability (D269-F2 and D269-F2.1-B), with source-backed public operations, exact Integer nanosecond coordinates, one-shot timers and non-owning Future deadline observation.

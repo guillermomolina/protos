@@ -780,11 +780,10 @@ public final class ProtosParser {
     }
 
     private TokenOccurrence consumeMemberName() {
-        TokenType type = cursor.current().token().type();
-        return switch (type) {
-            case IDENTIFIER, THIS, CONTEXT, SUPER, TRUE, FALSE, NULL -> cursor.advance();
-            default -> throw ParseError.expected("a member name", cursor.current());
-        };
+        if (TokenCursor.isMemberName(cursor.current().token().type())) {
+            return cursor.advance();
+        }
+        throw ParseError.expected("a member name", cursor.current());
     }
 
     private SurfaceExpression parseCallSuffix(SurfaceExpression receiver) {

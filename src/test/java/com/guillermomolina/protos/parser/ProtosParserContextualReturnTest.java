@@ -230,6 +230,125 @@ class ProtosParserContextualReturnTest {
     }
 
     @Test
+    void mutationTargetsAcceptReservedMembersAndContinuationNewlines() {
+        for (String memberName : List.of(
+                "name", "this", "context", "super", "true", "false", "null")) {
+            for (String continuation : List.of(
+                    "", "\n", "\n\n", "\n    ")) {
+                String prefix = "return[0]." + continuation + memberName;
+
+                String assignmentSource = prefix + " = x";
+                SurfaceAssignment assignment = assertInstanceOf(
+                        SurfaceAssignment.class,
+                        only(assignmentSource),
+                        assignmentSource);
+                assertIndexedMemberTarget(memberName, assignment.target());
+                assertName("x", assignment.value());
+                assertEquals(
+                        new SourceSpan(0, assignmentSource.length()),
+                        assignment.span(),
+                        assignmentSource);
+
+                String creationSource = prefix + ": x";
+                SurfaceSlotCreation creation = assertInstanceOf(
+                        SurfaceSlotCreation.class,
+                        only(creationSource),
+                        creationSource);
+                assertIndexedMemberTarget(memberName, creation.target());
+                assertName("x", creation.value());
+                assertEquals(
+                        new SourceSpan(0, creationSource.length()),
+                        creation.span(),
+                        creationSource);
+            }
+        }
+    }
+
+    @Test
+    void reservedMembersWorkThroughoutBalancedMutationChains() {
+        for (String source : List.of(
+                "return[f(1, 2)].true[0].false = x",
+                "return[0].\nthis.context: x",
+                "return[0]\n.super.\nnull = x",
+                "return(x).\ntrue[0].false: x")) {
+            SurfaceExpression expression = only(source);
+            SurfaceExpression target;
+            if (source.endsWith(" = x")) {
+                target = assertInstanceOf(
+                        SurfaceAssignment.class, expression, source).target();
+            } else {
+                target = assertInstanceOf(
+                        SurfaceSlotCreation.class, expression, source).target();
+            }
+            assertInstanceOf(SurfaceMember.class, target, source);
+
+            SurfaceExpression receiver = target;
+            while (true) {
+                if (receiver instanceof SurfaceMember member) {
+                    receiver = member.receiver();
+                } else if (receiver instanceof SurfaceIndex index) {
+                    receiver = index.receiver();
+                } else if (receiver instanceof SurfaceCall call) {
+                    receiver = call.receiver();
+                } else {
+                    break;
+                }
+            }
+            assertName("return", receiver);
+        }
+    }
+
+    @Test
+    void reservedMemberSuffixWithoutMutationRemainsContextual() {
+        for (String memberName : List.of(
+                "name", "this", "context", "super", "true", "false", "null")) {
+            for (String continuation : List.of("", "\n", "\n\n")) {
+                String source = "return[0]." + continuation + memberName;
+                SurfaceMember member = assertInstanceOf(
+                        SurfaceMember.class,
+                        contextualReturn(source).expression(),
+                        source);
+                assertEquals(memberName, member.name(), source);
+                assertInstanceOf(
+                        SurfaceArrayConstruction.class,
+                        member.receiver(),
+                        source);
+
+                SurfaceBinary comparison = assertInstanceOf(
+                        SurfaceBinary.class,
+                        contextualReturn(source + " == x").expression(),
+                        source);
+                assertEquals("==", comparison.operator(), source);
+            }
+        }
+    }
+
+    @Test
+    void malformedMutationCandidatesRemainParserErrors() {
+        for (String source : List.of(
+                "return[0].",
+                "return[0].\n",
+                "return[0].\n\n",
+                "return[0].\n= x",
+                "return[0].123 = x",
+                "return[0].true =",
+                "return[0].false:",
+                "return[(0].null = x")) {
+            assertThrows(ParseError.class, () -> only(source), source);
+        }
+    }
+
+    private void assertIndexedMemberTarget(
+            String expectedMember, SurfaceExpression target) {
+        SurfaceMember member = assertInstanceOf(
+                SurfaceMember.class, target);
+        assertEquals(expectedMember, member.name());
+        SurfaceIndex index = assertInstanceOf(
+                SurfaceIndex.class, member.receiver());
+        assertName("return", index.receiver());
+    }
+
+    @Test
     void completeTargetsAfterParenthesizedOperandStayOrdinary() {
         SurfaceSlotCreation memberCreation =
                 assertInstanceOf(SurfaceSlotCreation.class, only("return(x).name: y"));

@@ -321,15 +321,26 @@ final class TokenCursor {
         return true;
     }
 
+    static boolean isMemberName(TokenType type) {
+        return switch (type) {
+            case IDENTIFIER, THIS, CONTEXT, SUPER, TRUE, FALSE, NULL -> true;
+            default -> false;
+        };
+    }
+
     private boolean postfixChainEndsInMutation(int offset) {
         while (true) {
             if (typeAt(offset, TokenType.NEWLINE)
                     && typeAt(offset + 1, TokenType.DOT)) {
                 offset++;
             }
-            if (typeAt(offset, TokenType.DOT)
-                    && typeAt(offset + 1, TokenType.IDENTIFIER)) {
-                offset += 2;
+            if (typeAt(offset, TokenType.DOT)) {
+                int member = skipNewlines(offset + 1);
+                if (member >= tokens.size()
+                        || !isMemberName(tokens.get(member).token().type())) {
+                    return false;
+                }
+                offset = member + 1;
                 continue;
             }
             if (offset < tokens.size()
