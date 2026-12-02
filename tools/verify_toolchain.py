@@ -493,7 +493,8 @@ CI_MAVEN_JOBS = ("prepare", "compilerability", "java-parallel", "java-serial",
                  "protos-plan", "protos-suite", "protos-foreign", "native-image")
 CI_COMMANDS = {
     "prepare": ["prepare-java-test-shards", "prepare-protos-tests",
-                "prepare-java-test-dependencies", "prepare-java-test-dependencies"],
+                "prepare-java-test-dependencies", "prepare-java-test-dependencies",
+                "prepare-native-maven-dependencies", "prepare-native-maven-dependencies"],
     "compilerability": ["check"],
     "java-parallel": ["test-java-parallel"],
     "java-serial": ["test-java-serial"],
@@ -797,7 +798,7 @@ def maven_cache_action_contract(root):
     valid = valid and bool(re.search(
         r"(?m)^\s*key: " + re.escape("${{ steps.key.outputs.key }}") + r"\s*$", text))
     valid = valid and bool(re.search(
-        r"(?m)^\s*restore-keys: \|\n\s*" + re.escape("${{ runner.os }}-maven-v3-")
+        r"(?m)^\s*restore-keys: \|\n\s*" + re.escape("${{ runner.os }}-maven-v4-")
         + r"\n\s*" + re.escape("${{ runner.os }}-maven-") + r"\s*$", text))
     for token in ("import hashlib", "hashlib.sha256", "ls-files", "missing root pom.xml",
                   "value: ${{ steps.key.outputs.key }}", "value: ${{ steps.restore.outputs.cache-hit }}"):
@@ -807,7 +808,7 @@ def maven_cache_action_contract(root):
     valid = valid and bool(re.search(r"(?m)^  prepared-maven-flags:\s*$", text))
     # An exact hit is usable offline only under the prepared cache schema.
     for token in (
-            'key = "%s-maven-v3-%s" % (runner_os, digest.hexdigest())',
+            'key = "%s-maven-v4-%s" % (runner_os, digest.hexdigest())',
             "value: ${{ steps.report.outputs.prepared-maven-flags }}",
             "id: report",
             'flags="-Dmaven.repo.local=/root/.m2/repository"',
@@ -837,6 +838,9 @@ def prepared_maven_contract(blocks, job_id):
         "java-serial": ("test-java-serial",),
         "protos-plan": ("prepare-protos-tests",),
         "protos-suite": ("prepare-protos-tests",),
+        "compilerability": ("check",),
+        "protos-foreign": ("prepare-protos-tests", "test-protos-foreign"),
+        "native-image": ("test-native",),
     }
 
     def steps_for(target):
@@ -867,26 +871,33 @@ def prepared_maven_contract(blocks, job_id):
     if job_id != "prepare":
         return True
 
-    probes = steps_for("prepare-java-test-dependencies")
-    if len(probes) != 2:
+    if not indices[0] < indices[1]:
         return False
 
-    resolve, verify = probes
-    if not indices[0] < indices[1] < resolve < verify:
-        return False
+    previous = indices[1]
+    for target in ("prepare-java-test-dependencies",
+                   "prepare-native-maven-dependencies"):
+        probes = steps_for(target)
+        if len(probes) != 2:
+            return False
 
-    if fields(blocks[resolve], "if") != [MAVEN_RESOLVE_CONDITION]:
-        return False
-    if fields(blocks[resolve], "MVN_FLAGS") != [PREPARED_MAVEN_FLAGS]:
-        return False
-    if fields(blocks[verify], "if"):
-        return False
-    if fields(blocks[verify], "MVN_FLAGS") != [OFFLINE_MAVEN_FLAGS]:
-        return False
-    if not re.search(
-            r"(?m)^\s*make prepare-java-test-dependencies\s*$",
-            blocks[verify]):
-        return False
+        resolve, verify = probes
+        if not previous < resolve < verify:
+            return False
+
+        if fields(blocks[resolve], "if") != [MAVEN_RESOLVE_CONDITION]:
+            return False
+        if fields(blocks[resolve], "MVN_FLAGS") != [PREPARED_MAVEN_FLAGS]:
+            return False
+        if fields(blocks[verify], "if"):
+            return False
+        if fields(blocks[verify], "MVN_FLAGS") != [OFFLINE_MAVEN_FLAGS]:
+            return False
+        if not re.search(
+                r"(?m)^\s*make " + re.escape(target) + r"\s*$",
+                blocks[verify]):
+            return False
+        previous = verify
     return True
 
 
@@ -919,6 +930,9 @@ def workflow_job_maven_cache_contract(path, job_id):
                 valid = valid and all(i < saves[0] for i in makes)
         else:
             valid = valid and not saves
+    if job_id in ("compilerability", "protos-foreign", "native-image"):
+        valid = valid and re.findall(
+            r"(?m)^    needs: (.+?)\s*$", text) == ["prepare"]
     valid = valid and prepared_maven_contract(blocks, job_id)
     return MAVEN_CACHE_EXPECTED if valid else "<drift:%s.maven_cache>" % job_id
 

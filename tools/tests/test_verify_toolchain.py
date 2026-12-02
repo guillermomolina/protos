@@ -22,6 +22,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 TOOLCHAIN = {
@@ -82,6 +83,21 @@ VERIFY_STEP = """      - name: Verify prepared Java test dependencies offline
         run: |
           make prepare-java-test-dependencies
 """
+NATIVE_RESOLVE_STEP = RESOLVE_STEP.replace(
+    "Resolve dynamic Java test dependencies",
+    "Resolve Native Image Maven dependencies",
+).replace(
+    "prepare-java-test-dependencies",
+    "prepare-native-maven-dependencies",
+)
+NATIVE_VERIFY_STEP = VERIFY_STEP.replace(
+    "Verify prepared Java test dependencies offline",
+    "Verify prepared Native Image Maven dependencies offline",
+).replace(
+    "prepare-java-test-dependencies",
+    "prepare-native-maven-dependencies",
+)
+
 SAVE_STEP = """      - name: Save Maven dependency cache
         if: success() && steps.maven-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -187,7 +203,7 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
       JAVA_TEST_SHARD_COUNT: ${{ needs.prepare.outputs.count }}
       JAVA_TEST_SHARD_INDEX: ${{ matrix.shard }}
 """
-    elif name == "java-serial":
+    elif name in ("java-serial", "compilerability", "protos-foreign", "native-image"):
         extra = "    needs: prepare\n"
     elif name == "protos-suite":
         extra = PROTOS_MATRIX
@@ -198,15 +214,13 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
         with:
           name: java-plan-${{ github.sha }}
 """
-    prepared = name in ("prepare", "java-parallel", "java-serial",
-                        "protos-plan", "protos-suite")
     body += "".join(
         "      - name: Execute target\n"
-        + (PREPARED_ENV if prepared else "")
+        + PREPARED_ENV
         + "        run: %s\n" % c
         for c in command.split("\n"))
     if name == "prepare":
-        body += RESOLVE_STEP + VERIFY_STEP
+        body += RESOLVE_STEP + VERIFY_STEP + NATIVE_RESOLVE_STEP + NATIVE_VERIFY_STEP
     if name == "protos-plan":
         body += PROTOS_PLAN_STEPS
     elif name == "protos-suite":
@@ -696,6 +710,46 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             result,
         )
 
+        # Check the real preparation recipe against the actual POM,
+        # not the deliberately minimal synthetic toolchain fixtures.
+        pom = ET.parse(REPOSITORY / "pom.xml").getroot()
+        ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+        native_versions = {
+            plugin.findtext("m:version", namespaces=ns)
+            for plugin in pom.findall(
+                "m:profiles/m:profile/m:build/m:plugins/m:plugin", ns)
+            if plugin.findtext("m:artifactId", namespaces=ns) == "native-maven-plugin"
+            and plugin.find("m:version", ns) is not None
+        }
+        require(len(native_versions) == 1,
+                "Native Build Tools version mismatch between profiles")
+        native_version = next(iter(native_versions))
+        jupiter_versions = [
+            dependency.findtext("m:version", namespaces=ns)
+            for dependency in pom.findall("m:dependencies/m:dependency", ns)
+            if dependency.findtext("m:artifactId", namespaces=ns) == "junit-jupiter"
+        ]
+        require(len(jupiter_versions) == 1
+                and re.fullmatch(r"5\.\d+\.\d+", jupiter_versions[0] or ""),
+                "Review Native JUnit Platform dependency version mapping")
+        platform_version = "1." + jupiter_versions[0][2:]
+
+        makefile = (REPOSITORY / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(
+            r"(?m)^prepare-native-maven-dependencies:\n((?:\t[^\n]*\n)+)",
+            makefile,
+        )
+        require(recipe is not None, "Missing Native dependency preparation target")
+        for token in (
+                "-Pnative -DskipNativeBuild=true native:compile-no-fork",
+                "org.graalvm.buildtools:graalvm-reachability-metadata:"
+                + native_version + ":zip:repository",
+                "org.graalvm.buildtools:junit-platform-native:" + native_version,
+                "org.junit.platform:junit-platform-console:" + platform_version,
+                "org.junit.platform:junit-platform-reporting:" + platform_version):
+            require(token in recipe.group(1),
+                    "Missing or stale Native dependency preparation: " + token)
+
         module = runpy.run_path(str(verifier))
         workflow_command = module["workflow_job_test_command"]
         workflow_workers = module["workflow_job_test_workers"]
@@ -863,21 +917,54 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
              good_ci.replace(
                  PREPARED_ENV + "        run: make test-java-parallel\n",
                  "        run: make test-java-parallel\n", 1)),
+            ("missing Native dependency resolution", "prepare",
+             good_ci.replace(NATIVE_RESOLVE_STEP, "", 1)),
+            ("missing Native offline verification", "prepare",
+             good_ci.replace(NATIVE_VERIFY_STEP, "", 1)),
+            ("Native verification after cache save", "prepare",
+             good_ci.replace(NATIVE_VERIFY_STEP, "", 1).replace(
+                 SAVE_STEP, SAVE_STEP + NATIVE_VERIFY_STEP, 1)),
+            ("Native verification online", "prepare",
+             good_ci.replace(NATIVE_VERIFY_STEP, NATIVE_VERIFY_STEP.replace(
+                 '"-o -Dmaven.repo.local=', '"-Dmaven.repo.local='), 1)),
+            ("Native missing prepared flags", "native-image",
+             good_ci.replace(
+                 PREPARED_ENV + "        run: make test-native\n",
+                 "        run: make test-native\n", 1)),
+            ("Native missing prepare dependency", "native-image",
+             good_ci.replace("  native-image:\n    needs: prepare\n",
+                             "  native-image:\n", 1)),
+            ("compilerability missing prepared flags", "compilerability",
+             good_ci.replace(
+                 PREPARED_ENV + "        run: make check\n",
+                 "        run: make check\n", 1)),
+            ("compilerability missing prepare dependency", "compilerability",
+             good_ci.replace("  compilerability:\n    needs: prepare\n",
+                             "  compilerability:\n", 1)),
+            ("foreign missing prepare dependency", "protos-foreign",
+             good_ci.replace("  protos-foreign:\n    needs: prepare\n",
+                             "  protos-foreign:\n", 1)),
+            ("foreign missing prepared flags", "protos-foreign",
+             good_ci.replace(
+                 PREPARED_ENV + "        run: make test-protos-foreign\n",
+                 "        run: make test-protos-foreign\n", 1)),
             ("blocking save", "prepare",
              good_ci.replace("        continue-on-error: true\n", "", 1)),
             ("missing shared restore", "native-image",
-             good_ci.replace("  native-image:\n    container:\n      image: %s\n    steps:\n%s"
+             good_ci.replace("  native-image:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n%s"
                              % (CI_IMAGE, RESTORE_STEP),
-                             "  native-image:\n    container:\n      image: %s\n    steps:\n" % CI_IMAGE, 1)),
+                             "  native-image:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n" % CI_IMAGE, 1)),
             ("save from unexpected job", "compilerability",
              good_ci.replace("        run: make check\n", "        run: make check\n" + SAVE_STEP, 1)),
             ("restore after validation", "compilerability",
-             good_ci.replace("  compilerability:\n    container:\n      image: %s\n    steps:\n%s"
-                             "      - name: Execute target\n        run: make check\n"
-                             % (CI_IMAGE, RESTORE_STEP),
-                             "  compilerability:\n    container:\n      image: %s\n    steps:\n"
-                             "      - name: Execute target\n        run: make check\n%s"
-                             % (CI_IMAGE, RESTORE_STEP), 1)),
+             good_ci.replace(
+                 "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n%s"
+                 % (CI_IMAGE, RESTORE_STEP)
+                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check\n",
+                 "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n"
+                 % CI_IMAGE
+                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check\n"
+                 + RESTORE_STEP, 1)),
         )
         for label, lane, text in lifecycle_drift:
             require(text != good_ci, "cache drift fixture did not apply: " + label)
@@ -918,9 +1005,9 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 ("hashFiles key", "key: ${{ steps.key.outputs.key }}",
                  "key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}"),
                 ("lost restore prefix", "          ${{ runner.os }}-maven-\n", "          maven-\n"),
-                ("old cache schema", 'key = "%s-maven-v3-%s"',
-                 'key = "%s-maven-v2-%s"'),
-                ("missing v3 prefix", "          ${{ runner.os }}-maven-v3-\n", ""),
+                ("old cache schema", 'key = "%s-maven-v4-%s"',
+                 'key = "%s-maven-v3-%s"'),
+                ("missing v4 prefix", "          ${{ runner.os }}-maven-v4-\n", ""),
                 ("missing prepared flags output", "  prepared-maven-flags:\n", "  unused-flags:\n"),
                 ("missing offline flag", 'flags="$flags -o"', 'flags="$flags"'),
                 ("missing cache-hit output", "  cache-hit:\n", "  hit:\n")):

@@ -163,6 +163,19 @@ jobs:
           make prepare-java-test-dependencies
           printf 'MAVEN_JAVA_DEPENDENCIES_OFFLINE=PASS\n'
 
+      - name: Resolve Native Image Maven dependencies
+        if: steps.maven-cache.outputs.cache-hit != 'true' || steps.maven-cache.outputs.restore-outcome != 'success'
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
+        run: make prepare-native-maven-dependencies
+
+      - name: Verify prepared Native Image Maven dependencies offline
+        env:
+          MVN_FLAGS: "-o -Dmaven.repo.local=/root/.m2/repository"
+        run: |
+          make prepare-native-maven-dependencies
+          printf 'MAVEN_NATIVE_DEPENDENCIES_OFFLINE=PASS\n'
+
       - name: Save Maven dependency cache
         if: success() && steps.maven-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -188,6 +201,7 @@ jobs:
   compilerability:
     timeout-minutes: 120
     runs-on: ubuntu-latest
+    needs: prepare
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -232,6 +246,8 @@ jobs:
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
       - name: Check repository
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
           make check 2>&1 | tee target/ci-logs/compilerability.log
@@ -617,6 +633,7 @@ jobs:
   protos-foreign:
     timeout-minutes: 120
     runs-on: ubuntu-latest
+    needs: prepare
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -661,8 +678,12 @@ jobs:
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
       - name: Package checkout CLI
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: make prepare-protos-tests
       - name: Run protos-foreign
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
           make test-protos-foreign 2>&1 | tee target/ci-logs/protos-foreign.log
@@ -686,6 +707,7 @@ jobs:
   native-image:
     timeout-minutes: 120
     runs-on: ubuntu-latest
+    needs: prepare
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -730,6 +752,8 @@ jobs:
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
       - name: Run Native Image tests
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
           make test-native 2>&1 | tee target/ci-logs/native-image.log

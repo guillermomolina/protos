@@ -79,8 +79,8 @@ runs:
                 content = hashlib.sha256(handle.read()).hexdigest()
             digest.update(("%s\0%s\n" % (path, content)).encode("utf-8"))
             sys.stderr.write("MAVEN_CACHE_POM=%s sha256=%s\n" % (path, content))
-        # v3 admits dynamically resolved Surefire provider dependencies.
-        key = "%s-maven-v3-%s" % (runner_os, digest.hexdigest())
+        # v4 admits Surefire and dynamically resolved Native Image dependencies.
+        key = "%s-maven-v4-%s" % (runner_os, digest.hexdigest())
         sys.stderr.write("MAVEN_CACHE_KEY=%s\n" % key)
         print("key=%s" % key)
         PY
@@ -93,7 +93,7 @@ runs:
         path: /root/.m2/repository
         key: ${{ steps.key.outputs.key }}
         restore-keys: |
-          ${{ runner.os }}-maven-v3-
+          ${{ runner.os }}-maven-v4-
           ${{ runner.os }}-maven-
 
     - name: Report Maven cache restore

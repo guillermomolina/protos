@@ -239,13 +239,14 @@ TRUFFLE_ROOT_SELECTOR ?=
 TRUFFLE_ROOT_EXPANSION ?= method
 TRUFFLE_ROOT_DUMP_LEVEL ?= 1
 
-.PHONY: prepare-java-test-shards prepare-java-test-dependencies prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-java-core test-java-libs test-java-smoke test-smoke test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native clean-native build-posix-process-library
+.PHONY: prepare-java-test-shards prepare-java-test-dependencies prepare-native-maven-dependencies prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-java-core test-java-libs test-java-smoke test-smoke test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native clean-native build-posix-process-library
 
 help:
 	@printf '%s\n' \
 		'Protos developer targets:' \
 		'  make prepare-java-test-shards JAVA_TEST_SHARD_COUNT=4' \
 		'  make prepare-java-test-dependencies  Resolve and exercise Surefire using compiled tests' \
+		'  make prepare-native-maven-dependencies  Resolve Native Image Maven dependencies without building' \
 		'  make test-java-parallel JAVA_TEST_SHARD_COUNT=4 JAVA_TEST_SHARD_INDEX=1 JAVA_TEST_JOBS=2' \
 		'  make prepare-protos-tests  Package CLI without running either Protos lane' \
 		'  Sharding overrides: JAVA_TEST_SHARD_COUNT=... JAVA_TEST_SHARD_INDEX=... JAVA_TEST_SHARD_DIR=...' \
@@ -475,6 +476,21 @@ prepare-java-test-dependencies:
 		-Dsurefire.failIfNoSpecifiedTests=true \
 		"-Dprotos.surefire.reports=$(abspath target/java-test-reports/maven-cache-probe)" \
 		surefire:test
+
+# Resolve the Native Build Tools extension and dynamically selected
+# metadata/JUnit artifacts without generating either Native Image.
+# The pinned coordinates must match the Native and JUnit versions in pom.xml;
+# test_verify_toolchain.py verifies that correspondence.
+prepare-native-maven-dependencies:
+	$(MVN) $(MVN_FLAGS) -Pnative -DskipNativeBuild=true native:compile-no-fork
+	$(MVN) $(MVN_FLAGS) dependency:get \
+		-Dartifact=org.graalvm.buildtools:graalvm-reachability-metadata:1.1.14:zip:repository
+	$(MVN) $(MVN_FLAGS) dependency:get \
+		-Dartifact=org.graalvm.buildtools:junit-platform-native:1.1.14
+	$(MVN) $(MVN_FLAGS) dependency:get \
+		-Dartifact=org.junit.platform:junit-platform-console:1.10.2
+	$(MVN) $(MVN_FLAGS) dependency:get \
+		-Dartifact=org.junit.platform:junit-platform-reporting:1.10.2
 
 ifeq ($(JAVA_TEST_SHARD_COUNT):$(JAVA_TEST_SHARD_INDEX),1:1)
 test-java-parallel:
