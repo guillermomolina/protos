@@ -869,7 +869,17 @@ class GraphFailureClassificationTest(GateCase):
             if profile_id == "native":
                 continue
             args = [a.text for a in profile.iter("{%s}buildArg" % ns["m"])]
-            self.assertNotIn(deferred_init, args, profile_id)
+            if profile_id == "native-i190-a":
+                self.assertEqual(args, [
+                    "-march=compatibility",
+                    "-H:+CopyLanguageResources",
+                    "-H:-IncludeLanguageResources",
+                    "@${protos.i190a.directory}/native-image-init.args",
+                    "--enable-native-access=ALL-UNNAMED",
+                    deferred_init,
+                ])
+            else:
+                self.assertNotIn(deferred_init, args, profile_id)
         self.assertFalse(any((a or "").startswith("-J-ea") for a in native_args))
         self.assertFalse(any((a or "").startswith("-H:") for a in native_args))
 

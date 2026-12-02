@@ -38,6 +38,14 @@ public final class ParseError extends RuntimeException {
         this.unexpectedEndOfSource = unexpectedEndOfSource;
     }
 
+    /**
+     * A syntax failure caused by premature end of source, for recognizers other than this
+     * package's parser that report incomplete input in the same host diagnostic representation.
+     */
+    public static ParseError unexpectedEndOfSource(String message, SourceSpan span) {
+        return new ParseError(message, span, true);
+    }
+
     public SourceSpan span() {
         return span;
     }

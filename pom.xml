@@ -5,7 +5,7 @@
 
     <groupId>com.guillermomolina</groupId>
     <artifactId>protos</artifactId>
-    <version>0.4.266-SNAPSHOT</version>
+    <version>0.4.267-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>Protos</name>
@@ -623,6 +623,105 @@
                                      run in the image builder (it would retain the builder's
                                      thread through Engine.ENGINES). Production policy unchanged. -->
                                 <buildArg>--initialize-at-run-time=com.guillermomolina.protos.execution.ProtosTestExecutionSupport</buildArg>
+                            </buildArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!--
+            I190-A focused Native acceptance (explicit, test-only): one separate executable
+            target/i190-a/native/protos-i190-a-probe whose main class is the experimental
+            ProtosI190AFrontendProbe, built from the normal product classes and resources plus
+            only the I190-A probe and helper test classes. The production native profile, its
+            artifact identity and its initialization policy are not affected; target/native/protos
+            is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
+
+            The isolated poison executable reuses this profile without restaging or recompiling:
+            the launcher (scripts/i190-a.py accept phase native-poison) copies the staged native
+            classes and init args into target/i190-a/poison-native, overlays the poisoned legacy
+            frontend classes, and links them with native:compile-no-fork@build-i190-a-probe,
+            selecting -Dprotos.i190a.directory, -Dprotos.i190a.classes,
+            -Dprotos.i190a.nativeOutput and -Dprotos.i190a.imageName, so neither the staged
+            product classes nor target/i190-a/native/protos-i190-a-probe are replaced.
+            -Dprotos.i190a.skipStaging=true skips the staging step when package is used.
+        -->
+        <profile>
+            <id>native-i190-a</id>
+            <properties>
+                <protos.i190a.directory>${project.build.directory}/i190-a</protos.i190a.directory>
+                <protos.i190a.classes>${project.build.directory}/i190-a/native-classes</protos.i190a.classes>
+                <protos.i190a.nativeOutput>${project.build.directory}/i190-a/native</protos.i190a.nativeOutput>
+                <protos.i190a.imageName>protos-i190-a-probe</protos.i190a.imageName>
+                <protos.i190a.skipStaging>false</protos.i190a.skipStaging>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>stage-i190-a-native-classes</id>
+                                <phase>prepare-package</phase>
+                                <goals>
+                                    <goal>run</goal>
+                                </goals>
+                                <configuration>
+                                    <skip>${protos.i190a.skipStaging}</skip>
+                                    <target>
+                                        <delete dir="${protos.i190a.classes}" quiet="true"/>
+                                        <mkdir dir="${protos.i190a.classes}"/>
+                                        <copy todir="${protos.i190a.classes}">
+                                            <fileset dir="${project.build.outputDirectory}"/>
+                                        </copy>
+                                        <copy todir="${protos.i190a.classes}">
+                                            <fileset dir="${project.build.testOutputDirectory}">
+                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontendProbe*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend$*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosI190AGuestSurfaceProjection*.class"/>
+                                            </fileset>
+                                        </copy>
+                                        <mkdir dir="${protos.i190a.classes}/META-INF/native-image/com.guillermomolina/protos-i190-a"/>
+                                        <copy file="${project.basedir}/src/test/native/i190-a/reachability-metadata.json"
+                                              todir="${protos.i190a.classes}/META-INF/native-image/com.guillermomolina/protos-i190-a"/>
+                                        <exec executable="bash" failonerror="true">
+                                            <arg value="${project.basedir}/scripts/native-generate-init-args.sh"/>
+                                            <arg value="${protos.i190a.classes}"/>
+                                            <arg value="${protos.i190a.directory}/native-image-init.args"/>
+                                        </exec>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>1.1.14</version>
+                        <extensions>true</extensions>
+                        <executions>
+                            <execution>
+                                <id>build-i190-a-probe</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>compile-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <mainClass>com.guillermomolina.protos.execution.ProtosI190AFrontendProbe</mainClass>
+                            <imageName>${protos.i190a.imageName}</imageName>
+                            <outputDirectory>${protos.i190a.nativeOutput}</outputDirectory>
+                            <classesDirectory>${protos.i190a.classes}</classesDirectory>
+                            <buildArgs>
+                                <buildArg>-march=compatibility</buildArg>
+                                <buildArg>-H:+CopyLanguageResources</buildArg>
+                                <buildArg>-H:-IncludeLanguageResources</buildArg>
+                                <buildArg>@${protos.i190a.directory}/native-image-init.args</buildArg>
+                                <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
+                                <buildArg>--initialize-at-run-time=com.guillermomolina.protos.execution.ProtosNioCapturedTreeFilesystemBackend</buildArg>
                             </buildArgs>
                         </configuration>
                     </plugin>

@@ -25,6 +25,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.source.Source;
 import java.util.Objects;
+import java.util.function.Function;
 
 public final class ProtosSourceCompiler {
     private final Canonicalizer canonicalizer;
@@ -44,6 +45,25 @@ public final class ProtosSourceCompiler {
         Objects.requireNonNull(language, "language");
         SurfaceSequence surface =
                 new ProtosParser(source.getCharacters().toString()).parseProgram();
+        return compileSurface(source, language, surface);
+    }
+
+    /**
+     * The single compile-from-Surface tail: canonicalization, binding analysis and Bytecode DSL
+     * lowering of an already recognized written tree of {@code source}.
+     *
+     * <p>I190-A: the production parser above and the experimental recognizers (generated seed
+     * factories and the projected Protos parser tree) all reach this same tail; none of them is a
+     * second canonicalizer or lowering. Upstream counterpart: GraalPy
+     * {@code BuiltinFunctions.CompileNode.generic()}, whose AST branch converts the guest tree
+     * ({@code AstModuleBuiltins.obj2sst()}) and then calls {@code language.compileModule()}
+     * without parsing serialized source.
+     */
+    @TruffleBoundary
+    RootCallTarget compileSurface(Source source, ProtosLanguage language, SurfaceSequence surface) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(language, "language");
+        Objects.requireNonNull(surface, "surface");
         CanonicalSequence canonical =
                 (CanonicalSequence) canonicalizer.canonicalize(surface);
         // I106: the whole-tree lexical analysis is built once, before lowering.
@@ -54,4 +74,21 @@ public final class ProtosSourceCompiler {
                 .getCallTarget();
     }
 
+    /**
+     * Compiles {@code source} for the entered language Context {@code context}. Without an
+     * installed I190-A recognizer this is exactly {@link #compileBytecode}; with one, the
+     * recognized tree reaches the same single {@link #compileSurface} tail.
+     */
+    @TruffleBoundary
+    RootCallTarget compileFor(ProtosLanguageContext context, Source source) {
+        Objects.requireNonNull(context, "context");
+        Function<Source, SurfaceSequence> recognizer = context.sourceRecognizerOrNullForRuntime();
+        if (recognizer == null) {
+            return compileBytecode(source, context.languageForRuntime());
+        }
+        return compileSurface(
+                source,
+                context.languageForRuntime(),
+                Objects.requireNonNull(recognizer.apply(source), "recognized Surface"));
+    }
 }

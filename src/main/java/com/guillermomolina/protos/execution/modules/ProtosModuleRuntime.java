@@ -1,7 +1,20 @@
 /*
  * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
- * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. See LICENSE.TXT.
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
  */
+
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -234,9 +247,10 @@ public final class ProtosModuleRuntime {
                 Objects.requireNonNull(resolver.loadSource(key), "module source")
                         .requireKey(key);
         ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-        return compiler.compileBytecode(
-                languageContext.materializeModuleSource(source),
-                languageContext.languageForRuntime());
+        // Exactly compileBytecode unless an I190-A experiment installed a recognizer on this
+        // Context; either way the one compile-from-Surface tail lowers the body.
+        return compiler.compileFor(
+                languageContext, languageContext.materializeModuleSource(source));
     }
 
     private PreparedModuleInitialization prepareBytecodeCanonicalModule(
@@ -520,6 +534,18 @@ public final class ProtosModuleRuntime {
                         .currentActorForRuntime()
                         .flatMap(actor -> actor.processForRuntime())
                         .orElse(null);
+        if (process == null) {
+            /*
+             * I190-A: an explicitly authorized private compiler Context is already entered and
+             * hosts no Process; its confined modules execute in it rather than in a temporary
+             * host Context opened per import.
+             */
+            ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+            if (entered != null && entered.isCompilerContextForRuntime()) {
+                return entered.parsePublic(entered.materializeModuleSource(source))
+                        .call(activation);
+            }
+        }
         if (process == null || process.executionHostForRuntime().isEmpty()) {
             try (ProtosPolyglotExecutionContext executionContext =
                     ProtosPolyglotExecutionContext.open(

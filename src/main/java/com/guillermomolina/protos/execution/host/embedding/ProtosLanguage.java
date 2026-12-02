@@ -207,9 +207,13 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             throw new IllegalArgumentException(
                     "Protos top-level parsing does not accept host argument names");
         }
-        // PLAT067-B: every Context uses the one proof-optimized lowering.
+        // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context
+        // selects recognition: the production parser unless an I190-A experiment installed an
+        // owner-local recognizer on that Context.
         return new ProtosHostEvalRootNode(
-                        this, sourceCompiler.compileBytecode(request.getSource(), this))
+                        this,
+                        sourceCompiler.compileFor(
+                                ProtosLanguageContext.current(), request.getSource()))
                 .getCallTarget();
     }
 }

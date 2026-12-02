@@ -1,0 +1,124 @@
+{
+  "reflection": [
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceArgument",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceArrayConstruction",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceAssignment",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceBinary",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceCall",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceClosure",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceContextualFor",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceContextualIf",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceContextualMatch",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceContextualUntil",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceContextualWhile",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceGroup",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceIndex",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceIntrinsic",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceLiteral",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceMapConstruction",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceMapConstruction$Entry",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceMember",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceMultipleSlotCreation",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceName",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceNonLocalReturn",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceObject",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceObjectItem",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceParameter",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceSequence",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceSlotCreation",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceSuperSend",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.parser.ast.SurfaceUnary",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.source.SourcePosition",
+      "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.source.SourceSpan",
+      "allDeclaredMethods": true
+    }
+  ]
+}

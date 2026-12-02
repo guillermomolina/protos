@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.267-SNAPSHOT
+
+- **I190-A.** Add an experimental, test-scoped Protos-native compiler frontend bootstrap: a private lazy compiler Context per owner bootstraps Core from a deterministic generated Java Surface AST seed, admitted only for exact trusted source identities with matching SHA-256, then recognizes sources with `std:source/parser` and projects guest records directly to inert Surface AST records for the existing canonicalization, lowering and Bytecode backend.
+- Generate the seed with the Protos-written `SeedEmitter` and the maintainer-only direct-file entry under `protos/lib/source/internal/`, resolving exclusively through the existing Standard Library resolver; the production Java frontend remains authoritative.
+- Add the human-executed `scripts/i190-a.py` launcher with separate focused, exhaustive, Native and poison acceptance phases, probe contract checking, bounded cancellation and isolation witnesses, and an isolated experimental Native profile.
+
 ## 0.4.266-SNAPSHOT
 
 - **I191.** Promote the lossless source Lexer, Highlight and Parser from the first-party `protos-source` package into the Standard Library under the lowercase `std:source/lexer`, `std:source/highlight` and `std:source/parser` routes, removing the package manifest and lock.

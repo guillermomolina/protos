@@ -35,7 +35,8 @@ public final class ProtosSourceFileLoader {
         ProtosLanguageContext context =
                 ProtosLanguageContext.currentIfEnteredForRuntime();
         if (context == null
-                || !ProtosPolyglotExecutionContext.hasEnteredContextForRuntime()) {
+                || !(ProtosPolyglotExecutionContext.hasEnteredContextForRuntime()
+                        || context.isCompilerContextForRuntime())) {
             throw new IllegalStateException(
                     "source-file loading requires an entered Protos host Context");
         }

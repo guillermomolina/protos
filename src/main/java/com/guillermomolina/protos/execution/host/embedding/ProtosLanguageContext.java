@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
@@ -32,6 +33,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Function;
 
 /** Host-side state owned by one initialized Polyglot Protos context. */
 final class ProtosLanguageContext {
@@ -113,6 +115,14 @@ final class ProtosLanguageContext {
      * installation is atomic with respect to it; null when the host installed no catalog.
      */
     private Map<String, String> applicationModules;
+    /*
+     * I190-A experimental, owner-local Source recognition. Null on every ordinary Context, whose
+     * compilation therefore stays exactly the production parser path. compilerContext marks the
+     * explicitly authorized private compiler Context: it hosts no Process, yet may bootstrap Core
+     * and execute its confined modules while entered.
+     */
+    private volatile Function<Source, SurfaceSequence> sourceRecognizer;
+    private volatile boolean compilerContext;
 
     ProtosLanguageContext(ProtosLanguage language, TruffleLanguage.Env env) {
         this.language = Objects.requireNonNull(language, "language");
@@ -193,6 +203,48 @@ final class ProtosLanguageContext {
                 applicationModules = catalog;
             }
         }
+    }
+
+    /**
+     * I190-A experimental seam: installs the owner-local recognizer that every later compilation of
+     * this Context uses instead of the production parser. It is installed at most once and only
+     * before this Context hosts a Process; nothing in production calls it. With {@code
+     * compilerOwned} this Context becomes the explicitly authorized private compiler Context: it
+     * may bootstrap Core and execute modules while entered without hosting a Process.
+     */
+    @TruffleBoundary
+    void installSourceRecognizerForExperiment(
+            Function<Source, SurfaceSequence> recognizer, boolean compilerOwned) {
+        Objects.requireNonNull(recognizer, "recognizer");
+        synchronized (embeddedProcessLock) {
+            synchronized (this) {
+                if (sourceRecognizer != null) {
+                    throw new IllegalStateException(
+                            "a source recognizer is already installed in this Context");
+                }
+                if (standardEmbedding || embeddedProcess != null || hostExecutionContext != null) {
+                    throw new IllegalStateException(
+                            "a source recognizer must be installed before this Context hosts a"
+                                    + " Protos Process");
+                }
+                compilerContext = compilerOwned;
+                sourceRecognizer = recognizer;
+            }
+        }
+    }
+
+    /** Whether this is an explicitly authorized private compiler Context (I190-A). */
+    boolean isCompilerContextForRuntime() {
+        return compilerContext;
+    }
+
+    /**
+     * The owner-local I190-A recognizer of this Context, or {@code null} on every ordinary
+     * Context. Its recognized trees still reach the single compile-from-Surface tail. An
+     * implementation must never delegate to the handwritten Java lexer or parser.
+     */
+    Function<Source, SurfaceSequence> sourceRecognizerOrNullForRuntime() {
+        return sourceRecognizer;
     }
 
     /** The installed catalog, or {@code null}; read by the bootstrap under embeddedProcessLock. */
@@ -492,6 +544,19 @@ final class ProtosLanguageContext {
     Source materializeFileSource(Path path, CharSequence characters) {
         Path exact = Objects.requireNonNull(path, "path").toAbsolutePath().normalize();
         Objects.requireNonNull(characters, "characters");
+        if (compilerContext) {
+            /*
+             * I190-A: the private compiler Context reads only trusted packaged implementation
+             * resources and has no I/O permission. The Source keeps the exact identity and
+             * characters and is never shared through the language's Source cache with an
+             * application Context.
+             */
+            return Source.newBuilder(ProtosLanguage.ID, characters, exact.toString())
+                    .uri(exact.toUri())
+                    .mimeType(ProtosLanguage.MIME_TYPE)
+                    .cached(false)
+                    .build();
+        }
         if (hostExecutionContext == null && standardEmbedding) {
             /*
              * PLAT054: the host owns this Context's I/O policy, which Protos cannot widen. Core and

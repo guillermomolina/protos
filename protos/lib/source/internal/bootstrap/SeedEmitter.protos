@@ -1,0 +1,1261 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I190-A: pure generation of the frontend bootstrap seed.
+//!
+//! `emit(identities, texts)` recognizes every bootstrap source with the
+//! Standard Library Parser and answers deterministic Java source that reconstructs the
+//! written tree of each source with ordinary constructors of the existing Java
+//! Surface AST records, plus immutable seed metadata: the exact repository
+//! identity, the SHA-256 of the exact UTF-8 bytes and the AST-constructor
+//! contract. Nothing here recognizes source text: recognition is
+//! `Parser.parse`, and this module only walks the answered records.
+//!
+//! The operation needs no Process, Filesystem, Actor, Task, clock, environment
+//! or application authority. Its result depends only on its arguments, so it
+//! carries no stage provenance; whoever runs it records provenance separately.
+//!
+//! Java correctness rules applied by the emission:
+//!
+//! - Every scalar outside printable ASCII is written as a `\uXXXX` escape (a
+//!   supplementary scalar as its two UTF-16 surrogates); tab, CR, LF, backspace,
+//!   form feed, quote and backslash use their short escapes, so no escape can be
+//!   turned into a line terminator, quote or backslash by Java's Unicode-escape
+//!   preprocessing, and a literal backslash is always written as `\\`.
+//! - String constants are split before `STRING_PART` modified-UTF-8 bytes and
+//!   joined at run time, far below the 65535-byte constant-pool limit.
+//! - Construction statements are grouped into methods of at most
+//!   `METHOD_WEIGHT` units and nested classes of at most `CLASS_WEIGHT` units,
+//!   where a unit is one constructed value, one list element or one started
+//!   kilobyte of string data, so neither the 64 KiB method limit nor the
+//!   constant-pool limit is approached. Lists longer than `LIST_PART` are built
+//!   from separately constructed parts.
+//! - Positions are converted from Unicode scalar offsets to UTF-16 offsets.
+
+Parser: import("std:source/parser")
+Utf8: import("../Utf8.protos")
+ArrayBuilder: import("../ArrayBuilder.protos")
+Sha256: import("std:crypto/sha256")
+
+/// Stable identity of this generation algorithm.
+GENERATOR: "std:source/internal/bootstrap/SeedEmitter 1"
+
+/// Stable identity of the Java Surface AST constructor contract emitted.
+CONTRACT: "protos-surface-ast 1"
+
+/// Last line of every complete generated seed.
+END_MARKER: "// END OF GENERATED FRONTEND SEED"
+
+JAVA_PACKAGE: "com.guillermomolina.protos.execution.bootstrap.generated"
+JAVA_CLASS: "GeneratedFrontendSeed"
+
+METHOD_WEIGHT: 256
+CLASS_WEIGHT: 2048
+STRING_PART: 16000
+LIST_PART: 512
+
+// Signals a fresh ordinary Error describing why generation cannot continue.
+signalFailure: (reason) => {
+    occurrence: Error {
+        message: "SeedEmitter: " + reason
+    }
+    occurrence.signal()
+}
+
+require: (condition, reason) => {
+    (condition === true).ifFalse(() => {
+        signalFailure(reason)
+    })
+    null
+}
+
+// Short Java escapes: backspace, tab, LF, form feed, CR, quote, backslash.
+SHORT_ESCAPES: Map()
+SHORT_ESCAPES[8] = 98
+SHORT_ESCAPES[9] = 116
+SHORT_ESCAPES[10] = 110
+SHORT_ESCAPES[12] = 102
+SHORT_ESCAPES[13] = 114
+SHORT_ESCAPES[34] = 34
+SHORT_ESCAPES[92] = 92
+
+// A private growable ASCII text accumulator. Its weight counts the
+// construction units written into it (see the module documentation).
+newWriter: () => {
+    bytes: Encoding.UTF8.encode("")
+    unitCount: 0
+
+    hexDigit: (value) => {
+        if(value < 10) {
+            bytes.add(48 + value)
+        } else {
+            bytes.add(87 + value)
+        }
+        null
+    }
+
+    writer: {
+        octet: (value) => {
+            bytes.add(value)
+            null
+        }
+        text: (fragment) => {
+            for(value in Encoding.UTF8.encode(fragment)) {
+                bytes.add(value)
+            }
+            null
+        }
+        decimal: (value) => {
+            require(Integer.recognizes(value) && (value >= 0), "invalid decimal value")
+            digits: ArrayBuilder.create()
+            rest: value
+            digits.add(rest % 10)
+            rest = rest.div(10)
+            while(rest > 0) {
+                digits.add(rest % 10)
+                rest = rest.div(10)
+            }
+            index: digits.size() - 1
+            while(index >= 0) {
+                bytes.add(48 + digits.get(index))
+                index = index - 1
+            }
+            null
+        }
+        hex4: (value) => {
+            hexDigit(value.div(4096))
+            hexDigit(value.div(256) % 16)
+            hexDigit(value.div(16) % 16)
+            hexDigit(value % 16)
+            null
+        }
+        hexByte: (value) => {
+            hexDigit(value.div(16))
+            hexDigit(value % 16)
+            null
+        }
+        addUnits: (count) => {
+            unitCount = unitCount + count
+            null
+        }
+        weight: () => {
+            unitCount
+        }
+        size: () => {
+            bytes.size()
+        }
+        result: () => {
+            Encoding.UTF8.decode(bytes)
+        }
+    }
+    writer
+}
+
+// Modified UTF-8 size of `scalar` inside a Java class-file string constant.
+constantBytes: (scalar) => {
+    result: 3
+    if(scalar == 0) {
+        result = 2
+    } else {
+        if(scalar < 128) {
+            result = 1
+        } else {
+            if(scalar < 2048) {
+                result = 2
+            } else {
+                if(scalar >= 65536) {
+                    result = 6
+                }
+            }
+        }
+    }
+    result
+}
+
+escapeScalar: (writer, scalar) => {
+    if(SHORT_ESCAPES.containsKey(scalar)) {
+        writer.octet(92)
+        writer.octet(SHORT_ESCAPES[scalar])
+    } else {
+        if((scalar >= 32) && (scalar <= 126)) {
+            writer.octet(scalar)
+        } else {
+            if(scalar < 65536) {
+                writer.text("\\u")
+                writer.hex4(scalar)
+            } else {
+                offset: scalar - 65536
+                writer.text("\\u")
+                writer.hex4(55296 + offset.div(1024))
+                writer.text("\\u")
+                writer.hex4(56320 + (offset % 1024))
+            }
+        }
+    }
+    null
+}
+
+// Writes `text` as a Java String expression: one literal, or literals of at
+// most STRING_PART modified-UTF-8 bytes joined at run time.
+writeString: (writer, text) => {
+    require(String.recognizes(text), "expected a String")
+    encoded: Encoding.UTF8.encode(text)
+    size: encoded.size()
+    boundaries: ArrayBuilder.create()
+    boundaries.add(0)
+    partBytes: 0
+    index: 0
+    while(index < size) {
+        scalar: Utf8.scalarAt(encoded, index)
+        cost: constantBytes(scalar)
+        if((partBytes + cost) > STRING_PART) {
+            boundaries.add(index)
+            partBytes = 0
+        }
+        partBytes = partBytes + cost
+        index = index + Utf8.width(encoded[index])
+    }
+    boundaries.add(size)
+    writer.addUnits(size.div(1024))
+    parts: boundaries.size() - 1
+    if(parts > 1) {
+        writer.text("String.join(\"\", ")
+    }
+    part: 0
+    while(part < parts) {
+        if(part > 0) {
+            writer.text(", ")
+        }
+        writer.octet(34)
+        offset: boundaries.get(part)
+        last: boundaries.get(part + 1)
+        while(offset < last) {
+            escapeScalar(writer, Utf8.scalarAt(encoded, offset))
+            offset = offset + Utf8.width(encoded[offset])
+        }
+        writer.octet(34)
+        part = part + 1
+    }
+    if(parts > 1) {
+        writer.text(")")
+    }
+    null
+}
+
+// Lowercase hexadecimal SHA-256 of the exact bytes.
+digestHex: (bytes) => {
+    writer: newWriter()
+    for(value in Sha256.digest(bytes)) {
+        writer.hexByte(value)
+    }
+    writer.result()
+}
+
+// For valid UTF-8 `bytes`: the UTF-16 offset and the byte offset of every
+// scalar position 0..scalars (inclusive).
+positionTables: (bytes) => {
+    utf16Builder: ArrayBuilder.create()
+    offsetBuilder: ArrayBuilder.create()
+    unit: 0
+    index: 0
+    size: bytes.size()
+    while(index < size) {
+        utf16Builder.add(unit)
+        offsetBuilder.add(index)
+        width: Utf8.width(bytes[index])
+        if(width == 4) {
+            unit = unit + 2
+        } else {
+            unit = unit + 1
+        }
+        index = index + width
+    }
+    utf16Builder.add(unit)
+    offsetBuilder.add(index)
+    scalarCount: utf16Builder.size() - 1
+    {
+        utf16: utf16Builder.toArray()
+        offsets: offsetBuilder.toArray()
+        scalars: scalarCount
+    }
+}
+
+requireKind: (node, expected) => {
+    require((node !== null) && (node.kind == expected), "expected a " + expected + " record")
+    node
+}
+
+// The records whose Java values are referenced by `node`'s construction, in
+// construction order. BracedBody and MapTable records are containers of the
+// written syntax whose items are referenced directly; they have no Java value
+// of their own.
+childRules: Map()
+none: (node, out) => {
+    null
+}
+addAll: (out, items) => {
+    for(item in items) {
+        out.add(item)
+    }
+    null
+}
+addPresent: (out, item) => {
+    (item === null).ifFalse(() => {
+        out.add(item)
+    })
+    null
+}
+addBody: (out, body) => {
+    addAll(out, requireKind(body, "BracedBody").expressions)
+}
+childRules["Program"] = (node, out) => {
+    addAll(out, node.expressions)
+}
+childRules["Literal"] = none
+childRules["Name"] = none
+childRules["Intrinsic"] = none
+childRules["Group"] = (node, out) => {
+    out.add(node.expression)
+}
+childRules["Member"] = (node, out) => {
+    out.add(node.receiver)
+}
+childRules["Call"] = (node, out) => {
+    out.add(node.receiver)
+    addAll(out, node.arguments)
+    (node.trailingBody === null).ifFalse(() => {
+        addBody(out, node.trailingBody)
+    })
+}
+childRules["SuperSend"] = (node, out) => {
+    addAll(out, node.arguments)
+}
+childRules["Index"] = (node, out) => {
+    out.add(node.receiver)
+    out.add(node.index)
+}
+childRules["ArrayConstruction"] = (node, out) => {
+    addAll(out, node.arguments)
+}
+childRules["MapConstruction"] = (node, out) => {
+    addAll(out, requireKind(node.table, "MapTable").entries)
+}
+childRules["Object"] = (node, out) => {
+    addPresent(out, node.parentExpression)
+    addAll(out, node.items)
+}
+childRules["ObjectItem"] = (node, out) => {
+    out.add(node.expression)
+}
+childRules["Closure"] = (node, out) => {
+    addAll(out, node.parameters)
+    if(node.body.kind == "BracedBody") {
+        addBody(out, node.body)
+    } else {
+        out.add(node.body)
+    }
+}
+childRules["Unary"] = (node, out) => {
+    out.add(node.operand)
+}
+childRules["Binary"] = (node, out) => {
+    out.add(node.left)
+    out.add(node.right)
+}
+childRules["SlotCreation"] = (node, out) => {
+    out.add(node.target)
+    out.add(node.value)
+}
+childRules["Assignment"] = childRules["SlotCreation"]
+childRules["MultipleSlotCreation"] = (node, out) => {
+    for(target in node.targets) {
+        out.add(requireKind(target, "Name"))
+    }
+    out.add(node.value)
+}
+childRules["NonLocalReturn"] = (node, out) => {
+    out.add(node.expression)
+}
+childRules["ContextualIf"] = (node, out) => {
+    out.add(node.condition)
+    addBody(out, node.trueBody)
+    (node.falseBody === null).ifFalse(() => {
+        addBody(out, node.falseBody)
+    })
+}
+childRules["ContextualWhile"] = (node, out) => {
+    out.add(node.condition)
+    addBody(out, node.body)
+}
+childRules["ContextualUntil"] = (node, out) => {
+    addBody(out, node.body)
+    out.add(node.condition)
+}
+childRules["ContextualFor"] = (node, out) => {
+    addPresent(out, node.iterable)
+    addPresent(out, node.initial)
+    addPresent(out, node.terminal)
+    addPresent(out, node.step)
+    addBody(out, node.body)
+}
+childRules["ContextualMatch"] = (node, out) => {
+    out.add(node.subject)
+    addAll(out, requireKind(node.table, "MapTable").entries)
+}
+childRules["Argument"] = (node, out) => {
+    out.add(node.expression)
+}
+childRules["Parameter"] = (node, out) => {
+    addPresent(out, node.defaultValue)
+}
+childRules["MapEntry"] = (node, out) => {
+    out.add(node.key)
+    out.add(node.value)
+}
+
+childrenOf: (node) => {
+    require((node !== null) && String.recognizes(node.kind), "expected a written record")
+    require(childRules.containsKey(node.kind), "unsupported record kind " + node.kind)
+    out: ArrayBuilder.create()
+    childRules[node.kind](node, out)
+    out.toArray()
+}
+
+// Visits every Java-valued record of the tree below `root` after its
+// children, in written order, without host recursion.
+postOrder: (root, visit) => {
+    frames: Map()
+    depth: 0
+    push: (item) => {
+        require(item !== null, "missing required child record")
+        frames[depth] = {
+            written: item
+            expanded: false
+        }
+        depth = depth + 1
+        null
+    }
+    push(root)
+    while(depth > 0) {
+        frame: frames[depth - 1]
+        if(frame.expanded) {
+            depth = depth - 1
+            visit(frame.written)
+        } else {
+            frame.expanded = true
+            children: childrenOf(frame.written)
+            index: children.size() - 1
+            while(index >= 0) {
+                push(children[index])
+                index = index - 1
+            }
+        }
+    }
+    null
+}
+
+// Lays the construction statements of one source out into nested classes and
+// methods within the Java class-file budgets.
+newLayout: (out, sourceIndex) => {
+    part: 0
+    method: 0
+    methodWeight: 0
+    classWeight: 0
+    classOpen: false
+    methodOpen: false
+
+    openClass: () => {
+        out.text("\n    static final class Source")
+        out.decimal(sourceIndex)
+        out.text("Part")
+        out.decimal(part)
+        out.text(" {\n        private Source")
+        out.decimal(sourceIndex)
+        out.text("Part")
+        out.decimal(part)
+        out.text("() {}\n")
+        classOpen = true
+        method = 0
+        classWeight = 0
+        null
+    }
+    openMethod: () => {
+        out.text("\n        private static void m")
+        out.decimal(method)
+        out.text("(Object[] n) {\n")
+        methodOpen = true
+        methodWeight = 0
+        null
+    }
+    closeMethod: () => {
+        out.text("        }\n")
+        methodOpen = false
+        method = method + 1
+        null
+    }
+    closeClass: () => {
+        closeMethod()
+        out.text("\n        static void run(Object[] n) {\n")
+        index: 0
+        while(index < method) {
+            out.text("            m")
+            out.decimal(index)
+            out.text("(n);\n")
+            index = index + 1
+        }
+        out.text("        }\n    }\n")
+        classOpen = false
+        part = part + 1
+        null
+    }
+
+    layout: {
+        add: (statement, weight) => {
+            if(classOpen && ((classWeight + weight) > CLASS_WEIGHT)) {
+                closeClass()
+            }
+            if(!classOpen) {
+                openClass()
+                openMethod()
+            } else {
+                if((methodWeight + weight) > METHOD_WEIGHT) {
+                    closeMethod()
+                    openMethod()
+                }
+            }
+            out.text("            ")
+            out.text(statement)
+            out.text("\n")
+            methodWeight = methodWeight + weight
+            classWeight = classWeight + weight
+            null
+        }
+        // Closes the last class; answers the number of part classes.
+        finish: () => {
+            classOpen.ifTrue(() => {
+                closeClass()
+            })
+            part
+        }
+    }
+    layout
+}
+
+// Emits the construction classes of one source and its factory class.
+emitSource: (out, sourceIndex, text) => {
+    bytes: Encoding.UTF8.encode(text)
+    tables: positionTables(bytes)
+    scalars: text.size()
+    require(tables.scalars == scalars, "scalar count mismatch")
+    bound: (4 * scalars) + 8
+    root: Parser.parse(
+        text,
+        retainSource: false,
+        maxScalars: scalars,
+        maxPieces: scalars + 1,
+        maxRecords: bound,
+        maxDepth: bound
+    ).root
+    requireKind(root, "Program")
+    require((root.start == 0) && (root.end == scalars), "Program must span the source")
+
+    ids: IdentityMap()
+    next: 0
+    layout: newLayout(out, sourceIndex)
+
+    allocate: () => {
+        id: next
+        next = next + 1
+        id
+    }
+
+    span: (w, first, last) => {
+        require(Integer.recognizes(first) && Integer.recognizes(last) && (first >= 0) &&
+            (first <= last) && (last <= scalars), "invalid record span")
+        w.text("s(")
+        w.decimal(tables.utf16[first])
+        w.text(", ")
+        w.decimal(tables.utf16[last])
+        w.text(")")
+        null
+    }
+    spanOf: (w, record) => {
+        span(w, record.start, record.end)
+    }
+    ref: (w, node) => {
+        require(ids.containsKey(node), "child record has no constructed value")
+        w.text("v(n, ")
+        w.decimal(ids[node])
+        w.text(")")
+        w.addUnits(1)
+        null
+    }
+    // One statement `n[id] = <value>;`, laid out by weight.
+    statement: (id, build) => {
+        w: newWriter()
+        w.text("n[")
+        w.decimal(id)
+        w.text("] = ")
+        build(w)
+        w.text(";")
+        layout.add(w.result(), 1 + w.weight())
+        null
+    }
+    listLiteral: (w, items, first, last) => {
+        if((last - first) == 1) {
+            w.text("java.util.Collections.singletonList(")
+        } else {
+            w.text("List.of(")
+        }
+        index: first
+        while(index < last) {
+            if(index > first) {
+                w.text(", ")
+            }
+            ref(w, items[index])
+            index = index + 1
+        }
+        w.text(")")
+        null
+    }
+    // A List expression of the values of `items`. Long lists are constructed
+    // first, part by part, so that no single statement grows without bound.
+    list: (w, items) => {
+        size: items.size()
+        if(size <= LIST_PART) {
+            listLiteral(w, items, 0, size)
+        } else {
+            parts: ArrayBuilder.create()
+            first: 0
+            while(first < size) {
+                last: first + LIST_PART
+                if(last > size) {
+                    last = size
+                }
+                partId: allocate()
+                partFirst: first
+                statement(partId, (pw) => {
+                    listLiteral(pw, items, partFirst, last)
+                })
+                parts.add(partId)
+                first = last
+            }
+            require(parts.size() <= LIST_PART, "list is too large for the seed layout")
+            w.text("join(")
+            index: 0
+            while(index < parts.size()) {
+                if(index > 0) {
+                    w.text(", ")
+                }
+                w.text("v(n, ")
+                w.decimal(parts.get(index))
+                w.text(")")
+                w.addUnits(1)
+                index = index + 1
+            }
+            w.text(")")
+        }
+        null
+    }
+    // The Java sequence span of a written braced body.
+    bodySequenceSpan: (w, body) => {
+        items: body.expressions
+        if(items.size() == 0) {
+            span(w, body.start + 1, body.end - 1)
+        } else {
+            span(w, items[0].start, items[items.size() - 1].end)
+        }
+    }
+    // A parameterless (or binder-parameterized) braced-body Closure value.
+    bracedClosure: (w, body, writeParameters) => {
+        requireKind(body, "BracedBody")
+        w.text("new SurfaceClosure(")
+        writeParameters(w)
+        w.text(", new SurfaceSequence(")
+        list(w, body.expressions)
+        w.text(", ")
+        bodySequenceSpan(w, body)
+        w.text("), false, ")
+        spanOf(w, body)
+        w.text(")")
+        null
+    }
+    noParameters: (w) => {
+        w.text("List.of()")
+    }
+    optionalRef: (w, node) => {
+        if(node === null) {
+            w.text("Optional.empty()")
+        } else {
+            w.text("Optional.of(")
+            ref(w, node)
+            w.text(")")
+        }
+        null
+    }
+    nullableRef: (w, node) => {
+        if(node === null) {
+            w.text("null")
+        } else {
+            ref(w, node)
+        }
+        null
+    }
+    exact: (first, last) => {
+        Utf8.decodeInterval(bytes, tables.offsets[first], tables.offsets[last])
+    }
+
+    builders: Map()
+    builders["Program"] = (w, node) => {
+        items: node.expressions
+        w.text("new SurfaceSequence(")
+        list(w, items)
+        w.text(", ")
+        if(items.size() == 0) {
+            span(w, scalars, scalars)
+        } else {
+            span(w, items[0].start, items[items.size() - 1].end)
+        }
+        w.text(")")
+    }
+    builders["Literal"] = (w, node) => {
+        literalKind: node.literalKind
+        spelling: null
+        if((literalKind == "NUMBER") || (literalKind == "STRING")) {
+            require(String.recognizes(node.value), "literal value must be a String")
+            spelling = node.value
+        } else {
+            require((literalKind == "TRUE") || (literalKind == "FALSE") || (literalKind == "NULL"),
+                "unsupported literal kind")
+            // The written spelling of the already recognized keyword literal.
+            spelling = exact(node.start, node.end)
+        }
+        w.text("new SurfaceLiteral(SurfaceLiteral.Kind.")
+        w.text(literalKind)
+        w.text(", ")
+        writeString(w, spelling)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Name"] = (w, node) => {
+        w.text("new SurfaceName(")
+        writeString(w, node.name)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Intrinsic"] = (w, node) => {
+        intrinsicKind: null
+        if(node.name == "this") {
+            intrinsicKind = "THIS"
+        } else {
+            require(node.name == "context", "unsupported intrinsic")
+            intrinsicKind = "CONTEXT"
+        }
+        w.text("new SurfaceIntrinsic(SurfaceIntrinsic.Kind.")
+        w.text(intrinsicKind)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Group"] = (w, node) => {
+        w.text("new SurfaceGroup(")
+        ref(w, node.expression)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Member"] = (w, node) => {
+        w.text("new SurfaceMember(")
+        ref(w, node.receiver)
+        w.text(", ")
+        writeString(w, node.name)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Call"] = (w, node) => {
+        trailing: node.trailingBody
+        items: node.arguments
+        w.text("new SurfaceCall(")
+        ref(w, node.receiver)
+        w.text(", ")
+        if(trailing === null) {
+            list(w, items)
+        } else {
+            // The trailing body is the final ordinary positional argument.
+            w.text("join(")
+            list(w, items)
+            w.text(", List.of(new SurfaceArgument(false, Optional.empty(), ")
+            bracedClosure(w, trailing, noParameters)
+            w.text(", ")
+            spanOf(w, trailing)
+            w.text(")))")
+        }
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["SuperSend"] = (w, node) => {
+        w.text("new SurfaceSuperSend(")
+        writeString(w, node.name)
+        w.text(", ")
+        list(w, node.arguments)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Index"] = (w, node) => {
+        w.text("new SurfaceIndex(")
+        ref(w, node.receiver)
+        w.text(", ")
+        ref(w, node.index)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ArrayConstruction"] = (w, node) => {
+        w.text("new SurfaceArrayConstruction(")
+        list(w, node.arguments)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["MapConstruction"] = (w, node) => {
+        w.text("new SurfaceMapConstruction(")
+        list(w, node.table.entries)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Object"] = (w, node) => {
+        w.text("new SurfaceObject(")
+        optionalRef(w, node.parentExpression)
+        w.text(", ")
+        list(w, node.items)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ObjectItem"] = (w, node) => {
+        composition: "false"
+        if(node.form == "COMPOSITION") {
+            composition = "true"
+        } else {
+            require(node.form == "EXPRESSION", "unsupported object item form")
+        }
+        w.text("new SurfaceObjectItem(")
+        w.text(composition)
+        w.text(", ")
+        ref(w, node.expression)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Closure"] = (w, node) => {
+        body: node.body
+        w.text("new SurfaceClosure(")
+        list(w, node.parameters)
+        w.text(", new SurfaceSequence(")
+        if(body.kind == "BracedBody") {
+            list(w, body.expressions)
+            w.text(", ")
+            bodySequenceSpan(w, body)
+            w.text("), false, ")
+        } else {
+            w.text("java.util.Collections.singletonList(")
+            ref(w, body)
+            w.text("), ")
+            spanOf(w, body)
+            w.text("), true, ")
+        }
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Unary"] = (w, node) => {
+        w.text("new SurfaceUnary(")
+        writeString(w, node.operator)
+        w.text(", ")
+        ref(w, node.operand)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Binary"] = (w, node) => {
+        w.text("new SurfaceBinary(")
+        ref(w, node.left)
+        w.text(", ")
+        writeString(w, node.operator)
+        w.text(", ")
+        ref(w, node.right)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    slotForm: (javaClass) => {
+        (w, node) => {
+            w.text("new ")
+            w.text(javaClass)
+            w.text("(")
+            ref(w, node.target)
+            w.text(", ")
+            ref(w, node.value)
+            w.text(", ")
+            spanOf(w, node)
+            w.text(")")
+        }
+    }
+    builders["SlotCreation"] = slotForm("SurfaceSlotCreation")
+    builders["Assignment"] = slotForm("SurfaceAssignment")
+    builders["MultipleSlotCreation"] = (w, node) => {
+        w.text("new SurfaceMultipleSlotCreation(")
+        list(w, node.targets)
+        w.text(", ")
+        ref(w, node.value)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["NonLocalReturn"] = (w, node) => {
+        spelling: null
+        if(node.spelling == "^") {
+            spelling = "CARET"
+        } else {
+            require(node.spelling == "return", "unsupported return spelling")
+            spelling = "RETURN"
+        }
+        w.text("new SurfaceNonLocalReturn(")
+        ref(w, node.expression)
+        w.text(", SurfaceNonLocalReturn.Spelling.")
+        w.text(spelling)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ContextualIf"] = (w, node) => {
+        w.text("new SurfaceContextualIf(")
+        ref(w, node.condition)
+        w.text(", ")
+        bracedClosure(w, node.trueBody, noParameters)
+        w.text(", ")
+        if(node.falseBody === null) {
+            w.text("null")
+        } else {
+            bracedClosure(w, node.falseBody, noParameters)
+        }
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ContextualWhile"] = (w, node) => {
+        w.text("new SurfaceContextualWhile(")
+        ref(w, node.condition)
+        w.text(", ")
+        bracedClosure(w, node.body, noParameters)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ContextualUntil"] = (w, node) => {
+        w.text("new SurfaceContextualUntil(")
+        bracedClosure(w, node.body, noParameters)
+        w.text(", ")
+        ref(w, node.condition)
+        w.text(", ")
+        span(w, node.keywordSpan.start, node.keywordSpan.end)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ContextualFor"] = (w, node) => {
+        forKind: node.form
+        require((forKind == "GENERIC") || (forKind == "NUMERIC"), "unsupported for form")
+        // The header binder is the single plain parameter of the body Closure;
+        // its span stays in the header.
+        binder: (pw) => {
+            pw.text("List.of(new SurfaceParameter(")
+            writeString(pw, node.binder)
+            pw.text(", Optional.empty(), false, ")
+            span(pw, node.binderSpan.start, node.binderSpan.end)
+            pw.text("))")
+        }
+        w.text("new SurfaceContextualFor(SurfaceContextualFor.Kind.")
+        w.text(forKind)
+        w.text(", ")
+        nullableRef(w, node.iterable)
+        w.text(", ")
+        nullableRef(w, node.initial)
+        w.text(", ")
+        nullableRef(w, node.terminal)
+        w.text(", ")
+        nullableRef(w, node.step)
+        w.text(", ")
+        bracedClosure(w, node.body, binder)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["ContextualMatch"] = (w, node) => {
+        table: node.table
+        w.text("new SurfaceContextualMatch(")
+        ref(w, node.subject)
+        w.text(", new SurfaceMapConstruction(")
+        list(w, table.entries)
+        w.text(", ")
+        spanOf(w, table)
+        w.text("), ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Argument"] = (w, node) => {
+        argumentForm: node.form
+        w.text("new SurfaceArgument(")
+        if(argumentForm == "SPREAD") {
+            w.text("true, Optional.empty(), ")
+        } else {
+            if(argumentForm == "NAMED") {
+                w.text("false, Optional.of(")
+                writeString(w, node.name)
+                w.text("), ")
+            } else {
+                require(argumentForm == "POSITIONAL", "unsupported argument form")
+                w.text("false, Optional.empty(), ")
+            }
+        }
+        ref(w, node.expression)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["Parameter"] = (w, node) => {
+        parameterForm: node.form
+        require((parameterForm == "PLAIN") || (parameterForm == "DEFAULT") ||
+            (parameterForm == "REST"), "unsupported parameter form")
+        w.text("new SurfaceParameter(")
+        writeString(w, node.name)
+        w.text(", ")
+        optionalRef(w, node.defaultValue)
+        if(parameterForm == "REST") {
+            w.text(", true, ")
+        } else {
+            w.text(", false, ")
+        }
+        spanOf(w, node)
+        w.text(")")
+    }
+    builders["MapEntry"] = (w, node) => {
+        w.text("new SurfaceMapConstruction.Entry(")
+        ref(w, node.key)
+        w.text(", ")
+        ref(w, node.value)
+        w.text(", ")
+        spanOf(w, node)
+        w.text(")")
+    }
+
+    postOrder(root, (node) => {
+        require(!ids.containsKey(node), "a written record occurs twice")
+        require(builders.containsKey(node.kind), "unsupported record kind " + node.kind)
+        builder: builders[node.kind]
+        id: allocate()
+        statement(id, (w) => {
+            builder(w, node)
+        })
+        ids[node] = id
+        null
+    })
+    parts: layout.finish()
+
+    out.text("\n    static final class Source")
+    out.decimal(sourceIndex)
+    out.text(" {\n        private Source")
+    out.decimal(sourceIndex)
+    out.text("() {}\n\n        static SurfaceSequence build() {\n            Object[] n = new Object[")
+    out.decimal(next)
+    out.text("];\n")
+    part: 0
+    while(part < parts) {
+        out.text("            Source")
+        out.decimal(sourceIndex)
+        out.text("Part")
+        out.decimal(part)
+        out.text(".run(n);\n")
+        part = part + 1
+    }
+    out.text("            return v(n, ")
+    out.decimal(ids[root])
+    out.text(");\n        }\n    }\n")
+    null
+}
+
+// The exact last line of a complete seed of `count` sources.
+trailer: (count) => {
+    w: newWriter()
+    w.text(END_MARKER)
+    w.text(" ")
+    w.decimal(count)
+    w.text("\n")
+    w.result()
+}
+
+/// Whether `java` is a complete, ASCII-only seed of `count` sources: it ends
+/// with the exact trailer written by `emit` and nothing follows it.
+isComplete: (java, count) => {
+    complete: String.recognizes(java) && Integer.recognizes(count) && (count > 0)
+    if(complete) {
+        encoded: Encoding.UTF8.encode(java)
+        expected: Encoding.UTF8.encode(trailer(count))
+        offset: encoded.size() - expected.size()
+        complete = (encoded.size() == java.size()) && (offset > 0)
+        index: 0
+        while(complete && (index < expected.size())) {
+            complete = encoded[offset + index] == expected[index]
+            index = index + 1
+        }
+    }
+    complete
+}
+
+validIdentity: (identity) => {
+    valid: String.recognizes(identity) && (identity.size() > 7)
+    if(valid) {
+        encoded: Encoding.UTF8.encode(identity)
+        size: encoded.size()
+        // Relative, slash-separated, ".protos" suffix, no empty or dot segments.
+        valid = encoded[0] != 47
+        segmentStart: 0
+        index: 0
+        while(valid && (index <= size)) {
+            if((index == size) || (encoded[index] == 47)) {
+                length: index - segmentStart
+                valid = (length > 0) && ((length != 1) || (encoded[segmentStart] != 46)) &&
+                    ((length != 2) || (encoded[segmentStart] != 46) || (encoded[segmentStart + 1] != 46))
+                segmentStart = index + 1
+            } else {
+                valid = (encoded[index] != 92) && (encoded[index] != 0)
+            }
+            index = index + 1
+        }
+        if(valid) {
+            suffix: Encoding.UTF8.encode(".protos")
+            offset: size - suffix.size()
+            position: 0
+            while(position < suffix.size()) {
+                valid = valid && (encoded[offset + position] == suffix[position])
+                position = position + 1
+            }
+        }
+    }
+    valid
+}
+
+/// Answers the complete deterministic Java seed source for the bootstrap
+/// sources `texts`, identified by the repository-relative, slash-separated
+/// `identities` in the same (manifest) order. Fails explicitly on an empty,
+/// mismatched, invalid or duplicate inventory and on any recognition failure.
+emit: (identities, texts) => {
+    require(Array.recognizes(identities) && Array.recognizes(texts), "expected two Arrays")
+    count: identities.size()
+    require((count > 0) && (texts.size() == count), "inventory and contents differ in size")
+    seen: Map()
+    for(identity in identities) {
+        require(validIdentity(identity), "invalid source identity")
+        require(!seen.containsKey(identity), "duplicate source identity " + identity)
+        seen[identity] = true
+    }
+    digests: ArrayBuilder.create()
+    for(text in texts) {
+        require(String.recognizes(text), "source contents must be Strings")
+        digests.add(digestHex(Encoding.UTF8.encode(text)))
+    }
+
+    out: newWriter()
+    out.text("// GENERATED FILE - DO NOT EDIT.\n")
+    out.text("// Generator: ")
+    out.text(GENERATOR)
+    out.text(" (protos/lib/source/internal/bootstrap/SeedEmitter.protos).\n")
+    out.text("// Inventory: protos/lib/source/internal/bootstrap/sources.txt. ")
+    out.text("Regenerate with scripts/i190-a.py generate.\n")
+    out.text("// Finite reconstruction of existing Surface AST values only; no stage provenance.\n\n")
+    out.text("package ")
+    out.text(JAVA_PACKAGE)
+    out.text(";\n\n")
+    for(name in ["SurfaceArgument", "SurfaceArrayConstruction", "SurfaceAssignment",
+            "SurfaceBinary", "SurfaceCall", "SurfaceClosure", "SurfaceContextualFor",
+            "SurfaceContextualIf", "SurfaceContextualMatch", "SurfaceContextualUntil",
+            "SurfaceContextualWhile", "SurfaceGroup", "SurfaceIndex", "SurfaceIntrinsic",
+            "SurfaceLiteral", "SurfaceMapConstruction", "SurfaceMember",
+            "SurfaceMultipleSlotCreation", "SurfaceName", "SurfaceNonLocalReturn",
+            "SurfaceObject", "SurfaceObjectItem", "SurfaceParameter", "SurfaceSequence",
+            "SurfaceSlotCreation", "SurfaceSuperSend", "SurfaceUnary"]) {
+        out.text("import com.guillermomolina.protos.parser.ast.")
+        out.text(name)
+        out.text(";\n")
+    }
+    out.text("import com.guillermomolina.protos.source.SourceSpan;\n")
+    out.text("import java.util.ArrayList;\nimport java.util.List;\nimport java.util.Optional;\n")
+    out.text("import java.util.function.Supplier;\n\n")
+    out.text("public final class ")
+    out.text(JAVA_CLASS)
+    out.text(" {\n    public static final String GENERATOR = ")
+    writeString(out, GENERATOR)
+    out.text(";\n    public static final String CONTRACT = ")
+    writeString(out, CONTRACT)
+    out.text(";\n\n")
+    out.text("    /** One trusted bootstrap source and the factory of its written Surface tree. */\n")
+    out.text("    public record Entry(\n            String identity, String sha256, String contract,")
+    out.text(" Supplier<SurfaceSequence> factory) {}\n\n")
+    out.text("    private static final List<Entry> ENTRIES = List.of(")
+    index: 0
+    while(index < count) {
+        if(index > 0) {
+            out.text(",")
+        }
+        out.text("\n            new Entry(")
+        writeString(out, identities[index])
+        out.text(", ")
+        writeString(out, digests.get(index))
+        out.text(", CONTRACT, Source")
+        out.decimal(index)
+        out.text("::build)")
+        index = index + 1
+    }
+    out.text(");\n\n    private ")
+    out.text(JAVA_CLASS)
+    out.text("() {}\n\n")
+    out.text("    /** The trusted entries, in inventory order. */\n")
+    out.text("    public static List<Entry> entries() {\n        return ENTRIES;\n    }\n\n")
+    out.text("    private static SourceSpan s(int start, int end) {\n")
+    out.text("        return new SourceSpan(start, end);\n    }\n\n")
+    out.text("    @SuppressWarnings(\"unchecked\")\n")
+    out.text("    private static <T> T v(Object[] n, int index) {\n")
+    out.text("        return (T) n[index];\n    }\n\n")
+    out.text("    @SafeVarargs\n")
+    out.text("    private static <T> List<T> join(List<? extends T>... parts) {\n")
+    out.text("        ArrayList<T> joined = new ArrayList<>();\n")
+    out.text("        for (List<? extends T> part : parts) {\n")
+    out.text("            joined.addAll(part);\n        }\n")
+    out.text("        return List.copyOf(joined);\n    }\n")
+
+    index = 0
+    while(index < count) {
+        emitSource(out, index, texts[index])
+        index = index + 1
+    }
+    out.text("}\n")
+    out.text(trailer(count))
+    out.result()
+}

@@ -88,7 +88,10 @@ public final class ProtosCoreBootstrap {
         Objects.requireNonNull(coreDirectory, "coreDirectory");
         Objects.requireNonNull(moduleResolver, "moduleResolver");
 
-        if (ProtosPolyglotExecutionContext.hasEnteredContextForRuntime()) {
+        // I190-A: an explicitly authorized private compiler Context is already entered and must
+        // not open a host Context; it reuses this same single Core initialization.
+        if (ProtosPolyglotExecutionContext.hasEnteredContextForRuntime()
+                || ProtosPolyglotExecutionContext.hasEnteredCompilerContextForRuntime()) {
             return bootstrapEntered(coreDirectory, moduleResolver);
         }
 

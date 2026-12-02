@@ -292,6 +292,16 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                         || entered.isStandardEmbeddingForRuntime());
     }
 
+    /**
+     * I190-A: whether the entered Context is an explicitly authorized private compiler Context.
+     * Deliberately distinct from {@link #hasEnteredContextForRuntime()}: such a Context hosts no
+     * Process and is accepted only at the Core bootstrap and source-loading boundaries.
+     */
+    static boolean hasEnteredCompilerContextForRuntime() {
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        return entered != null && entered.isCompilerContextForRuntime();
+    }
+
     private static ProtosPolyglotExecutionContext enteredHostOrNull() {
         ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
         return entered == null ? null : entered.hostExecutionContextOrNullForRuntime();
