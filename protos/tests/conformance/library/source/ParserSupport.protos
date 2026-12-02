@@ -1,0 +1,546 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Shared helpers for the Standard Library parser fixtures: exact schema and span
+// validation by iterative traversal, a compact structural rendering for
+// bounded fixture trees, and rejection helpers. Nothing here recognizes
+// Protos syntax; every tree comes from Parser.parse.
+
+Assertions: import("std:test/assertions")
+Parser: import("std:source/parser")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+// Variant slots of every record kind with their roles: "node" (a record),
+// "optional" (a record or null), "nodes" (an Array of records), "span",
+// "optionalSpan", "text", "optionalText" and "value" (a literal payload).
+schema: Map()
+schema["Program"] = [["expressions", "nodes"]]
+schema["Literal"] = [["literalKind", "text"], ["value", "value"]]
+schema["Name"] = [["name", "text"]]
+schema["Intrinsic"] = [["name", "text"]]
+schema["Group"] = [["expression", "node"]]
+schema["Member"] = [["receiver", "node"], ["name", "text"], ["nameSpan", "span"]]
+schema["Call"] = [["receiver", "node"], ["arguments", "nodes"], ["argumentSpan", "span"],
+    ["trailingBody", "optional"]]
+schema["SuperSend"] = [["name", "text"], ["nameSpan", "span"], ["arguments", "nodes"],
+    ["argumentSpan", "span"]]
+schema["Index"] = [["receiver", "node"], ["index", "node"], ["bracketSpan", "span"]]
+schema["ArrayConstruction"] = [["arguments", "nodes"]]
+schema["MapConstruction"] = [["table", "node"]]
+schema["Object"] = [["parentExpression", "optional"], ["items", "nodes"], ["bodySpan", "span"]]
+schema["Closure"] = [["parameters", "nodes"], ["parameterForm", "text"], ["parameterSpan", "span"],
+    ["arrowSpan", "span"], ["body", "node"]]
+schema["Unary"] = [["operator", "text"], ["operatorSpan", "span"], ["operand", "node"]]
+schema["Binary"] = [["operator", "text"], ["operatorSpan", "span"], ["left", "node"],
+    ["right", "node"]]
+schema["SlotCreation"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+schema["MultipleSlotCreation"] = [["targets", "nodes"], ["targetSpan", "span"],
+    ["operatorSpan", "span"], ["value", "node"]]
+schema["Assignment"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+schema["NonLocalReturn"] = [["spelling", "text"], ["keywordSpan", "span"], ["expression", "node"]]
+schema["ContextualIf"] = [["condition", "node"], ["headerSpan", "span"], ["trueBody", "node"],
+    ["elseSpan", "optionalSpan"], ["falseBody", "optional"]]
+schema["ContextualWhile"] = [["condition", "node"], ["headerSpan", "span"], ["body", "node"]]
+schema["ContextualUntil"] = [["body", "node"], ["keywordSpan", "span"], ["condition", "node"],
+    ["headerSpan", "span"]]
+schema["ContextualFor"] = [["form", "text"], ["binder", "text"], ["binderSpan", "span"],
+    ["headerSpan", "span"], ["iterable", "optional"], ["initial", "optional"],
+    ["terminal", "optional"], ["step", "optional"], ["body", "node"]]
+schema["ContextualMatch"] = [["subject", "node"], ["headerSpan", "span"], ["table", "node"]]
+schema["BracedBody"] = [["expressions", "nodes"]]
+schema["Argument"] = [["form", "text"], ["name", "optionalText"], ["nameSpan", "optionalSpan"],
+    ["expression", "node"]]
+schema["Parameter"] = [["form", "text"], ["name", "text"], ["nameSpan", "span"],
+    ["defaultValue", "optional"]]
+schema["ObjectItem"] = [["form", "text"], ["expression", "node"]]
+schema["MapTable"] = [["entries", "nodes"]]
+schema["MapEntry"] = [["key", "node"], ["value", "node"]]
+schema.freeze()
+
+// Closed enumerations of the text-valued discriminators.
+enumerations: Map()
+enumerations["literalKind"] = ["NUMBER", "STRING", "TRUE", "FALSE", "NULL"]
+enumerations["parameterForm"] = ["BARE", "PARENTHESIZED"]
+enumerations["spelling"] = ["^", "return"]
+enumerations.freeze()
+
+forms: Map()
+forms["Argument"] = ["POSITIONAL", "NAMED", "SPREAD"]
+forms["Parameter"] = ["PLAIN", "DEFAULT", "REST"]
+forms["ObjectItem"] = ["EXPRESSION", "COMPOSITION"]
+forms["ContextualFor"] = ["GENERIC", "NUMERIC"]
+forms.freeze()
+
+contains: (values, wanted) => {
+    found: false
+    for(value in values) {
+        if(value == wanted) {
+            found = true
+        }
+    }
+    found
+}
+
+isRecord: (value) => {
+    (value !== null) && (!String.recognizes(value)) && (!Integer.recognizes(value)) &&
+        value.hasSlot("kind") && schema.containsKey(value.kind)
+}
+
+// Requires `value` to own exactly `names`.
+ownsExactly: (value, names) => {
+    require(value.slotNames().size() == names.size())
+    for(name in names) {
+        require(value.hasSlot(name))
+    }
+    null
+}
+
+// Requires an own-slot `{ start, end }` span inside [first, last].
+checkSpan: (span, first, last) => {
+    ownsExactly(span, ["start", "end"])
+    require(Integer.recognizes(span.start) && Integer.recognizes(span.end))
+    require((first <= span.start) && (span.start <= span.end) && (span.end <= last))
+    null
+}
+
+// Validates every record of `root` iteratively: exact own slots, roles,
+// enumerations, nested spans inside their parent, ordered sequences, and the
+// Program extent. Answers the number of records visited.
+checkTree: (root, sourceSize) => {
+    require(root.kind == "Program")
+    require((root.start == 0) && (root.end == sourceSize))
+    pending: Map()
+    pending[0] = root
+    count: 1
+    visited: 0
+    while(count > 0) {
+        count = count - 1
+        node: pending[count]
+        visited = visited + 1
+        require(isRecord(node))
+        variants: schema[node.kind]
+        names: ["kind", "start", "end"]
+        for(entry in variants) {
+            names = [...names, entry[0]]
+        }
+        ownsExactly(node, names)
+        require(Integer.recognizes(node.start) && Integer.recognizes(node.end))
+        require((0 <= node.start) && (node.start <= node.end) && (node.end <= sourceSize))
+        for(entry in variants) {
+            slot: entry[0]
+            role: entry[1]
+            value: node.slotValue(slot)
+            if((role == "node") || ((role == "optional") && (value !== null))) {
+                require(isRecord(value))
+                require((node.start <= value.start) && (value.end <= node.end))
+                pending[count] = value
+                count = count + 1
+            }
+            if(role == "nodes") {
+                previous: node.start
+                for(child in value) {
+                    require(isRecord(child))
+                    require((previous <= child.start) && (child.end <= node.end))
+                    previous = child.end
+                    pending[count] = child
+                    count = count + 1
+                }
+            }
+            if((role == "span") || ((role == "optionalSpan") && (value !== null))) {
+                checkSpan(value, node.start, node.end)
+            }
+            if((role == "text") || ((role == "optionalText") && (value !== null))) {
+                require(String.recognizes(value))
+            }
+            if(enumerations.containsKey(slot)) {
+                require(contains(enumerations[slot], value))
+            }
+            if((slot == "form") && forms.containsKey(node.kind)) {
+                require(contains(forms[node.kind], value))
+            }
+        }
+    }
+    visited
+}
+
+// Parses `source`, validates the whole tree and answers its root.
+root: (source) => {
+    result: Parser.parse(source)
+    checkTree(result.root, source.size())
+    result.root
+}
+
+// The single top-level expression of `source`.
+only: (source) => {
+    program: root(source)
+    require(program.expressions.size() == 1)
+    program.expressions[0]
+}
+
+list: null
+render: null
+
+list = (values) => {
+    text: ""
+    first: true
+    for(value in values) {
+        if(first) {
+            text = render(value)
+        } else {
+            text = text + ", " + render(value)
+        }
+        first = false
+    }
+    text
+}
+
+// A compact structural rendering of a bounded tree; spans are omitted.
+render = (node) => {
+    kind: node.kind
+    text: null
+    if(kind == "Program") {
+        text = ""
+        first: true
+        for(value in node.expressions) {
+            if(first) {
+                text = render(value)
+            } else {
+                text = text + "; " + render(value)
+            }
+            first = false
+        }
+    }
+    if(kind == "Literal") {
+        text = "Literal(" + node.literalKind
+        if((node.literalKind == "NUMBER") || (node.literalKind == "STRING")) {
+            text = text + " " + node.value
+        }
+        text = text + ")"
+    }
+    if(kind == "Name") {
+        text = "Name(" + node.name + ")"
+    }
+    if(kind == "Intrinsic") {
+        text = "Intrinsic(" + node.name + ")"
+    }
+    if(kind == "Group") {
+        text = "Group(" + render(node.expression) + ")"
+    }
+    if(kind == "Member") {
+        text = "Member(" + render(node.receiver) + " ." + node.name + ")"
+    }
+    if(kind == "Call") {
+        text = "Call(" + render(node.receiver) + " [" + list(node.arguments) + "]"
+        (node.trailingBody === null).ifFalse(() => {
+            text = text + " " + render(node.trailingBody)
+        })
+        text = text + ")"
+    }
+    if(kind == "SuperSend") {
+        text = "SuperSend(" + node.name + " [" + list(node.arguments) + "])"
+    }
+    if(kind == "Index") {
+        text = "Index(" + render(node.receiver) + " " + render(node.index) + ")"
+    }
+    if(kind == "ArrayConstruction") {
+        text = "Array[" + list(node.arguments) + "]"
+    }
+    if(kind == "MapConstruction") {
+        text = "Map(" + render(node.table) + ")"
+    }
+    if(kind == "Object") {
+        text = "Object("
+        (node.parentExpression === null).ifFalse(() => {
+            text = text + render(node.parentExpression) + " "
+        })
+        text = text + "{" + list(node.items) + "})"
+    }
+    if(kind == "Closure") {
+        text = "Closure(" + node.parameterForm + " [" + list(node.parameters) + "] " +
+            render(node.body) + ")"
+    }
+    if(kind == "Unary") {
+        text = "Unary(" + node.operator + " " + render(node.operand) + ")"
+    }
+    if(kind == "Binary") {
+        text = "Binary(" + node.operator + " " + render(node.left) + " " + render(node.right) + ")"
+    }
+    if(kind == "SlotCreation") {
+        text = "Create(" + render(node.target) + " " + render(node.value) + ")"
+    }
+    if(kind == "Assignment") {
+        text = "Assign(" + render(node.target) + " " + render(node.value) + ")"
+    }
+    if(kind == "MultipleSlotCreation") {
+        text = "MultiCreate([" + list(node.targets) + "] " + render(node.value) + ")"
+    }
+    if(kind == "NonLocalReturn") {
+        text = "Return(" + node.spelling + " " + render(node.expression) + ")"
+    }
+    if(kind == "ContextualIf") {
+        text = "If(" + render(node.condition) + " " + render(node.trueBody)
+        (node.falseBody === null).ifFalse(() => {
+            text = text + " else " + render(node.falseBody)
+        })
+        text = text + ")"
+    }
+    if(kind == "ContextualWhile") {
+        text = "While(" + render(node.condition) + " " + render(node.body) + ")"
+    }
+    if(kind == "ContextualUntil") {
+        text = "Until(" + render(node.body) + " " + render(node.condition) + ")"
+    }
+    if(kind == "ContextualFor") {
+        if(node.form == "GENERIC") {
+            text = "ForIn(" + node.binder + " " + render(node.iterable) + " " + render(node.body) + ")"
+        } else {
+            step: "_"
+            (node.step === null).ifFalse(() => {
+                step = render(node.step)
+            })
+            text = "ForRange(" + node.binder + " " + render(node.initial) + " " +
+                render(node.terminal) + " " + step + " " + render(node.body) + ")"
+        }
+    }
+    if(kind == "ContextualMatch") {
+        text = "Match(" + render(node.subject) + " " + render(node.table) + ")"
+    }
+    if(kind == "BracedBody") {
+        text = "{" + list(node.expressions) + "}"
+    }
+    if(kind == "Argument") {
+        text = render(node.expression)
+        if(node.form == "NAMED") {
+            text = node.name + ": " + text
+        }
+        if(node.form == "SPREAD") {
+            text = "..." + text
+        }
+    }
+    if(kind == "Parameter") {
+        text = node.name
+        if(node.form == "DEFAULT") {
+            text = text + ": " + render(node.defaultValue)
+        }
+        if(node.form == "REST") {
+            text = "..." + text
+        }
+    }
+    if(kind == "ObjectItem") {
+        text = render(node.expression)
+        if(node.form == "COMPOSITION") {
+            text = "..." + text
+        }
+    }
+    if(kind == "MapTable") {
+        text = "%{" + list(node.entries) + "}"
+    }
+    if(kind == "MapEntry") {
+        text = render(node.key) + ": " + render(node.value)
+    }
+    require(String.recognizes(text))
+    text
+}
+
+// The validated rendering of the whole Program of `source`.
+tree: (source) => {
+    render(root(source))
+}
+
+// Requires `source` to render exactly as `expected`.
+parses: (source, expected) => {
+    actual: tree(source)
+    require(actual == expected)
+    null
+}
+
+// Parses `source` and answers the fresh ParseError it signals.
+rejection: (source) => {
+    Assertions.signals(Parser.ParseError, () => {
+        Parser.parse(source)
+    })
+}
+
+// Requires a syntax rejection of `source` with any code.
+rejected: (source) => {
+    rejection(source)
+    null
+}
+
+// Requires a syntax rejection of `source` with the given code and span.
+rejects: (source, diagnosticCode, first, last) => {
+    failure: rejection(source)
+    require(failure.code == diagnosticCode)
+    require((failure.start == first) && (failure.end == last))
+    null
+}
+
+// Requires a structural limit failure naming `limitName` and `bound`.
+exceeds: (source, limitName, bound, records, depth) => {
+    failure: Assertions.signals(Parser.ParserLimitError, () => {
+        Parser.parse(source, maxRecords: records, maxDepth: depth)
+    })
+    require(failure.limit == limitName)
+    require(failure.maximum == bound)
+    failure
+}
+
+// Requires `source` to parse within exactly the given budgets.
+fits: (source, records, depth) => {
+    result: Parser.parse(source, maxRecords: records, maxDepth: depth)
+    result.root
+}
+
+// Requires retained pieces that reconstruct `source` exactly.
+lossless: (source) => {
+    result: Parser.parse(source, retainSource: true)
+    require(result.source === source)
+    parts: Array()
+    for(piece in result.pieces) {
+        parts = [...parts, piece.rawText]
+    }
+    require("".concat(...parts) == source)
+    result
+}
+
+// Number of records and maximum record depth of a tree, iteratively.
+measure: (rootNode) => {
+    pending: Map()
+    depths: Map()
+    pending[0] = rootNode
+    depths[0] = 1
+    count: 1
+    total: 0
+    deepest: 0
+    while(count > 0) {
+        count = count - 1
+        node: pending[count]
+        depth: depths[count]
+        total = total + 1
+        if(depth > deepest) {
+            deepest = depth
+        }
+        for(entry in schema[node.kind]) {
+            value: node.slotValue(entry[0])
+            role: entry[1]
+            if((role == "node") || ((role == "optional") && (value !== null))) {
+                pending[count] = value
+                depths[count] = depth + 1
+                count = count + 1
+            }
+            if(role == "nodes") {
+                for(child in value) {
+                    pending[count] = child
+                    depths[count] = depth + 1
+                    count = count + 1
+                }
+            }
+        }
+    }
+    { records: total; depth: deepest }
+}
+
+// Compares all schema fields, spans, literal payloads and child order without
+// recursing through the guest call stack. Record identity is deliberately not
+// compared: callers use this for independent retained/non-retained results.
+sameTree: (first, second) => {
+    pending: Map()
+    count: 1
+    pending[0] = [first, second]
+    while(count > 0) {
+        count = count - 1
+        pair: pending[count]
+        left: pair[0]
+        right: pair[1]
+        require(left.kind == right.kind)
+        require((left.start == right.start) && (left.end == right.end))
+        for(entry in schema[left.kind]) {
+            a: left.slotValue(entry[0])
+            b: right.slotValue(entry[0])
+            role: entry[1]
+            if((a === null) || (b === null)) {
+                require(a === b)
+            } else {
+                if((role == "node") || (role == "optional")) {
+                    pending[count] = [a, b]
+                    count = count + 1
+                } else {
+                    if(role == "nodes") {
+                        require(a.size() == b.size())
+                        index: 0
+                        while(index < a.size()) {
+                            pending[count] = [a[index], b[index]]
+                            count = count + 1
+                            index = index + 1
+                        }
+                    } else {
+                        if((role == "span") || (role == "optionalSpan")) {
+                            require((a.start == b.start) && (a.end == b.end))
+                        } else {
+                            require(a == b)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    null
+}
+
+// The set of record kinds occurring in a tree, as a Map keyed by kind.
+kindsOf: (rootNode) => {
+    found: Map()
+    pending: Map()
+    pending[0] = rootNode
+    count: 1
+    while(count > 0) {
+        count = count - 1
+        node: pending[count]
+        found[node.kind] = true
+        for(entry in schema[node.kind]) {
+            value: node.slotValue(entry[0])
+            role: entry[1]
+            if((role == "node") || ((role == "optional") && (value !== null))) {
+                pending[count] = value
+                count = count + 1
+            }
+            if(role == "nodes") {
+                for(child in value) {
+                    pending[count] = child
+                    count = count + 1
+                }
+            }
+        }
+    }
+    found
+}
+
+// `text` repeated `count` times, built by doubling.
+repeat: (text, count) => {
+    result: ""
+    unit: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) {
+            result = result + unit
+        }
+        unit = unit + unit
+        remaining = remaining.div(2)
+    }
+    result
+}

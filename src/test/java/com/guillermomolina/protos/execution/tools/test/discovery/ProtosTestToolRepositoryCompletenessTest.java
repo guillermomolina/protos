@@ -108,6 +108,11 @@ final class ProtosTestToolRepositoryCompletenessTest {
                         () -> "corpus root " + root + " lies inside the specialized tree " + tree);
             }
         }
+        assertTrue(evidence.libraryOwners().contains("source"));
+        for (String suite : List.of("LexerContract", "LexerRecognition", "LexerRecovery", "HighlightContract",
+                "ParserContract", "ParserGrammar", "ParserLimits")) {
+            assertTrue(inventory.intended().contains("conformance/library/source/" + suite + ".protos"));
+        }
         for (String module : AUXILIARY_MODULES.keySet()) {
             assertTrue(excluded.containsKey(module), () -> module + " is not auxiliary");
         }
@@ -224,7 +229,7 @@ final class ProtosTestToolRepositoryCompletenessTest {
     @Test
     void lexerFidelityInputsBelongToSpecializedTests() throws Exception {
         String fixture =
-                "package-tool/source-lexer/fidelity/nested/test010-input.protos";
+                "parser/source/fidelity/nested/test010-input.protos";
 
         Inventory inventory =
                 ProtosTestToolRepositoryCompletenessSupport.classify(
@@ -241,8 +246,9 @@ final class ProtosTestToolRepositoryCompletenessTest {
         assertEquals(0, outcome.registeredSourceCount());
         assertEquals(1, outcome.exclusionCount());
 
+        // A lookalike under the public contract tree still requires registration.
         String neighbor =
-                "package-tool/source-lexer/fidelity-other/test010-new-suite.protos";
+                "conformance/library/source/fidelity-other/test010-new-suite.protos";
 
         Inventory neighboringInventory =
                 ProtosTestToolRepositoryCompletenessSupport.classify(

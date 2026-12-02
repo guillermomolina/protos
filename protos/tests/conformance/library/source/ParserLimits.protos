@@ -1,0 +1,298 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Argument domains, inclusive lexer and structural budgets, failure payloads
+// and identities, error precedence, adversarial delimiters, and exact record
+// accounting for shapes decided by contextual recognition.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Lexer: import("std:source/lexer")
+Parser: import("std:source/parser")
+Support: import("./ParserSupport.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+// Requires `source` to need exactly `records` records and `depth` levels:
+// it parses at those budgets and fails one below each of them.
+exact: (source, records, depth) => {
+    shape: Support.measure(Support.fits(source, records, depth))
+    require(shape.records == records)
+    require(shape.depth == depth)
+    Support.exceeds(source, "maxRecords", records - 1, records - 1, depth)
+    Support.exceeds(source, "maxDepth", depth - 1, records, depth - 1)
+    null
+}
+
+// Isolates record capacity from depth admission for the pending-work cases.
+recordBoundary: (source, records) => {
+    root: Support.fits(source, records, 100000)
+    require(Support.measure(root).records == records)
+    Support.exceeds(source, "maxRecords", records - 1, records - 1, 100000)
+}
+
+nested: (open, inner, close, count) => {
+    Support.repeat(open, count) + inner + Support.repeat(close, count)
+}
+
+tests: [
+    Test("argument domains are exact and never coerced", () => {
+        Assertions.signals(Error, () => { Parser.parse(null) })
+        Assertions.signals(Error, () => { Parser.parse(42) })
+        Assertions.signals(Error, () => { Parser.parse(Encoding.UTF8.encode("a")) })
+        Assertions.signals(Error, () => { Parser.parse("a", retainSource: 1) })
+        Assertions.signals(Error, () => { Parser.parse("a", retainSource: null) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxScalars: -1) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxScalars: 1.0) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxPieces: 0) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxPieces: "2") })
+        Assertions.signals(Error, () => { Parser.parse("a", maxRecords: 0) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxRecords: 2.5) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxDepth: 0) })
+        Assertions.signals(Error, () => { Parser.parse("a", maxDepth: null) })
+        domain: Assertions.signals(Error, () => { Parser.parse(7) })
+        matchedParse: false
+        Error.handle(() => {
+            Parser.ParseError.handle(() => {
+                domain.signal()
+            }, (error) => {
+                matchedParse = true
+                null
+            })
+        }, (error) => {
+            null
+        })
+        require(!matchedParse)
+    }),
+    Test("lexer limits are inclusive and propagate unchanged", () => {
+        require(Parser.parse("abc", maxScalars: 3).root.expressions.size() == 1)
+        scalars: Assertions.signals(Lexer.LexerLimitError, () => {
+            Parser.parse("abcd", maxScalars: 3)
+        })
+        require((scalars.limit == "maxScalars") && (scalars.maximum == 3))
+        require(Parser.parse("a", maxPieces: 2).root.expressions.size() == 1)
+        pieces: Assertions.signals(Lexer.LexerLimitError, () => {
+            Parser.parse("a", maxPieces: 1)
+        })
+        require(pieces.limit == "maxPieces")
+        require(Parser.parse("", maxScalars: 0, maxPieces: 1).root.expressions.size() == 0)
+    }),
+    Test("lexical failures propagate before any syntax failure", () => {
+        failure: Assertions.signals(Lexer.LexicalError, () => {
+            Parser.parse("a b @")
+        })
+        require(failure.code == "INVALID_SYMBOLIC_OPERATOR")
+        require((failure.start == 4) && (failure.end == 5))
+        reachedParse: false
+        Lexer.LexicalError.handle(() => {
+            Parser.ParseError.handle(() => {
+                Parser.parse("(((( 'open")
+            }, (error) => {
+                reachedParse = true
+                null
+            })
+        }, (error) => {
+            null
+        })
+        require(!reachedParse)
+    }),
+    Test("empty Program and single Name exact capacity", () => {
+        require(Support.fits("", 1, 1).expressions.size() == 0)
+        require(Support.fits("\n\n", 1, 1).expressions.size() == 0)
+        exact("x", 2, 2)
+        exact("(x)", 3, 3)
+        exact("x: 1 + 2", 6, 4)
+    }),
+    Test("nested Groups have exact capacity", () => {
+        exact(nested("(", "x", ")", 40), 42, 42)
+        exact(nested("[", "x", "]", 20), 42, 42)
+    }),
+    Test("deep unary chains are counted and bounded", () => {
+        exact(Support.repeat("- ", 50) + "x", 52, 52)
+        deep: Support.exceeds(Support.repeat("- ", 3000) + "x", "maxDepth", 1024, 1000000, 1024)
+        require(deep.limit == "maxDepth")
+    }),
+    Test("long Binary chains honor structural depth", () => {
+        exact("x" + Support.repeat(" + x", 299), 600, 301)
+        Support.exceeds("x" + Support.repeat(" + x", 3000), "maxDepth", 1024, 1000000, 1024)
+        flat: Support.fits("x" + Support.repeat(" * y + x", 100), 1000, 1000)
+        require(flat.expressions[0].operator == "+")
+    }),
+    Test("long postfix chains are built iteratively", () => {
+        exact("a" + Support.repeat(".b", 300), 302, 302)
+        exact("f" + Support.repeat("()", 200), 202, 202)
+    }),
+    Test("flat argument sequences use constant depth", () => {
+        exact("f(" + Support.repeat("a, ", 1999) + "a)", 4003, 4)
+        exact("[" + Support.repeat("a, ", 999) + "a]", 2002, 4)
+    }),
+    Test("flat Program sequences use constant depth", () => {
+        exact(Support.repeat("a\n", 5000), 5001, 2)
+        exact(Support.repeat("a; ", 999) + "a", 1001, 2)
+    }),
+    Test("deep nested objects and Closures", () => {
+        exact(nested("{", "", "}", 40), 80, 80)
+        exact(Support.repeat("x => ", 30) + "x", 62, 32)
+        exact(Support.repeat("() => { ", 20) + "x" + Support.repeat(" }", 20), 42, 42)
+        Support.exceeds(Support.repeat("() => ", 1100) + "x", "maxDepth", 1024, 1000000, 1024)
+    }),
+    Test("default depth budget is honored exactly for nested Groups", () => {
+        Parser.parse(nested("(", "x", ")", 1022))
+        Support.exceeds(nested("(", "x", ")", 1023), "maxDepth", 1024, 524290, 1024)
+    }),
+    Test("larger admitted nesting is independent of the host call stack", () => {
+        exact(nested("(", "x", ")", 4096), 4098, 4098)
+        exact(Support.repeat("() => ", 2048) + "x", 2050, 2050)
+        exact(Support.repeat("a = ", 2048) + "x", 4098, 2050)
+    }),
+    Test("record admission bounds thousands of pending Groups independently of depth", () => {
+        Support.exceeds(nested("(", "x", ")", 5000), "maxRecords", 4, 4, 100000)
+        // No child can be completed: an EOF syntax error would mean admission
+        // walked beyond the already committed record capacity.
+        Support.exceeds(Support.repeat("(", 5000), "maxRecords", 4, 4, 100000)
+        recordBoundary(nested("(", "x", ")", 12), 14)
+    }),
+    Test("record admission reserves pending unary operators", () => {
+        Support.exceeds(Support.repeat("- ", 5000) + "x", "maxRecords", 4, 4, 100000)
+        Support.exceeds(Support.repeat("- ", 5000), "maxRecords", 4, 4, 100000)
+        recordBoundary(Support.repeat("- ", 12) + "x", 14)
+    }),
+    Test("record admission reserves nested Closure bodies", () => {
+        Support.exceeds(Support.repeat("() => { ", 3000) + "x" + Support.repeat(" }", 3000),
+            "maxRecords", 5, 5, 100000)
+        Support.exceeds(Support.repeat("() => { ", 3000), "maxRecords", 5, 5, 100000)
+        recordBoundary(Support.repeat("() => { ", 12) + "x" + Support.repeat(" }", 12), 26)
+    }),
+    Test("record admission reserves nested Object items and Array arguments", () => {
+        Support.exceeds(nested("{ ", "x", " }", 3000), "maxRecords", 5, 5, 100000)
+        Support.exceeds(Support.repeat("{ ", 3000), "maxRecords", 5, 5, 100000)
+        Support.exceeds(nested("[", "x", "]", 3000), "maxRecords", 5, 5, 100000)
+        Support.exceeds(Support.repeat("[", 3000), "maxRecords", 5, 5, 100000)
+        recordBoundary(nested("{ ", "x", " }", 12), 26)
+        recordBoundary(nested("[", "x", "]", 12), 26)
+    }),
+    Test("record admission reserves right-associative mutation chains", () => {
+        Support.exceeds(Support.repeat("a = ", 3000) + "x", "maxRecords", 5, 5, 100000)
+        Support.exceeds(Support.repeat("a: ", 3000) + "x", "maxRecords", 5, 5, 100000)
+        recordBoundary(Support.repeat("a = ", 12) + "x", 26)
+        recordBoundary(Support.repeat("a: ", 12) + "x", 26)
+    }),
+    Test("record admission counts completed Binary and postfix records once", () => {
+        recordBoundary("a + b * c", 6)
+        recordBoundary("a.b(c)[d].e + f", 11)
+        recordBoundary("f(a: 1).b[0] = x + y", 12)
+        Support.exceeds("a" + Support.repeat(" + b", 3000), "maxRecords", 5, 5, 100000)
+        Support.exceeds("a" + Support.repeat(".b()", 3000), "maxRecords", 5, 5, 100000)
+    }),
+    Test("contextual forms count only their final records", () => {
+        exact("if(a) { b }", 5, 4)
+        exact("if(a) { b } else { c }", 7, 4)
+        exact("while(a) { b }", 5, 4)
+        exact("for(i in xs) { i }", 5, 4)
+        exact("for(i, 0, 9) { i }", 6, 4)
+        exact("match(s) { 1: a }", 7, 5)
+        exact("{ b } until(c)", 5, 4)
+        exact("if(a: 1) { b }", 7, 4)
+        exact("return x", 3, 3)
+        exact("(a, b): c", 5, 3)
+    }),
+    Test("named arguments count only their final records", () => {
+        exact("f(a: 1)", 5, 4)
+        exact("f(a: 1, b: 2, c: 3)", 9, 4)
+        exact("[a: 1]", 4, 4)
+        exact("super.f(a: 1)", 4, 4)
+    }),
+    Test("duplicate label and parameter failures carry the second name", () => {
+        Support.rejects("f(a: 1, b, a: 2)", "DUPLICATE_ARGUMENT_LABEL", 11, 12)
+        Support.rejects("(x, y, \u{10437}, \u{10437}) => x", "DUPLICATE_PARAMETER", 10, 11)
+    }),
+    Test("unexpected token and end-of-source spans", () => {
+        Support.rejects("a b", "UNEXPECTED_TOKEN", 2, 3)
+        Support.rejects("f(", "UNEXPECTED_EOF", 2, 2)
+        Support.rejects("(a", "UNEXPECTED_EOF", 2, 2)
+        Support.rejects("a +", "UNEXPECTED_EOF", 3, 3)
+        Support.rejects("a + \n", "UNEXPECTED_EOF", 5, 5)
+        Support.rejects("x: )", "UNEXPECTED_TOKEN", 3, 4)
+        Support.rejects("'\u{1F600}' 'x'", "UNEXPECTED_TOKEN", 4, 7)
+    }),
+    Test("adversarial delimiters are rejected without lookahead diagnostics", () => {
+        Support.rejects("(((((", "UNEXPECTED_EOF", 5, 5)
+        Support.rejects(")))", "UNEXPECTED_TOKEN", 0, 1)
+        Support.rejected("([)]")
+        Support.rejected("{ ( } )")
+        Support.rejected("(a, b")
+        Support.rejected("{ b } until(")
+        Support.rejected("for(i in (a) { b }")
+        Support.rejected("if(a { b }")
+        Support.rejected("match(s { a: b }")
+        Support.rejected("return (a, b")
+        Support.rejected("(a, b): ")
+        Support.rejected(nested("(", "", "", 200))
+        Support.rejected(nested("", "", ")", 200))
+        Support.rejected(nested("[", "x", ")", 50))
+        balanced: Parser.parse(nested("[", "x", "]", 200))
+        require(balanced.root.expressions.size() == 1)
+    }),
+    Test("ParserLimitError payload is exact and every failure is fresh", () => {
+        first: Support.exceeds("x", "maxRecords", 1, 1, 10)
+        second: Support.exceeds("x", "maxRecords", 1, 1, 10)
+        require(first !== second)
+        require(first !== Parser.ParserLimitError)
+        Support.ownsExactly(first, ["limit", "maximum"])
+        depth: Support.exceeds("x", "maxDepth", 1, 10, 1)
+        require(depth.maximum == 1)
+        huge: 100000000000000000000000000000
+        require(Parser.parse("a", maxRecords: huge, maxDepth: huge).root.expressions.size() == 1)
+    }),
+    Test("ParseError occurrences are fresh with exact payload slots", () => {
+        first: Support.rejection("a b")
+        second: Support.rejection("a b")
+        require(first !== second)
+        require(first !== Parser.ParseError)
+        Support.ownsExactly(first, ["code", "start", "end"])
+        isLimit: false
+        Error.handle(() => {
+            Parser.ParserLimitError.handle(() => {
+                first.signal()
+            }, (error) => {
+                isLimit = true
+                null
+            })
+        }, (error) => {
+            null
+        })
+        require(!isLimit)
+    }),
+    Test("a failure answers no result and later invocations are independent", () => {
+        result: null
+        Parser.ParseError.handle(() => {
+            result = Parser.parse("a: (b")
+        }, (error) => {
+            null
+        })
+        require(result === null)
+        Parser.ParserLimitError.handle(() => {
+            result = Parser.parse("a + b", maxRecords: 2)
+        }, (error) => {
+            null
+        })
+        require(result === null)
+        require(Support.tree("a: (b)") == "Create(Name(a) Group(Name(b)))")
+        require(Support.measure(Parser.parse("a + b", maxRecords: 4).root).records == 4)
+    })
+]
+tests.freeze()

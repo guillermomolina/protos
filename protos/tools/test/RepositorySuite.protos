@@ -600,8 +600,15 @@ librarySourcePresentation: (owner, casePath, directory) => {
             policyError()
         }
     } else {
+        name: ordinaryName
+        if(owner == "source") {
+            (directory == (libraryDirectoryPrefix + owner)).ifFalse(() => {
+                policyError()
+            })
+            name = ordinaryName + "/" + sourceBasename(casePath, directory)
+        }
         presentation =
-            sourcePresentationRecord(presentationLayout.ownerPositions[owner], ordinaryName, null)
+            sourcePresentationRecord(presentationLayout.ownerPositions[owner], name, null)
     }
 
     presentation

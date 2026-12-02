@@ -475,6 +475,11 @@ Local scoped-target contracts:
 - Distributed CI continues using its existing complete Java coverage and
   sharding protocol.
 
+The `library:source` scope selects the seven source-analysis suites in the mixed
+conformance corpus. They are included by `libraries` and `all`, excluded by
+`core`, and presented in separate per-source progress groups under
+`conformance/standard-library/source/<source-basename>`.
+
 Individual owners include hierarchical names such as `math/integer`,
 `math/linear-algebra`, `crypto/sha256`, `crypto/hmac_sha256`, `text/base64url`
 and `network/ip-addresses`. Explicit `math`, `crypto`, `network` and `auth`

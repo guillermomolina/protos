@@ -1,0 +1,133 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Highlight contract: exact reconstruction, presentation roles, escape runs,
+// reserved member names, contextual identifiers and invalid source.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Lexer: import("std:source/lexer")
+Highlight: import("std:source/highlight")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+// Checks reconstruction and span invariants, answering "role:text|..." text.
+described: (source) => {
+    result: Highlight.runs(source)
+    text: ""
+    rebuilt: ""
+    expected: 0
+    previousRole: null
+    for(run in result.runs) {
+        require(run.start == expected)
+        require(run.end > run.start)
+        require(run.text.size() == (run.end - run.start))
+        (previousRole === null).ifFalse(() => {
+            require(previousRole != run.role)
+        })
+        previousRole = run.role
+        rebuilt = rebuilt + run.text
+        expected = run.end
+        entry: run.role + ":" + run.text
+        if(text == "") {
+            text = entry
+        } else {
+            text = text + "|" + entry
+        }
+    }
+    require(expected == source.size())
+    require(rebuilt == source)
+    text
+}
+
+tests: [
+    Test("empty source answers no runs", () => {
+        result: Highlight.runs("")
+        require(result.runs.size() == 0)
+        require(result.diagnostics.size() == 0)
+    }),
+    Test("language variables, control, literals and member names", () => {
+        require(described("this.x") == "languageVariable:this|punctuation:.|plain:x")
+        require(described("context") == "languageVariable:context")
+        require(described("super.f()") == "control:super|punctuation:.|plain:f|punctuation:()")
+        require(described("true false null") == "literal:true|plain: |literal:false|plain: |literal:null")
+        require(described("obj.true") == "plain:obj|punctuation:.|plain:true")
+        require(described("obj.this.null") == "plain:obj|punctuation:.|plain:this|punctuation:.|plain:null")
+        require(described("obj. true") == "plain:obj|punctuation:.|plain: |literal:true")
+    }),
+    Test("contextual identifiers remain plain", () => {
+        require(described("if(x) {") == "plain:if|punctuation:(|plain:x|punctuation:)|plain: |punctuation:{")
+        require(described("while match for in return") == "plain:while match for in return")
+    }),
+    Test("operators, colon and punctuation", () => {
+        require(described("x: a => b") == "plain:x|operator::|plain: a |operator:=>|plain: b")
+        require(described("x:=1") == "plain:x|operator::=|number:1")
+        require(described("f(...a, [b]; c)") ==
+            "plain:f|punctuation:(...|plain:a|punctuation:,|plain: |punctuation:[|plain:b|punctuation:];|plain: c|punctuation:)")
+        require(described("^a ~ b") == "operator:^|plain:a |operator:~|plain: b")
+    }),
+    Test("comments, numbers and whitespace", () => {
+        require(described("1 // c\r\n/* d */") == "number:1|plain: |comment:// c|plain:\r\n|comment:/* d */")
+        require(described("a\tb\nc") == "plain:a\tb\nc")
+    }),
+    Test("String escapes become separate escape runs over source text", () => {
+        require(described("'a\\nb'") == "string:'a|escape:\\n|string:b'")
+        require(described("'\\u{41}'") == "string:'|escape:\\u{41}|string:'")
+        require(described("'\\n\\t'") == "string:'|escape:\\n\\t|string:'")
+        require(described("\"\"\"\n  \\t\n  \"\"\"") == "string:\"\"\"\n  |escape:\\t|string:\n  \"\"\"")
+        require(described("'x'") == "string:'x'")
+        runs: Highlight.runs("'a\\nb'").runs
+        require((runs[1].start == 2) && (runs[1].end == 4))
+    }),
+    Test("invalid source highlights completely with diagnostics", () => {
+        require(described("a @ b") == "plain:a |invalid:@|plain: b")
+        result: Highlight.runs("a @ b")
+        require(result.diagnostics.size() == 1)
+        require(result.diagnostics[0].code == "INVALID_SYMBOLIC_OPERATOR")
+        source: "'open\n0x 1__2 'a\\qb' \u{FEFF}x e\u{301} /* never"
+        rendered: described(source)
+        require(Highlight.runs(source).diagnostics.size() == 7)
+        require(described("\u{FEFF}x") == "invalid:\u{FEFF}|plain:x")
+        require(described("'a\\qb'") == "invalid:'a\\qb'")
+    }),
+    Test("supplementary scalars keep exact scalar spans", () => {
+        require(described("'\u{1F600}\\n' \u{10437}") == "string:'\u{1F600}|escape:\\n|string:'|plain: \u{10437}")
+        runs: Highlight.runs("'\u{1F600}\\n'").runs
+        require((runs[1].start == 2) && (runs[1].end == 4))
+    }),
+    Test("limits and arguments propagate unchanged", () => {
+        failure: Assertions.signals(Lexer.LexerLimitError, () => {
+            Highlight.runs("abc", maxScalars: 2)
+        })
+        require(failure.limit == "maxScalars")
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Highlight.runs("a b", maxPieces: 3)
+        })
+        require(Highlight.runs("a b", maxPieces: 4).runs.size() == 1)
+        Assertions.signals(Error, () => {
+            Highlight.runs(5)
+        })
+    }),
+    Test("highlight results are fresh", () => {
+        first: Highlight.runs("a + b")
+        second: Highlight.runs("a + b")
+        require(first.runs !== second.runs)
+        first.runs[0].role = "changed"
+        require(second.runs[0].role == "plain")
+    })
+]
+tests.freeze()

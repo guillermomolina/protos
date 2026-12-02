@@ -335,3 +335,10 @@ library/html/security.protos	suite-native	-
 library/html/uri-admission.protos	suite-native	-
 library/html/limits.protos	suite-native	-
 library/html/stress.protos	suite-native	-
+library/source/LexerContract.protos	suite-native	-
+library/source/LexerRecognition.protos	suite-native	-
+library/source/LexerRecovery.protos	suite-native	-
+library/source/HighlightContract.protos	suite-native	-
+library/source/ParserContract.protos	suite-native	-
+library/source/ParserGrammar.protos	suite-native	-
+library/source/ParserLimits.protos	suite-native	-

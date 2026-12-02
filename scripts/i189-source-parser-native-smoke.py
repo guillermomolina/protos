@@ -41,7 +41,7 @@ SMOKE_CHECKS = (
     "named argument", "trailing body", "syntax failure", "duplicate label",
     "unexpected end", "record limit", "depth limit", "lexical failure propagates",
     "effects are not executed", "fresh results", "parser module identity",
-    "parser private sources are not dependency exports", "no parser private surface",
+    "parser Standard Library public surface", "no parser private surface",
 )
 SOURCES = (
     "", "x: 1 + 2", "f(a: 1, ...xs) { b }", "(a: 1, ...rest) => { a }",
@@ -58,6 +58,8 @@ def launcher(path, expected):
     require(executable.is_file() and os.access(executable, os.X_OK),
             f"supply an existing executable: {executable}")
     root, mode = lexer.distribution_mode(executable)
+    require(mode != "checkout" and not root.resolve().is_relative_to(ROOT.resolve()),
+            "installed acceptance requires a distribution outside the checkout")
     if expected == "native":
         require(mode == "native", f"expected Native distribution, got {mode}")
         require(not root.resolve().is_relative_to(ROOT.resolve()),
@@ -71,7 +73,7 @@ def launcher(path, expected):
 def projections(executable, project):
     encoded = [base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
                for text in SOURCES]
-    lines = lexer.run_ok(executable, project, "Main", "parse", *encoded)
+    lines = lexer.run_ok(executable, project, "Main.protos", "parse", *encoded)
     require(len(lines) == len(SOURCES) * 3 + 1, "unexpected parser framing record count")
     for ordinal in range(len(SOURCES)):
         first = ordinal * 3
@@ -91,15 +93,15 @@ def projections(executable, project):
     return lines
 
 
-def accept(executable, project, package):
-    lines = lexer.run_ok(executable, project, "Main", "parse-smoke")
+def accept(executable, project, contracts):
+    lines = lexer.run_ok(executable, project, "Main.protos", "parse-smoke")
     require(lines == [f"PASS {check}" for check in SMOKE_CHECKS]
             + ["SOURCE-PARSER-SMOKE PASS"], "incomplete parser smoke:\n" + "\n".join(lines))
     for _ in range(2):
-        lines = lexer.run_ok(executable, project, "Main", "parse-isolation")
+        lines = lexer.run_ok(executable, project, "Main.protos", "parse-isolation")
         require(lines == ["MARKER ABSENT", "PASS parser marker set in this Process",
                           "SOURCE-PARSER-ISOLATION PASS"], "parser Process isolation failed")
-    code, lines, errors = lexer.run(executable, package, "tests/Run")
+    code, lines, errors = lexer.run(executable, contracts, "Run.protos")
     lexer.check_contract_summary(lines, code)
     for suite in ("ParserContract", "ParserGrammar", "ParserLimits"):
         require(any(line.startswith(f"PASS {suite}: ") for line in lines),
@@ -120,13 +122,13 @@ def main():
         other = launcher(args.compare_executable, "jvm" if args.mode == "native" else "native")
     with tempfile.TemporaryDirectory(prefix="source-parser-") as directory:
         project = Path(directory) / "project"
-        shutil.copytree(lexer.FIXTURE, project)
-        shutil.copytree(lexer.PACKAGE, project / "source")
-        package = Path(directory) / "protos-source"
-        shutil.copytree(lexer.PACKAGE, package)
-        actual = accept(executable, project, package)
+        project.mkdir()
+        shutil.copyfile(lexer.FIXTURE / "Main.protos", project / "Main.protos")
+        contracts = Path(directory) / "contracts"
+        shutil.copytree(lexer.PUBLIC_CONTRACTS, contracts)
+        actual = accept(executable, project, contracts)
         if other:
-            expected = accept(other, project, package)
+            expected = accept(other, project, contracts)
             for ordinal, (left, right) in enumerate(zip(actual, expected)):
                 require(left == right, f"JVM/Native projection mismatch at line {ordinal}:"
                         f"\n{left}\n{right}")

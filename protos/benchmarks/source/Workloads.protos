@@ -1,0 +1,115 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Deterministic lexical benchmark workloads for Standard Library source analysis.
+// Construction happens outside any measured operation; no workload reads
+// ambient state, and no result is cached or truncated.
+
+families: [
+    "ascii", "unicode-identifiers", "comments", "strings", "triple-strings",
+    "combining", "small-pieces", "growing-combining-ordered", "growing-combining-adversarial"
+]
+families.freeze()
+
+sizes: [1024, 4096, 16384, 65536, 131072, 262144]
+sizes.freeze()
+
+repeatedMarks: (mark, count) => {
+    bytes: Encoding.UTF8.encode("")
+    unit: Encoding.UTF8.encode(mark)
+    index: 0
+    while(index < count) {
+        for(octet in unit) {
+            bytes.add(octet)
+        }
+        index = index + 1
+    }
+    Encoding.UTF8.decode(bytes)
+}
+
+unitFor: (family) => {
+    result: null
+    if(family == "ascii") {
+        result = "value: compute(alpha, 42) + beta.gamma[3] * 0x1F\n"
+    }
+    if(family == "unicode-identifiers") {
+        result = "caf\u{E9}_\u{3C0} = a\u{F1}o + \u{65E5}\u{672C}\u{8A9E} - \u{1D400}x\n"
+    }
+    if(family == "comments") {
+        result = "    // line comment text\n/* block\n   comment */\t \n"
+    }
+    if(family == "strings") {
+        result = "s: 'text \\n\\t\\u{41} done' + \"q\\\"x\\u{1F600}\"\n"
+    }
+    if(family == "triple-strings") {
+        result = "t: \"\"\"\n    line one\n        line \\t two\n    \"\"\"\n"
+    }
+    if(family == "combining") {
+        result = "x" + repeatedMarks("\u{316}", 32) + repeatedMarks("\u{301}", 32) + " "
+    }
+    if(family == "small-pieces") {
+        result = "(a,b);[c]{d}.e+f-g*h/i%j<k>l!m^n&o|p~q\n"
+    }
+    (result === null).ifTrue(() => {
+        Error().signal()
+    })
+    result
+}
+
+// Whole repetitions of `unit` until the UTF-8 size reaches `targetBytes`.
+repeatToSize: (unit, targetBytes) => {
+    unitBytes: Encoding.UTF8.encode(unit)
+    bytes: Encoding.UTF8.encode("")
+    while(bytes.size() < targetBytes) {
+        for(octet in unitBytes) {
+            bytes.add(octet)
+        }
+    }
+    Encoding.UTF8.decode(bytes)
+}
+
+// One identifier whose single combining sequence grows with `targetBytes`:
+// "x" followed by pairs of U+0316 (class 220) and U+0301 (class 230), each
+// two bytes. The ordered form keeps every class-220 mark before every
+// class-230 mark (canonical order, a valid NFC identifier); the adversarial
+// form alternates them, so canonical ordering must sort one long run and the
+// identifier is rejected as non-NFC.
+growingCombining: (targetBytes, ordered) => {
+    pairs: (targetBytes - 1).div(4)
+    if(pairs < 1) {
+        pairs = 1
+    }
+    result: null
+    if(ordered) {
+        result = "x" + repeatedMarks("\u{316}", pairs) + repeatedMarks("\u{301}", pairs)
+    } else {
+        result = "x" + repeatedMarks("\u{301}\u{316}", pairs)
+    }
+    result
+}
+
+make: (family, targetBytes) => {
+    result: null
+    if(family == "growing-combining-ordered") {
+        result = growingCombining(targetBytes, true)
+    } else {
+        if(family == "growing-combining-adversarial") {
+            result = growingCombining(targetBytes, false)
+        } else {
+            result = repeatToSize(unitFor(family), targetBytes)
+        }
+    }
+    result
+}

@@ -131,11 +131,14 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                     "cli/",
                     "foreign-provider/",
                     // ProtosI185LexerDifferentialTest owns these exact-byte inputs.
-                    "package-tool/source-lexer/fidelity/");
+                    "parser/source/fidelity/");
 
     /** Auxiliary modules imported by suite-native sources; they declare no Tests of their own. */
     static final Map<String, String> AUXILIARY_MODULES =
             Map.ofEntries(
+                    Map.entry("conformance/library/source/Support.protos", "source lexer contract support"),
+                    Map.entry("conformance/library/source/ParserSupport.protos", "source parser contract support"),
+                    Map.entry("conformance/library/source/Run.protos", "manual public source contract reporter"),
                     Map.entry(
                             "conformance/actor/modules/workers.protos",
                             "auxiliary module bound as tool002-actor:workers"),

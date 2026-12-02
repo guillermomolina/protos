@@ -11,6 +11,8 @@ convenience.
 When behavior is unclear, incomplete, or contradictory, do not invent
 semantics. Report the ambiguity and ask for a design decision.
 
+Protos-owned production software belongs to Core or Libraries. The Package System exists for third-party distribution and dependency management. No independently managed first-party production package may be introduced as an alternative to Core or the Standard Library. Examples and test fixtures may exercise the Package System without becoming production dependencies.
+
 ## Human-executor mode
 
 This repository uses a human-executor workflow.
@@ -198,6 +200,7 @@ Domain owners:
 - spec/semantics/XML.md — secure DTD-free XML 1.0 Standard Library processing,
   namespace-aware data records, incremental parsing and serialization,
   resource budgets, and explicit text-I/O composition (D268-R1).
+- spec/semantics/SOURCE_ANALYSIS.md — Standard Library lossless lexical analysis, highlighting and written Surface AST parsing.
 - spec/semantics/HTML.md — std:html structured HTML generation, ordinary
   frozen node data, contextual escaping, compact serialization, conservative
   URI admission and deterministic resource limits (D267-C1-R1).

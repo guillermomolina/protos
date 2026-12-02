@@ -30,14 +30,13 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.ResourceLock;
 
 /**
- * Differential tests of the Protos-native parser of the protos-source package against the
+ * Differential tests of the Protos-native parser of the source-analysis Standard Library against the
  * existing Java tooling parser, used only as a test oracle through {@link SurfaceParserOracle}.
  *
- * <p>The guest parser runs through the production package route in the dependent fixture's
- * {@code parse} modes; many sources are batched into one hosted package execution. Accepted
+ * <p>The guest parser runs through the hosted direct-file route in the independent fixture's
+ * {@code parse} modes; many sources are batched into one hosted direct-file execution. Accepted
  * sources must produce exactly the oracle's normalized structural projection, including every
  * record, written name, operator spelling, literal payload and scalar span; rejected sources must
  * be rejected by both parsers in the same class (lexical or syntax). Java diagnostic texts are
@@ -47,7 +46,6 @@ import org.junit.jupiter.api.parallel.ResourceLock;
  * <p>The repository-wide corpus comparison is an explicit acceptance gate, disabled unless the
  * system property {@value #EXHAUSTIVE} is {@code true}.</p>
  */
-@ResourceLock(ProtosPackageRunDriverTestSupport.RESOURCE_LOCK)
 final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSupport {
     static final String EXHAUSTIVE = "protos.sourceParser.exhaustive";
     static final List<Path> CORPUS_ROOTS = List.of(
@@ -56,8 +54,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
             Path.of("protos", "tests"),
             Path.of("protos", "examples"),
             Path.of("protos", "tutorials"),
-            Path.of("protos", "benchmarks"),
-            Path.of("protos", "packages"));
+            Path.of("protos", "benchmarks"));
     static final List<Path> MARKDOWN_ROOTS =
             List.of(Path.of("docs"), Path.of("spec"), Path.of("protos"));
     static final Path EXCLUDED_MARKDOWN = Path.of("protos", "tests", "conformance");
@@ -176,7 +173,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
             new String[] {"x", "PARSE OK (Program 0 1 [(Name 0 1 eA)])"});
 
     @Test
-    void boundedGrammarCorpusMatchesTheJavaOracleInOnePackageRun() throws Exception {
+    void boundedGrammarCorpusMatchesTheJavaOracleInOneHostedRun() throws Exception {
         List<String> sources = new ArrayList<>();
         sources.addAll(VALID);
         sources.addAll(INVALID);
@@ -205,27 +202,42 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
                         }))));
     }
 
-    /** Package-local contracts are part of ordinary JUnit selection, not only manual smoke. */
+    /** Private repository-source contracts; public contracts have canonical library ownership. */
     @Test
-    void packageContractsExecuteEveryParserSuite() throws Exception {
-        Path project = temporaryRoot.resolve("parser-contracts");
-        copyTree(SOURCE_PACKAGE, project);
-        assumeSecureConfinement(project);
-        List<String> lines = run(project, "tests/Run", List.of()).requireCompleted().lines();
+    void privateUnicodeAndArrayBuilderContracts() throws Exception {
+        List<String> lines = run(Path.of("protos"), "SourceWhitebox.protos", List.of("contracts"))
+                .requireCompleted().lines();
         assertTrue(!lines.isEmpty(), "missing contract output");
         String summary = lines.get(lines.size() - 1);
         java.util.regex.Matcher counts = java.util.regex.Pattern.compile(
                 "SUMMARY suites=(\\d+) total=(\\d+) passed=(\\d+) failed=(\\d+)").matcher(summary);
         assertTrue(counts.matches(), "missing or truncated SUMMARY: " + summary);
+        assertEquals(1, Long.parseLong(counts.group(1)), "white-box suite count");
         long passed = lines.stream().filter(line -> line.startsWith("PASS ")).count();
         assertTrue(passed > 0, "no contracts executed");
         assertEquals(passed, Long.parseLong(counts.group(2)), "total contract count");
         assertEquals(passed, Long.parseLong(counts.group(3)), "passed contract count");
         assertEquals(0, Long.parseLong(counts.group(4)), "failed contracts");
         assertTrue(lines.stream().noneMatch(line -> line.startsWith("FAIL ")), "contract failure");
-        for (String suite : List.of("ParserContract", "ParserGrammar", "ParserLimits")) {
+        for (String suite : List.of("UnicodeContract")) {
             assertTrue(lines.stream().anyMatch(line -> line.startsWith("PASS " + suite + ": ")),
                     "no executed tests for " + suite);
+        }
+    }
+
+    @Test
+    void boundedFrontendSourcesMatchTheJavaParser() throws Exception {
+        List<Path> paths = List.of(SOURCE_LIBRARY.resolve("lexer/module.protos"),
+                SOURCE_LIBRARY.resolve("highlight/module.protos"),
+                SOURCE_LIBRARY.resolve("parser/module.protos"),
+                SOURCE_LIBRARY.resolve("internal/ArrayBuilder.protos"),
+                SOURCE_LIBRARY.resolve("internal/Scanner.protos"),
+                SOURCE_LIBRARY.resolve("internal/ParserEngine.protos"));
+        List<String> sources = new ArrayList<>();
+        for (Path path : paths) sources.add(exactUtf8(path));
+        List<String> outcomes = parseInGuest(stageDependentProject("self-source"), sources);
+        for (int i = 0; i < paths.size(); i++) {
+            verify(paths.get(i).toString(), sources.get(i), outcomes.get(i), Expect.VALID);
         }
     }
 
@@ -239,25 +251,26 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
     @EnabledIfSystemProperty(named = EXHAUSTIVE, matches = "true")
     void exhaustiveRepositoryCorpusMatchesTheJavaOracle() throws Exception {
         List<Path> corpus = new ArrayList<>();
+        corpus.add(Path.of("protos", "SourceWhitebox.protos"));
         for (Path root : CORPUS_ROOTS) {
             corpus.addAll(ProtosI185LexerDifferentialTest.files(root, ".protos"));
         }
         for (Path own : List.of(
-                SOURCE_PACKAGE.resolve("Parser").resolve("module.protos"),
-                SOURCE_PACKAGE.resolve("internal").resolve("ParserEngine.protos"),
-                SOURCE_PACKAGE.resolve("internal").resolve("ParserCursor.protos"),
-                SOURCE_PACKAGE.resolve("Lexer").resolve("module.protos"),
-                SOURCE_PACKAGE.resolve("internal").resolve("Scanner.protos"),
-                SOURCE_PACKAGE.resolve("Highlight").resolve("module.protos"),
-                SOURCE_PACKAGE.resolve("internal").resolve("ParserNodes.protos"),
-                SOURCE_PACKAGE.resolve("internal").resolve("ParserErrors.protos"),
-                SOURCE_PACKAGE.resolve("tests").resolve("ParserContract.protos"),
-                SOURCE_PACKAGE.resolve("tests").resolve("ParserGrammar.protos"),
-                SOURCE_PACKAGE.resolve("tests").resolve("ParserLimits.protos"),
-                SOURCE_PACKAGE.resolve("tests").resolve("ParserSupport.protos"),
-                SOURCE_PACKAGE.resolve("tests").resolve("Run").resolve("module.protos"),
-                SOURCE_PACKAGE.resolve("benchmarks").resolve("ParserWorkloads.protos"),
-                SOURCE_PACKAGE.resolve("benchmarks").resolve("ParserRun").resolve("module.protos"))) {
+                SOURCE_LIBRARY.resolve("parser").resolve("module.protos"),
+                SOURCE_LIBRARY.resolve("internal").resolve("ParserEngine.protos"),
+                SOURCE_LIBRARY.resolve("internal").resolve("ParserCursor.protos"),
+                SOURCE_LIBRARY.resolve("lexer").resolve("module.protos"),
+                SOURCE_LIBRARY.resolve("internal").resolve("Scanner.protos"),
+                SOURCE_LIBRARY.resolve("highlight").resolve("module.protos"),
+                SOURCE_LIBRARY.resolve("internal").resolve("ParserNodes.protos"),
+                SOURCE_LIBRARY.resolve("internal").resolve("ParserErrors.protos"),
+                PUBLIC_CONTRACTS.resolve("ParserContract.protos"),
+                PUBLIC_CONTRACTS.resolve("ParserGrammar.protos"),
+                PUBLIC_CONTRACTS.resolve("ParserLimits.protos"),
+                PUBLIC_CONTRACTS.resolve("ParserSupport.protos"),
+                PUBLIC_CONTRACTS.resolve("Run.protos"),
+                BENCHMARKS.resolve("ParserWorkloads.protos"),
+                BENCHMARKS.resolve("ParserRun.protos"))) {
             assertTrue(corpus.contains(own), "own source is part of the corpus: " + own);
         }
         Path project = stageDependentProject("parser-exhaustive");
@@ -343,7 +356,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
                 + " blocksAccepted=" + fragmentsAccepted + " exclusions=[" + EXCLUDED_MARKDOWN + "]");
         assertTrue(compared == corpus.size() && compared > 0, "every corpus file was compared");
         assertTrue(accepted > 0, "no corpus file was accepted");
-        assertTrue(ownExpected > 0, "no ordinary package implementation sources were selected");
+        assertTrue(ownExpected > 0, "no ordinary frontend implementation sources were selected");
         if (ownAccepted != ownExpected) {
             failures.add("own-source acceptance incomplete: accepted=" + ownAccepted
                     + " expected=" + ownExpected);
@@ -354,10 +367,13 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
         }
     }
 
-    /** Executable package sources are complete programs, unlike deliberate syntax-negative data. */
+    /** Authored frontend sources are complete programs, unlike deliberate syntax-negative data. */
     private static boolean requiresValidOwnSource(Path path) {
-        return List.of("Parser", "Lexer", "Highlight", "internal", "tests", "benchmarks").stream()
-                .anyMatch(directory -> path.startsWith(SOURCE_PACKAGE.resolve(directory)));
+        return path.startsWith(SOURCE_LIBRARY) || path.startsWith(PUBLIC_CONTRACTS)
+                || path.startsWith(BENCHMARKS)
+                || path.equals(Path.of("protos", "SourceWhitebox.protos"))
+                || (path.startsWith(APPLICATION_FIXTURE)
+                        && !path.startsWith(APPLICATION_FIXTURE.resolve("fidelity")));
     }
 
     // Guest execution ---------------------------------------------------------------------------
@@ -436,25 +452,30 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
         return blocks;
     }
 
-    /** Same hosted package boundary as I185, with an explicit input-directory grant. */
+    /** Existing in-process CLI boundary with only the exact corpus input directory granted. */
     private static GuestRun runWithFiles(Path project, List<String> arguments, Path inputRoot)
             throws Exception {
-        CapturingWritableBackend stdout = new CapturingWritableBackend();
-        ProtosWorkspaceRunDriver.Request request = new ProtosWorkspaceRunDriver.Request(
-                CORE, TOOL_ROOT, project,
-                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY),
-                "Main", List.copyOf(arguments), exactEnvironmentDomain(), List.of(),
-                null, stdout, null, null, "UTF8", null,
-                ProtosStandaloneHostedExecution.FilesystemGrant.directory(inputRoot));
-        ProtosExecutionOutcome outcome = ProtosPackageRunDriver.execute(
-                request,
-                identity -> { throw new java.io.IOException("workspace-only project has no externals"); },
-                ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
-                ProtosStandaloneHostedExecution.ResolverGrant.NONE,
-                ProtosStandaloneHostedExecution.EntropyGrant.NONE,
-                ProtosStandaloneHostedExecution.ClockGrant.NONE,
-                ProtosStandaloneHostedExecution.ExecutionGrant.NONE);
-        return new GuestRun(outcome, stdout.utf8());
+        assumeSecureConfinement(inputRoot);
+        java.io.ByteArrayOutputStream stdout = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream stderr = new java.io.ByteArrayOutputStream();
+        List<String> command = new ArrayList<>();
+        command.add("--allow-filesystem=" + inputRoot.toAbsolutePath());
+        command.add(project.resolve("Main.protos").toAbsolutePath().toString());
+        command.addAll(arguments);
+        int probe = new com.guillermomolina.protos.cli.ProtosCli().run(
+                new String[] {command.get(0), "-e", "null"},
+                new java.io.ByteArrayInputStream(new byte[0]),
+                new java.io.PrintStream(stdout), new java.io.PrintStream(stderr));
+        org.junit.jupiter.api.Assumptions.assumeTrue(probe == 0,
+                "ADMISSION: host cannot provide kernel confinement: "
+                        + stderr.toString(java.nio.charset.StandardCharsets.UTF_8));
+        stdout.reset();
+        stderr.reset();
+        int code = new com.guillermomolina.protos.cli.ProtosCli().run(
+                command.toArray(String[]::new), new java.io.ByteArrayInputStream(new byte[0]),
+                new java.io.PrintStream(stdout), new java.io.PrintStream(stderr));
+        return new GuestRun(code == 0, stderr.toString(java.nio.charset.StandardCharsets.UTF_8),
+                stdout.toString(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /** One framed outcome: exactly one well-formed PARSE line followed by END. */

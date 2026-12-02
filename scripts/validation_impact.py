@@ -94,14 +94,15 @@ LIBRARY_OWNERS = (
     "crypto/sha256", "csv", "datetime", "ffi", "html", "http", "inspect", "json",
     "logging", "markdown", "math/integer", "math/linear-algebra",
     "network/ip-addresses", "network/ip-endpoints", "network/resolvers",
-    "regex", "runtime", "semver", "test", "text", "text/base64url", "tls", "toml", "uri",
+    "regex", "runtime", "semver", "source", "test", "text", "text/base64url", "tls", "toml", "uri",
 )
 # Conservative reverse dependencies. Shared foundational libraries have unknown
 # closure and require all libraries; no import parser is used here.
 LIBRARY_DEPENDENTS = {
     "crypto/sha256": ("crypto/hmac_sha256", "crypto/password", "auth/jwt"),
     "crypto/hmac_sha256": ("auth/jwt",),
-    "text/base64url": ("auth/jwt",),
+    "text/base64url": ("auth/jwt", "source"),
+    "collections": ("source",),
     "network/ip-addresses": ("network/ip-endpoints", "network/resolvers", "http", "tls"),
     "network/ip-endpoints": ("network/resolvers", "http", "tls"),
     "network/resolvers": ("http", "tls"),

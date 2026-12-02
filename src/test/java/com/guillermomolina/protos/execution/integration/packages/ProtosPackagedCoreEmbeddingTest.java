@@ -74,6 +74,27 @@ final class ProtosPackagedCoreEmbeddingTest {
         assertTrue(Files.isRegularFile(core.resolve("Context.protos")));
         assertTrue(Files.isRegularFile(core.resolve("clock/Clock.protos")));
         assertTrue(Files.isRegularFile(core.resolve("timing/Timing.protos")));
+        for (String relative : List.of(
+                "lexer/module.protos",
+                "highlight/module.protos",
+                "parser/module.protos",
+                "internal/ArrayBuilder.protos",
+                "internal/Cursor.protos",
+                "internal/Errors.protos",
+                "internal/HighlightClassifier.protos",
+                "internal/NumberScanner.protos",
+                "internal/ParserCursor.protos",
+                "internal/ParserEngine.protos",
+                "internal/ParserErrors.protos",
+                "internal/ParserNodes.protos",
+                "internal/Scanner.protos",
+                "internal/StringScanner.protos",
+                "internal/TokenKinds.protos",
+                "internal/Unicode.protos",
+                "internal/UnicodeData.protos",
+                "internal/Utf8.protos")) {
+            assertTrue(Files.isRegularFile(core.getParent().resolve("source").resolve(relative)), relative);
+        }
         return core;
     }
 
@@ -145,6 +166,14 @@ final class ProtosPackagedCoreEmbeddingTest {
                             .lookup(ProtosModuleKey.module("std:test/assertions"))
                             .isPresent(),
                     "canonical std: ModuleKey, independent of the physical Core origin");
+            assertTrue(context.eval(ProtosLanguage.ID, """
+                    SourceLexer: import("std:source/lexer")
+                    SourceHighlight: import("std:source/highlight")
+                    SourceParser: import("std:source/parser")
+                    (SourceLexer.lex("x").pieces.size() == 2) &&
+                        (SourceHighlight.runs("x").runs[0].text == "x") &&
+                        (SourceParser.parse("x").root.kind == "Program")
+                    """).asBoolean());
             assertPackagedCore(context);
         }
     }

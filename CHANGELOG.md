@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.266-SNAPSHOT
+
+- **I191.** Promote the lossless source Lexer, Highlight and Parser from the first-party `protos-source` package into the Standard Library under the lowercase `std:source/lexer`, `std:source/highlight` and `std:source/parser` routes, removing the package manifest and lock.
+- Establish `spec/semantics/SOURCE_ANALYSIS.md` as the normative owner, registering the module-local Error prototypes and preserving operations, schemas, limits and authority-free analysis.
+- Relocate contract tests into conformance, whitebox and parser fidelity suites, update repository test ownership, validation impact, benchmarks, differential tests, scripts and documentation.
+
 ## 0.4.265-SNAPSHOT
 
 - **BUG045.** Preserve Actor bootstrap custody across the termination cutover until deferred continuation cleanup is selected or custody is released.

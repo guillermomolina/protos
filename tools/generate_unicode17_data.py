@@ -26,7 +26,7 @@ from pathlib import Path
 VERSION = "17.0.0"
 URL = f"https://www.unicode.org/Public/{VERSION}/ucd/UCD.zip"
 OUTPUT = Path("src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin")
-GUEST_OUTPUT = Path("protos/packages/source/internal/UnicodeData.protos")
+GUEST_OUTPUT = Path("protos/lib/source/internal/UnicodeData.protos")
 MAGIC = 0x50543137
 # Input bytes per guest chunk; a multiple of three so every chunk is an
 # independent canonical unpadded Base64url text.

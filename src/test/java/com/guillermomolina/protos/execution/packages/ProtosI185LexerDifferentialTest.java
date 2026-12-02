@@ -32,13 +32,12 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.ResourceLock;
 
 /**
- * Differential I185 tests: the Protos-native lexer of the protos-source package, executed
- * through the production package route, against the existing Java lexer as an oracle.
+ * Differential I185 tests: the Protos-native lexer of the source-analysis Standard Library, executed
+ * through the hosted direct-file route, against the existing Java lexer as an oracle.
  *
- * <p>The ordinary test stages the dependent project once and performs exactly one package run
+ * <p>The ordinary test stages the independent application once and performs exactly one hosted run
  * over a bounded input set (labelled VALID and INVALID fixtures, independently specified
  * recovery regions and exact-byte fidelity files), then checks each group separately. Valid
  * inputs must match the oracle's kinds, raw spellings, lexemes and scalar spans exactly and
@@ -48,17 +47,16 @@ import org.junit.jupiter.api.parallel.ResourceLock;
  * <p>The repository-wide corpus comparison is an explicit acceptance gate, disabled unless the
  * system property {@value #EXHAUSTIVE} is {@code true}.</p>
  */
-@ResourceLock(ProtosPackageRunDriverTestSupport.RESOURCE_LOCK)
 final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSupport {
     static final String EXHAUSTIVE = "protos.sourceLexer.exhaustive";
-    static final Path FIDELITY = DEPENDENT_FIXTURE.resolve("fidelity");
+    static final Path FIDELITY = APPLICATION_FIXTURE.resolve("fidelity");
     static final List<Path> CORPUS_ROOTS = List.of(
             Path.of("protos", "lib"),
             Path.of("protos", "tutorials"),
             Path.of("protos", "examples"),
             Path.of("protos", "tools"),
             Path.of("protos", "tests"),
-            SOURCE_PACKAGE);
+            BENCHMARKS);
     static final List<Path> MARKDOWN_ROOTS =
             List.of(Path.of("docs"), Path.of("spec"), Path.of("protos"));
     static final Path EXCLUDED_MARKDOWN = Path.of("protos", "tests", "conformance");
@@ -121,7 +119,7 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
                 new String[] {"e\u0301 x", "ERROR[e\u0301] IDENTIFIER EOF"});
 
     @Test
-    void boundedInputsMatchTheJavaOracleInOnePackageRun() throws Exception {
+    void boundedInputsMatchTheJavaOracleInOneHostedRun() throws Exception {
         List<Path> fidelity = files(FIDELITY, ".protos");
         assertTrue(fidelity.size() >= 6, "fidelity fixtures are present");
         List<String> sources = new ArrayList<>();
@@ -177,6 +175,22 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
                 }));
     }
 
+    @Test
+    void boundedFrontendSourcesMatchTheJavaLexer() throws Exception {
+        List<Path> paths = List.of(SOURCE_LIBRARY.resolve("lexer/module.protos"),
+                SOURCE_LIBRARY.resolve("highlight/module.protos"),
+                SOURCE_LIBRARY.resolve("parser/module.protos"),
+                SOURCE_LIBRARY.resolve("internal/ArrayBuilder.protos"),
+                SOURCE_LIBRARY.resolve("internal/Scanner.protos"),
+                SOURCE_LIBRARY.resolve("internal/ParserEngine.protos"));
+        List<String> sources = new ArrayList<>();
+        for (Path path : paths) sources.add(exactUtf8(path));
+        List<Records> records = lexInGuest(stageDependentProject("self-source"), sources);
+        for (int i = 0; i < paths.size(); i++) {
+            verify(paths.get(i).toString(), sources.get(i), records.get(i), Expect.VALID);
+        }
+    }
+
     /**
      * Explicit acceptance gate: every applicable repository {@code .protos} file and every
      * {@code protos} fenced block found by the Standard Library CommonMark parser, compared
@@ -186,10 +200,11 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
     @EnabledIfSystemProperty(named = EXHAUSTIVE, matches = "true")
     void exhaustiveRepositoryCorpusMatchesTheJavaOracle() throws Exception {
         List<Path> corpus = new ArrayList<>();
+        corpus.add(Path.of("protos", "SourceWhitebox.protos"));
         for (Path root : CORPUS_ROOTS) {
             corpus.addAll(files(root, ".protos"));
         }
-        assertTrue(corpus.contains(SOURCE_PACKAGE.resolve("internal").resolve("Scanner.protos")),
+        assertTrue(corpus.contains(SOURCE_LIBRARY.resolve("internal").resolve("Scanner.protos")),
                 "the lexer's own sources are part of the corpus");
         Path project = stageDependentProject("exhaustive");
         List<String> failures = new ArrayList<>();

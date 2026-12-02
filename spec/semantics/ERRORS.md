@@ -458,6 +458,10 @@ standard prototype listed above.
 | `TlsError` | `Error` | `std:tls/client` / `../io/TLS.md` §9 |
 | `JwtError` | `Error` | `std:auth/jwt` / `../auth/JWT.md` |
 | `MarkdownLimitError` | `Error` | `std:markdown` / `MARKDOWN.md` |
+| `LexicalError` | `Error` | `std:source/lexer` / `SOURCE_ANALYSIS.md` |
+| `LexerLimitError` | `Error` | `std:source/lexer` / `SOURCE_ANALYSIS.md` |
+| `ParseError` | `Error` | `std:source/parser` / `SOURCE_ANALYSIS.md` |
+| `ParserLimitError` | `Error` | `std:source/parser` / `SOURCE_ANALYSIS.md` |
 | `HtmlLimitError` | `Error` | `std:html` / `HTML.md` |
 | `XmlError` | `Error` | `std:xml/xml` / `XML.md` |
 | `ResolutionError` | `Error` | `std:network/resolvers` / `../io/NETWORK.md` §14.7 |

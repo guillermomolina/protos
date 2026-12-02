@@ -13,35 +13,13 @@
 # WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 # the specific language governing rights and limitations under the License.
 
-"""I185 protos-source manual acceptance gates (never part of the test suite).
+"""Manual Unicode 17 conformance and installed public source-analysis acceptance.
 
-Runs an already-built Protos launcher ``<root>/bin/protos`` through the
-ordinary package route on staged copies of protos/packages/source and of the
-dependent fixture protos/tests/package-tool/source-lexer. The distribution
-mode is established from the launcher's layout (see
-scripts/i185-source-lexer-native-smoke.py); PROTOS_HOME is not forced.
-
-Sections (``--section`` may repeat; default ``all``):
-
-- ``contracts``: package-local Protos contracts (``protos run tests/Run``),
-  fail closed;
-- ``carrier``: the generated Unicode carrier decodes to exactly the bytes of
-  the repository unicode17.bin, and the generator renders it identically
-  (read-only, in-process, no download);
-- ``xid``: XID_Start/XID_Continue over every code point against the official
-  DerivedCoreProperties.txt;
-- ``nfc``: NFC validation of every official NormalizationTest.txt record plus
-  explicit Hangul, blocking, leading non-starter and adversarial cases;
-- ``corpus``: every repository ``.protos`` file, read as exact bytes, must be
-  reproduced exactly by recovery and highlighting (source preservation);
-- ``markdown``: the same for every ``protos`` fenced block that std:markdown
-  extracts from the documentation.
-
-The ``corpus`` and ``markdown`` sections check preservation only. Comparison
-with the existing Java lexer is the opt-in JUnit gate
-``-Dprotos.sourceLexer.exhaustive=true`` of ProtosI185LexerDifferentialTest.
-``I185_SOURCE_LEXER_CONFORMANCE=PASS`` is printed only when every section ran
-and passed; any other selection ends with an explicit PARTIAL marker.
+Public contracts and corpus modes use installed Standard Library modules.
+Private contracts, XID and NFC use the exact checked-out sources through
+protos/SourceWhitebox.protos, explicitly labelled repository-source evidence.
+The harness builds nothing; carrier regeneration determinism is checked only
+when the human invokes this manual gate. Partial runs cannot report overall PASS.
 """
 
 import argparse
@@ -56,14 +34,16 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "protos" / "packages" / "source"
-FIXTURE = ROOT / "protos" / "tests" / "package-tool" / "source-lexer"
+SOURCE_LIBRARY = ROOT / "protos/lib/source"
+PUBLIC_CONTRACTS = ROOT / "protos/tests/conformance/library/source"
+WHITEBOX = ROOT / "protos/SourceWhitebox.protos"
+FIXTURE = ROOT / "protos/tests/parser/source"
 UNICODE = ROOT / "src" / "test" / "resources" / "unicode" / "17.0.0"
 BINARY = ROOT / "src" / "main" / "resources" / "com" / "guillermomolina" / "protos" / "lexer" / "unicode17.bin"
-CARRIER = PACKAGE / "internal" / "UnicodeData.protos"
+CARRIER = SOURCE_LIBRARY / "internal" / "UnicodeData.protos"
 GENERATOR = ROOT / "tools" / "generate_unicode17_data.py"
 PROTOS_ROOTS = ("protos/lib", "protos/tutorials", "protos/examples", "protos/tools",
-                "protos/tests", "protos/packages/source")
+                "protos/tests", "protos/benchmarks/source")
 MARKDOWN_ROOTS = ("docs", "spec", "protos")
 EXCLUDED_MARKDOWN = "protos/tests/conformance/"
 SECTIONS = ("contracts", "carrier", "xid", "nfc", "corpus", "markdown")
@@ -95,7 +75,7 @@ def run(executable, cwd, *arguments):
     environment = os.environ.copy()
     environment.pop("PROTOS_HOME", None)
     result = subprocess.run(
-        [str(executable), "run", *arguments], cwd=cwd, env=environment,
+        [str(executable), *arguments], cwd=cwd, env=environment,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         timeout=7200, check=False,
     )
@@ -105,7 +85,7 @@ def run(executable, cwd, *arguments):
 
 def run_ok(executable, cwd, *arguments):
     code, lines, errors = run(executable, cwd, *arguments)
-    require(code == 0, f"protos run {arguments[0]} exited {code}: {errors[-3000:]}\n"
+    require(code == 0, f"protos {arguments[0]} exited {code}: {errors[-3000:]}\n"
             + "\n".join(lines[-20:]))
     return lines
 
@@ -123,17 +103,29 @@ def strip_comment(line):
 
 
 def section_contracts(context):
-    code, lines, _ = run(context["executable"], context["package_root"], "tests/Run")
-    passes = [line for line in lines if line.startswith("PASS ")]
-    failures = [line for line in lines if line.startswith("FAIL ")]
-    require(lines, "no output from tests/Run")
-    match = re.fullmatch(r"SUMMARY suites=(\d+) total=(\d+) passed=(\d+) failed=(\d+)", lines[-1])
-    require(match is not None, "missing or truncated SUMMARY")
-    _, total, passed, failed = (int(value) for value in match.groups())
-    require(not failures and failed == 0, "\n".join(failures) or lines[-1])
-    require(passed > 0 and passed == total == len(passes), f"inconsistent summary: {lines[-1]}")
-    require(code == 0, f"tests/Run exited {code}")
-    return f"{passed} contract tests"
+    def checked(cwd, entry, arguments, required, label):
+        code, lines, errors = run(context["executable"], cwd, entry, *arguments)
+        passes = [line for line in lines if line.startswith("PASS ")]
+        failures = [line for line in lines if line.startswith("FAIL ")]
+        require(lines, f"no output from {label}: {errors[-2000:]}")
+        match = re.fullmatch(r"SUMMARY suites=(\d+) total=(\d+) passed=(\d+) failed=(\d+)", lines[-1])
+        require(match is not None, f"missing or truncated {label} SUMMARY")
+        suites, total, passed, failed = (int(value) for value in match.groups())
+        require(not failures and failed == 0 and code == 0, f"{label}: " + "\n".join(failures))
+        require(passed > 0 and passed == total == len(passes), f"inconsistent summary: {lines[-1]}")
+        require(suites == len(required), f"wrong suite count: {label}")
+        for suite in required:
+            require(any(line.startswith(f"PASS {suite}: ") for line in passes), f"missing {suite}")
+        print(f"PASS {label}: {passed} tests", flush=True)
+        return passed
+
+    public = checked(context["contract_root"], "Run.protos", (),
+                     ("LexerContract", "LexerRecognition", "LexerRecovery", "HighlightContract",
+                      "ParserContract", "ParserGrammar", "ParserLimits"),
+                     "installed public Standard Library contracts")
+    private = checked(ROOT, str(WHITEBOX), ("contracts",), ("UnicodeContract",),
+                      "private repository-source contracts")
+    return f"{public} installed public and {private} private repository-source tests"
 
 
 def section_carrier(context):
@@ -175,7 +167,8 @@ def section_xid(context):
             expected[tag].update(range(int(first, 16), int(last or first, 16) + 1))
     require(expected["S"] and expected["C"], "official properties missing")
     actual = {"S": set(), "C": set()}
-    output = run_ok(context["executable"], context["package_root"], "tests/Conformance", "xid")
+    print("PRIVATE REPOSITORY-SOURCE xid", flush=True)
+    output = run_ok(context["executable"], ROOT, str(WHITEBOX), "xid")
     require(output and output[-1] == "CONFORMANCE-DONE", "missing completion marker")
     require(output.count("CONFORMANCE-DONE") == 1, "duplicate completion marker")
     previous = {"S": -1, "C": -1}
@@ -195,6 +188,7 @@ def section_xid(context):
 
 
 def section_nfc(context):
+    print("PRIVATE REPOSITORY-SOURCE nfc", flush=True)
     lines = exact_text(UNICODE / "NormalizationTest.txt").splitlines()
     require(lines[0] == "# NormalizationTest-17.0.0.txt", "unexpected UCD version")
     cases = []
@@ -215,7 +209,7 @@ def section_nfc(context):
     cases.extend(("explicit case", value, verdict) for value, verdict in explicit)
     for first in range(0, len(cases), NFC_BATCH):
         batch = cases[first:first + NFC_BATCH]
-        output = run_ok(context["executable"], context["package_root"], "tests/Conformance", "nfc",
+        output = run_ok(context["executable"], ROOT, str(WHITEBOX), "nfc",
                         *(value for _, value, _ in batch))
         require(output and output[-1] == "CONFORMANCE-DONE", "missing completion marker")
         verdicts = "".join(output[:-1])
@@ -333,11 +327,12 @@ def staged_corpus(context, paths):
 def section_corpus(context):
     files = sorted(str(path.relative_to(ROOT)) for root in PROTOS_ROOTS
                    for path in (ROOT / root).rglob("*.protos") if path.is_file())
+    files.append("protos/SourceWhitebox.protos")
     require(files, "empty corpus")
     grant = staged_corpus(context, files)
     failures, invalid = [], 0
     for batch in batches(files):
-        frames = Frames(run_ok(context["executable"], context["project"], grant, "Main", "files", *batch))
+        frames = Frames(run_ok(context["executable"], context["project"], grant, "Main.protos", "files", *batch))
         for index, path in enumerate(batch):
             frames.expect(f"INPUT {index}")
             records = frames.records()
@@ -360,7 +355,7 @@ def section_markdown(context):
     grant = staged_corpus(context, documents)
     failures, blocks = [], 0
     for batch in batches(documents):
-        frames = Frames(run_ok(context["executable"], context["project"], grant, "Main",
+        frames = Frames(run_ok(context["executable"], context["project"], grant, "Main.protos",
                                "markdown-files", *batch))
         for index, path in enumerate(batch):
             header = frames.fields("DOCUMENT", 3)
@@ -396,6 +391,9 @@ def main():
     root, mode = distribution_mode(executable)
     if args.require_mode:
         require(mode == args.require_mode, f"{executable} is a {mode} launcher, not {args.require_mode}")
+    require(mode != "checkout" and not root.resolve().is_relative_to(ROOT.resolve()),
+            "public acceptance requires an installed distribution outside the checkout")
+    print("Public sections use installed modules; contracts/xid/nfc also execute explicitly labelled private repository sources")
     print(f"I185 executable {executable} distribution root {root} mode {mode}")
 
     selected = args.section or ["all"]
@@ -408,13 +406,13 @@ def main():
     failed = []
     with tempfile.TemporaryDirectory(prefix="i185-source-conformance-") as name:
         directory = Path(name)
-        package_root = directory / "protos-source"
-        shutil.copytree(PACKAGE, package_root)
+        contract_root = directory / "contracts"
+        shutil.copytree(PUBLIC_CONTRACTS, contract_root)
         project = directory / "project"
-        shutil.copytree(FIXTURE, project)
-        shutil.copytree(PACKAGE, project / "source")
+        project.mkdir()
+        shutil.copyfile(FIXTURE / "Main.protos", project / "Main.protos")
         context = {"executable": executable, "directory": directory,
-                   "package_root": package_root, "project": project}
+                   "contract_root": contract_root, "project": project}
         for section in sections:
             try:
                 detail = functions[section](context)

@@ -58,6 +58,13 @@ public final class Plat054EmbeddingProbe {
     }
 
     private static void packaged() {
+        require(System.getenv("PROTOS_HOME") == null, "packaged probe must clear PROTOS_HOME");
+        require(System.getProperty("org.graalvm.language.protos.home") == null,
+                "packaged probe must not set a language home");
+        require(System.getProperty("protos.CoreRoot") == null,
+                "packaged probe must not set a CoreRoot override");
+        require(!java.nio.file.Files.exists(java.nio.file.Path.of("protos/lib")),
+                "packaged probe must execute outside a source checkout");
         try (Context context = Context.newBuilder("protos").build()) {
             if (!context.getBindings("protos").getMemberKeys().isEmpty()) {
                 fail("bindings before eval are not empty");
@@ -74,6 +81,37 @@ public final class Plat054EmbeddingProbe {
             require(
                     context.getBindings("protos").hasMember("a"),
                     "std:test/assertions not imported");
+            for (String relative : java.util.List.of(
+                    "lexer/module.protos",
+                "highlight/module.protos",
+                "parser/module.protos",
+                "internal/ArrayBuilder.protos",
+                "internal/Cursor.protos",
+                "internal/Errors.protos",
+                "internal/HighlightClassifier.protos",
+                "internal/NumberScanner.protos",
+                "internal/ParserCursor.protos",
+                "internal/ParserEngine.protos",
+                "internal/ParserErrors.protos",
+                "internal/ParserNodes.protos",
+                "internal/Scanner.protos",
+                "internal/StringScanner.protos",
+                "internal/TokenKinds.protos",
+                "internal/Unicode.protos",
+                "internal/UnicodeData.protos",
+                "internal/Utf8.protos")) {
+                require(Plat054EmbeddingProbe.class.getResource(
+                        "/META-INF/resources/protos/core/lib/source/" + relative) != null,
+                        "missing packaged source analysis file " + relative);
+            }
+            require(context.eval("protos", """
+                    SourceLexer: import("std:source/lexer")
+                    SourceHighlight: import("std:source/highlight")
+                    SourceParser: import("std:source/parser")
+                    (SourceLexer.lex("x").pieces.size() == 2) &&
+                        (SourceHighlight.runs("x").runs[0].text == "x") &&
+                        (SourceParser.parse("x").root.kind == "Program")
+                    """).asBoolean(), "packaged source analysis operations");
             try {
                 context.eval("protos", MARKER_IMPORT);
                 fail("home-only marker module resolved from the packaged Core");

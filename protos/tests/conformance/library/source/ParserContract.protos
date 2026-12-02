@@ -1,0 +1,250 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Parser operation contract: result shape, exports, record schema, scalar
+// coordinates, literal payloads, written-syntax preservation, fresh records,
+// retention policy and absence of source execution.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Parser: import("std:source/parser")
+Support: import("./ParserSupport.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+spanIs: (span, first, last) => {
+    require((span.start == first) && (span.end == last))
+}
+
+// One source using every record kind.
+everyKind: """
+    p: { ...base; x: a.b(c, d: 1, ...e) { f } }
+    q = r[0]
+    (m, n): [1, 'two', true, false, null]
+    o: %{ k: v }
+    s: super.call(this, context)
+    t: (u: 1, ...w) => -u + (u)
+    y: z => ^z
+    g: () => { return z }
+    if(a) { b } else { c }
+    while(a) { b }
+    { b } until(a)
+    for(i in xs) { i }
+    for(i, 0, 9, 2) { i }
+    match(a) { 1: b }
+    """
+
+tests: [
+    Test("result owns exactly root, source and pieces", () => {
+        result: Parser.parse("x")
+        Support.ownsExactly(result, ["root", "source", "pieces"])
+        require(result.root.kind == "Program")
+        require(result.source === null)
+        require(result.pieces === null)
+    }),
+    Test("the module publishes exactly parse, ParseError and ParserLimitError", () => {
+        Support.ownsExactly(Parser, ["parse", "ParseError", "ParserLimitError"])
+        require(Parser.ParseError !== Parser.ParserLimitError)
+    }),
+    Test("empty source is an empty Program", () => {
+        program: Support.root("")
+        require(program.expressions.size() == 0)
+        spanIs(program, 0, 0)
+    }),
+    Test("trivia-only source is an empty Program spanning all input", () => {
+        source: "  // note\r\n/* block\n */\t\n\n"
+        program: Support.root(source)
+        require(program.expressions.size() == 0)
+        spanIs(program, 0, source.size())
+    }),
+    Test("Program spans leading and trailing trivia", () => {
+        source: "\n  a // c\n\n"
+        program: Support.root(source)
+        spanIs(program, 0, source.size())
+        spanIs(program.expressions[0], 3, 4)
+    }),
+    Test("exact tree of a slot creation with a Binary value", () => {
+        program: Support.root("x: 1 + 2")
+        spanIs(program, 0, 8)
+        require(program.expressions.size() == 1)
+        creation: program.expressions[0]
+        require(creation.kind == "SlotCreation")
+        spanIs(creation, 0, 8)
+        require(creation.target.kind == "Name")
+        require(creation.target.name == "x")
+        spanIs(creation.target, 0, 1)
+        spanIs(creation.operatorSpan, 1, 2)
+        sum: creation.value
+        require(sum.kind == "Binary")
+        spanIs(sum, 3, 8)
+        require(sum.operator == "+")
+        spanIs(sum.operatorSpan, 5, 6)
+        require((sum.left.kind == "Literal") && (sum.left.literalKind == "NUMBER"))
+        require(sum.left.value == "1")
+        spanIs(sum.left, 3, 4)
+        require(sum.right.value == "2")
+        spanIs(sum.right, 7, 8)
+    }),
+    Test("positions count Unicode scalars", () => {
+        source: "\u{10437}: '\u{1F600}' + \u{E9}"
+        creation: Support.only(source)
+        spanIs(creation.target, 0, 1)
+        spanIs(creation.operatorSpan, 1, 2)
+        spanIs(creation.value.left, 3, 6)
+        require(creation.value.left.value == "\u{1F600}")
+        spanIs(creation.value.operatorSpan, 7, 8)
+        spanIs(creation.value.right, 9, 10)
+        require(creation.end == source.size())
+    }),
+    Test("every record kind satisfies its exact schema", () => {
+        program: Support.root(everyKind)
+        kinds: Support.kindsOf(program)
+        Support.schema.each((kind, definition) => {
+            require(kinds.containsKey(kind))
+        })
+        require(kinds.size() == Support.schema.size())
+    }),
+    Test("literal categories keep spelling and decoded values", () => {
+        program: Support.root("0x1F; 1_000; 1.50; 2e3; 'a\\n'; \"\"\"\n  x\n  \"\"\"; true; false; null")
+        values: program.expressions
+        require((values[0].literalKind == "NUMBER") && (values[0].value == "0x1F"))
+        require(values[1].value == "1_000")
+        require(values[2].value == "1.50")
+        require(values[3].value == "2e3")
+        require((values[4].literalKind == "STRING") && (values[4].value == "a\n"))
+        require(values[5].value == "x")
+        require((values[6].literalKind == "TRUE") && (values[6].value === true))
+        require((values[7].literalKind == "FALSE") && (values[7].value === false))
+        require((values[8].literalKind == "NULL") && (values[8].value === null))
+    }),
+    Test("numeric literals are never converted or folded", () => {
+        negative: Support.only("-1")
+        require(negative.kind == "Unary")
+        require(negative.operand.value == "1")
+        require(String.recognizes(Support.only("12345678901234567890123").value))
+        require(Support.only("1 + 2").kind == "Binary")
+    }),
+    Test("Groups are preserved", () => {
+        Support.parses("((a))", "Group(Group(Name(a)))")
+        group: Support.only("(a + b) * c").left
+        require(group.kind == "Group")
+        spanIs(group, 0, 7)
+    }),
+    Test("bare and parenthesized single-parameter Closures stay distinct", () => {
+        bare: Support.only("x => x")
+        require(bare.parameterForm == "BARE")
+        spanIs(bare.parameterSpan, 0, 1)
+        spanIs(bare.arrowSpan, 2, 4)
+        parenthesized: Support.only("(x) => x")
+        require(parenthesized.parameterForm == "PARENTHESIZED")
+        spanIs(parenthesized.parameterSpan, 0, 3)
+        spanIs(parenthesized.arrowSpan, 4, 6)
+        require(parenthesized.parameters[0].form == "PLAIN")
+        spanIs(parenthesized.parameters[0].nameSpan, 1, 2)
+    }),
+    Test("expression and braced Closure bodies stay distinct", () => {
+        require(Support.only("x => x").body.kind == "Name")
+        braced: Support.only("x => { x }").body
+        require(braced.kind == "BracedBody")
+        spanIs(braced, 5, 10)
+        require(braced.expressions.size() == 1)
+    }),
+    Test("a trailing body is separate from the explicit arguments", () => {
+        call: Support.only("f(a) { b }")
+        require(call.arguments.size() == 1)
+        spanIs(call.argumentSpan, 1, 4)
+        require(call.trailingBody.kind == "BracedBody")
+        spanIs(call.trailingBody, 5, 10)
+        spanIs(call, 0, 10)
+        require(Support.only("f(a)").trailingBody === null)
+    }),
+    Test("children are ordered as written", () => {
+        call: Support.only("f(c, a, b)")
+        require(call.arguments[0].expression.name == "c")
+        require(call.arguments[1].expression.name == "a")
+        require(call.arguments[2].expression.name == "b")
+        program: Support.root("z\ny; x")
+        require(program.expressions[0].name == "z")
+        require(program.expressions[2].name == "x")
+    }),
+    Test("absent optional slots hold null", () => {
+        object: Support.only("{}")
+        require(object.parentExpression === null)
+        require(object.items.size() == 0)
+        conditional: Support.only("if(a) { b }")
+        require((conditional.elseSpan === null) && (conditional.falseBody === null))
+        argument: Support.only("f(a)").arguments[0]
+        require((argument.name === null) && (argument.nameSpan === null))
+        parameter: Support.only("(a) => a").parameters[0]
+        require(parameter.defaultValue === null)
+        loop: Support.only("for(i, 0, 9) { i }")
+        require((loop.iterable === null) && (loop.step === null))
+        generic: Support.only("for(i in xs) { i }")
+        require((generic.initial === null) && (generic.terminal === null) && (generic.step === null))
+        spanIs(generic.binderSpan, 4, 5)
+    }),
+    Test("records and Arrays are fresh and independent between invocations", () => {
+        first: Parser.parse("f(a, { b: 1 }); g()")
+        second: Parser.parse("f(a, { b: 1 }); g()")
+        require(first !== second)
+        require(first.root !== second.root)
+        require(first.root.expressions !== second.root.expressions)
+        require(first.root.expressions[1].arguments !== second.root.expressions[1].arguments)
+        call: first.root.expressions[0]
+        call.receiver.name = "changed"
+        call.arguments[0] = null
+        call.argumentSpan.start = 99
+        require(second.root.expressions[0].receiver.name == "f")
+        require(second.root.expressions[0].arguments[0].kind == "Argument")
+        require(second.root.expressions[0].argumentSpan.start == 1)
+        third: Parser.parse("f(a, { b: 1 }); g()")
+        require(Support.render(third.root) == Support.render(second.root))
+    }),
+    Test("records carry no parent references or parser metadata", () => {
+        program: Support.root(everyKind)
+        require(Support.checkTree(program, everyKind.size()) > 0)
+        name: Support.only("a.b").receiver
+        Support.ownsExactly(name, ["kind", "start", "end", "name"])
+    }),
+    Test("retention disabled answers no source and no pieces", () => {
+        result: Parser.parse("a + b", retainSource: false)
+        require((result.source === null) && (result.pieces === null))
+    }),
+    Test("retention enabled answers the source and lossless lexer pieces", () => {
+        source: "a /* c */ + 'b'\r\n// d\n"
+        result: Support.lossless(source)
+        require(result.pieces[0].kind == "IDENTIFIER")
+        require(result.pieces[2].kind == "BLOCK_COMMENT")
+        require(result.pieces[result.pieces.size() - 1].kind == "EOF")
+    }),
+    Test("the tree is the same with and without retention", () => {
+        plain: Parser.parse(everyKind)
+        kept: Parser.parse(everyKind, retainSource: true)
+        Support.sameTree(plain.root, kept.root)
+        plainShape: Support.measure(plain.root)
+        keptShape: Support.measure(kept.root)
+        require(plainShape.records == keptShape.records)
+        require(plainShape.depth == keptShape.depth)
+    }),
+    Test("executable-looking source is only recognized", () => {
+        source: "fail()\nimport(\"std:io\")\nprocess.exit(1)\nx = Error().signal()\nAssertions.require(false)\n"
+        program: Support.root(source)
+        require(program.expressions.size() == 5)
+        require(program.expressions[1].receiver.name == "import")
+    })
+]
+tests.freeze()

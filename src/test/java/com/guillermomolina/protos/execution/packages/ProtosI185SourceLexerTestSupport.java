@@ -36,20 +36,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
-/**
- * Shared staging, execution, record framing and oracle support for the I185 protos-source
- * differential tests.
- *
- * <p>Guest operations run through the production package route: a staged workspace is planned
- * from its manifest and exact lock and executed by {@link ProtosPackageRunDriver} in an
- * initialized Process, without Network, Resolver, Entropy, Clock or Filesystem grants. Source
- * texts reach the guest only as Base64url process arguments. The Java lexer is used exclusively
- * as a test oracle. The record format is test-local and parsed fail-closed.</p>
- */
-abstract class ProtosI185SourceLexerTestSupport extends ProtosPackageRunDriverTestSupport {
-    static final Path SOURCE_PACKAGE = Path.of("protos", "packages", "source");
-    static final Path DEPENDENT_FIXTURE =
-            Path.of("protos", "tests", "package-tool", "source-lexer");
+/** Hosted direct-file execution and fail-closed differential framing for source analysis. */
+abstract class ProtosI185SourceLexerTestSupport {
+    static final Path CORE = Path.of("protos", "lib", "core");
+    static final Path SOURCE_LIBRARY = Path.of("protos", "lib", "source");
+    static final Path APPLICATION_FIXTURE = Path.of("protos", "tests", "parser", "source");
+    static final Path PUBLIC_CONTRACTS = Path.of("protos", "tests", "conformance", "library", "source");
+    static final Path BENCHMARKS = Path.of("protos", "benchmarks", "source");
+    @org.junit.jupiter.api.io.TempDir Path temporaryRoot;
     static final Set<String> ROLES = Set.of(
             "plain", "comment", "string", "escape", "number", "languageVariable", "control",
             "literal", "operator", "punctuation", "invalid");
@@ -62,16 +56,18 @@ abstract class ProtosI185SourceLexerTestSupport extends ProtosPackageRunDriverTe
     }
 
     /** Completed guest run with its captured standard output. */
-    record GuestRun(ProtosExecutionOutcome outcome, String stdout) {
+    record GuestRun(boolean completed, String diagnostic, String stdout) {
+        GuestRun(ProtosExecutionOutcome outcome, String stdout) {
+            this(outcome.state() == ProtosExecutionOutcome.State.COMPLETED,
+                    outcome.state() + " " + outcome.failureDiagnosticTrace(), stdout);
+        }
+
         List<String> lines() {
             return stdout.lines().toList();
         }
 
         GuestRun requireCompleted() {
-            if (outcome.state() != ProtosExecutionOutcome.State.COMPLETED) {
-                fail("guest run did not complete: " + outcome.state() + " "
-                        + outcome.failureDiagnosticTrace() + "\n" + tail(stdout));
-            }
+            assertTrue(completed, "guest run did not complete: " + diagnostic + "\n" + tail(stdout));
             return this;
         }
     }
@@ -107,45 +103,30 @@ abstract class ProtosI185SourceLexerTestSupport extends ProtosPackageRunDriverTe
 
     // Staging and execution --------------------------------------------------------------------
 
-    /** Stages the dependent fixture with an exact copy of the package as member {@code source}. */
+    /** Stages only the independent application; the frontend comes from the Standard Library. */
     Path stageDependentProject(String name) throws Exception {
-        Path project = temporaryRoot.resolve(name).resolve("project");
-        copyTree(DEPENDENT_FIXTURE, project);
-        copyTree(SOURCE_PACKAGE, project.resolve("source"));
+        Path project = Files.createDirectories(temporaryRoot.resolve(name).resolve("project"));
+        Files.copy(APPLICATION_FIXTURE.resolve("Main.protos"), project.resolve("Main.protos"));
         assumeSecureConfinement(project);
         return project;
     }
 
+    static void assumeSecureConfinement(Path root) throws Exception {
+        try (ProtosNioReadOnlyTreeFilesystemBackend backend =
+                new ProtosNioReadOnlyTreeFilesystemBackend(root)) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(
+                    backend.secureConfinementAvailable(), "host provider has no SecureDirectoryStream");
+        }
+    }
+
     static GuestRun run(Path project, String entry, List<String> arguments) throws Exception {
-        CapturingWritableBackend stdout = new CapturingWritableBackend();
-        ProtosWorkspaceRunDriver.Request request =
-                new ProtosWorkspaceRunDriver.Request(
-                        CORE,
-                        TOOL_ROOT,
-                        project,
-                        new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY),
-                        entry,
-                        List.copyOf(arguments),
-                        exactEnvironmentDomain(),
-                        List.<com.guillermomolina.protos.runtime.ProtosEnvironmentValue.NativeEntry>of(),
-                        null,
-                        stdout,
-                        null,
-                        null,
-                        "UTF8",
-                        null);
-        ProtosExecutionOutcome outcome =
-                ProtosPackageRunDriver.execute(
-                        request,
-                        identity -> {
-                            throw new IOException("workspace-only project has no externals");
-                        },
-                        ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
-                        ProtosStandaloneHostedExecution.ResolverGrant.NONE,
-                        ProtosStandaloneHostedExecution.EntropyGrant.NONE,
-                        ProtosStandaloneHostedExecution.ClockGrant.NONE,
-                        ProtosStandaloneHostedExecution.ExecutionGrant.NONE);
-        return new GuestRun(outcome, stdout.utf8());
+        java.io.ByteArrayOutputStream stdout = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream stderr = new java.io.ByteArrayOutputStream();
+        Path file = project.resolve(entry.endsWith(".protos") ? entry : entry + ".protos");
+        ProtosExecutionOutcome outcome = ProtosStandaloneHostedExecution.executeFile(
+                CORE, file, List.copyOf(arguments),
+                new java.io.ByteArrayInputStream(new byte[0]), stdout, stderr);
+        return new GuestRun(outcome, stdout.toString(StandardCharsets.UTF_8));
     }
 
     static String encode(String text) {

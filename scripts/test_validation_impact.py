@@ -355,6 +355,23 @@ class ValidationImpactTest(unittest.TestCase):
                              data["library_validation"])
             IMPACT.validate_requirements(data)
 
+    def test_source_library_ownership_and_dependencies(self):
+        for path in ("protos/lib/source/lexer/module.protos",
+                     "protos/lib/source/highlight/module.protos",
+                     "protos/lib/source/parser/module.protos",
+                     "protos/lib/source/internal/UnicodeData.protos",
+                     "protos/tests/conformance/library/source/ParserContract.protos"):
+            self.assertEqual("source", IMPACT.library_owner(path))
+            selected = IMPACT.classify_paths([path], top_level_closure=True).to_dict()
+            self.assertEqual("SELECTIVE", selected["validation_impact"])
+            self.assertEqual(["source"], selected["library_validation"])
+            self.assertEqual(["core", "library:source"], IMPACT.required_scopes(selected))
+        self.assertEqual(["source"], IMPACT.library_closure(["source"]))
+        self.assertIn("source", IMPACT.library_closure(["text/base64url"]))
+        self.assertIn("source", IMPACT.LIBRARY_DEPENDENTS["collections"])
+        self.assertIn("collections", IMPACT.SHARED_LIBRARIES)
+        self.assertIsNone(IMPACT.library_owner("protos/lib/source-extra/module.protos"))
+
     def test_html_library_ownership_and_uri_dependency_closure(self):
         for path in ("protos/lib/html/module.protos",
                      "protos/lib/html/internal/Serializer.protos",

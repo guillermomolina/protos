@@ -237,6 +237,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         paths.add("library/toml/official/suite/tool011.protos");
         paths.add("library/markdown/tool011.protos");
         paths.add("library/markdown/official/suite/tool011.protos");
+        paths.add("library/source/LexerContract.protos");
         paths.add("library/html/tool011.protos");
         paths.add("library/html/construction.protos");
         paths.addAll(REPRESENTATIVE_LIBRARY_GROUPS.keySet());
@@ -668,6 +669,14 @@ final class ProtosTestToolTool011ProgressGroupingTest {
      */
     private static String expectedConformanceGroup(String path, String owner) {
         String directory = path.substring(0, path.lastIndexOf('/'));
+        if ("source".equals(owner)) {
+            if (!directory.equals("library/source") || !path.endsWith(".protos")) {
+                return null;
+            }
+            return STANDARD_LIBRARY_GROUP + "source/"
+                    + path.substring(path.lastIndexOf('/') + 1,
+                            path.length() - ".protos".length());
+        }
         if (directory.equals("library/xml")) {
             return "conformance/standard-library/xml";
         }
@@ -710,6 +719,8 @@ final class ProtosTestToolTool011ProgressGroupingTest {
 
     private static Map<String, String> representativeLibraryGroups() {
         Map<String, String> groups = new LinkedHashMap<>();
+        groups.put("library/source/LexerContract.protos", "conformance/standard-library/source/LexerContract");
+        groups.put("library/source/ParserGrammar.protos", "conformance/standard-library/source/ParserGrammar");
         groups.put("library/html/construction.protos", "conformance/standard-library/html");
         groups.put("library/json/parser-positive.protos", "conformance/standard-library/json");
         groups.put("library/text/ansi.protos", "conformance/standard-library/text");

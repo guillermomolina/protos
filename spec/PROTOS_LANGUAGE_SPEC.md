@@ -21,6 +21,11 @@ The independently importable ordinary Standard Library MODULE `std:xml/xml` is
 normatively owned by [`semantics/XML.md`](semantics/XML.md); it introduces
 neither a Core type nor a Prelude binding nor external authority.
 
+The independently importable source-analysis Standard Library MODULEs
+`std:source/lexer`, `std:source/highlight` and `std:source/parser` are owned by
+[`semantics/SOURCE_ANALYSIS.md`](semantics/SOURCE_ANALYSIS.md), including the
+written Surface AST contract; they add no Core or Prelude bindings.
+
 The independently importable ordinary Standard Library MODULE `std:html` is
 normatively owned by [`semantics/HTML.md`](semantics/HTML.md); it introduces
 neither a Core type nor a Prelude binding nor external authority.

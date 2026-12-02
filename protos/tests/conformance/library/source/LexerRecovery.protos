@@ -1,0 +1,161 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Strict lexical failures and deterministic recovery regions. Strict and
+// recovering operation share one recognition, so every strict failure span is
+// also the ERROR piece span of recovery.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Lexer: import("std:source/lexer")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+// The whole source is one malformed region with `diagnosticCode`.
+wholeRegion: (source, diagnosticCode) => {
+    Support.rejects(source, diagnosticCode, 0, source.size())
+    require(Support.recovered(source) == "ERROR[" + source + "] EOF")
+    result: Lexer.lex(source, recover: true)
+    require(result.diagnostics.size() == 1)
+    require(result.diagnostics[0].code == diagnosticCode)
+    require(result.diagnostics[0].start == 0)
+    require(result.diagnostics[0].end == source.size())
+    null
+}
+
+tests: [
+    Test("committed malformed numeric literals", () => {
+        for(source in [
+            "0x", "0xG", "0b2", "0o8", "0b10.5", "0o17.25", "0x1.8", "2e", "2e+", "2e-",
+            "1__2", "1_", "0x_FF", "123abc", "0b12", "1e5x", "1.5_", "0xFFg"
+        ]) {
+            wholeRegion(source, "INVALID_NUMERIC_LITERAL")
+        }
+        null
+    }),
+    Test("numeric regions stop at unrelated punctuation", () => {
+        require(Support.recovered("0b10.5.foo") == "ERROR[0b10.5] DOT IDENTIFIER EOF")
+        require(Support.recovered("123abc+1") == "ERROR[123abc] PLUS NUMBER EOF")
+        require(Support.recovered("0xG)") == "ERROR[0xG] RPAREN EOF")
+        require(Support.recovered("1__2 x") == "ERROR[1__2] IDENTIFIER EOF")
+        require(Support.recovered("2e+;") == "ERROR[2e+] SEMICOLON EOF")
+        require(Support.recovered("0x1.8e3.z") == "ERROR[0x1.8e3] DOT IDENTIFIER EOF")
+        Support.rejects("a 0b2 b", "INVALID_NUMERIC_LITERAL", 2, 5)
+    }),
+    Test("unsupported maximal symbolic runs are never split", () => {
+        for(source in ["!!", "^^", "--", "-!", "!-", "@", "|>", "~~", "<<-", ">>=", ">>>", "~=", "$", "?", "\\", "=!", "+++", "=>>"]) {
+            wholeRegion(source, "INVALID_SYMBOLIC_OPERATOR")
+        }
+        require(Support.recovered("!!x") == "ERROR[!!] IDENTIFIER EOF")
+        require(Support.recovered("a |> b") == "IDENTIFIER ERROR[|>] IDENTIFIER EOF")
+        require(Support.recovered("a<<-1") == "IDENTIFIER ERROR[<<-] NUMBER EOF")
+        require(Support.recovered("a@(b)") == "IDENTIFIER ERROR[@] LPAREN IDENTIFIER RPAREN EOF")
+    }),
+    Test("unterminated and multi-line ordinary Strings", () => {
+        wholeRegion("'abc", "UNTERMINATED_STRING")
+        wholeRegion("\"abc", "UNTERMINATED_STRING")
+        Support.rejects("'ab\ncd'", "STRING_NEWLINE", 0, 3)
+        require(Support.recovered("'ab\ncd'") == "ERROR['ab] NEWLINE IDENTIFIER ERROR['] EOF")
+        require(Support.recovered("'a\r\n") == "ERROR['a] NEWLINE EOF")
+        require(Support.recovered("\"a\rb\"") == "ERROR[\"a] NEWLINE IDENTIFIER ERROR[\"] EOF")
+    }),
+    Test("invalid and incomplete escapes", () => {
+        for(source in [
+            "'a\\qb'", "'\\u{}'", "'\\u{D800}'", "'\\u{DFFF}'", "'\\u{110000}'",
+            "'\\u{1234567}'", "'\\u41'", "'\\u{41'", "'\\x41'", "'\\0'", "'\\u{G}'"
+        ]) {
+            wholeRegion(source, "INVALID_STRING_ESCAPE")
+        }
+        require(Support.recovered("'a\\qb' x") == "ERROR['a\\qb'] IDENTIFIER EOF")
+        Support.rejects("'\\", "INVALID_STRING_ESCAPE", 0, 2)
+        Support.rejects("'\\\nx'", "INVALID_STRING_ESCAPE", 0, 2)
+        require(Support.recovered("'\\\nx'") == "ERROR['\\] NEWLINE IDENTIFIER ERROR['] EOF")
+        require(Support.recovered("'\\'' x") == "STRING IDENTIFIER EOF")
+    }),
+    Test("malformed triple-double Strings", () => {
+        wholeRegion("\"\"\"abc", "UNTERMINATED_STRING")
+        wholeRegion("\"\"\"a\n\"\"", "UNTERMINATED_STRING")
+        wholeRegion("\"\"\"a\\qb\"\"\"", "INVALID_STRING_ESCAPE")
+        wholeRegion("\"\"\"\n  a\n\t\"\"\"", "INVALID_TRIPLE_INDENTATION")
+        wholeRegion("\"\"\"\n a\n  \"\"\"", "INVALID_TRIPLE_INDENTATION")
+        wholeRegion("\"\"\"\n\\ta\n  \"\"\"", "INVALID_TRIPLE_INDENTATION")
+        require(Support.recovered("\"\"\"a\\qb\"\"\" x") == "ERROR[\"\"\"a\\qb\"\"\"] IDENTIFIER EOF")
+        require(Support.recovered("\"\"\"text\"\"\"\"") == "STRING ERROR[\"] EOF")
+        require(Support.recovered("\"\"\"text\"\"\"\"\"\"") == "STRING ERROR[\"\"\"] EOF")
+        Support.rejects("x \"\"\"", "UNTERMINATED_STRING", 2, 5)
+    }),
+    Test("unterminated block comments", () => {
+        Support.rejects("a /* b", "UNTERMINATED_BLOCK_COMMENT", 2, 6)
+        require(Support.recovered("a /* b\n c") == "IDENTIFIER ERROR[/* b\n c] EOF")
+        wholeRegion("/*/", "UNTERMINATED_BLOCK_COMMENT")
+    }),
+    Test("unknown scalars and non-NFC identifiers", () => {
+        require(Support.recovered("a\u{A0}\u{A0}b") == "IDENTIFIER ERROR[\u{A0}] ERROR[\u{A0}] IDENTIFIER EOF")
+        result: Lexer.lex("a\u{A0}\u{A0}b", recover: true)
+        require(result.diagnostics.size() == 2)
+        require(result.diagnostics[1].code == "UNEXPECTED_SCALAR")
+        require((result.diagnostics[1].start == 2) && (result.diagnostics[1].end == 3))
+        require(Support.recovered("e\u{301} x") == "ERROR[e\u{301}] IDENTIFIER EOF")
+        require(Support.recovered("\u{301}a") == "ERROR[\u{301}] IDENTIFIER EOF")
+        require(Support.recovered("\u{FEFF}a") == "ERROR[\u{FEFF}] IDENTIFIER EOF")
+        mark: Lexer.lex("\u{FEFF}", recover: true).pieces[0]
+        require(mark.rawText == "\u{FEFF}")
+        require(mark.rawText.size() == 1)
+        require(mark.lexeme === null)
+        require(Support.recovered("\u{0}\u{1F600}") == "ERROR[\u{0}] ERROR[\u{1F600}] EOF")
+    }),
+    Test("strict operation reports the first malformed region", () => {
+        failure: Support.rejection("x @ 'abc")
+        require(failure.code == "INVALID_SYMBOLIC_OPERATOR")
+        require((failure.start == 2) && (failure.end == 3))
+    }),
+    Test("recovery is deterministic and lossless", () => {
+        source: "'open\n0x 1__2 @@ \u{A0} e\u{301} /* never closed \"\"\" x"
+        first: Lexer.lex(source, recover: true)
+        second: Lexer.lex(source, recover: true)
+        Support.checkPartition(source, first)
+        require(first.pieces.size() == second.pieces.size())
+        require(first.diagnostics.size() == second.diagnostics.size())
+        index: 0
+        for(piece in first.pieces) {
+            other: second.pieces[index]
+            require((piece.kind == other.kind) && (piece.start == other.start) && (piece.end == other.end))
+            index = index + 1
+        }
+        index = 0
+        for(diagnostic in first.diagnostics) {
+            errorPiece: null
+            for(piece in first.pieces) {
+                if((piece.kind == "ERROR") && (piece.start == diagnostic.start)) {
+                    errorPiece = piece
+                }
+            }
+            require(errorPiece !== null)
+            require(errorPiece.end == diagnostic.end)
+        }
+        require(first.diagnostics[0].code == "STRING_NEWLINE")
+        require(first.diagnostics[first.diagnostics.size() - 1].code == "UNTERMINATED_BLOCK_COMMENT")
+    }),
+    Test("recovery never fabricates String tokens", () => {
+        for(piece in Lexer.lex("'a \"b \"\"\"c", recover: true).pieces) {
+            require(piece.kind != "STRING")
+        }
+        null
+    })
+]
+tests.freeze()

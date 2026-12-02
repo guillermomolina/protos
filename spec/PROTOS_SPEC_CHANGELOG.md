@@ -23,6 +23,14 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.523] - 2026-12-02
+
+### I191 — Standard Library source analysis
+
+- Establish `semantics/SOURCE_ANALYSIS.md` as the normative owner of the existing lossless Lexer, Highlight and written Surface AST Parser contracts under the three lowercase `std:source/...` routes.
+- Preserve operations, schemas, errors, resource limits, freshness and authority-free analysis; specify independent public module initialization and Actor-local identity without changing Core or grammar.
+- Register the four module-local Error prototypes in `semantics/ERRORS.md` and add the owner navigation in `PROTOS_LANGUAGE_SPEC.md`.
+
 ## [0.1.522] - 2026-12-02
 
 ### D269-F2 / D269-F2.1-B / I181-A — Explicit monotonic Timing and deadline observation

@@ -93,6 +93,36 @@ requireAssignment: (leaf, keys, expectedNames, expectedCaseNames) => {
 }
 
 tests: Array(
+    Test("source analysis has canonical Standard Library ownership and progress", () => {
+        Assertions.require(Ownership.knownOwner("source"))
+        Assertions.require(Ownership.normalizeScope("library:source") == "library:source")
+        for(name in Array("LexerContract", "LexerRecognition", "LexerRecovery", "HighlightContract",
+                "ParserContract", "ParserGrammar", "ParserLimits")) {
+            path: "library/source/" + name + ".protos"
+            Assertions.require(Ownership.classify(conformance, path) == "source")
+            for(scope in Array("all", "libraries", "library:source")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+            }
+            Assertions.require(!Ownership.sourceInScope("core", conformance, path))
+            Assertions.require(!Ownership.sourceInScope("library:json", conformance, path))
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") ==
+                "conformance/standard-library/source/" + name)
+        }
+        keys: Array(
+            Array("library/source/LexerContract.protos", "first"),
+            Array("library/source/ParserGrammar.protos", "first"),
+            Array("library/source/LexerContract.protos", "second")
+        )
+        lexerGroup: libraryGroup("source") + "/LexerContract"
+        parserGroup: libraryGroup("source") + "/ParserGrammar"
+        requireAssignment(conformanceLeaf, keys,
+            Array(...coreGroupsBefore, lexerGroup, parserGroup, ...coreGroupsAfter),
+            Array(lexerGroup, parserGroup, lexerGroup))
+        Assertions.signals(Error, () => Suite.progressGroupName(
+            conformanceLeaf, "library/source/nested/a.protos", "case"))
+        Assertions.signals(Error, () => Ownership.normalizeScope("library:source-extra"))
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/source-extra/a.protos"))
+    }),
     Test("mixed and dedicated corpus ownership", () => {
         for(pair in Array(
             Array("library/toml/parser-positive.protos", "toml"),
@@ -349,11 +379,15 @@ tests: Array(
         for(owner in Ownership.canonicalOwners) {
             path: "library/" + owner + "/ordinary.protos"
             Assertions.require(Ownership.classify(conformance, path) == owner)
-            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "group/case") == libraryGroup(owner))
+            expected: libraryGroup(owner)
+            if(owner == "source") {
+                expected = expected + "/ordinary"
+            }
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "group/case") == expected)
             keys: Array(Array(path, "group/first"), Array(path, "group/second"))
             requireAssignment(conformanceLeaf, keys,
-                Array(...coreGroupsBefore, libraryGroup(owner), ...coreGroupsAfter),
-                Array(libraryGroup(owner), libraryGroup(owner)))
+                Array(...coreGroupsBefore, expected, ...coreGroupsAfter),
+                Array(expected, expected))
         }
         // The empty assignment presents the Core groups only.
         requireStrings(Suite.progressGroupNames(conformanceLeaf, Array()),

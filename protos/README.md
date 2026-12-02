@@ -22,3 +22,5 @@ The contents of this tree are non-normative. The language specification under
 Examples and benchmarks may intentionally contain similar programs. Their goals
 are different: examples optimize for clarity, while benchmarks define stable
 workloads suitable for measurement.
+
+`lib/source/` implements source-analysis Standard Library modules: `std:source/lexer`, `std:source/highlight` and `std:source/parser`. Public contracts live in `tests/conformance/library/source/`; private repository checks use `SourceWhitebox.protos`.
