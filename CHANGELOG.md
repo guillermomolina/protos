@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.265-SNAPSHOT
+
+- **BUG045.** Preserve Actor bootstrap custody across the termination cutover until deferred continuation cleanup is selected or custody is released.
+- Account for deferred bootstrap cleanup before publishing the pending abandonment, preventing concurrent cleanup from overtaking domain accounting.
+- Add deterministic scheduler and RootActor bootstrap regression tests covering both termination publication boundaries.
+- Preserve taskless initialization exclusivity, continuation ownership and the prohibition of late READY publication without introducing new runtime infrastructure.
+
 ## 0.4.264-SNAPSHOT
 
 - **I189.** Add the complete Protos-native language parser to the existing `protos-source` package, exporting `Parser.parse`, `ParseError` and `ParserLimitError` without replacing the production Java frontend.

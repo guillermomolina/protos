@@ -1026,6 +1026,75 @@ final class ProtosActorBootstrapTest {
     }
 
     @Test
+    void bug045CleanupPublicationCannotOvertakeDomainAccounting()
+            throws Exception {
+        CountingHost[] host = new CountingHost[1];
+        var x = rootService(
+                "pending: (() => 1).future()\npending.value()\nboot: () => { {} }\n",
+                host, null);
+        ProtosActor root = x.process().rootActorForRuntime();
+        var domain = root.executionDomain();
+        var outcome = ProtosActorBootstrap.startRootService(
+                x.process(), x.prelude(), x.key(), "boot");
+
+        x.executor().drain();
+
+        assertFalse(outcome.isDone(), "Bootstrap must remain suspended");
+
+        var custody = (ProtosActorBootstrapSuspension)
+                root.bootstrapCustodyForRuntime().orElseThrow();
+
+        assertTrue(custody.retainsContinuationForRuntime());
+
+        Thread terminator = new Thread(
+                root::requestTerminationForRuntime,
+                "bootstrap-cleanup-publication-test");
+        terminator.setDaemon(true);
+
+        boolean blocked;
+        boolean cleanupPublished;
+        ProtosActor.LifecycleState lifecycle;
+
+        synchronized (domain) {
+            terminator.start();
+
+            long deadline = System.nanoTime()
+                    + TimeUnit.SECONDS.toNanos(5);
+
+            while (terminator.getState() != Thread.State.BLOCKED
+                    && terminator.isAlive()
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+
+            blocked = terminator.getState() == Thread.State.BLOCKED;
+            lifecycle = root.lifecycleState();
+            cleanupPublished = custody.cleanupPending();
+        }
+
+        terminator.join(TimeUnit.SECONDS.toMillis(5));
+        assertFalse(terminator.isAlive());
+
+        x.executor().drain();
+        x.process().requestTerminationForRuntime();
+        x.executor().drain();
+
+        assertTrue(blocked);
+        assertEquals(
+                ProtosActor.LifecycleState.TERMINATING,
+                lifecycle);
+        assertFalse(cleanupPublished,
+                "Cleanup must not be visible before domain accounting");
+        assertEquals(Boolean.FALSE, outcome.getNow(null));
+        assertTrue(root.bootstrapCustodyForRuntime().isEmpty());
+        assertTrue(root.currentBehavior().isEmpty());
+        assertEquals(
+                ProtosActor.LifecycleState.TERMINATED,
+                root.lifecycleState());
+        assertFalse(custody.retainsContinuationForRuntime());
+    }
+
+    @Test
     void i158RootServiceTerminationBeforeReadyCompletesFalse() throws Exception {
         CountingHost[] host = new CountingHost[1];
         // The only producer is a Task of the same Actor: the initialization stays suspended.

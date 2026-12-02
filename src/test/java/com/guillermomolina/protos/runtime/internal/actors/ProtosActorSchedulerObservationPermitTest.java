@@ -444,6 +444,87 @@ final class ProtosActorSchedulerObservationPermitTest {
         assertEquals(List.of("cleanup"), order);
     }
 
+    @Test
+    void bug045TerminationBeforeCleanupPublicationRetainsBootstrap() {
+        ManualExecutor carriers = new ManualExecutor();
+        ProtosActorScheduler scheduler =
+                new ProtosActorScheduler(carriers, 1);
+        ProtosActor initializing = actor();
+        ProtosActorExecutionDomain domain =
+                initializing.executionDomain();
+        List<String> order = new ArrayList<>();
+
+        final class Custody
+                implements ProtosActorScheduler.ExclusiveBootstrap,
+                           ProtosActor.BootstrapCustody {
+
+            private boolean pending;
+
+            @Override
+            public boolean resumeReady() {
+                return !pending;
+            }
+
+            @Override
+            public void resume() {
+                order.add("resume");
+            }
+
+            @Override
+            public boolean cleanupPending() {
+                return pending;
+            }
+
+            @Override
+            public void terminationBegun() {
+                assertEquals(
+                        ProtosActor.LifecycleState.TERMINATING,
+                        initializing.lifecycleState());
+
+                // Execute the already queued carrier before
+                // publishing the deferred cleanup obligation.
+                carriers.runAll();
+
+                assertTrue(order.isEmpty());
+
+                domain.beginBootstrapCleanupForRuntime();
+                pending = true;
+                scheduler.wakeForRuntime(initializing);
+            }
+
+            @Override
+            public void runCleanup() {
+                order.add("cleanup");
+                pending = false;
+                initializing.clearBootstrapCustodyForRuntime(this);
+                domain.finishBootstrapCleanupForRuntime();
+            }
+        }
+
+        Custody custody = new Custody();
+
+        scheduler.attach(initializing);
+        assertTrue(
+                initializing.registerBootstrapCustodyForRuntime(custody));
+        assertTrue(
+                scheduler.holdExclusiveBootstrap(initializing, custody));
+
+        initializing.requestTerminationForRuntime();
+        carriers.runAll();
+
+        assertEquals(List.of("cleanup"), order,
+                "The deferred bootstrap cleanup must not be lost");
+        assertTrue(initializing.bootstrapCustodyForRuntime().isEmpty());
+        assertFalse(domain.hasTerminationCleanupForRuntime());
+        assertEquals(
+                ProtosActor.LifecycleState.TERMINATED,
+                initializing.lifecycleState());
+
+        scheduler.wakeForRuntime(initializing);
+        carriers.runAll();
+        assertEquals(List.of("cleanup"), order);
+    }
+
     private static ProtosTask.Continuation turn(List<String> order, String value) {
         return task -> {
             order.add(value);

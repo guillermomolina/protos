@@ -336,17 +336,25 @@ final class ProtosActorBootstrapSuspension
         Object retained;
         FutureDependency waiting;
         boolean segmentActive;
-        synchronized (this) {
-            if (terminated) {
-                return;
+        ProtosActorExecutionDomain domain = actor.executionDomain();
+        // Keep the domain-before-custody monitor order used by the
+        // synchronous bootstrap wait. Account for cleanup before exposing it.
+        synchronized (domain) {
+            synchronized (this) {
+                if (terminated) {
+                    return;
+                }
+                terminated = true;
+                segmentActive = resuming;
+                retained = continuation;
+                waiting = dependency;
+                continuation = null;
+                dependency = null;
+                if (retained != null) {
+                    domain.beginBootstrapCleanupForRuntime();
+                }
+                pendingAbandon = retained;
             }
-            terminated = true;
-            segmentActive = resuming;
-            retained = continuation;
-            waiting = dependency;
-            continuation = null;
-            dependency = null;
-            pendingAbandon = retained;
         }
         if (waiting != null) {
             waiting.release();
@@ -360,7 +368,6 @@ final class ProtosActorBootstrapSuspension
             // when it exits (suspend() or finished()) and releases custody there, never here.
             return;
         }
-        actor.executionDomain().beginBootstrapCleanupForRuntime();
         if (scheduler != null) {
             scheduler.wakeForRuntime(actor);
         } else {

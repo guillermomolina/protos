@@ -452,12 +452,11 @@ public final class ProtosActorScheduler {
                     control = state.controlTurns.pollFirst();
                 }
             } else {
-                // Graceful stop/failure before bootstrap selection makes queued initialization
-                // control stale. It must never begin after the termination cutover. A held
-                // suspended initialization is equally stale; its custodian was invalidated by the
-                // termination cutover itself.
+                // Queued initialization control must not start after termination.
+                // Retain bootstrap custody until its owner releases it or the
+                // deferred cleanup is selected. Termination may have changed
+                // the lifecycle before publishing the cleanup obligation.
                 state.controlTurns.clear();
-                state.bootstrap = null;
             }
         }
         if (cleanup != null) {
