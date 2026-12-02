@@ -1,0 +1,708 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private recognition of the complete Core grammar.
+//!
+//! The engine consumes the significant pieces of one strict lexer result and
+//! builds the written Surface AST: no canonicalization, lowering, constant
+//! evaluation or name resolution happens here. Every contextual form (`if`,
+//! `while`, `for`, `match`, `until`, `return`), every Closure parameter list
+//! and every multiple slot-creation target is decided by non-consuming
+//! structural lookahead before anything is built, so no speculative record is
+//! ever constructed or discarded and the first failure reached by committed
+//! recognition is the one signalled.
+//!
+//! Binary operators are reduced with a bounded operator stack, unary and
+//! postfix chains are built iteratively, and sequences and argument lists are
+//! accumulated without copying prefixes. Pending work grows only where the
+//! final tree nests. Pending grammar continuations are ordinary invocation-local
+//! Closures, drained by one loop instead of the host call stack. Each nested
+//! descent is admitted against `maxDepth` before its work is scheduled.
+
+Kinds: import("./TokenKinds.protos")
+ArrayBuilder: import("./ArrayBuilder.protos")
+ParserErrors: import("./ParserErrors.protos")
+ParserCursor: import("./ParserCursor.protos")
+ParserNodes: import("./ParserNodes.protos")
+
+// Binary precedence, lowest (1) to highest (10); all are left-associative.
+binaryLevels: Map()
+binaryLevels[Kinds.OR] = 1
+binaryLevels[Kinds.AND] = 2
+binaryLevels[Kinds.DOUBLE_EQUALS] = 3
+binaryLevels[Kinds.TRIPLE_EQUALS] = 3
+binaryLevels[Kinds.NOT_EQUALS] = 3
+binaryLevels[Kinds.NOT_EQUALS_2] = 3
+binaryLevels[Kinds.LESS] = 4
+binaryLevels[Kinds.LESS_EQUAL] = 4
+binaryLevels[Kinds.GREATER] = 4
+binaryLevels[Kinds.GREATER_EQUAL] = 4
+binaryLevels[Kinds.PIPE] = 5
+binaryLevels[Kinds.TILDE] = 6
+binaryLevels[Kinds.AMPERSAND] = 7
+binaryLevels[Kinds.SHIFT_LEFT] = 8
+binaryLevels[Kinds.SHIFT_RIGHT] = 8
+binaryLevels[Kinds.PLUS] = 9
+binaryLevels[Kinds.MINUS] = 9
+binaryLevels[Kinds.STAR] = 10
+binaryLevels[Kinds.SLASH] = 10
+binaryLevels[Kinds.PERCENT] = 10
+binaryLevels.freeze()
+
+// More pending operators than precedence levels can never be stacked.
+PENDING_OPERATORS: 12
+
+unaryKinds: Map()
+unaryKinds[Kinds.BANG] = true
+unaryKinds[Kinds.MINUS] = true
+unaryKinds[Kinds.TILDE] = true
+unaryKinds.freeze()
+
+literalKinds: Map()
+for(kind in [Kinds.NUMBER, Kinds.STRING, Kinds.TRUE, Kinds.FALSE, Kinds.NULL]) {
+    literalKinds[kind] = true
+}
+literalKinds.freeze()
+
+// Final postfix operations that may precede `:` and `=`.
+creationTargets: Map()
+creationTargets["Name"] = true
+creationTargets["Member"] = true
+creationTargets.freeze()
+
+assignmentTargets: Map()
+assignmentTargets["Name"] = true
+assignmentTargets["Member"] = true
+assignmentTargets["Index"] = true
+assignmentTargets.freeze()
+
+// Expressions that may be followed directly by an object body.
+parentKinds: Map()
+parentKinds["Name"] = true
+parentKinds["Intrinsic"] = true
+parentKinds["Member"] = true
+parentKinds["Group"] = true
+parentKinds.freeze()
+
+// Answers the Program record without recursively invoking nested recognition.
+parse: (pieces, sourceSize, maxRecords, maxDepth) => {
+    cursor: ParserCursor.create(pieces)
+    nodes: ParserNodes.create(maxRecords, maxDepth)
+
+    unexpected: () => {
+        token: cursor.current()
+        if(token.kind == Kinds.EOF) {
+            ParserErrors.signalParse(ParserErrors.UNEXPECTED_EOF, sourceSize, sourceSize)
+        } else {
+            ParserErrors.signalParse(ParserErrors.UNEXPECTED_TOKEN, token.start, token.end)
+        }
+    }
+    expect: (kind) => {
+        cursor.at(kind).ifFalse(() => { unexpected() })
+        cursor.advance()
+    }
+    memberName: () => {
+        ParserCursor.isMemberName(cursor.current().kind).ifFalse(() => { unexpected() })
+        cursor.advance()
+    }
+
+    // Exactly one next step is pending. Its captured grammar-local state links
+    // back to the enclosing production; neither parsing nor completion calls
+    // the enclosing continuation recursively. No state escapes the invocation.
+    pending: null
+    later: (action) => { pending = action; null }
+    answer: (done, value) => { later(() => { done(value) }) }
+    child: (parser, done) => {
+        nodes.descend(1)
+        later(() => {
+            parser((value) => {
+                nodes.ascend(1)
+                answer(done, value)
+            })
+        })
+    }
+    parseExpression: null
+    parseBinary: null
+    parseUnary: null
+    parsePostfix: null
+    parsePrimary: null
+    parseBracedBody: null
+
+    // The four sequence owners provide their distinct element productions.
+    // Flat sequences reuse one continuation and never accumulate call depth.
+    parseSequence: (closeKind, element, done) => {
+        items: ArrayBuilder.create()
+        more: null
+        read: () => {
+            child(element, (value) => {
+                items.add(value)
+                later(more)
+            })
+        }
+        more = () => {
+            if(cursor.at(Kinds.SEMICOLON)) {
+                cursor.advance()
+                later(read)
+            } else {
+                if(cursor.at(Kinds.NEWLINE)) {
+                    cursor.skipNewlines()
+                    if(cursor.at(closeKind)) {
+                        answer(done, items.toArray())
+                    } else {
+                        later(read)
+                    }
+                } else {
+                    answer(done, items.toArray())
+                }
+            }
+        }
+        cursor.skipNewlines()
+        if(cursor.at(closeKind)) {
+            answer(done, items.toArray())
+        } else {
+            later(read)
+        }
+    }
+    parseBracedBody = (done) => {
+        open: expect(Kinds.LBRACE)
+        parseSequence(Kinds.RBRACE, parseExpression, (items) => {
+            closing: expect(Kinds.RBRACE)
+            answer(done, nodes.bracedBody(open, closing, items))
+        })
+    }
+    parseObjectItem: (done) => {
+        first: cursor.current().start
+        form: "EXPRESSION"
+        if(cursor.at(Kinds.ELLIPSIS)) {
+            cursor.advance()
+            cursor.skipNewlines()
+            form = "COMPOSITION"
+        }
+        child(parseExpression, (value) => {
+            answer(done, nodes.objectItem(form, first, value))
+        })
+    }
+    parseObject: (parent, done) => {
+        first: cursor.current().start
+        (parent === null).ifFalse(() => { first = parent.start })
+        open: expect(Kinds.LBRACE)
+        parseSequence(Kinds.RBRACE, parseObjectItem, (items) => {
+            closing: expect(Kinds.RBRACE)
+            answer(done, nodes.object(first, parent, items, open, closing))
+        })
+    }
+    parseMapEntry: (done) => {
+        child((ready) => { parseBinary(ready) }, (key) => {
+            expect(Kinds.COLON)
+            cursor.skipNewlines()
+            child(parseExpression, (value) => {
+                answer(done, nodes.mapEntry(key, value))
+            })
+        })
+    }
+    parseMapTable: (done) => {
+        open: expect(Kinds.LBRACE)
+        parseSequence(Kinds.RBRACE, parseMapEntry, (items) => {
+            closing: expect(Kinds.RBRACE)
+            answer(done, nodes.mapTable(open, closing, items))
+        })
+    }
+
+    newLabels: () => ({ seen: Map(); repeated: null })
+    checkLabels: (labels) => {
+        (labels.repeated === null).ifFalse(() => {
+            ParserErrors.signalParse(ParserErrors.DUPLICATE_ARGUMENT_LABEL,
+                labels.repeated.start, labels.repeated.end)
+        })
+    }
+    parseArgument: (labels, done) => {
+        first: cursor.current().start
+        form: "POSITIONAL"
+        label: null
+        if(cursor.at(Kinds.ELLIPSIS)) {
+            cursor.advance()
+            cursor.skipNewlines()
+            form = "SPREAD"
+        } else {
+            if(cursor.at(Kinds.IDENTIFIER) && cursor.nextAt(Kinds.COLON)) {
+                label = cursor.advance()
+                cursor.advance()
+                cursor.skipNewlines()
+                form = "NAMED"
+                if(labels.seen.containsKey(label.lexeme)) {
+                    (labels.repeated === null).ifTrue(() => { labels.repeated = label })
+                } else {
+                    labels.seen[label.lexeme] = true
+                }
+            }
+        }
+        child(parseExpression, (value) => {
+            answer(done, nodes.argument(form, first, label, value))
+        })
+    }
+    parseArguments: (closeKind, labels, done) => {
+        items: ArrayBuilder.create()
+        read: null
+        read = () => {
+            child((ready) => { parseArgument(labels, ready) }, (value) => {
+                items.add(value)
+                if(cursor.at(Kinds.COMMA)) {
+                    cursor.advance()
+                    cursor.skipNewlines()
+                    later(read)
+                } else {
+                    cursor.skipNewlines()
+                    answer(done, items.toArray())
+                }
+            })
+        }
+        cursor.skipNewlines()
+        if(cursor.at(closeKind)) {
+            answer(done, items.toArray())
+        } else {
+            later(read)
+        }
+    }
+    parseClosureBody: (done) => {
+        cursor.skipNewlines()
+        if(cursor.at(Kinds.LBRACE)) {
+            child(parseBracedBody, done)
+        } else {
+            child(parseExpression, done)
+        }
+    }
+    registerParameter: (names, token) => {
+        if(names.containsKey(token.lexeme)) {
+            ParserErrors.signalParse(ParserErrors.DUPLICATE_PARAMETER, token.start, token.end)
+        } else {
+            names[token.lexeme] = true
+        }
+    }
+    parseParameter: (names, done) => {
+        first: cursor.current().start
+        rest: cursor.at(Kinds.ELLIPSIS)
+        if(rest) { cursor.advance(); cursor.skipNewlines() }
+        token: expect(Kinds.IDENTIFIER)
+        if((!rest) && cursor.at(Kinds.COLON)) {
+            cursor.advance()
+            cursor.skipNewlines()
+            child(parseExpression, (value) => {
+                registerParameter(names, token)
+                answer(done, nodes.parameter("DEFAULT", first, token, value, value.end))
+            })
+        } else {
+            registerParameter(names, token)
+            form: "PLAIN"
+            if(rest) { form = "REST" }
+            answer(done, nodes.parameter(form, first, token, null, token.end))
+        }
+    }
+    parseBareClosure: (done) => {
+        token: cursor.advance()
+        arrow: cursor.advance()
+        nodes.descend(1)
+        parameter: nodes.parameter("PLAIN", token.start, token, null, token.end)
+        nodes.ascend(1)
+        parseClosureBody((body) => {
+            answer(done, nodes.closure([parameter], "BARE", token.start, token.end, arrow, body))
+        })
+    }
+    parseParameterClosure: (done) => {
+        open: cursor.advance()
+        items: ArrayBuilder.create()
+        names: Map()
+        finish: () => {
+            cursor.skipNewlines()
+            closing: expect(Kinds.RPAREN)
+            arrow: expect(Kinds.FAT_ARROW)
+            parseClosureBody((body) => {
+                answer(done, nodes.closure(items.toArray(), "PARENTHESIZED",
+                    open.start, closing.end, arrow, body))
+            })
+        }
+        read: null
+        read = () => {
+            child((ready) => { parseParameter(names, ready) }, (parameter) => {
+                items.add(parameter)
+                if((parameter.form != "REST") && cursor.at(Kinds.COMMA)) {
+                    cursor.advance()
+                    cursor.skipNewlines()
+                    later(read)
+                } else {
+                    later(finish)
+                }
+            })
+        }
+        cursor.skipNewlines()
+        if(cursor.at(Kinds.RPAREN)) { later(finish) } else { later(read) }
+    }
+    parseGroup: (done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        child(parseExpression, (inner) => {
+            cursor.skipNewlines()
+            closing: expect(Kinds.RPAREN)
+            answer(done, nodes.group(open, closing, inner))
+        })
+    }
+    parseArray: (done) => {
+        open: cursor.advance()
+        labels: newLabels()
+        parseArguments(Kinds.RBRACKET, labels, (items) => {
+            closing: expect(Kinds.RBRACKET)
+            checkLabels(labels)
+            answer(done, nodes.arrayConstruction(open, closing, items))
+        })
+    }
+    parseMap: (done) => {
+        percent: cursor.advance()
+        child(parseMapTable, (table) => { answer(done, nodes.mapConstruction(percent, table)) })
+    }
+    parseSuper: (done) => {
+        keyword: cursor.advance()
+        cursor.skipNewlines()
+        expect(Kinds.DOT)
+        cursor.skipNewlines()
+        token: memberName()
+        cursor.skipNewlines()
+        open: expect(Kinds.LPAREN)
+        labels: newLabels()
+        parseArguments(Kinds.RPAREN, labels, (items) => {
+            closing: expect(Kinds.RPAREN)
+            checkLabels(labels)
+            answer(done, nodes.superSend(keyword, token, items, open, closing))
+        })
+    }
+    parseUntil: (done) => {
+        child(parseBracedBody, (body) => {
+            keyword: cursor.advance()
+            open: expect(Kinds.LPAREN)
+            cursor.skipNewlines()
+            child(parseExpression, (condition) => {
+                cursor.skipNewlines()
+                closing: expect(Kinds.RPAREN)
+                answer(done, nodes.contextualUntil(body, keyword, open, closing, condition))
+            })
+        })
+    }
+    parseHeader: (done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        child(parseExpression, (value) => {
+            cursor.skipNewlines()
+            closing: expect(Kinds.RPAREN)
+            answer(done, { opening: open; closed: closing; expression: value })
+        })
+    }
+    parseControl: (keyword, done) => {
+        parseHeader((header) => {
+            if(keyword.lexeme == "match") {
+                child(parseMapTable, (table) => {
+                    answer(done, nodes.contextualMatch(keyword, header.opening, header.closed,
+                        header.expression, table))
+                })
+            } else {
+                child(parseBracedBody, (body) => {
+                    if(keyword.lexeme == "while") {
+                        answer(done, nodes.contextualWhile(keyword, header.opening, header.closed,
+                            header.expression, body))
+                    } else {
+                        if(cursor.atWord("else") && cursor.nextAt(Kinds.LBRACE)) {
+                            elseToken: cursor.advance()
+                            child(parseBracedBody, (other) => {
+                                answer(done, nodes.contextualIf(keyword, header.opening, header.closed,
+                                    header.expression, body, elseToken, other))
+                            })
+                        } else {
+                            answer(done, nodes.contextualIf(keyword, header.opening, header.closed,
+                                header.expression, body, null, null))
+                        }
+                    }
+                })
+            }
+        })
+    }
+    parseGenericFor: (keyword, done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        binder: expect(Kinds.IDENTIFIER)
+        cursor.advance()
+        cursor.skipNewlines()
+        child(parseExpression, (iterable) => {
+            cursor.skipNewlines()
+            closing: expect(Kinds.RPAREN)
+            child(parseBracedBody, (body) => {
+                answer(done, nodes.contextualFor(keyword, "GENERIC", binder, open, closing,
+                    iterable, null, null, null, body))
+            })
+        })
+    }
+    headerSeparator: () => {
+        cursor.at(Kinds.COMMA).ifFalse(() => { cursor.skipNewlines(); unexpected() })
+        cursor.advance()
+        cursor.skipNewlines()
+    }
+    parseNumericFor: (keyword, done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        binder: expect(Kinds.IDENTIFIER)
+        headerSeparator()
+        child(parseExpression, (initial) => {
+            headerSeparator()
+            child(parseExpression, (terminal) => {
+                finish: (step) => {
+                    cursor.skipNewlines()
+                    closing: expect(Kinds.RPAREN)
+                    child(parseBracedBody, (body) => {
+                        answer(done, nodes.contextualFor(keyword, "NUMERIC", binder, open, closing,
+                            null, initial, terminal, step, body))
+                    })
+                }
+                if(cursor.at(Kinds.COMMA)) {
+                    cursor.advance()
+                    cursor.skipNewlines()
+                    child(parseExpression, finish)
+                } else {
+                    answer(finish, null)
+                }
+            })
+        })
+    }
+    parseIdentifier: (done) => {
+        if(cursor.nextAt(Kinds.FAT_ARROW)) {
+            parseBareClosure(done)
+        } else {
+            token: cursor.advance()
+            word: token.lexeme
+            recognized: false
+            if(cursor.at(Kinds.LPAREN)) {
+                if(word == "for") {
+                    if(cursor.genericForAhead()) {
+                        recognized = true
+                        parseGenericFor(token, done)
+                    } else {
+                        if(cursor.numericForAhead()) {
+                            recognized = true
+                            parseNumericFor(token, done)
+                        }
+                    }
+                }
+                if(((word == "if") || (word == "while") || (word == "match")) &&
+                        cursor.singleHeaderAhead()) {
+                    recognized = true
+                    parseControl(token, done)
+                }
+            }
+            if(!recognized) { answer(done, nodes.name(token)) }
+        }
+    }
+    parsePrimary = (done) => {
+        kind: cursor.current().kind
+        recognized: true
+        if(literalKinds.containsKey(kind)) {
+            answer(done, nodes.literal(cursor.advance()))
+        } else {
+            recognized = false
+        }
+        if(kind == Kinds.IDENTIFIER) { recognized = true; parseIdentifier(done) }
+        if((kind == Kinds.THIS) || (kind == Kinds.CONTEXT)) {
+            recognized = true
+            answer(done, nodes.intrinsic(cursor.advance()))
+        }
+        if(kind == Kinds.SUPER) { recognized = true; parseSuper(done) }
+        if(kind == Kinds.LBRACKET) { recognized = true; parseArray(done) }
+        if(kind == Kinds.PERCENT) { recognized = true; parseMap(done) }
+        if(kind == Kinds.LBRACE) {
+            recognized = true
+            if(cursor.untilAhead()) { parseUntil(done) } else { parseObject(null, done) }
+        }
+        if(kind == Kinds.LPAREN) {
+            recognized = true
+            if(cursor.closureParametersAhead()) { parseParameterClosure(done) } else { parseGroup(done) }
+        }
+        if(!recognized) { unexpected() }
+    }
+    parseCall: (target, done) => {
+        open: cursor.advance()
+        labels: newLabels()
+        parseArguments(Kinds.RPAREN, labels, (items) => {
+            closing: expect(Kinds.RPAREN)
+            finish: (trailing) => {
+                checkLabels(labels)
+                answer(done, nodes.callExpression(target, items, open, closing, trailing))
+            }
+            if(cursor.at(Kinds.LBRACE)) {
+                child(parseBracedBody, finish)
+            } else {
+                answer(finish, null)
+            }
+        })
+    }
+    parseIndex: (target, done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        child(parseExpression, (selector) => {
+            cursor.skipNewlines()
+            closing: expect(Kinds.RBRACKET)
+            answer(done, nodes.index(target, selector, open, closing))
+        })
+    }
+    parsePostfix = (done) => {
+        more: null
+        more = (expression) => {
+            if(cursor.at(Kinds.NEWLINE) && cursor.nextAt(Kinds.DOT)) { cursor.advance() }
+            kind: cursor.current().kind
+            if(kind == Kinds.DOT) {
+                cursor.advance()
+                cursor.skipNewlines()
+                answer(more, nodes.member(expression, memberName()))
+            } else {
+                if(kind == Kinds.LPAREN) {
+                    parseCall(expression, more)
+                } else {
+                    if(kind == Kinds.LBRACKET) {
+                        parseIndex(expression, more)
+                    } else {
+                        if((kind == Kinds.LBRACE) && parentKinds.containsKey(expression.kind)) {
+                            parseObject(expression, more)
+                        } else {
+                            answer(done, expression)
+                        }
+                    }
+                }
+            }
+        }
+        parsePrimary(more)
+    }
+    parseUnary = (done) => {
+        operators: ArrayBuilder.create()
+        while(unaryKinds.containsKey(cursor.current().kind)) {
+            operators.add(cursor.advance())
+            cursor.skipNewlines()
+        }
+        count: operators.size()
+        nodes.descend(count)
+        parsePostfix((value) => {
+            nodes.ascend(count)
+            operand: value
+            position: count - 1
+            while(position >= 0) {
+                operand = nodes.unary(operators.get(position), operand)
+                position = position - 1
+            }
+            answer(done, operand)
+        })
+    }
+    parseBinary = (done) => {
+        operands: ArrayBuilder.sized(PENDING_OPERATORS)
+        operators: ArrayBuilder.sized(PENDING_OPERATORS)
+        levels: ArrayBuilder.sized(PENDING_OPERATORS)
+        operandCount: 0
+        operatorCount: 0
+        reduce: () => {
+            operatorCount = operatorCount - 1
+            right: operands[operandCount - 1]
+            operandCount = operandCount - 1
+            operands[operandCount - 1] =
+                nodes.binary(operators[operatorCount], operands[operandCount - 1], right)
+        }
+        more: null
+        more = (value) => {
+            operands[operandCount] = value
+            operandCount = operandCount + 1
+            if(binaryLevels.containsKey(cursor.current().kind)) {
+                level: binaryLevels[cursor.current().kind]
+                while((operatorCount > 0) && (levels[operatorCount - 1] >= level)) { reduce() }
+                operators[operatorCount] = cursor.advance()
+                levels[operatorCount] = level
+                operatorCount = operatorCount + 1
+                cursor.skipNewlines()
+                child(parseUnary, more)
+            } else {
+                while(operatorCount > 0) { reduce() }
+                answer(done, operands[0])
+            }
+        }
+        parseUnary(more)
+    }
+    parseMultipleSlotCreation: (done) => {
+        open: cursor.advance()
+        cursor.skipNewlines()
+        targets: ArrayBuilder.create()
+        nodes.descend(1)
+        targets.add(nodes.name(expect(Kinds.IDENTIFIER)))
+        while(cursor.at(Kinds.COMMA)) {
+            cursor.advance()
+            cursor.skipNewlines()
+            targets.add(nodes.name(expect(Kinds.IDENTIFIER)))
+        }
+        nodes.ascend(1)
+        cursor.skipNewlines()
+        closing: expect(Kinds.RPAREN)
+        operator: expect(Kinds.COLON)
+        cursor.skipNewlines()
+        child(parseExpression, (value) => {
+            answer(done, nodes.multipleSlotCreation(targets.toArray(), open, closing, operator, value))
+        })
+    }
+    parseMutation: (target, done) => {
+        if(cursor.at(Kinds.COLON) || cursor.at(Kinds.EQUALS)) {
+            creation: cursor.at(Kinds.COLON)
+            operator: cursor.current()
+            eligible: assignmentTargets
+            code: ParserErrors.INVALID_ASSIGNMENT_TARGET
+            if(creation) { eligible = creationTargets; code = ParserErrors.INVALID_SLOT_TARGET }
+            eligible.containsKey(target.kind).ifFalse(() => {
+                ParserErrors.signalParse(code, operator.start, operator.end)
+            })
+            cursor.advance()
+            cursor.skipNewlines()
+            child(parseExpression, (value) => {
+                if(creation) {
+                    answer(done, nodes.slotCreation(target, operator, value))
+                } else {
+                    answer(done, nodes.assignment(target, operator, value))
+                }
+            })
+        } else {
+            answer(done, target)
+        }
+    }
+    parseExpression = (done) => {
+        if(cursor.at(Kinds.CARET) || cursor.returnAhead()) {
+            explicit: cursor.at(Kinds.CARET)
+            keyword: cursor.advance()
+            if(explicit) { cursor.skipNewlines() }
+            child(parseExpression, (value) => { answer(done, nodes.nonLocalReturn(keyword, value)) })
+        } else {
+            if(cursor.multipleTargetsAhead()) {
+                parseMultipleSlotCreation(done)
+            } else {
+                parseBinary((target) => { parseMutation(target, done) })
+            }
+        }
+    }
+    result: null
+    parseSequence(Kinds.EOF, parseExpression, (items) => {
+        expect(Kinds.EOF)
+        result = nodes.program(sourceSize, items)
+    })
+    while(pending !== null) {
+        step: pending
+        pending = null
+        step()
+    }
+    result
+}

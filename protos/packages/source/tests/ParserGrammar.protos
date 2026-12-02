@@ -1,0 +1,671 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Grammar recognition: positive and negative fixtures for every grammar
+// family, precedence level, newline rule and contextual distinction. Each
+// accepted fixture is schema-validated and compared through the compact
+// structural rendering of ParserSupport.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Support: import("./ParserSupport.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+parses: (source, expected) => {
+    Support.parses(source, expected)
+}
+
+rejects: (source, diagnosticCode, first, last) => {
+    Support.rejects(source, diagnosticCode, first, last)
+}
+
+rejected: (source) => {
+    Support.rejected(source)
+}
+
+spanIs: (span, first, last) => {
+    require((span.start == first) && (span.end == last))
+}
+
+// Independent normative check of the complete return-rooted write tree.
+returnWrite: (source, kind, member, memberFirst, operatorFirst) => {
+    write: Support.only(source)
+    require(write.kind == kind)
+    spanIs(write, 0, source.size())
+    target: write.target
+    require(target.kind == "Member")
+    require(target.name == member)
+    spanIs(target.nameSpan, memberFirst, memberFirst + member.size())
+    spanIs(target, 0, memberFirst + member.size())
+    index: target.receiver
+    require(index.kind == "Index")
+    spanIs(index, 0, 9)
+    spanIs(index.bracketSpan, 6, 9)
+    require((index.receiver.kind == "Name") && (index.receiver.name == "return"))
+    spanIs(index.receiver, 0, 6)
+    require((index.index.kind == "Literal") && (index.index.literalKind == "NUMBER"))
+    require(index.index.value == "0")
+    spanIs(index.index, 7, 8)
+    spanIs(write.operatorSpan, operatorFirst, operatorFirst + 1)
+    require((write.value.kind == "Name") && (write.value.name == "x"))
+    spanIs(write.value, operatorFirst + 2, operatorFirst + 3)
+}
+
+tests: [
+    Test("required examples of the parser contract", () => {
+        parses("f(a: 1)", "Call(Name(f) [a: Literal(NUMBER 1)])")
+        parses("f((a: 1))", "Call(Name(f) [Group(Create(Name(a) Literal(NUMBER 1)))])")
+        rejects("f(a: 1, a: 2)", "DUPLICATE_ARGUMENT_LABEL", 8, 9)
+        rejects("(a, a) => a", "DUPLICATE_PARAMETER", 4, 5)
+        parses("(a, a): values", "MultiCreate([Name(a), Name(a)] Name(values))")
+        rejected("(a, b) = values")
+        rejects("a[0]: 1", "INVALID_SLOT_TARGET", 4, 5)
+        parses("a[0] = 1", "Assign(Index(Name(a) Literal(NUMBER 0)) Literal(NUMBER 1))")
+        rejects("foo(1,)", "UNEXPECTED_TOKEN", 6, 7)
+        rejects("super", "UNEXPECTED_EOF", 5, 5)
+        parses("super.true()", "SuperSend(true [])")
+        parses("obj.return()", "Call(Member(Name(obj) .return) [])")
+        parses("return[0] = x", "Assign(Index(Name(return) Literal(NUMBER 0)) Name(x))")
+        parses("return[0]", "Return(return Array[Literal(NUMBER 0)])")
+        rejects("() => {...base}", "UNEXPECTED_TOKEN", 7, 10)
+        parses("{...base}", "Object({...Name(base)})")
+        parses("%{1: a; 1: b}", "Map(%{Literal(NUMBER 1): Name(a), Literal(NUMBER 1): Name(b)})")
+        parses("match(subject) { a: b }", "Match(Name(subject) %{Name(a): Name(b)})")
+    }),
+    Test("operator precedence follows the normative ladder", () => {
+        parses("a || b && c == d < e | f ~ g & h << i + j * k",
+            "Binary(|| Name(a) Binary(&& Name(b) Binary(== Name(c) Binary(< Name(d) " +
+            "Binary(| Name(e) Binary(~ Name(f) Binary(& Name(g) Binary(<< Name(h) " +
+            "Binary(+ Name(i) Binary(* Name(j) Name(k)" + Support.repeat(")", 10))
+        parses("a * b + c << d & e ~ f | g >= h != i && j || k",
+            "Binary(|| Binary(&& Binary(!= Binary(>= Binary(| Binary(~ Binary(& Binary(<< " +
+            "Binary(+ Binary(* Name(a) Name(b)) Name(c)) Name(d)) Name(e)) Name(f)) Name(g)) " +
+            "Name(h)) Name(i)) Name(j)) Name(k))")
+        parses("a + b * c - d", "Binary(- Binary(+ Name(a) Binary(* Name(b) Name(c))) Name(d))")
+        parses("a === b !== c", "Binary(!== Binary(=== Name(a) Name(b)) Name(c))")
+        parses("a <= b > c >= d", "Binary(>= Binary(> Binary(<= Name(a) Name(b)) Name(c)) Name(d))")
+        parses("a / b % c >> d", "Binary(>> Binary(% Binary(/ Name(a) Name(b)) Name(c)) Name(d))")
+    }),
+    Test("binary operators associate left to right", () => {
+        parses("a - b - c", "Binary(- Binary(- Name(a) Name(b)) Name(c))")
+        parses("a << b << c", "Binary(<< Binary(<< Name(a) Name(b)) Name(c))")
+        parses("a ~ b ~ c", "Binary(~ Binary(~ Name(a) Name(b)) Name(c))")
+        parses("a | b | c", "Binary(| Binary(| Name(a) Name(b)) Name(c))")
+        sum: Support.only("a - b - c")
+        spanIs(sum.operatorSpan, 6, 7)
+        spanIs(sum.left.operatorSpan, 2, 3)
+    }),
+    Test("unary operators keep their spelling below postfix", () => {
+        parses("-a.b", "Unary(- Member(Name(a) .b))")
+        parses("! -a", "Unary(! Unary(- Name(a)))")
+        parses("-a * ~b", "Binary(* Unary(- Name(a)) Unary(~ Name(b)))")
+        parses("-\na", "Unary(- Name(a))")
+        parses("!f(x)[0]", "Unary(! Index(Call(Name(f) [Name(x)]) Literal(NUMBER 0)))")
+        negation: Support.only("~ -a")
+        spanIs(negation.operatorSpan, 0, 1)
+        spanIs(negation.operand.operatorSpan, 2, 3)
+    }),
+    Test("creation and assignment associate right to left at lowest precedence", () => {
+        parses("a: b: c", "Create(Name(a) Create(Name(b) Name(c)))")
+        parses("a = b = c", "Assign(Name(a) Assign(Name(b) Name(c)))")
+        parses("a = b || c", "Assign(Name(a) Binary(|| Name(b) Name(c)))")
+        parses("^a + b", "Return(^ Binary(+ Name(a) Name(b)))")
+        parses("^a = b", "Return(^ Assign(Name(a) Name(b)))")
+        parses("^\na", "Return(^ Name(a))")
+    }),
+    Test("write targets follow the final postfix operation", () => {
+        parses("a.b = c", "Assign(Member(Name(a) .b) Name(c))")
+        parses("a[0].b: c", "Create(Member(Index(Name(a) Literal(NUMBER 0)) .b) Name(c))")
+        parses("f().b: c", "Create(Member(Call(Name(f) []) .b) Name(c))")
+        parses("f()[0] = c", "Assign(Index(Call(Name(f) []) Literal(NUMBER 0)) Name(c))")
+        parses("this.x: 1", "Create(Member(Intrinsic(this) .x) Literal(NUMBER 1))")
+        parses("a.b[0] = 1", "Assign(Index(Member(Name(a) .b) Literal(NUMBER 0)) Literal(NUMBER 1))")
+    }),
+    Test("invalid write targets identify the write operator", () => {
+        rejects("a[0]: 1", "INVALID_SLOT_TARGET", 4, 5)
+        rejects("a.b[0]: 1", "INVALID_SLOT_TARGET", 6, 7)
+        rejects("a + b: c", "INVALID_SLOT_TARGET", 5, 6)
+        rejects("(a): 1", "INVALID_SLOT_TARGET", 3, 4)
+        rejects("f(): 1", "INVALID_SLOT_TARGET", 3, 4)
+        rejects("f() = 1", "INVALID_ASSIGNMENT_TARGET", 4, 5)
+        rejects("(a) = 1", "INVALID_ASSIGNMENT_TARGET", 4, 5)
+        rejects("1 = 2", "INVALID_ASSIGNMENT_TARGET", 2, 3)
+    }),
+    Test("multiple slot creation targets bare identifiers only", () => {
+        parses("(a, b): values", "MultiCreate([Name(a), Name(b)] Name(values))")
+        parses("(\n  a,\n  b\n): f()", "MultiCreate([Name(a), Name(b)] Call(Name(f) []))")
+        parses("((a, b): v)", "Group(MultiCreate([Name(a), Name(b)] Name(v)))")
+        parses("(a, b, c): d: e", "MultiCreate([Name(a), Name(b), Name(c)] Create(Name(d) Name(e)))")
+        creation: Support.only("(a, b): v")
+        spanIs(creation.targetSpan, 0, 6)
+        spanIs(creation.operatorSpan, 6, 7)
+        spanIs(creation.targets[1], 4, 5)
+    }),
+    Test("parenthesized identifier lists are not tuples", () => {
+        rejected("(a, b) = values")
+        rejected("(a, b)")
+        rejected("x: (a, b)")
+        rejected("foo((a, b))")
+        rejected("(a, b).name")
+        rejected("(a, ...b): v")
+        rejected("(a, b,): v")
+        rejected("(a, b.c): v")
+        rejects("(a): v", "INVALID_SLOT_TARGET", 3, 4)
+    }),
+    Test("logical newlines separate complete expressions only", () => {
+        parses("a: 1 +\n  2", "Create(Name(a) Binary(+ Literal(NUMBER 1) Literal(NUMBER 2)))")
+        parses("x:\n  value", "Create(Name(x) Name(value))")
+        parses("x =\n  value", "Assign(Name(x) Name(value))")
+        parses("a &&\n b", "Binary(&& Name(a) Name(b))")
+        parses("\n\na\n\n\nb\n\n", "Name(a); Name(b)")
+        parses("a\r\nb\rc\nd", "Name(a); Name(b); Name(c); Name(d)")
+        parses("a\r\n\r\n\rb", "Name(a); Name(b)")
+        rejects("a\n+ b", "UNEXPECTED_TOKEN", 2, 3)
+        rejected("x\n=> x + 1")
+        rejected("a\n== b")
+    }),
+    Test("semicolons separate expressions on one line only", () => {
+        parses("a: 1; b: 2", "Create(Name(a) Literal(NUMBER 1)); Create(Name(b) Literal(NUMBER 2))")
+        parses("a; b\nc", "Name(a); Name(b); Name(c)")
+        rejects("; a", "UNEXPECTED_TOKEN", 0, 1)
+        rejects("a;", "UNEXPECTED_EOF", 2, 2)
+        rejects("a;; b", "UNEXPECTED_TOKEN", 2, 3)
+        rejects("a; ; b", "UNEXPECTED_TOKEN", 3, 4)
+        rejects("a;\nb", "UNEXPECTED_TOKEN", 2, 3)
+        rejects("a;\r\n\r\nb", "UNEXPECTED_TOKEN", 2, 4)
+        rejects("a b", "UNEXPECTED_TOKEN", 2, 3)
+        rejects("a; // c\nb", "UNEXPECTED_TOKEN", 7, 8)
+    }),
+    Test("a leading structural dot continues the postfix chain", () => {
+        parses("result: object\n    .foo()\n    .bar()",
+            "Create(Name(result) Call(Member(Call(Member(Name(object) .foo) []) .bar) []))")
+        parses("x => x\n.foo()", "Closure(BARE [x] Call(Member(Name(x) .foo) []))")
+        parses("a.\nb", "Member(Name(a) .b)")
+        parses("a\r\n.b", "Member(Name(a) .b)")
+        rejected("a\n\n.b")
+        rejected("a // c\n\n.b")
+        rejected(".b")
+    }),
+    Test("comments and delimited layout", () => {
+        parses("a /* x\n y */ + b", "Binary(+ Name(a) Name(b))")
+        rejected("a // c\n+ b")
+        rejected("a /* c */ b")
+        parses("foo(\n  a,\n\n  b\n\n)", "Call(Name(foo) [Name(a), Name(b)])")
+        parses("array[\n  index\n]", "Index(Name(array) Name(index))")
+        parses("(\n  a +\n  b\n)", "Group(Binary(+ Name(a) Name(b)))")
+        parses("[\n a,\n b\n]", "Array[Name(a), Name(b)]")
+        rejected("foo(a\n b)")
+        rejected("foo(\n a,\n b,\n)")
+        rejected("foo(\n a\n ...rest\n)")
+    }),
+    Test("Unicode identifiers and Strings are scalar-positioned", () => {
+        parses("\u{10437}: '\u{1F600}'", "Create(Name(\u{10437}) Literal(STRING \u{1F600}))")
+        parses("caf\u{E9}.\u{65E5}()", "Call(Member(Name(caf\u{E9}) .\u{65E5}) [])")
+        member: Support.only("\u{1D400}.\u{1D401}")
+        spanIs(member.nameSpan, 2, 3)
+        rejects("\u{10437} \u{10437}", "UNEXPECTED_TOKEN", 2, 3)
+    }),
+    Test("reserved member names and intrinsic references", () => {
+        parses("a.this.context.super.true.false.null",
+            "Member(Member(Member(Member(Member(Member(Name(a) .this) .context) .super) .true) .false) .null)")
+        parses("this.x", "Member(Intrinsic(this) .x)")
+        parses("context", "Intrinsic(context)")
+        parses("args", "Name(args)")
+        parses("obj.return()", "Call(Member(Name(obj) .return) [])")
+        rejected("a.1")
+        rejected("this: 1")
+        rejected("true = 1")
+    }),
+    Test("super message sends", () => {
+        parses("super.true()", "SuperSend(true [])")
+        parses("super.super(a, b: 1)", "SuperSend(super [Name(a), b: Literal(NUMBER 1)])")
+        parses("super.foo()(x)", "Call(SuperSend(foo []) [Name(x)])")
+        parses("super.foo().bar", "Member(SuperSend(foo []) .bar)")
+        send: Support.only("super.foo(a)")
+        spanIs(send.nameSpan, 6, 9)
+        spanIs(send.argumentSpan, 9, 12)
+        rejects("super", "UNEXPECTED_EOF", 5, 5)
+        rejects("super.x", "UNEXPECTED_EOF", 7, 7)
+        rejects("f(super)", "UNEXPECTED_TOKEN", 7, 8)
+        rejected("x: super")
+        rejected("super.x = 1")
+        rejected("super.foo() { b }")
+        rejects("super.foo(a: 1, a: 2)", "DUPLICATE_ARGUMENT_LABEL", 16, 17)
+    }),
+    Test("Closure parameter forms", () => {
+        parses("x => x * 2", "Closure(BARE [x] Binary(* Name(x) Literal(NUMBER 2)))")
+        parses("() => value", "Closure(PARENTHESIZED [] Name(value))")
+        parses("(a, b) => a + b", "Closure(PARENTHESIZED [a, b] Binary(+ Name(a) Name(b)))")
+        parses("(a: 10, b) => a", "Closure(PARENTHESIZED [a: Literal(NUMBER 10), b] Name(a))")
+        parses("(a, b: 2, c) => a", "Closure(PARENTHESIZED [a, b: Literal(NUMBER 2), c] Name(a))")
+        parses("(first, ...rest) => rest", "Closure(PARENTHESIZED [first, ...rest] Name(rest))")
+        parses("(...items) => items", "Closure(PARENTHESIZED [...items] Name(items))")
+        parses("(\n  a,\n\n  b\n) => {\n  body\n}", "Closure(PARENTHESIZED [a, b] {Name(body)})")
+        parses("x =>\n  x + 1", "Closure(BARE [x] Binary(+ Name(x) Literal(NUMBER 1)))")
+        closure: Support.only("(a: 1, ...r) => a")
+        rest: closure.parameters[1]
+        require(rest.form == "REST")
+        spanIs(rest, 7, 11)
+        spanIs(rest.nameSpan, 10, 11)
+        spanIs(closure.parameters[0], 1, 5)
+    }),
+    Test("Closure body forms", () => {
+        parses("x => { value: x }", "Closure(BARE [x] {Create(Name(value) Name(x))})")
+        parses("x => ({ value: x })", "Closure(BARE [x] Group(Object({Create(Name(value) Name(x))})))")
+        parses("x => y => x + y", "Closure(BARE [x] Closure(BARE [y] Binary(+ Name(x) Name(y))))")
+        parses("(x => x * 2)(10)",
+            "Call(Group(Closure(BARE [x] Binary(* Name(x) Literal(NUMBER 2)))) [Literal(NUMBER 10)])")
+        parses("x => print(x); foo()", "Closure(BARE [x] Call(Name(print) [Name(x)])); Call(Name(foo) [])")
+        parses("x => print(x)\nfoo()", "Closure(BARE [x] Call(Name(print) [Name(x)])); Call(Name(foo) [])")
+        parses("x => this.value = x", "Closure(BARE [x] Assign(Member(Intrinsic(this) .value) Name(x)))")
+        parses("x => ^x", "Closure(BARE [x] Return(^ Name(x)))")
+        parses("f(x => x, y)", "Call(Name(f) [Closure(BARE [x] Name(x)), Name(y)])")
+        parses("() => {}", "Closure(PARENTHESIZED [] {})")
+    }),
+    Test("invalid Closure parameter lists", () => {
+        rejected("=> value")
+        rejected("a, b => a + b")
+        rejected("x: 10 => x")
+        rejected("...items => items")
+        rejected("(a,) => a")
+        rejected("(a b) => a")
+        rejected("(\n a\n b\n) => a")
+        rejected("(...rest, a) => a")
+        rejected("(a = 10, b) => a")
+        rejected("true => 1")
+        rejected("(a.b) => a")
+        rejected("(this) => a")
+        rejects("(a, a) => a", "DUPLICATE_PARAMETER", 4, 5)
+        rejects("(a, ...a) => a", "DUPLICATE_PARAMETER", 7, 8)
+        rejects("(a: 1, a) => a", "DUPLICATE_PARAMETER", 7, 8)
+    }),
+    Test("Closure bodies and object bodies stay distinct", () => {
+        rejects("() => {...base}", "UNEXPECTED_TOKEN", 7, 10)
+        parses("{...base}", "Object({...Name(base)})")
+        parses("{\n  ...base\n  name: 'Rex'\n}", "Object({...Name(base), Create(Name(name) Literal(STRING Rex))})")
+        parses("{ ...base; name: 1 }", "Object({...Name(base), Create(Name(name) Literal(NUMBER 1))})")
+        parses("{\n\n}", "Object({})")
+        rejected("{ ...base name: 1 }")
+        rejected("{ x: 10, y: 20 }")
+        rejected("x: ...value")
+        rejected("return ...value")
+        rejected("...a")
+        item: Support.only("{ ...base }").items[0]
+        require(item.form == "COMPOSITION")
+        spanIs(item, 2, 9)
+    }),
+    Test("parent expressions of object construction", () => {
+        parses("animal { name: 'Rex' }", "Object(Name(animal) {Create(Name(name) Literal(STRING Rex))})")
+        parses("this {}", "Object(Intrinsic(this) {})")
+        parses("lib.models.animal {}", "Object(Member(Member(Name(lib) .models) .animal) {})")
+        parses("(make()) {}", "Object(Group(Call(Name(make) [])) {})")
+        parses("(42) {}", "Object(Group(Literal(NUMBER 42)) {})")
+        parses("dog: animal {\n  name: 'Rex'\n}",
+            "Create(Name(dog) Object(Name(animal) {Create(Name(name) Literal(STRING Rex))}))")
+        object: Support.only("p { a }")
+        spanIs(object, 0, 7)
+        spanIs(object.bodySpan, 2, 7)
+        rejected("42 {}")
+        rejected("true {}")
+        rejected("'s' {}")
+        rejected("a[0] {}")
+        rejected("f() {} {}")
+    }),
+    Test("named arguments are recognized structurally", () => {
+        parses("f(object.a: 10)", "Call(Name(f) [Create(Member(Name(object) .a) Literal(NUMBER 10))])")
+        parses("f(a, ...b, c: 1)", "Call(Name(f) [Name(a), ...Name(b), c: Literal(NUMBER 1)])")
+        parses("f(a: b: 1)", "Call(Name(f) [a: Create(Name(b) Literal(NUMBER 1))])")
+        parses("f(a: 1, (a: 2))", "Call(Name(f) [a: Literal(NUMBER 1), Group(Create(Name(a) Literal(NUMBER 2)))])")
+        parses("f(return: x)", "Call(Name(f) [return: Name(x)])")
+        parses("f(a:\n  1)", "Call(Name(f) [a: Literal(NUMBER 1)])")
+        argument: Support.only("f(a: 1)").arguments[0]
+        require(argument.form == "NAMED")
+        spanIs(argument, 2, 6)
+        spanIs(argument.nameSpan, 2, 3)
+        spread: Support.only("f(...xs)").arguments[0]
+        require(spread.form == "SPREAD")
+        spanIs(spread, 2, 7)
+    }),
+    Test("duplicate explicit labels are rejected at the second label", () => {
+        rejects("f(a: 1, a: 2)", "DUPLICATE_ARGUMENT_LABEL", 8, 9)
+        rejects("[a: 1, a: 2]", "DUPLICATE_ARGUMENT_LABEL", 7, 8)
+        rejects("f(a: 1, b: 2, a: 3)", "DUPLICATE_ARGUMENT_LABEL", 14, 15)
+        rejects("if(a: 1, a: 2) { c }", "DUPLICATE_ARGUMENT_LABEL", 9, 10)
+        parses("f(a: 1) { b }", "Call(Name(f) [a: Literal(NUMBER 1)] {Name(b)})")
+        parses("f(a: 1, ...a)", "Call(Name(f) [a: Literal(NUMBER 1), ...Name(a)])")
+    }),
+    Test("invalid argument lists", () => {
+        rejects("foo(1,)", "UNEXPECTED_TOKEN", 6, 7)
+        rejected("foo(a b)")
+        rejected("foo(a ...rest)")
+        rejected("foo(,a)")
+        parses("foo() (x) { body }", "Call(Call(Name(foo) []) [Name(x)] {Name(body)})")
+        rejected("[a,]")
+        rejects("f(", "UNEXPECTED_EOF", 2, 2)
+    }),
+    Test("trailing bodies attach only without a separating newline", () => {
+        parses("foo() { body }", "Call(Name(foo) [] {Name(body)})")
+        parses("foo(a, b)    { body }", "Call(Name(foo) [Name(a), Name(b)] {Name(body)})")
+        parses("foo() /*\n c\n*/ { body }", "Call(Name(foo) [] {Name(body)})")
+        parses("foo()\n{ body }", "Call(Name(foo) []); Object({Name(body)})")
+        parses("foo()\n\n{ body }", "Call(Name(foo) []); Object({Name(body)})")
+        parses("foo() // c\n{ body }", "Call(Name(foo) []); Object({Name(body)})")
+        parses("c.ifTrue() { x }", "Call(Member(Name(c) .ifTrue) [] {Name(x)})")
+        parses("Point(a) { b }", "Call(Name(Point) [Name(a)] {Name(b)})")
+        parses("f() { a }.b", "Member(Call(Name(f) [] {Name(a)}) .b)")
+        rejected("foo();\n{ body }")
+        rejected("foo() { a: 1, b }")
+    }),
+    Test("Array construction is distinct from indexing", () => {
+        parses("[]", "Array[]")
+        parses("[a]", "Array[Name(a)]")
+        parses("[a, ...items, b]", "Array[Name(a), ...Name(items), Name(b)]")
+        parses("[a: 10]", "Array[a: Literal(NUMBER 10)]")
+        parses("[(a: 10)]", "Array[Group(Create(Name(a) Literal(NUMBER 10)))]")
+        parses("[a][0]", "Index(Array[Name(a)] Literal(NUMBER 0))")
+        parses("[[a], b]", "Array[Array[Name(a)], Name(b)]")
+        parses("a[0]", "Index(Name(a) Literal(NUMBER 0))")
+        index: Support.only("ab[0]")
+        spanIs(index.bracketSpan, 2, 5)
+        rejected("a[]")
+        rejected("a[0, 1]")
+    }),
+    Test("Map construction uses the entry-table grammar", () => {
+        parses("%{}", "Map(%{})")
+        parses("%{ key: value }", "Map(%{Name(key): Name(value)})")
+        parses("%{ k1: v1; k2: v2 }", "Map(%{Name(k1): Name(v1), Name(k2): Name(v2)})")
+        parses("%{\n  k1: v1\n\n  k2:\n    v2\n}", "Map(%{Name(k1): Name(v1), Name(k2): Name(v2)})")
+        parses("%{1: a; 1: b}", "Map(%{Literal(NUMBER 1): Name(a), Literal(NUMBER 1): Name(b)})")
+        parses("%{ a + b: c }", "Map(%{Binary(+ Name(a) Name(b)): Name(c)})")
+        parses("%{ a: b: c }", "Map(%{Name(a): Create(Name(b) Name(c))})")
+        parses("a % b", "Binary(% Name(a) Name(b))")
+        map: Support.only("%{ a: 1 }")
+        spanIs(map, 0, 9)
+        spanIs(map.table, 1, 9)
+        spanIs(map.table.entries[0], 3, 7)
+        rejected("%{ a: 1, b: 2 }")
+        rejected("%{ a: 1; }")
+        rejected("%{ ; a: 1 }")
+        rejected("%{ a }")
+        rejected("%{ ...a }")
+        rejected("%a")
+        rejected("%{ ^a: 1 }")
+    }),
+    Test("contextual if and else", () => {
+        parses("if(a) { b }", "If(Name(a) {Name(b)})")
+        parses("if(a) { b } else { c }", "If(Name(a) {Name(b)} else {Name(c)})")
+        parses("if(a: true) {\n    body()\n}", "If(Create(Name(a) Literal(TRUE)) {Call(Name(body) [])})")
+        parses("if(a) { b } else { c }.d", "Member(If(Name(a) {Name(b)} else {Name(c)}) .d)")
+        parses("if(a) { if(b) { c } else { d } }", "If(Name(a) {If(Name(b) {Name(c)} else {Name(d)})})")
+        parses("if(\n  a\n) /* c */ { b } /* d */ else /* e */ { c }", "If(Name(a) {Name(b)} else {Name(c)})")
+        conditional: Support.only("if(a) { b } else { c }")
+        spanIs(conditional, 0, 22)
+        spanIs(conditional.headerSpan, 2, 5)
+        spanIs(conditional.trueBody, 6, 11)
+        spanIs(conditional.elseSpan, 12, 16)
+        spanIs(conditional.falseBody, 17, 22)
+    }),
+    Test("other if spellings stay ordinary", () => {
+        parses("(if)(c) { b }", "Call(Group(Name(if)) [Name(c)] {Name(b)})")
+        parses("object.if(c) { b }", "Call(Member(Name(object) .if) [Name(c)] {Name(b)})")
+        parses("if(c)", "Call(Name(if) [Name(c)])")
+        parses("if(a, b) { c }", "Call(Name(if) [Name(a), Name(b)] {Name(c)})")
+        parses("if(...xs) { c }", "Call(Name(if) [...Name(xs)] {Name(c)})")
+        parses("if() { b }", "Call(Name(if) [] {Name(b)})")
+        parses("if(c)\n{ b }\nelse { d }", "Call(Name(if) [Name(c)]); Object({Name(b)}); Object(Name(else) {Name(d)})")
+        parses("if(a) { b }\nelse { c }", "If(Name(a) {Name(b)}); Object(Name(else) {Name(c)})")
+        rejected("if(a) { b } else c")
+        parses("if(a) { b } // c\nelse { c }; x", "If(Name(a) {Name(b)}); Object(Name(else) {Name(c)}); Name(x)")
+    }),
+    Test("contextual while", () => {
+        parses("while(a) { b }", "While(Name(a) {Name(b)})")
+        parses("while(a: 1) { b }", "While(Create(Name(a) Literal(NUMBER 1)) {Name(b)})")
+        parses("while { b }", "Object(Name(while) {Name(b)})")
+        parses("holder.while(c) { b }", "Call(Member(Name(holder) .while) [Name(c)] {Name(b)})")
+        parses("while(a, b) { c }", "Call(Name(while) [Name(a), Name(b)] {Name(c)})")
+        parses("while(c)\n{ b }", "Call(Name(while) [Name(c)]); Object({Name(b)})")
+        loop: Support.only("while(a) { b }")
+        spanIs(loop.headerSpan, 5, 8)
+        spanIs(loop.body, 9, 14)
+    }),
+    Test("contextual until", () => {
+        parses("{ b } until(c)", "Until({Name(b)} Name(c))")
+        parses("{\n  body()\n} until(done)", "Until({Call(Name(body) [])} Name(done))")
+        parses("{ b } until(c: 1)", "Until({Name(b)} Create(Name(c) Literal(NUMBER 1)))")
+        parses("{ b } /* c */ until(c)", "Until({Name(b)} Name(c))")
+        parses("{ b } until(c).d", "Member(Until({Name(b)} Name(c)) .d)")
+        parses("{ b } until(f(x, y))", "Until({Name(b)} Call(Name(f) [Name(x), Name(y)]))")
+        parses("{ b }.until(c)", "Call(Member(Object({Name(b)}) .until) [Name(c)])")
+        parses("{ b }\nuntil(c)", "Object({Name(b)}); Call(Name(until) [Name(c)])")
+        parses("until(c) { b }", "Call(Name(until) [Name(c)] {Name(b)})")
+        rejected("x => { b } until(c)")
+        rejected("({ b }) until(c)")
+        rejected("{ b } until(a, b)")
+        rejected("{ b } until()")
+        rejected("{ b } until(...a)")
+        rejected("{ b } until")
+        rejected("parent { b } until(c)")
+        rejects("{ ...base } until(c)", "UNEXPECTED_TOKEN", 2, 5)
+        loop: Support.only("{ b } until(c)")
+        spanIs(loop, 0, 14)
+        spanIs(loop.keywordSpan, 6, 11)
+        spanIs(loop.headerSpan, 11, 14)
+    }),
+    Test("contextual generic for", () => {
+        parses("for(item in items) { item }", "ForIn(item Name(items) {Name(item)})")
+        parses("for(\n  x in [a, b]\n) { x }", "ForIn(x Array[Name(a), Name(b)] {Name(x)})")
+        parses("for(key in f(a, b)) { key }", "ForIn(key Call(Name(f) [Name(a), Name(b)]) {Name(key)})")
+        parses("for(x in xs) { x }.y", "Member(ForIn(x Name(xs) {Name(x)}) .y)")
+        loop: Support.only("for(item in items) { item }")
+        spanIs(loop.binderSpan, 4, 8)
+        spanIs(loop.headerSpan, 3, 18)
+        spanIs(loop, 0, 27)
+        rejected("for(item in items)")
+        rejected("for(item in items)\n{ item }")
+        rejected("for(item in a, b) { c }")
+    }),
+    Test("contextual numeric for", () => {
+        parses("for(i, 0, 10) { i }", "ForRange(i Literal(NUMBER 0) Literal(NUMBER 10) _ {Name(i)})")
+        parses("for(i, 0, 10, 2) { i }",
+            "ForRange(i Literal(NUMBER 0) Literal(NUMBER 10) Literal(NUMBER 2) {Name(i)})")
+        parses("for(i, a: 1, a: 2) { c }",
+            "ForRange(i Create(Name(a) Literal(NUMBER 1)) Create(Name(a) Literal(NUMBER 2)) _ {Name(c)})")
+        parses("for(\n  i,\n  0,\n  n\n) { i }", "ForRange(i Literal(NUMBER 0) Name(n) _ {Name(i)})")
+        parses("for(i, a) { b }", "Call(Name(for) [Name(i), Name(a)] {Name(b)})")
+        parses("for(i, a, b, c, d) { e }",
+            "Call(Name(for) [Name(i), Name(a), Name(b), Name(c), Name(d)] {Name(e)})")
+        parses("for(...xs) { b }", "Call(Name(for) [...Name(xs)] {Name(b)})")
+        parses("for(i, ...rest) { b }", "Call(Name(for) [Name(i), ...Name(rest)] {Name(b)})")
+        parses("for(1, a, b) { c }", "Call(Name(for) [Literal(NUMBER 1), Name(a), Name(b)] {Name(c)})")
+        parses("for(i, a, b)", "Call(Name(for) [Name(i), Name(a), Name(b)])")
+        parses("for(i, a, b)\n{ c }", "Call(Name(for) [Name(i), Name(a), Name(b)]); Object({Name(c)})")
+        parses("(for)(i, a, b) { c }", "Call(Group(Name(for)) [Name(i), Name(a), Name(b)] {Name(c)})")
+        parses("holder.for(i, a, b) { c }",
+            "Call(Member(Name(holder) .for) [Name(i), Name(a), Name(b)] {Name(c)})")
+        loop: Support.only("for(i, 0, 9) { i }")
+        require(loop.binder == "i")
+        spanIs(loop.binderSpan, 4, 5)
+        spanIs(loop.headerSpan, 3, 12)
+    }),
+    Test("contextual match commits to the entry table", () => {
+        parses("match(flag: true) {\n    true: 11\n    Any: 23\n}",
+            "Match(Create(Name(flag) Literal(TRUE)) %{Literal(TRUE): Literal(NUMBER 11), Name(Any): Literal(NUMBER 23)})")
+        parses("match(s) {}", "Match(Name(s) %{})")
+        parses("match(s) { 0: { x: 10 }; 1: () => { x: 10 } }",
+            "Match(Name(s) %{Literal(NUMBER 0): Object({Create(Name(x) Literal(NUMBER 10))}), " +
+            "Literal(NUMBER 1): Closure(PARENTHESIZED [] {Create(Name(x) Literal(NUMBER 10))})})")
+        parses("match(s) { a: b }.c", "Member(Match(Name(s) %{Name(a): Name(b)}) .c)")
+        rejects("match(s) { b }", "UNEXPECTED_TOKEN", 13, 14)
+        rejected("match(s) { a: 1, b: 2 }")
+        rejected("match(s) { body() }")
+        parses("match(value)", "Call(Name(match) [Name(value)])")
+        parses("(match)(v) { b }", "Call(Group(Name(match)) [Name(v)] {Name(b)})")
+        parses("object.match(v) { b }", "Call(Member(Name(object) .match) [Name(v)] {Name(b)})")
+        parses("match(v, cb) { b }", "Call(Name(match) [Name(v), Name(cb)] {Name(b)})")
+        parses("match(...xs) { b }", "Call(Name(match) [...Name(xs)] {Name(b)})")
+        parses("match(v)\n{ b }", "Call(Name(match) [Name(v)]); Object({Name(b)})")
+        parses("pattern.match(subject)", "Call(Member(Name(pattern) .match) [Name(subject)])")
+        selection: Support.only("match(s) { a: b }")
+        spanIs(selection.headerSpan, 5, 8)
+        spanIs(selection.table, 9, 17)
+    }),
+    Test("contextual return recognition", () => {
+        parses("return x", "Return(return Name(x))")
+        parses("return x + y", "Return(return Binary(+ Name(x) Name(y)))")
+        parses("return(x)", "Return(return Group(Name(x)))")
+        parses("return (x) * 2", "Return(return Binary(* Group(Name(x)) Literal(NUMBER 2)))")
+        parses("return -x", "Return(return Unary(- Name(x)))")
+        parses("return ~x", "Return(return Unary(~ Name(x)))")
+        parses("return[0]", "Return(return Array[Literal(NUMBER 0)])")
+        parses("return { a: 1 }", "Return(return Object({Create(Name(a) Literal(NUMBER 1))}))")
+        parses("return (\n  calculate()\n)", "Return(return Group(Call(Name(calculate) [])))")
+        parses("return ^x", "Return(return Return(^ Name(x)))")
+        parses("return (a) => a", "Return(return Closure(PARENTHESIZED [a] Name(a)))")
+        parses("return /* c */ x", "Return(return Name(x))")
+        parses("return (%{ a: 1 })", "Return(return Group(Map(%{Name(a): Literal(NUMBER 1)})))")
+        parses("return super.f()", "Return(return SuperSend(f []))")
+        parses("return 'text'", "Return(return Literal(STRING text))")
+        exit: Support.only("return x")
+        require(exit.spelling == "return")
+        spanIs(exit.keywordSpan, 0, 6)
+        caret: Support.only("^x")
+        require(caret.spelling == "^")
+        spanIs(caret.keywordSpan, 0, 1)
+    }),
+    Test("other return spellings keep their ordinary meaning", () => {
+        parses("return", "Name(return)")
+        parses("return: x", "Create(Name(return) Name(x))")
+        parses("return = x", "Assign(Name(return) Name(x))")
+        parses("return => x", "Closure(BARE [return] Name(x))")
+        parses("return()", "Call(Name(return) [])")
+        parses("return(x, y)", "Call(Name(return) [Name(x), Name(y)])")
+        parses("return(...xs)", "Call(Name(return) [...Name(xs)])")
+        parses("return * 2", "Binary(* Name(return) Literal(NUMBER 2))")
+        parses("object.return(x)", "Call(Member(Name(object) .return) [Name(x)])")
+        parses("(return)(x)", "Call(Group(Name(return)) [Name(x)])")
+        parses("return[0] = x", "Assign(Index(Name(return) Literal(NUMBER 0)) Name(x))")
+        parses("return[0].name = x", "Assign(Member(Index(Name(return) Literal(NUMBER 0)) .name) Name(x))")
+        parses("return[0].name: x", "Create(Member(Index(Name(return) Literal(NUMBER 0)) .name) Name(x))")
+        parses("return[0].true = x", "Assign(Member(Index(Name(return) Literal(NUMBER 0)) .true) Name(x))")
+        parses("return[0].\nname = x", "Assign(Member(Index(Name(return) Literal(NUMBER 0)) .name) Name(x))")
+        parses("return\ncalculate()", "Name(return); Call(Name(calculate) [])")
+        parses("return // c\nx", "Name(return); Name(x)")
+        parses("return %{ a: 1 }", "Binary(% Name(return) Object({Create(Name(a) Literal(NUMBER 1))}))")
+        parses("return.foo()", "Call(Member(Name(return) .foo) [])")
+    }),
+    Test("return-rooted writes admit all six reserved member spellings", () => {
+        for(member in ["this", "context", "super", "true", "false", "null"]) {
+            for(prefix in ["return[0].", "return[0].\n"]) {
+                memberFirst: prefix.size()
+                returnWrite(prefix + member + " = x", "Assignment", member,
+                    memberFirst, memberFirst + member.size() + 1)
+                returnWrite(prefix + member + ": x", "SlotCreation", member,
+                    memberFirst, memberFirst + member.size())
+            }
+        }
+    }),
+    Test("the ordinary return member write also continues after DOT", () => {
+        returnWrite("return[0].\nname = x", "Assignment", "name", 11, 16)
+        returnWrite("return[0].\nname: x", "SlotCreation", "name", 11, 15)
+    }),
+    Test("grouped contextual return operands retain their written Groups", () => {
+        direct: Support.only("return true")
+        require((direct.kind == "NonLocalReturn") && (direct.spelling == "return"))
+        require((direct.expression.kind == "Literal") && (direct.expression.value === true))
+        grouped: Support.only("return(false)")
+        require((grouped.kind == "NonLocalReturn") && (grouped.expression.kind == "Group"))
+        require(grouped.expression.expression.value === false)
+        ungroupedArray: Support.only("return[0]")
+        require(ungroupedArray.expression.kind == "ArrayConstruction")
+        groupedArray: Support.only("return([0])")
+        require(groupedArray.expression.kind == "Group")
+        require(groupedArray.expression.expression.kind == "ArrayConstruction")
+        require(Support.only("return %{ a: null }").kind == "Binary")
+        groupedMap: Support.only("return (%{ a: null })")
+        require(groupedMap.expression.kind == "Group")
+        require(groupedMap.expression.expression.kind == "MapConstruction")
+    }),
+    Test("contextual headers preserve SlotCreation rather than named arguments", () => {
+        conditional: Support.only("if(flag: true) { null }")
+        require(conditional.kind == "ContextualIf")
+        require(conditional.condition.kind == "SlotCreation")
+        require(conditional.condition.target.name == "flag")
+        require(conditional.condition.value.value === true)
+        loop: Support.only("while(flag: false) { null }")
+        require(loop.condition.kind == "SlotCreation")
+        require(loop.condition.value.value === false)
+        selection: Support.only("match(subject: null) { true: false }")
+        require(selection.subject.kind == "SlotCreation")
+        require(selection.subject.value.value === null)
+        require(selection.table.entries[0].key.value === true)
+        require(selection.table.entries[0].value.value === false)
+        until: Support.only("{ null } until(flag: false)")
+        require(until.condition.kind == "SlotCreation")
+        require(until.condition.value.value === false)
+    }),
+    Test("named and grouped creation arguments preserve distinct records and values", () => {
+        named: Support.only("f(a: true)").arguments[0]
+        require((named.form == "NAMED") && (named.name == "a"))
+        require((named.expression.kind == "Literal") && (named.expression.value === true))
+        grouped: Support.only("f((a: false))").arguments[0]
+        require((grouped.form == "POSITIONAL") && (grouped.name === null))
+        require(grouped.expression.kind == "Group")
+        require(grouped.expression.expression.kind == "SlotCreation")
+        require(grouped.expression.expression.target.name == "a")
+        require(grouped.expression.expression.value.value === false)
+    }),
+    Test("written Closure parameter forms and literal bodies remain exact", () => {
+        bare: Support.only("x => true")
+        require(bare.parameterForm == "BARE")
+        spanIs(bare.parameterSpan, 0, 1)
+        spanIs(bare.arrowSpan, 2, 4)
+        require((bare.parameters[0].name == "x") && (bare.parameters[0].form == "PLAIN"))
+        require(bare.body.value === true)
+        parenthesized: Support.only("(x) => false")
+        require(parenthesized.parameterForm == "PARENTHESIZED")
+        spanIs(parenthesized.parameterSpan, 0, 3)
+        spanIs(parenthesized.arrowSpan, 4, 6)
+        require(parenthesized.body.value === false)
+        empty: Support.only("() => null")
+        require((empty.parameterForm == "PARENTHESIZED") && (empty.parameters.size() == 0))
+        spanIs(empty.parameterSpan, 0, 2)
+        require(empty.body.value === null)
+    }),
+    Test("actual Boolean and null payloads survive nested collection syntax", () => {
+        call: Support.only("f(true, false, null)")
+        require(call.arguments[0].expression.value === true)
+        require(call.arguments[1].expression.value === false)
+        require(call.arguments[2].expression.value === null)
+        array: Support.only("[[true, false, null]]").arguments[0].expression
+        require(array.arguments[0].expression.value === true)
+        require(array.arguments[1].expression.value === false)
+        require(array.arguments[2].expression.value === null)
+        table: Support.only("%{ true: false; false: null; null: true }").table
+        require((table.entries[0].key.value === true) && (table.entries[0].value.value === false))
+        require((table.entries[1].key.value === false) && (table.entries[1].value.value === null))
+        require((table.entries[2].key.value === null) && (table.entries[2].value.value === true))
+    }),
+    Test("contextual words remain ordinary identifiers elsewhere", () => {
+        parses("if: 1; while: 2; for: 3",
+            "Create(Name(if) Literal(NUMBER 1)); Create(Name(while) Literal(NUMBER 2)); Create(Name(for) Literal(NUMBER 3))")
+        parses("match: until; in: else", "Create(Name(match) Name(until)); Create(Name(in) Name(else))")
+        parses("a.in.else.until", "Member(Member(Member(Name(a) .in) .else) .until)")
+        parses("for => 1", "Closure(BARE [for] Literal(NUMBER 1))")
+    })
+]
+tests.freeze()

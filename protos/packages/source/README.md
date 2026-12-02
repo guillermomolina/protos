@@ -1,26 +1,27 @@
 # protos-source
 
 `protos-source` is an ordinary first-party Protos package that recognizes
-Protos source text losslessly and classifies it for presentation. It is
-written entirely in Protos: the lexer, the Unicode 17.0.0 property reader, NFC
-validation, malformed-source recovery and the highlight classifier are
-ordinary package source. It is not a Standard Library module and adds no
+Protos source text losslessly, classifies it for presentation, and parses its
+written syntax. It is written entirely in Protos: the lexer, Unicode 17.0.0
+property reader, NFC validation, malformed-source recovery, highlight classifier
+and parser are ordinary package source. It is not a Standard Library module and adds no
 `std:` import path.
 
-The package recognizes text only. It contains no parser, canonicalizer,
-compiler, syntax tree, semantic highlighter or editor protocol, and it never
-evaluates or executes the source it reads. Lexing needs no filesystem,
-network, clock or other I/O authority. The Java execution frontend of the
+The package recognizes text only. Its parser returns ordinary Surface AST
+records. It contains no canonicalizer, compiler, semantic highlighter or editor
+protocol, and it never evaluates or executes the source it reads. Recognition
+needs no filesystem, network, clock or other I/O authority. The Java execution frontend of the
 Protos runtime is unchanged and does not use this package.
 
 ## Exports
 
-`package.toml` exports exactly two MODULEs:
+`package.toml` exports exactly three MODULEs:
 
 | Export | Module directory | Purpose |
 |---|---|---|
 | `Lexer` | `Lexer/` | Lossless lexical recognition |
 | `Highlight` | `Highlight/` | Presentation runs built from one recovering lexer pass |
+| `Parser` | `Parser/` | Strict grammar recognition into a written Surface AST |
 
 Everything under `internal/`, `tests/` and `benchmarks/` is private to the
 package: a dependent package cannot reach it through `dep:`.
@@ -166,6 +167,137 @@ Adjacent runs never share a role. Roles:
 Highlighting produces no colors, markup or HTML. Argument errors and
 `LexerLimitError` failures propagate unchanged.
 
+## Parser
+
+```protos
+Parser: import("dep:source/Parser")
+parsed: Parser.parse(source)
+root: parsed.root
+kept: Parser.parse(source, retainSource: true)
+```
+
+The module exports exactly `parse`, `ParseError` and `ParserLimitError`.
+The complete signature is:
+
+```protos
+Parser.parse(source, retainSource: false, maxScalars: 262144,
+    maxPieces: 262145, maxRecords: 524290, maxDepth: 1024)
+```
+
+`source` must be a semantic String, `retainSource` canonical `true` or `false`,
+and all limits semantic Integers. `maxScalars` admits zero; the other limits
+must be at least one. Invalid arguments signal a fresh ordinary Error.
+No argument is coerced. Parsing requires no authority and never executes source,
+resolves imports or names, or changes the production Java frontend.
+
+Each successful invocation answers exactly `{ root, source, pieces }`. `root`
+is a Program covering the entire input, including exterior trivia. With
+retention disabled, `source` and `pieces` are null. With retention enabled,
+`source` is the original String and `pieces` the original unaltered lexer Array.
+Retention does not change the tree. Disabling retention removes those result
+references; it does not eliminate the lexer's temporary materialization cost.
+
+The parser calls the existing lexer once in strict mode before recognizing
+syntax. `LexicalError`, `LexerLimitError` and unrelated runtime errors propagate
+unchanged. Syntax failures signal fresh package-local `ParseError` occurrences
+with exactly `{ code, start, end }` payload slots. Codes are:
+
+- `UNEXPECTED_TOKEN`
+- `UNEXPECTED_EOF`
+- `INVALID_SLOT_TARGET`
+- `INVALID_ASSIGNMENT_TARGET`
+- `DUPLICATE_PARAMETER`
+- `DUPLICATE_ARGUMENT_LABEL`
+
+Intervals identify the unexpected token, offending write operator, or second
+duplicate identifier. EOF is the empty interval at `source.size()`. No partial
+Program or recovery result is returned.
+
+All coordinates are zero-based, half-open Unicode scalar offsets, including
+for supplementary characters and mixed CR/LF/CRLF input. Every labeled record
+has exactly `kind`, `start`, `end` plus its fields below. Span fields are ordinary
+records with exactly `start` and `end`. Other records cover their actual written
+syntax, including their delimiters and excluding unrelated exterior trivia.
+
+| Kind | Additional own fields |
+|---|---|
+| Program | expressions |
+| Literal | literalKind, value |
+| Name | name |
+| Intrinsic | name |
+| Group | expression |
+| Member | receiver, name, nameSpan |
+| Call | receiver, arguments, argumentSpan, trailingBody |
+| SuperSend | name, nameSpan, arguments, argumentSpan |
+| Index | receiver, index, bracketSpan |
+| ArrayConstruction | arguments |
+| MapConstruction | table |
+| Object | parentExpression, items, bodySpan |
+| Closure | parameters, parameterForm, parameterSpan, arrowSpan, body |
+| Unary | operator, operatorSpan, operand |
+| Binary | operator, operatorSpan, left, right |
+| SlotCreation | target, operatorSpan, value |
+| MultipleSlotCreation | targets, targetSpan, operatorSpan, value |
+| Assignment | target, operatorSpan, value |
+| NonLocalReturn | spelling, keywordSpan, expression |
+| ContextualIf | condition, headerSpan, trueBody, elseSpan, falseBody |
+| ContextualWhile | condition, headerSpan, body |
+| ContextualUntil | body, keywordSpan, condition, headerSpan |
+| ContextualFor | form, binder, binderSpan, headerSpan, iterable, initial, terminal, step, body |
+| ContextualMatch | subject, headerSpan, table |
+| BracedBody | expressions |
+| Argument | form, name, nameSpan, expression |
+| Parameter | form, name, nameSpan, defaultValue |
+| ObjectItem | form, expression |
+| MapTable | entries |
+| MapEntry | key, value |
+
+Sequences are ordered ordinary Arrays; empty sequences are fresh Arrays.
+Optional fields always exist and use null for absence. Records and structural
+Arrays are mutable ordinary objects, independent between invocations. There is
+no node prototype hierarchy, hidden public accounting field, cursor, parent
+pointer, execution Context or visitor protocol.
+
+`Literal.literalKind` is `NUMBER`, `STRING`, `TRUE`, `FALSE` or `NULL`.
+NUMBER preserves the original spelling String without numeric conversion;
+STRING reuses the lexer's decoded String; the other values are canonical
+`true`, `false` and `null`. `Intrinsic.name` is `this` or `context`; `args`
+is an ordinary Name. Member names and unary/binary operator spellings remain
+as written. Groups are preserved.
+
+`Closure.parameterForm` is `BARE` or `PARENTHESIZED`. Its body is the actual
+expression or BracedBody. `Parameter.form` is `PLAIN`, `DEFAULT` or `REST`;
+only DEFAULT has a non-null `defaultValue`. `Argument.form` is `POSITIONAL`,
+`NAMED` or `SPREAD`; only NAMED has non-null `name` and `nameSpan`.
+`Call.trailingBody` is a separate BracedBody or null, never a synthetic Argument.
+`ObjectItem.form` distinguishes `EXPRESSION` and `COMPOSITION`.
+`Object.parentExpression` is null when no parent is written.
+
+Contextual forms preserve their written headers and bodies rather than creating
+synthetic closures or protocol calls. `NonLocalReturn.spelling` is `^` or
+`return`. The optional `elseSpan` and `falseBody` of ContextualIf are both null
+or both present. `ContextualFor.form` is `GENERIC` or `NUMERIC`; its binder is
+the written identifier String with `binderSpan`. GENERIC uses `iterable` and
+null numeric fields; NUMERIC uses `initial`, `terminal`, an optional `step` and
+null `iterable`. MapConstruction and ContextualMatch contain a MapTable covering
+the written braces. MultipleSlotCreation contains ordered Name targets.
+This representation precedes canonicalization; no written operation is lowered.
+
+Limits are inclusive. `maxPieces` includes EOF. `maxRecords` counts all labeled
+records, including Program and auxiliary Argument, Parameter, ObjectItem,
+MapTable and MapEntry records, but excludes spans, Arrays, pieces and the result
+wrapper. Before nested recognition or record allocation, admission also counts
+committed enclosing records still awaiting construction and the next child,
+without counting the reserved Program twice or recounting completed operands.
+`maxDepth` counts record nesting, with Program at depth one and
+child-bearing auxiliary records participating. Empty input fits `(1, 1)`, `x`
+needs `(2, 2)` and `(x)` needs `(3, 3)`. Structural failures signal a fresh
+`ParserLimitError` with `{ limit, maximum }`, where limit is `maxRecords` or
+`maxDepth`. Contextual lookahead builds no abandoned records. Private subtree
+heights avoid repeated tree walks, delimiter partners are indexed once, flat
+lists use ArrayBuilder, and nested recognition runs through explicit private
+grammar continuations instead of growing the host stack.
+
 ## Consuming the package
 
 Consumers pin the package through the ordinary package mechanism and import
@@ -302,3 +434,121 @@ none of the others has been reported as passed merely by existing.
    protos run --allow-clock benchmarks/Run 5
    protos run --allow-clock --allow-filesystem=<dir> benchmarks/Run 5 <file>...
    ```
+
+## Parser acceptance and measurements
+
+Inspect both the staged and unstaged delta and check whitespace first:
+
+```sh
+git diff --cached --check
+git diff --check
+```
+
+Run each stage separately and stop at its first failure. Select the named JUnit
+method rather than the entire class, so a completed package-contract run is not
+repeated by the bounded or exhaustive differential command.
+
+**1. Compile Java tests without executing tests.**
+
+```sh
+mvn -DskipTests test-compile
+```
+
+**2. Execute the package contracts once.** This method runs the existing lexer,
+Unicode and highlight suites plus ParserContract, ParserGrammar and ParserLimits.
+It requires actual PASS records from all three parser suites and a consistent,
+nonzero SUMMARY. A separate direct `tests/Run` invocation is unnecessary.
+
+```sh
+mvn test -Dtest='ProtosI189ParserDifferentialTest#packageContractsExecuteEveryParserSuite'
+```
+
+**3. Execute the bounded strict differential once.** Fixtures are batched through
+the real dependent-package route and complete normalized Surface trees are
+compared with the Java tooling parser. Literal projection compares actual true,
+false and null payloads, not just the literal discriminator. The oracle only
+tokenizes and parses: corpus text is never compiled or executed.
+
+```sh
+mvn test -Dtest='ProtosI189ParserDifferentialTest#boundedGrammarCorpusMatchesTheJavaOracleInOnePackageRun'
+```
+
+The differential fixtures deliberately retain two currently known Java-oracle
+discrepancies found by source inspection: `return[0].true = x` and
+`return[0].\nname = x` must be ordinary Assignments under the grammar's contextual
+return mutation-target exclusion. The existing Java `TokenCursor` only skips a
+DOT followed immediately by IDENTIFIER in that lookahead, and consequently
+recognizes a NonLocalReturn for these cases. The package parser handles reserved
+member names and the grammatical continuation after DOT. These inputs remain
+in the bounded full-tree comparison, with no mismatch allowlist; acceptance
+cannot be declared green while the discrepancy persists. Production Java is
+outside this change's authorized scope. The specification is unchanged.
+
+These discrepancies remain a separate unresolved strict-differential acceptance
+blocker. Passing package contracts or installed smoke does not discharge it or
+constitute complete I189 acceptance.
+
+**4. Explicitly opt into the exhaustive differential.** This is a more expensive
+repository-wide gate; run it after focal reconciliation. It includes repository
+packages, the parser's and lexer's own sources, and Protos fences extracted by
+the existing Markdown implementation. Sources under this package's Parser,
+Lexer, Highlight, internal, tests and benchmarks directories must parse
+successfully (`Expect.VALID`), even if both parsers would otherwise reject them.
+`ownAccepted` counts successful own-source full-tree comparisons independently
+of the other accepted/rejected and extracted-block counts. Deliberate malformed
+fixtures and exact-byte lexical fidelity data elsewhere remain in the corpus;
+they are compared without assuming that each is a valid complete Program.
+Documentation fragments likewise retain their independent classification.
+Every explicit exclusion is reported.
+
+```sh
+mvn test -Dtest='ProtosI189ParserDifferentialTest#exhaustiveRepositoryCorpusMatchesTheJavaOracle' -Dprotos.sourceParser.exhaustive=true
+```
+
+**5. Check installed JVM/Native acceptance and structural parity.**
+
+Installed acceptance builds nothing. Supply an existing launcher. Native mode
+requires an installed Native distribution outside the checkout. The optional
+opposite-mode launcher runs the same contracts and fixtures and requires exact
+structural projection equality; independent exit codes alone do not claim parity:
+
+```sh
+python3 scripts/i189-source-parser-native-smoke.py /jvm-root/bin/protos --mode jvm
+python3 scripts/i189-source-parser-native-smoke.py /native-root/bin/protos --mode native --compare-executable /jvm-root/bin/protos
+```
+
+**6. Measure only after functional reconciliation.** Neither measurements nor
+independent successful smoke runs replace strict differential acceptance.
+The benchmark builds each workload before timing and reports source size, piece
+count, labeled record count, retention, repetitions, warm-up versus measurement,
+and nanoseconds, consuming actual results in a checksum. The lexer baseline and
+full parse modes are measured separately; their difference is not an exact
+parser-only measurement. Clock authority exists only in this harness:
+
+```sh
+(cd protos/packages/source && /jvm-root/bin/protos run --allow-clock benchmarks/ParserRun 5 2)
+(cd protos/packages/source && /native-root/bin/protos run --allow-clock benchmarks/ParserRun 5 2)
+```
+
+For JVM allocation samples, existing launcher JVM-option forwarding can record
+JFR without adding parser instrumentation:
+
+```sh
+(cd protos/packages/source && JAVA_TOOL_OPTIONS='-XX:StartFlightRecording=filename=/tmp/source-parser.jfr,settings=profile,dumponexit=true' /jvm-root/bin/protos run --allow-clock benchmarks/ParserRun 5 2)
+jfr summary /tmp/source-parser.jfr
+jfr print --events jdk.ObjectAllocationSample /tmp/source-parser.jfr
+```
+
+Allocation samples are not exact allocation totals or retained-heap sizes.
+For retained-heap inspection, use the existing JVM's `jcmd <pid> GC.heap_dump
+/tmp/source-parser.hprof` while the measured process is alive, and inspect its
+retaining paths with the available heap-analysis tooling. The benchmark does
+not keep all previous parse results alive or report fabricated memory numbers.
+The existing explicit compilation audit is `make check-truffle-compilation`;
+Native availability alone is not evidence of guest Tier-2 compilation.
+After focused acceptance is reconciled, use the repository's applicable
+`make check` and integrated validation gate. The current fail-closed impact
+selector classifies the new package and acceptance-script paths as `FULL`, so
+final functional validation is `make test-all`. Do not repeat the expensive
+exhaustive I185 Unicode conformance gate for this additive parser change.
+No execution result is claimed here.

@@ -1,0 +1,53 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private package-local parser Error prototypes and diagnostic codes.
+//!
+//! Every failure signals a fresh occurrence that delegates to its prototype;
+//! the prototypes themselves are never signalled.
+
+ParseError: Error {}
+ParserLimitError: Error {}
+
+UNEXPECTED_TOKEN: "UNEXPECTED_TOKEN"
+UNEXPECTED_EOF: "UNEXPECTED_EOF"
+INVALID_SLOT_TARGET: "INVALID_SLOT_TARGET"
+INVALID_ASSIGNMENT_TARGET: "INVALID_ASSIGNMENT_TARGET"
+DUPLICATE_PARAMETER: "DUPLICATE_PARAMETER"
+DUPLICATE_ARGUMENT_LABEL: "DUPLICATE_ARGUMENT_LABEL"
+
+// Signals a fresh ParseError for the scalar interval [first, last).
+signalParse: (diagnosticCode, first, last) => {
+    occurrence: ParseError {
+        code: diagnosticCode
+        start: first
+        end: last
+    }
+    occurrence.signal()
+}
+
+// Signals a fresh ParserLimitError naming the exceeded structural bound.
+signalLimit: (limitName, bound) => {
+    occurrence: ParserLimitError {
+        limit: limitName
+        maximum: bound
+    }
+    occurrence.signal()
+}
+
+// Signals a fresh ordinary Error for an argument outside its exact domain.
+signalArgument: () => {
+    Error().signal()
+}

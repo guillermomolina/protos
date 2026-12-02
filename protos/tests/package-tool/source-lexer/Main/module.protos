@@ -26,6 +26,13 @@
 //   markdown <b64>...        framed records per `protos` fenced block
 //   files <path>...          framed records per granted file (exact bytes)
 //   markdown-files <path>... framed records per block of granted documents
+//   parse-smoke              bounded parser checks, PASS/FAIL lines only
+//   parse-isolation          parser module state in one independent Process
+//   parse <b64>...           framed parser records per source
+//   parse-files <path>...    framed parser records per granted file
+//   parse-markdown <b64>...  framed parser records per `protos` fenced block
+//   parse-markdown-files <path>...
+//                            framed parser records per block of granted files
 //
 // File modes need `--allow-filesystem=<dir>`; paths are relative to it.
 //
@@ -33,10 +40,15 @@
 // `BLOCK k <b64>` after `DOCUMENT i count`), then `STRICT OK n` with n `P`
 // lines or `STRICT REJECT code start end`, `RECOVER n d` with n `R` and d `D`
 // lines, `HIGHLIGHT n d` with n `H` and d `HD` lines, and `END`. The last line
-// of every framed mode is `DONE count`.
+// of every framed mode is `DONE count`. Parser modes frame each source as
+// `INPUT i` (or `BLOCK k <b64>`), then exactly one of `PARSE OK <tree>`,
+// `PARSE LEXICAL code start end`, `PARSE SYNTAX code start end` or
+// `PARSE LIMIT limit maximum`, and `END`. `<tree>` is the test-local
+// projection described at `projection` below.
 
 Lexer: import("dep:source/Lexer")
 Highlight: import("dep:source/Highlight")
+Parser: import("dep:source/Parser")
 Base64url: import("std:text/base64url")
 Markdown: import("std:markdown")
 Files: import("std:io/files")
@@ -64,6 +76,8 @@ check: (name, condition) => {
 // Corpus records use explicit bounds above the default operation bounds.
 corpusScalars: 16777216
 corpusPieces: 16777217
+corpusRecords: 33554434
+corpusDepth: 2048
 
 // Base64url of the UTF-8 encoding of `text`; "." for the empty String.
 field: (text) => {
@@ -209,7 +223,7 @@ collectBlocks = (node, found) => {
 
 // Emits the framed records of every `protos` block of the exact `document`;
 // the lexer input is the parser's code-block value.
-documentRecords: (ordinal, document) => {
+documentRecords: (ordinal, document, emitter: records) => {
     found: { values: Map(); count: 0 }
     collector: {
         add: (value) => {
@@ -223,9 +237,175 @@ documentRecords: (ordinal, document) => {
     block: 0
     while(block < found.count) {
         emit("BLOCK " + decimal(block) + " " + field(found.values[block]))
-        records(found.values[block])
+        emitter(found.values[block])
         block = block + 1
     }
+    null
+}
+
+// Parser projection (test-local acceptance transport only). A record is
+// `(Kind start end field...)`; its fields follow the record schema in order:
+// records nest, Arrays are `[a b ...]`, spans are `start:end`, names and
+// String payloads are Base64url fields, discriminators and operators are
+// written raw, and null is `_`. Built iteratively so deep trees need no guest
+// recursion.
+projectionSchema: Map()
+projectionSchema["Program"] = [["expressions", "nodes"]]
+projectionSchema["Literal"] = [["literalKind", "word"], ["value", "value"]]
+projectionSchema["Name"] = [["name", "text"]]
+projectionSchema["Intrinsic"] = [["name", "word"]]
+projectionSchema["Group"] = [["expression", "node"]]
+projectionSchema["Member"] = [["receiver", "node"], ["name", "text"], ["nameSpan", "span"]]
+projectionSchema["Call"] = [["receiver", "node"], ["arguments", "nodes"], ["argumentSpan", "span"],
+    ["trailingBody", "node"]]
+projectionSchema["SuperSend"] = [["name", "text"], ["nameSpan", "span"], ["arguments", "nodes"],
+    ["argumentSpan", "span"]]
+projectionSchema["Index"] = [["receiver", "node"], ["index", "node"], ["bracketSpan", "span"]]
+projectionSchema["ArrayConstruction"] = [["arguments", "nodes"]]
+projectionSchema["MapConstruction"] = [["table", "node"]]
+projectionSchema["Object"] = [["parentExpression", "node"], ["items", "nodes"], ["bodySpan", "span"]]
+projectionSchema["Closure"] = [["parameters", "nodes"], ["parameterForm", "word"],
+    ["parameterSpan", "span"], ["arrowSpan", "span"], ["body", "node"]]
+projectionSchema["Unary"] = [["operator", "word"], ["operatorSpan", "span"], ["operand", "node"]]
+projectionSchema["Binary"] = [["operator", "word"], ["operatorSpan", "span"], ["left", "node"],
+    ["right", "node"]]
+projectionSchema["SlotCreation"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+projectionSchema["MultipleSlotCreation"] = [["targets", "nodes"], ["targetSpan", "span"],
+    ["operatorSpan", "span"], ["value", "node"]]
+projectionSchema["Assignment"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+projectionSchema["NonLocalReturn"] = [["spelling", "word"], ["keywordSpan", "span"],
+    ["expression", "node"]]
+projectionSchema["ContextualIf"] = [["condition", "node"], ["headerSpan", "span"],
+    ["trueBody", "node"], ["elseSpan", "span"], ["falseBody", "node"]]
+projectionSchema["ContextualWhile"] = [["condition", "node"], ["headerSpan", "span"], ["body", "node"]]
+projectionSchema["ContextualUntil"] = [["body", "node"], ["keywordSpan", "span"],
+    ["condition", "node"], ["headerSpan", "span"]]
+projectionSchema["ContextualFor"] = [["form", "word"], ["binder", "text"], ["binderSpan", "span"],
+    ["headerSpan", "span"], ["iterable", "node"], ["initial", "node"], ["terminal", "node"],
+    ["step", "node"], ["body", "node"]]
+projectionSchema["ContextualMatch"] = [["subject", "node"], ["headerSpan", "span"], ["table", "node"]]
+projectionSchema["BracedBody"] = [["expressions", "nodes"]]
+projectionSchema["Argument"] = [["form", "word"], ["name", "text"], ["nameSpan", "span"],
+    ["expression", "node"]]
+projectionSchema["Parameter"] = [["form", "word"], ["name", "text"], ["nameSpan", "span"],
+    ["defaultValue", "node"]]
+projectionSchema["ObjectItem"] = [["form", "word"], ["expression", "node"]]
+projectionSchema["MapTable"] = [["entries", "nodes"]]
+projectionSchema["MapEntry"] = [["key", "node"], ["value", "node"]]
+projectionSchema.freeze()
+
+projection: (rootNode) => {
+    bytes: Encoding.UTF8.encode("")
+    append: (text) => {
+        for(octet in Encoding.UTF8.encode(text)) {
+            bytes.add(octet)
+        }
+        null
+    }
+    // Pending work, last in first out: Strings are written, records expanded.
+    pending: Map()
+    count: 0
+    push: (item) => {
+        pending[count] = item
+        count = count + 1
+        null
+    }
+    push(rootNode)
+    while(count > 0) {
+        count = count - 1
+        item: pending[count]
+        if(String.recognizes(item)) {
+            append(item)
+        } else {
+            append("(" + item.kind + " " + decimal(item.start) + " " + decimal(item.end))
+            push(")")
+            fields: projectionSchema[item.kind]
+            position: fields.size() - 1
+            while(position >= 0) {
+                slot: fields[position][0]
+                role: fields[position][1]
+                value: item.slotValue(slot)
+                if(value === null) {
+                    push(" _")
+                } else {
+                    if(role == "node") {
+                        push(value)
+                        push(" ")
+                    }
+                    if(role == "nodes") {
+                        push("]")
+                        child: value.size() - 1
+                        while(child >= 0) {
+                            push(value[child])
+                            if(child > 0) {
+                                push(" ")
+                            }
+                            child = child - 1
+                        }
+                        push(" [")
+                    }
+                    if(role == "span") {
+                        push(" " + decimal(value.start) + ":" + decimal(value.end))
+                    }
+                    if(role == "text") {
+                        push(" " + field(value))
+                    }
+                    if(role == "word") {
+                        push(" " + value)
+                    }
+                    if(role == "value") {
+                        if((item.literalKind == "NUMBER") || (item.literalKind == "STRING")) {
+                            push(" " + field(value))
+                        } else {
+                            if(value === true) {
+                                push(" true")
+                            } else {
+                                if(value === false) {
+                                    push(" false")
+                                } else {
+                                    // null was handled above; no other literal
+                                    // payload is valid for these discriminators.
+                                    fail()
+                                }
+                            }
+                        }
+                    }
+                }
+                position = position - 1
+            }
+        }
+    }
+    Encoding.UTF8.decode(bytes)
+}
+
+// Emits the framed parser record of one source.
+parseRecords: (source) => {
+    outcome: null
+    Lexer.LexicalError.handle(() => {
+        Lexer.LexerLimitError.handle(() => {
+            Parser.ParseError.handle(() => {
+                Parser.ParserLimitError.handle(() => {
+                    parsed: Parser.parse(source, maxScalars: corpusScalars, maxPieces: corpusPieces,
+                        maxRecords: corpusRecords, maxDepth: corpusDepth)
+                    outcome = "PARSE OK " + projection(parsed.root)
+                }, (error) => {
+                    outcome = "PARSE LIMIT " + error.limit + " " + decimal(error.maximum)
+                    null
+                })
+            }, (error) => {
+                outcome = "PARSE SYNTAX " + error.code + " " + decimal(error.start) + " " + decimal(error.end)
+                null
+            })
+        }, (error) => {
+            outcome = "PARSE LIMIT " + error.limit + " " + decimal(error.maximum)
+            null
+        })
+    }, (error) => {
+        outcome = "PARSE LEXICAL " + error.code + " " + decimal(error.start) + " " + decimal(error.end)
+        null
+    })
+    emit(outcome)
+    emit("END")
     null
 }
 
@@ -272,6 +452,63 @@ smoke: () => {
         Lexer.lex("process.exit(1)\nfail()").pieces.size() == 11)
     boundary()
     emit("SOURCE-LEXER-SMOKE PASS")
+    0
+}
+
+// Bounded parser checks through the dependency export, with no grants.
+parseSmoke: () => {
+    check("parser exports", Parser.hasSlot("parse") && Parser.hasSlot("ParseError") &&
+        Parser.hasSlot("ParserLimitError") && (Parser.slotNames().size() == 3))
+    parsed: Parser.parse("x: 1 + 2")
+    root: parsed.root
+    check("program root", (root.kind == "Program") && (root.start == 0) && (root.end == 8))
+    creation: root.expressions[0]
+    check("slot creation tree", (creation.kind == "SlotCreation") && (creation.value.kind == "Binary") &&
+        (creation.value.operator == "+") && (creation.value.right.value == "2"))
+    check("retention disabled", (parsed.source === null) && (parsed.pieces === null))
+    source: "a /* c */ + '\u{1F600}'\r\n"
+    kept: Parser.parse(source, retainSource: true)
+    parts: Array()
+    for(piece in kept.pieces) {
+        parts = Array(...parts, piece.rawText)
+    }
+    check("retained pieces reconstruct the source", (kept.source === source) && ("".concat(...parts) == source))
+    check("scalar positions", kept.root.expressions[0].right.start == 12)
+    check("contextual if", Parser.parse("if(a: 1) { b } else { c }").root.expressions[0].kind == "ContextualIf")
+    check("named argument", Parser.parse("f(a: 1)").root.expressions[0].arguments[0].form == "NAMED")
+    check("trailing body", Parser.parse("f() { b }").root.expressions[0].trailingBody.kind == "BracedBody")
+    syntax: Parser.ParseError.handle(() => { Parser.parse("a b"); null }, (error) => { error })
+    check("syntax failure", (syntax.code == "UNEXPECTED_TOKEN") && (syntax.start == 2) && (syntax.end == 3))
+    duplicate: Parser.ParseError.handle(() => { Parser.parse("f(a: 1, a: 2)"); null }, (error) => { error.code })
+    check("duplicate label", duplicate == "DUPLICATE_ARGUMENT_LABEL")
+    eof: Parser.ParseError.handle(() => { Parser.parse("f("); null }, (error) => { error.code })
+    check("unexpected end", eof == "UNEXPECTED_EOF")
+    records: Parser.ParserLimitError.handle(() => { Parser.parse("x", maxRecords: 1); null }, (error) => { error.limit })
+    check("record limit", records == "maxRecords")
+    depth: Parser.ParserLimitError.handle(() => { Parser.parse("(x)", maxDepth: 2); null }, (error) => { error.limit })
+    check("depth limit", depth == "maxDepth")
+    lexical: Lexer.LexicalError.handle(() => { Parser.parse("a @"); null }, (error) => { error.code })
+    check("lexical failure propagates", lexical == "INVALID_SYMBOLIC_OPERATOR")
+    effects: Parser.parse("import(\"std:io\")\nprocess.exit(1)\nfail()\nError().signal()")
+    check("effects are not executed", effects.root.expressions.size() == 4)
+    check("fresh results", Parser.parse("a").root !== Parser.parse("a").root)
+    check("parser module identity", import("dep:source/Parser") === Parser)
+    hidden: true
+    for(specifier in ["dep:source/ParserEngine", "dep:source/internal/ParserEngine.protos",
+            "dep:source/tests/ParserContract.protos"]) {
+        reached: Error.handle(() => {
+            import(specifier)
+            true
+        }, (error) => {
+            false
+        })
+        if(reached) {
+            hidden = false
+        }
+    }
+    check("parser private sources are not dependency exports", hidden)
+    check("no parser private surface", !Parser.hasSlot("ParserEngine") && !Parser.hasSlot("Lexer"))
+    emit("SOURCE-PARSER-SMOKE PASS")
     0
 }
 
@@ -345,6 +582,50 @@ if((mode == "markdown") || (mode == "markdown-files")) {
             documentRecords(index - 1, exactText(Base64url.decode(arguments[index])))
         } else {
             documentRecords(index - 1, grantedText(arguments[index]))
+        }
+        index = index + 1
+    }
+    emit("DONE " + decimal(arguments.size() - 1))
+}
+if(mode == "parse-isolation") {
+    known = true
+    if(Parser.ParseError.hasSlot("isolationMarker")) {
+        emit("MARKER PRESENT")
+    } else {
+        emit("MARKER ABSENT")
+    }
+    Parser.ParseError.isolationMarker: true
+    check("parser marker set in this Process", Parser.ParseError.hasSlot("isolationMarker"))
+    emit("SOURCE-PARSER-ISOLATION PASS")
+}
+if(mode == "parse-smoke") {
+    known = true
+    outcome = parseSmoke()
+}
+if((mode == "parse") || (mode == "parse-files")) {
+    (arguments.size() > 1).ifFalse(() => { fail() })
+    known = true
+    index: 1
+    while(index < arguments.size()) {
+        emit("INPUT " + decimal(index - 1))
+        if(mode == "parse") {
+            parseRecords(exactText(Base64url.decode(arguments[index])))
+        } else {
+            parseRecords(grantedText(arguments[index]))
+        }
+        index = index + 1
+    }
+    emit("DONE " + decimal(arguments.size() - 1))
+}
+if((mode == "parse-markdown") || (mode == "parse-markdown-files")) {
+    (arguments.size() > 1).ifFalse(() => { fail() })
+    known = true
+    index: 1
+    while(index < arguments.size()) {
+        if(mode == "parse-markdown") {
+            documentRecords(index - 1, exactText(Base64url.decode(arguments[index])), parseRecords)
+        } else {
+            documentRecords(index - 1, grantedText(arguments[index]), parseRecords)
         }
         index = index + 1
     }

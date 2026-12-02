@@ -1,0 +1,344 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private per-operation cursor over the significant lexer pieces.
+//!
+//! Horizontal whitespace and comments are dropped; NEWLINE, EOF and every
+//! grammar token are kept, by reference, in source order. Indexing is
+//! zero-based and the cursor never moves past the final EOF token.
+//!
+//! One delimiter index, built in a single linear pass, pairs each matched
+//! opening `(`, `[` or `{` with its closing partner. Openers whose region is
+//! unbalanced or mismatched before EOF have no partner (-1), so structural
+//! lookahead can skip nested regions without rescanning them and simply
+//! answers false for malformed candidates; lookahead never signals.
+
+Kinds: import("./TokenKinds.protos")
+ArrayBuilder: import("./ArrayBuilder.protos")
+
+closers: Map()
+closers[Kinds.LPAREN] = Kinds.RPAREN
+closers[Kinds.LBRACKET] = Kinds.RBRACKET
+closers[Kinds.LBRACE] = Kinds.RBRACE
+closers.freeze()
+
+isCloser: (kind) => {
+    (kind == Kinds.RPAREN) || (kind == Kinds.RBRACKET) || (kind == Kinds.RBRACE)
+}
+
+isTrivia: (kind) => {
+    (kind == Kinds.HORIZONTAL_WHITESPACE) || (kind == Kinds.LINE_COMMENT) ||
+        (kind == Kinds.BLOCK_COMMENT)
+}
+
+// Kinds that may follow a member-access `.`.
+memberNameKinds: Map()
+for(kind in [Kinds.IDENTIFIER, Kinds.THIS, Kinds.CONTEXT, Kinds.SUPER, Kinds.TRUE,
+        Kinds.FALSE, Kinds.NULL]) {
+    memberNameKinds[kind] = true
+}
+memberNameKinds.freeze()
+
+// Tokens that may immediately follow a bare `return` and begin its operand
+// without further structural checks.
+directReturnOperands: Map()
+for(kind in [Kinds.IDENTIFIER, Kinds.NUMBER, Kinds.STRING, Kinds.THIS, Kinds.CONTEXT,
+        Kinds.NULL, Kinds.TRUE, Kinds.FALSE, Kinds.SUPER, Kinds.BANG, Kinds.MINUS,
+        Kinds.TILDE, Kinds.CARET]) {
+    directReturnOperands[kind] = true
+}
+directReturnOperands.freeze()
+
+isMemberName: (kind) => {
+    memberNameKinds.containsKey(kind)
+}
+
+create: (pieces) => {
+    collected: ArrayBuilder.create()
+    for(piece in pieces) {
+        isTrivia(piece.kind).ifFalse(() => {
+            collected.add(piece)
+        })
+    }
+    tokens: collected.toArray()
+    count: tokens.size()
+    last: count - 1
+
+    // partners[i] is the matching delimiter of token i, or -1.
+    partners: ArrayBuilder.sized(count)
+    pending: ArrayBuilder.sized(count)
+    depth: 0
+    scan: 0
+    while(scan < count) {
+        partners[scan] = -1
+        kind: tokens[scan].kind
+        if(closers.containsKey(kind)) {
+            pending[depth] = scan
+            depth = depth + 1
+        } else {
+            if(isCloser(kind)) {
+                if((depth > 0) && (closers[tokens[pending[depth - 1]].kind] == kind)) {
+                    depth = depth - 1
+                    opener: pending[depth]
+                    partners[opener] = scan
+                    partners[scan] = opener
+                } else {
+                    // Every pending opener encloses this mismatched closer and
+                    // therefore stays unmatched.
+                    depth = 0
+                }
+            }
+        }
+        scan = scan + 1
+    }
+
+    index: 0
+
+    kindOf: (position) => {
+        result: Kinds.EOF
+        if((position >= 0) && (position < count)) {
+            result = tokens[position].kind
+        }
+        result
+    }
+
+    isWordAt: (position, word) => {
+        (kindOf(position) == Kinds.IDENTIFIER) && (tokens[position].lexeme == word)
+    }
+
+    skipFrom: (position) => {
+        result: position
+        while(kindOf(result) == Kinds.NEWLINE) {
+            result = result + 1
+        }
+        result
+    }
+
+    partnerAt: (position) => {
+        result: -1
+        if((position >= 0) && (position < count)) {
+            result = partners[position]
+        }
+        result
+    }
+
+    // True when no `,` occurs at nesting level zero in [first, stop).
+    noTopLevelComma: (first, stop) => {
+        position: first
+        clean: true
+        while(clean && (position < stop)) {
+            kind: kindOf(position)
+            if(kind == Kinds.COMMA) {
+                clean = false
+            } else {
+                if(closers.containsKey(kind)) {
+                    position = partners[position]
+                }
+                position = position + 1
+            }
+        }
+        clean
+    }
+
+    // True when a matched `(` at `open` holds exactly one present, non-spread
+    // top-level element.
+    singleElement: (open) => {
+        close: partnerAt(open)
+        first: skipFrom(open + 1)
+        (close >= 0) && (first < close) && (kindOf(first) != Kinds.ELLIPSIS) &&
+            noTopLevelComma(first, close)
+    }
+
+    // True when a postfix chain of matched groups and `.name` suffixes
+    // starting at `position` ends at `=` or `:`.
+    chainEndsInMutation: (position) => {
+        offset: position
+        result: null
+        while(result === null) {
+            if((kindOf(offset) == Kinds.NEWLINE) && (kindOf(offset + 1) == Kinds.DOT)) {
+                offset = offset + 1
+            }
+            kind: kindOf(offset)
+            namePosition: skipFrom(offset + 1)
+            if((kind == Kinds.DOT) && isMemberName(kindOf(namePosition))) {
+                offset = namePosition + 1
+            } else {
+                if(closers.containsKey(kind)) {
+                    partner: partnerAt(offset)
+                    if(partner < 0) {
+                        result = false
+                    } else {
+                        offset = partner + 1
+                    }
+                } else {
+                    result = (kind == Kinds.EQUALS) || (kind == Kinds.COLON)
+                }
+            }
+        }
+        result
+    }
+
+    cursor: {
+        position: () => {
+            index
+        }
+        current: () => {
+            tokens[index]
+        }
+        kindAt: (position) => {
+            kindOf(position)
+        }
+        lexemeAt: (position) => {
+            tokens[position].lexeme
+        }
+        at: (kind) => {
+            tokens[index].kind == kind
+        }
+        nextAt: (kind) => {
+            kindOf(index + 1) == kind
+        }
+        atWord: (word) => {
+            isWordAt(index, word)
+        }
+        // Answers the current token and moves forward, never past EOF.
+        advance: () => {
+            token: tokens[index]
+            if(index < last) {
+                index = index + 1
+            }
+            token
+        }
+        skipNewlines: () => {
+            index = skipFrom(index)
+            null
+        }
+
+        // `( ... ) =>`: a parenthesized Closure parameter list.
+        closureParametersAhead: () => {
+            partner: partnerAt(index)
+            (kindOf(index) == Kinds.LPAREN) && (partner >= 0) &&
+                (kindOf(partner + 1) == Kinds.FAT_ARROW)
+        }
+
+        // `(a, b, ...) :`: a multiple slot-creation target list.
+        multipleTargetsAhead: () => {
+            result: false
+            if(kindOf(index) == Kinds.LPAREN) {
+                offset: skipFrom(index + 1)
+                if(kindOf(offset) == Kinds.IDENTIFIER) {
+                    targets: 1
+                    offset = offset + 1
+                    complete: true
+                    while(complete && (kindOf(offset) == Kinds.COMMA)) {
+                        offset = skipFrom(offset + 1)
+                        if(kindOf(offset) == Kinds.IDENTIFIER) {
+                            targets = targets + 1
+                            offset = offset + 1
+                        } else {
+                            complete = false
+                        }
+                    }
+                    offset = skipFrom(offset)
+                    result = complete && (targets >= 2) && (kindOf(offset) == Kinds.RPAREN) &&
+                        (kindOf(offset + 1) == Kinds.COLON)
+                }
+            }
+            result
+        }
+
+        // `(header) {` with one present, non-spread header element.
+        singleHeaderAhead: () => {
+            (kindOf(index) == Kinds.LPAREN) && singleElement(index) &&
+                (kindOf(partnerAt(index) + 1) == Kinds.LBRACE)
+        }
+
+        // `(binder in iterable) {`.
+        genericForAhead: () => {
+            close: partnerAt(index)
+            result: false
+            if((kindOf(index) == Kinds.LPAREN) && (close >= 0) &&
+                    (kindOf(close + 1) == Kinds.LBRACE)) {
+                binder: skipFrom(index + 1)
+                if((kindOf(binder) == Kinds.IDENTIFIER) && isWordAt(binder + 1, "in")) {
+                    first: skipFrom(binder + 2)
+                    result = (first < close) && noTopLevelComma(first, close)
+                }
+            }
+            result
+        }
+
+        // `(binder, initial, terminal[, step]) {` without spread elements.
+        numericForAhead: () => {
+            close: partnerAt(index)
+            result: false
+            if((kindOf(index) == Kinds.LPAREN) && (close >= 0) &&
+                    (kindOf(close + 1) == Kinds.LBRACE)) {
+                binder: skipFrom(index + 1)
+                if((kindOf(binder) == Kinds.IDENTIFIER) && (kindOf(binder + 1) == Kinds.COMMA)) {
+                    commas: 0
+                    spread: false
+                    position: binder + 1
+                    while(position < close) {
+                        kind: kindOf(position)
+                        if(kind == Kinds.COMMA) {
+                            commas = commas + 1
+                        }
+                        if(kind == Kinds.ELLIPSIS) {
+                            spread = true
+                        }
+                        if(closers.containsKey(kind)) {
+                            position = partners[position]
+                        }
+                        position = position + 1
+                    }
+                    result = (!spread) && ((commas == 2) || (commas == 3))
+                }
+            }
+            result
+        }
+
+        // `{ ... } until(condition)`.
+        untilAhead: () => {
+            close: partnerAt(index)
+            (kindOf(index) == Kinds.LBRACE) && (close >= 0) && isWordAt(close + 1, "until") &&
+                (kindOf(close + 2) == Kinds.LPAREN) && singleElement(close + 2)
+        }
+
+        // A bare `return` that begins a contextual non-local return.
+        returnAhead: () => {
+            operand: index + 1
+            kind: kindOf(operand)
+            result: false
+            if(isWordAt(index, "return")) {
+                if(directReturnOperands.containsKey(kind)) {
+                    result = true
+                } else {
+                    candidate: false
+                    if(kind == Kinds.LPAREN) {
+                        candidate = singleElement(operand) ||
+                            ((partnerAt(operand) >= 0) &&
+                                (kindOf(partnerAt(operand) + 1) == Kinds.FAT_ARROW))
+                    }
+                    if((kind == Kinds.LBRACKET) || (kind == Kinds.LBRACE)) {
+                        candidate = true
+                    }
+                    result = candidate && !chainEndsInMutation(operand)
+                }
+            }
+            result
+        }
+    }
+    cursor
+}

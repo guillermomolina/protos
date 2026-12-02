@@ -25,7 +25,10 @@ suites: [
     ["LexerRecognition", import("../LexerRecognition.protos")],
     ["LexerRecovery", import("../LexerRecovery.protos")],
     ["HighlightContract", import("../HighlightContract.protos")],
-    ["UnicodeContract", import("../UnicodeContract.protos")]
+    ["UnicodeContract", import("../UnicodeContract.protos")],
+    ["ParserContract", import("../ParserContract.protos")],
+    ["ParserGrammar", import("../ParserGrammar.protos")],
+    ["ParserLimits", import("../ParserLimits.protos")]
 ]
 
 writer: TextWriter(process.stdout(), process.stdoutEncoding())

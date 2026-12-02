@@ -7,3 +7,4 @@ version = "1.0.0"
 [exports]
 Lexer = "Lexer"
 Highlight = "Highlight"
+Parser = "Parser"

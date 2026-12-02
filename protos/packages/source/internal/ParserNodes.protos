@@ -1,0 +1,378 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private construction of Surface AST records with structural budgets.
+//!
+//! Every labeled record is a fresh ordinary object with own `kind`, `start`
+//! and `end` slots plus its variant slots; optional slots are always present
+//! and hold null when absent. Spans are fresh `{ start, end }` objects.
+//!
+//! The parser decides every shape before building it, so each constructed
+//! record belongs to the final tree. The record budget counts constructions
+//! (the Program root is reserved up front) and fails as soon as one more
+//! record would exceed `maxRecords`. Admission also reserves the minimum
+//! capacity of committed enclosing records before nested work is scheduled.
+//! Each record's subtree height is kept in a private identity table when it is
+//! built, so no completed subtree is ever
+//! walked again. `nesting` counts the records known to enclose the position
+//! being parsed; it is a lower bound of the final depth, checked whenever the
+//! parser descends, before scheduling the nested grammar continuation.
+
+ParserErrors: import("./ParserErrors.protos")
+
+create: (maxRecords, maxDepth) => {
+    heights: IdentityMap()
+    records: 1
+    nesting: 0
+
+    larger: (first, second) => {
+        if(first > second) {
+            first
+        } else {
+            second
+        }
+    }
+
+    heightOf: (value) => {
+        result: 0
+        (value === null).ifFalse(() => {
+            result = heights[value]
+        })
+        result
+    }
+
+    tallest: (values) => {
+        result: 0
+        for(value in values) {
+            result = larger(result, heights[value])
+        }
+        result
+    }
+
+    // `records` already includes Program and all completed records, including
+    // receivers/left operands later extended by postfix/binary productions.
+    // `nesting` includes Program when nonzero, plus pending enclosing records.
+    // Reserve those pending records and one next child, without recounting any
+    // completed subtree or reserving Program twice. At nesting zero only the
+    // next record is additional to the reserved Program.
+    admitRecord: () => {
+        minimum: records + nesting
+        if(nesting == 0) {
+            minimum = records + 1
+        }
+        (minimum <= maxRecords).ifFalse(() => {
+            ParserErrors.signalLimit("maxRecords", maxRecords)
+        })
+        null
+    }
+
+    // A fresh labeled record, admitted before allocation.
+    record: (kindName, first, last) => {
+        admitRecord()
+        records = records + 1
+        {
+            kind: kindName
+            start: first
+            end: last
+        }
+    }
+
+    // Registers the height of a completed record and checks its depth.
+    seal: (node, childHeight) => {
+        height: childHeight + 1
+        ((nesting + height) <= maxDepth).ifFalse(() => {
+            ParserErrors.signalLimit("maxDepth", maxDepth)
+        })
+        heights[node] = height
+        node
+    }
+
+    between: (first, last) => ({
+        start: first
+        end: last
+    })
+
+    covering: (token) => {
+        between(token.start, token.end)
+    }
+
+    literalKinds: Map()
+    literalKinds["NUMBER"] = "NUMBER"
+    literalKinds["STRING"] = "STRING"
+    literalKinds["TRUE"] = "TRUE"
+    literalKinds["FALSE"] = "FALSE"
+    literalKinds["NULL"] = "NULL"
+
+    factory: {
+        // Enters `levels` enclosing records before a nested record is parsed.
+        descend: (levels) => {
+            nesting = nesting + levels
+            admitRecord()
+            ((nesting + 1) <= maxDepth).ifFalse(() => {
+                ParserErrors.signalLimit("maxDepth", maxDepth)
+            })
+            null
+        }
+        ascend: (levels) => {
+            nesting = nesting - levels
+            null
+        }
+        span: (first, last) => {
+            between(first, last)
+        }
+
+        program: (sourceSize, items) => {
+            node: {
+                kind: "Program"
+                start: 0
+                end: sourceSize
+            }
+            node.expressions: items
+            seal(node, tallest(items))
+        }
+        literal: (token) => {
+            node: record("Literal", token.start, token.end)
+            literalKind: literalKinds[token.kind]
+            node.literalKind: literalKind
+            literalValue: token.lexeme
+            if(literalKind == "TRUE") {
+                literalValue = true
+            }
+            if(literalKind == "FALSE") {
+                literalValue = false
+            }
+            if(literalKind == "NULL") {
+                literalValue = null
+            }
+            node.value: literalValue
+            seal(node, 0)
+        }
+        name: (token) => {
+            node: record("Name", token.start, token.end)
+            node.name: token.lexeme
+            seal(node, 0)
+        }
+        intrinsic: (token) => {
+            node: record("Intrinsic", token.start, token.end)
+            node.name: token.lexeme
+            seal(node, 0)
+        }
+        group: (open, close, inner) => {
+            node: record("Group", open.start, close.end)
+            node.expression: inner
+            seal(node, heightOf(inner))
+        }
+        member: (target, nameToken) => {
+            node: record("Member", target.start, nameToken.end)
+            node.receiver: target
+            node.name: nameToken.lexeme
+            node.nameSpan: covering(nameToken)
+            seal(node, heightOf(target))
+        }
+        callExpression: (target, items, open, close, trailing) => {
+            last: close.end
+            (trailing === null).ifFalse(() => {
+                last = trailing.end
+            })
+            node: record("Call", target.start, last)
+            node.receiver: target
+            node.arguments: items
+            node.argumentSpan: between(open.start, close.end)
+            node.trailingBody: trailing
+            seal(node, larger(larger(heightOf(target), tallest(items)), heightOf(trailing)))
+        }
+        superSend: (keyword, nameToken, items, open, close) => {
+            node: record("SuperSend", keyword.start, close.end)
+            node.name: nameToken.lexeme
+            node.nameSpan: covering(nameToken)
+            node.arguments: items
+            node.argumentSpan: between(open.start, close.end)
+            seal(node, tallest(items))
+        }
+        index: (target, selector, open, close) => {
+            node: record("Index", target.start, close.end)
+            node.receiver: target
+            node.index: selector
+            node.bracketSpan: between(open.start, close.end)
+            seal(node, larger(heightOf(target), heightOf(selector)))
+        }
+        arrayConstruction: (open, close, items) => {
+            node: record("ArrayConstruction", open.start, close.end)
+            node.arguments: items
+            seal(node, tallest(items))
+        }
+        mapConstruction: (percent, entryTable) => {
+            node: record("MapConstruction", percent.start, entryTable.end)
+            node.table: entryTable
+            seal(node, heightOf(entryTable))
+        }
+        object: (first, parent, items, open, close) => {
+            node: record("Object", first, close.end)
+            node.parentExpression: parent
+            node.items: items
+            node.bodySpan: between(open.start, close.end)
+            seal(node, larger(heightOf(parent), tallest(items)))
+        }
+        closure: (parameterItems, form, parameterFirst, parameterLast, arrow, closureBody) => {
+            node: record("Closure", parameterFirst, closureBody.end)
+            node.parameters: parameterItems
+            node.parameterForm: form
+            node.parameterSpan: between(parameterFirst, parameterLast)
+            node.arrowSpan: covering(arrow)
+            node.body: closureBody
+            seal(node, larger(tallest(parameterItems), heightOf(closureBody)))
+        }
+        unary: (operatorToken, operand) => {
+            node: record("Unary", operatorToken.start, operand.end)
+            node.operator: operatorToken.lexeme
+            node.operatorSpan: covering(operatorToken)
+            node.operand: operand
+            seal(node, heightOf(operand))
+        }
+        binary: (operatorToken, left, right) => {
+            node: record("Binary", left.start, right.end)
+            node.operator: operatorToken.lexeme
+            node.operatorSpan: covering(operatorToken)
+            node.left: left
+            node.right: right
+            seal(node, larger(heightOf(left), heightOf(right)))
+        }
+        slotCreation: (target, operatorToken, assigned) => {
+            node: record("SlotCreation", target.start, assigned.end)
+            node.target: target
+            node.operatorSpan: covering(operatorToken)
+            node.value: assigned
+            seal(node, larger(heightOf(target), heightOf(assigned)))
+        }
+        assignment: (target, operatorToken, assigned) => {
+            node: record("Assignment", target.start, assigned.end)
+            node.target: target
+            node.operatorSpan: covering(operatorToken)
+            node.value: assigned
+            seal(node, larger(heightOf(target), heightOf(assigned)))
+        }
+        multipleSlotCreation: (targetItems, open, close, operatorToken, assigned) => {
+            node: record("MultipleSlotCreation", open.start, assigned.end)
+            node.targets: targetItems
+            node.targetSpan: between(open.start, close.end)
+            node.operatorSpan: covering(operatorToken)
+            node.value: assigned
+            seal(node, larger(tallest(targetItems), heightOf(assigned)))
+        }
+        nonLocalReturn: (keyword, operand) => {
+            node: record("NonLocalReturn", keyword.start, operand.end)
+            node.spelling: keyword.lexeme
+            node.keywordSpan: covering(keyword)
+            node.expression: operand
+            seal(node, heightOf(operand))
+        }
+        contextualIf: (keyword, open, close, test, trueBranch, elseToken, falseBranch) => {
+            last: trueBranch.end
+            elseRegion: null
+            (elseToken === null).ifFalse(() => {
+                last = falseBranch.end
+                elseRegion = covering(elseToken)
+            })
+            node: record("ContextualIf", keyword.start, last)
+            node.condition: test
+            node.headerSpan: between(open.start, close.end)
+            node.trueBody: trueBranch
+            node.elseSpan: elseRegion
+            node.falseBody: falseBranch
+            seal(node, larger(larger(heightOf(test), heightOf(trueBranch)), heightOf(falseBranch)))
+        }
+        contextualWhile: (keyword, open, close, test, loopBody) => {
+            node: record("ContextualWhile", keyword.start, loopBody.end)
+            node.condition: test
+            node.headerSpan: between(open.start, close.end)
+            node.body: loopBody
+            seal(node, larger(heightOf(test), heightOf(loopBody)))
+        }
+        contextualUntil: (loopBody, keyword, open, close, test) => {
+            node: record("ContextualUntil", loopBody.start, close.end)
+            node.body: loopBody
+            node.keywordSpan: covering(keyword)
+            node.condition: test
+            node.headerSpan: between(open.start, close.end)
+            seal(node, larger(heightOf(loopBody), heightOf(test)))
+        }
+        contextualFor: (keyword, form, binderToken, open, close, source, first, stop, increment, loopBody) => {
+            node: record("ContextualFor", keyword.start, loopBody.end)
+            node.form: form
+            node.binder: binderToken.lexeme
+            node.binderSpan: covering(binderToken)
+            node.headerSpan: between(open.start, close.end)
+            node.iterable: source
+            node.initial: first
+            node.terminal: stop
+            node.step: increment
+            node.body: loopBody
+            seal(node, larger(larger(larger(heightOf(source), heightOf(first)),
+                larger(heightOf(stop), heightOf(increment))), heightOf(loopBody)))
+        }
+        contextualMatch: (keyword, open, close, subjectExpression, entryTable) => {
+            node: record("ContextualMatch", keyword.start, entryTable.end)
+            node.subject: subjectExpression
+            node.headerSpan: between(open.start, close.end)
+            node.table: entryTable
+            seal(node, larger(heightOf(subjectExpression), heightOf(entryTable)))
+        }
+        bracedBody: (open, close, items) => {
+            node: record("BracedBody", open.start, close.end)
+            node.expressions: items
+            seal(node, tallest(items))
+        }
+        argument: (form, first, label, operand) => {
+            node: record("Argument", first, operand.end)
+            node.form: form
+            labelName: null
+            labelSpan: null
+            (label === null).ifFalse(() => {
+                labelName = label.lexeme
+                labelSpan = covering(label)
+            })
+            node.name: labelName
+            node.nameSpan: labelSpan
+            node.expression: operand
+            seal(node, heightOf(operand))
+        }
+        parameter: (form, first, nameToken, initializer, last) => {
+            node: record("Parameter", first, last)
+            node.form: form
+            node.name: nameToken.lexeme
+            node.nameSpan: covering(nameToken)
+            node.defaultValue: initializer
+            seal(node, heightOf(initializer))
+        }
+        objectItem: (form, first, item) => {
+            node: record("ObjectItem", first, item.end)
+            node.form: form
+            node.expression: item
+            seal(node, heightOf(item))
+        }
+        mapTable: (open, close, items) => {
+            node: record("MapTable", open.start, close.end)
+            node.entries: items
+            seal(node, tallest(items))
+        }
+        mapEntry: (keyExpression, valueExpression) => {
+            node: record("MapEntry", keyExpression.start, valueExpression.end)
+            node.key: keyExpression
+            node.value: valueExpression
+            seal(node, larger(heightOf(keyExpression), heightOf(valueExpression)))
+        }
+    }
+    factory
+}

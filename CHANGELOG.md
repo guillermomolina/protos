@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.264-SNAPSHOT
+
+- **I189.** Add the complete Protos-native language parser to the existing `protos-source` package, exporting `Parser.parse`, `ParseError` and `ParserLimitError` without replacing the production Java frontend.
+- Preserve written Surface AST records, Unicode scalar spans, numeric spellings, decoded Strings, Groups, contextual forms and separate trailing bodies, with optional exact source and lexer-piece retention and no execution of analyzed source.
+- Enforce inclusive structural record and depth budgets, including admission of pending enclosing records, through invocation-local accounting and continuation-based recognition without recursive host-stack growth.
+- Add package contracts, strict batched Java-parser differential comparison with actual Boolean payloads and mandatory own-source acceptance, opt-in repository and Markdown corpus coverage, installed JVM/Native structural parity acceptance, benchmarks and documentation.
+
 ## 0.4.263-SNAPSHOT
 
 - **BUG047.** Correct contextual return lookahead for complete mutation targets containing reserved member names or continuation newlines after DOT.
