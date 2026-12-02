@@ -65,6 +65,23 @@ RESTORE_STEP = """      - name: Restore Maven dependency cache
         uses: ./.github/actions/maven-cache-restore
 """
 SAVE_KEY = "${{ steps.maven-cache.outputs.cache-key }}"
+
+PREPARED_ENV = (
+    "        env:\n"
+    "          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}\n"
+)
+RESOLVE_STEP = (
+    "      - name: Resolve dynamic Java test dependencies\n"
+    "        if: steps.maven-cache.outputs.cache-hit != 'true' || steps.maven-cache.outputs.restore-outcome != 'success'\n"
+    + PREPARED_ENV
+    + "        run: make prepare-java-test-dependencies\n"
+)
+VERIFY_STEP = """      - name: Verify prepared Java test dependencies offline
+        env:
+          MVN_FLAGS: "-o -Dmaven.repo.local=/root/.m2/repository"
+        run: |
+          make prepare-java-test-dependencies
+"""
 SAVE_STEP = """      - name: Save Maven dependency cache
         if: success() && steps.maven-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -181,7 +198,15 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
         with:
           name: java-plan-${{ github.sha }}
 """
-    body += "".join("      - name: Execute target\n        run: %s\n" % c for c in command.split("\n"))
+    prepared = name in ("prepare", "java-parallel", "java-serial",
+                        "protos-plan", "protos-suite")
+    body += "".join(
+        "      - name: Execute target\n"
+        + (PREPARED_ENV if prepared else "")
+        + "        run: %s\n" % c
+        for c in command.split("\n"))
+    if name == "prepare":
+        body += RESOLVE_STEP + VERIFY_STEP
     if name == "protos-plan":
         body += PROTOS_PLAN_STEPS
     elif name == "protos-suite":
@@ -821,6 +846,23 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("incorrect save version", "prepare",
              good_ci.replace("actions/cache/save@v6", "actions/cache/save@v5", 1)),
             ("missing save", "prepare", good_ci.replace(SAVE_STEP, "", 1)),
+            ("missing dynamic resolution", "prepare",
+             good_ci.replace(RESOLVE_STEP, "", 1)),
+            ("missing offline verification", "prepare",
+             good_ci.replace(VERIFY_STEP, "", 1)),
+            ("offline verification after save", "prepare",
+             good_ci.replace(VERIFY_STEP, "", 1).replace(
+                 SAVE_STEP, SAVE_STEP + VERIFY_STEP, 1)),
+            ("online verification", "prepare",
+             good_ci.replace(VERIFY_STEP, VERIFY_STEP.replace(
+                 '"-o -Dmaven.repo.local=', '"-Dmaven.repo.local='), 1)),
+            ("conditional offline verification", "prepare",
+             good_ci.replace(VERIFY_STEP, VERIFY_STEP.replace(
+                 "        env:", "        if: false\\n        env:".replace("\\n", "\n")), 1)),
+            ("missing prepared flags", "java-parallel",
+             good_ci.replace(
+                 PREPARED_ENV + "        run: make test-java-parallel\n",
+                 "        run: make test-java-parallel\n", 1)),
             ("blocking save", "prepare",
              good_ci.replace("        continue-on-error: true\n", "", 1)),
             ("missing shared restore", "native-image",
@@ -846,7 +888,8 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 ("combined cache action", combined),
             ("missing package preparation", good_ci.replace(
                 "      - name: Execute target\n"
-                "        run: make prepare-protos-tests\n", "", 1)),
+                + PREPARED_ENV
+                + "        run: make prepare-protos-tests\n", "", 1)),
                 ("hashFiles expression", good_ci.replace(SAVE_KEY, hashed_key, 1)),
                 ("tolerant validation step",
                  good_ci.replace("run: make check", "continue-on-error: true\n        run: make check", 1)),
@@ -875,6 +918,11 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 ("hashFiles key", "key: ${{ steps.key.outputs.key }}",
                  "key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}"),
                 ("lost restore prefix", "          ${{ runner.os }}-maven-\n", "          maven-\n"),
+                ("old cache schema", 'key = "%s-maven-v3-%s"',
+                 'key = "%s-maven-v2-%s"'),
+                ("missing v3 prefix", "          ${{ runner.os }}-maven-v3-\n", ""),
+                ("missing prepared flags output", "  prepared-maven-flags:\n", "  unused-flags:\n"),
+                ("missing offline flag", 'flags="$flags -o"', 'flags="$flags"'),
                 ("missing cache-hit output", "  cache-hit:\n", "  hit:\n")):
             require(good_action.count(before) == 1, "action fixture anchor missing: " + label)
             write(action_root / CACHE_ACTION_PATH, good_action.replace(before, after, 1))

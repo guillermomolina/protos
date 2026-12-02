@@ -492,7 +492,8 @@ def workflow_job_container_image(path, job_id):
 CI_MAVEN_JOBS = ("prepare", "compilerability", "java-parallel", "java-serial",
                  "protos-plan", "protos-suite", "protos-foreign", "native-image")
 CI_COMMANDS = {
-    "prepare": ["prepare-java-test-shards", "prepare-protos-tests"],
+    "prepare": ["prepare-java-test-shards", "prepare-protos-tests",
+                "prepare-java-test-dependencies", "prepare-java-test-dependencies"],
     "compilerability": ["check"],
     "java-parallel": ["test-java-parallel"],
     "java-serial": ["test-java-serial"],
@@ -796,16 +797,97 @@ def maven_cache_action_contract(root):
     valid = valid and bool(re.search(
         r"(?m)^\s*key: " + re.escape("${{ steps.key.outputs.key }}") + r"\s*$", text))
     valid = valid and bool(re.search(
-        r"(?m)^\s*restore-keys: \|\n\s*" + re.escape("${{ runner.os }}-maven-") + r"\s*$", text))
+        r"(?m)^\s*restore-keys: \|\n\s*" + re.escape("${{ runner.os }}-maven-v3-")
+        + r"\n\s*" + re.escape("${{ runner.os }}-maven-") + r"\s*$", text))
     for token in ("import hashlib", "hashlib.sha256", "ls-files", "missing root pom.xml",
                   "value: ${{ steps.key.outputs.key }}", "value: ${{ steps.restore.outputs.cache-hit }}"):
         valid = valid and token in text
     valid = valid and bool(re.search(r"(?m)^  cache-key:\s*$", text))
     valid = valid and bool(re.search(r"(?m)^  cache-hit:\s*$", text))
+    valid = valid and bool(re.search(r"(?m)^  prepared-maven-flags:\s*$", text))
+    # An exact hit is usable offline only under the prepared cache schema.
+    for token in (
+            'key = "%s-maven-v3-%s" % (runner_os, digest.hexdigest())',
+            "value: ${{ steps.report.outputs.prepared-maven-flags }}",
+            "id: report",
+            'flags="-Dmaven.repo.local=/root/.m2/repository"',
+            'if [ "$RESTORE_OUTCOME" = "success" ] && [ "$CACHE_HIT" = "true" ]; then',
+            'flags="$flags -o"',
+            r"""printf 'prepared-maven-flags=%s\n' "$flags" >> "$GITHUB_OUTPUT" """.rstrip()):
+        valid = valid and token in text
     key_step = text.find("id: key")
     restore_step = text.find("uses: actions/cache/restore@")
     valid = valid and 0 <= key_step < restore_step
     return valid
+
+
+PREPARED_MAVEN_FLAGS = "${{ steps.maven-cache.outputs.prepared-maven-flags }}"
+OFFLINE_MAVEN_FLAGS = '"-o -Dmaven.repo.local=/root/.m2/repository"'
+MAVEN_RESOLVE_CONDITION = (
+    "steps.maven-cache.outputs.cache-hit != 'true' || "
+    "steps.maven-cache.outputs.restore-outcome != 'success'"
+)
+
+
+def prepared_maven_contract(blocks, job_id):
+    """Require provider preparation before save and prepared consumer flags."""
+    targets = {
+        "prepare": ("prepare-java-test-shards", "prepare-protos-tests"),
+        "java-parallel": ("test-java-parallel",),
+        "java-serial": ("test-java-serial",),
+        "protos-plan": ("prepare-protos-tests",),
+        "protos-suite": ("prepare-protos-tests",),
+    }
+
+    def steps_for(target):
+        return [
+            i for i, block in enumerate(blocks)
+            if re.search(
+                r"(?m)^\s*(?:run:\s*)?make\s+"
+                + re.escape(target) + r"(?:\s|$)", block)
+        ]
+
+    def fields(block, key):
+        return re.findall(
+            r"(?m)^\s*" + re.escape(key) + r": (.+?)\s*$", block)
+
+    indices = []
+    for target in targets.get(job_id, ()):
+        selected = steps_for(target)
+        if len(selected) != 1:
+            return False
+        index = selected[0]
+        block = blocks[index]
+        if fields(block, "MVN_FLAGS") != [PREPARED_MAVEN_FLAGS]:
+            return False
+        if fields(block, "if"):
+            return False
+        indices.append(index)
+
+    if job_id != "prepare":
+        return True
+
+    probes = steps_for("prepare-java-test-dependencies")
+    if len(probes) != 2:
+        return False
+
+    resolve, verify = probes
+    if not indices[0] < indices[1] < resolve < verify:
+        return False
+
+    if fields(blocks[resolve], "if") != [MAVEN_RESOLVE_CONDITION]:
+        return False
+    if fields(blocks[resolve], "MVN_FLAGS") != [PREPARED_MAVEN_FLAGS]:
+        return False
+    if fields(blocks[verify], "if"):
+        return False
+    if fields(blocks[verify], "MVN_FLAGS") != [OFFLINE_MAVEN_FLAGS]:
+        return False
+    if not re.search(
+            r"(?m)^\s*make prepare-java-test-dependencies\s*$",
+            blocks[verify]):
+        return False
+    return True
 
 
 def workflow_job_maven_cache_contract(path, job_id):
@@ -837,6 +919,7 @@ def workflow_job_maven_cache_contract(path, job_id):
                 valid = valid and all(i < saves[0] for i in makes)
         else:
             valid = valid and not saves
+    valid = valid and prepared_maven_contract(blocks, job_id)
     return MAVEN_CACHE_EXPECTED if valid else "<drift:%s.maven_cache>" % job_id
 
 

@@ -42,6 +42,11 @@ outputs:
       action's own status; it does not prove that the cache service stored or
       returned data.
     value: ${{ steps.restore.outcome }}
+  prepared-maven-flags:
+    description: >-
+      Explicit cached repository path, with offline mode only after a
+      successful exact hit of the prepared dependency cache.
+    value: ${{ steps.report.outputs.prepared-maven-flags }}
 
 runs:
   using: composite
@@ -74,7 +79,8 @@ runs:
                 content = hashlib.sha256(handle.read()).hexdigest()
             digest.update(("%s\0%s\n" % (path, content)).encode("utf-8"))
             sys.stderr.write("MAVEN_CACHE_POM=%s sha256=%s\n" % (path, content))
-        key = "%s-maven-v2-%s" % (runner_os, digest.hexdigest())
+        # v3 admits dynamically resolved Surefire provider dependencies.
+        key = "%s-maven-v3-%s" % (runner_os, digest.hexdigest())
         sys.stderr.write("MAVEN_CACHE_KEY=%s\n" % key)
         print("key=%s" % key)
         PY
@@ -87,9 +93,11 @@ runs:
         path: /root/.m2/repository
         key: ${{ steps.key.outputs.key }}
         restore-keys: |
+          ${{ runner.os }}-maven-v3-
           ${{ runner.os }}-maven-
 
     - name: Report Maven cache restore
+      id: report
       shell: bash
       env:
         RESTORE_OUTCOME: ${{ steps.restore.outcome }}
@@ -98,6 +106,15 @@ runs:
       run: |
         printf 'MAVEN_CACHE_RESTORE_OUTCOME=%s\n' "$RESTORE_OUTCOME"
         printf 'MAVEN_CACHE_HIT=%s\n' "${CACHE_HIT:-false}"
+        flags="-Dmaven.repo.local=/root/.m2/repository"
+        mode=online
+        if [ "$RESTORE_OUTCOME" = "success" ] && [ "$CACHE_HIT" = "true" ]; then
+          flags="$flags -o"
+          mode=offline
+        fi
+        printf 'prepared-maven-flags=%s\n' "$flags" >> "$GITHUB_OUTPUT"
+        printf 'MAVEN_PREPARED_REPOSITORY=/root/.m2/repository\n'
+        printf 'MAVEN_PREPARED_MODE=%s\n' "$mode"
         if [ "$RESTORE_OUTCOME" != "success" ]; then
           printf '::warning::Maven cache restore outcome: %s\n' "$RESTORE_OUTCOME"
           if [ "$STRICT" = "true" ]; then

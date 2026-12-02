@@ -129,6 +129,8 @@ jobs:
           if-no-files-found: error
           path: target/validation-requirements/requirements.json
       - name: Prepare Java partition plan
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: make prepare-java-test-shards
       - name: Export validated partition matrix
         id: plan
@@ -144,7 +146,22 @@ jobs:
       # Explicit, non-blocking save with the key computed before validation;
       # no post-job step recomputes the key over a populated workspace.
       - name: Prepare Maven package dependencies
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: make prepare-protos-tests
+
+      - name: Resolve dynamic Java test dependencies
+        if: steps.maven-cache.outputs.cache-hit != 'true' || steps.maven-cache.outputs.restore-outcome != 'success'
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
+        run: make prepare-java-test-dependencies
+
+      - name: Verify prepared Java test dependencies offline
+        env:
+          MVN_FLAGS: "-o -Dmaven.repo.local=/root/.m2/repository"
+        run: |
+          make prepare-java-test-dependencies
+          printf 'MAVEN_JAVA_DEPENDENCIES_OFFLINE=PASS\n'
 
       - name: Save Maven dependency cache
         if: success() && steps.maven-cache.outputs.cache-hit != 'true'
@@ -295,6 +312,8 @@ jobs:
           name: java-plan-${{ github.sha }}
           path: target/java-test-shards
       - name: Run Java parallel partition
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
           make test-java-parallel 2>&1 | tee target/ci-logs/java-parallel.log
@@ -371,6 +390,8 @@ jobs:
           name: java-plan-${{ github.sha }}
           path: target/java-test-shards
       - name: Run Java serial policy
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
           make test-java-serial 2>&1 | tee target/ci-logs/java-serial.log
@@ -444,6 +465,8 @@ jobs:
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
       - name: Package checkout CLI
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: make prepare-protos-tests
       - name: Obtain complete authoritative Case listing
         run: |
@@ -536,6 +559,8 @@ jobs:
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
       - name: Package checkout CLI
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: make prepare-protos-tests
       - name: Obtain authoritative Case listings
         run: |
