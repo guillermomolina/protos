@@ -65,6 +65,11 @@ public final class ProtosFutureValue extends ProtosObjectValue {
     private Observer adoptedObserver;
     private final List<Waiter> waiters = new ArrayList<>();
     private final ArrayList<Observer> observers = new ArrayList<>();
+    /**
+     * Pending Timing deadline observations of this Future, allocated only when one is admitted.
+     * They are decided under this monitor at the original terminal transition.
+     */
+    private ArrayList<ProtosTimingCapabilityValue.Operation> timedObservations;
 
     public ProtosFutureValue(ProtosObjectValue futurePrototype, ProtosActorExecutionDomain domain) {
         super(Objects.requireNonNull(futurePrototype, "futurePrototype"));
@@ -354,6 +359,79 @@ public final class ProtosFutureValue extends ProtosObjectValue {
         }
     }
 
+    /**
+     * Runtime-only Timing admission. Under this Future's monitor the observation reads the current
+     * state and either selects its outcome or is registered atomically with the observed pending
+     * state, so a concurrent terminal transition accounts for it exactly once.
+     *
+     * @return the admission coordinate when the observation was registered on this pending
+     *     Future, or null when its outcome was selected immediately
+     */
+    java.math.BigInteger admitTimedObservationForRuntime(
+            ProtosTimingCapabilityValue.Operation observation) {
+        Objects.requireNonNull(observation, "observation");
+        synchronized (this) {
+            java.math.BigInteger admitted = observation.admitUnderSourceMonitor(state, value, error);
+            if (admitted != null) {
+                if (timedObservations == null) {
+                    timedObservations = new ArrayList<>(1);
+                }
+                timedObservations.add(observation);
+            }
+            return admitted;
+        }
+    }
+
+    /** Removes exactly one registered Timing observation; other observers are untouched. */
+    synchronized void removeTimedObservationForRuntime(ProtosTimingCapabilityValue.Operation observation) {
+        if (timedObservations == null) {
+            return;
+        }
+        for (int index = 0; index < timedObservations.size(); index++) {
+            if (timedObservations.get(index) == observation) {
+                timedObservations.remove(index);
+                break;
+            }
+        }
+        if (timedObservations.isEmpty()) {
+            timedObservations = null;
+        }
+    }
+
+    /** Registered, undecided Timing observations; test evidence of registration release. */
+    public synchronized int timedObservationCountForTesting() {
+        return timedObservations == null ? 0 : timedObservations.size();
+    }
+
+    /**
+     * Runtime-only publication of a Timing outcome by its owning Actor domain. The terminal state
+     * is selected only while that Actor (or, without a bound Actor, its execution domain) has not
+     * begun termination, under the existing lifecycle monitor that orders the termination cutover,
+     * so the lifecycle check and the state selection are one atomic step. A refused publication
+     * leaves this Future pending with its cancellation producer for the cutover to cancel.
+     */
+    boolean settleUnlessTerminatingForRuntime(
+            State terminal, Object resolved, ProtosObjectValue failed) {
+        requireRuntimeTerminal(terminal, resolved);
+        ProtosActor actor = domain.currentActorForRuntime().orElse(null);
+        return transition(actor != null ? actor : domain, terminal, resolved, failed);
+    }
+
+    /** Runtime-only, non-adopting terminal transition of a still-private Timing result. */
+    boolean settleRuntimeForRuntime(State terminal, Object resolved, ProtosObjectValue failed) {
+        requireRuntimeTerminal(terminal, resolved);
+        return transition(terminal, resolved, failed);
+    }
+
+    private static void requireRuntimeTerminal(State terminal, Object resolved) {
+        if (terminal == State.PENDING) {
+            throw new IllegalArgumentException("a pending state is not terminal");
+        }
+        if (resolved instanceof ProtosFutureValue) {
+            throw new IllegalArgumentException("runtime Timing result cannot adopt a Future");
+        }
+    }
+
     public void requireDomain(ProtosActivation activation) {
         if (activation.executionDomain() != domain) {
             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
@@ -418,35 +496,71 @@ public final class ProtosFutureValue extends ProtosObjectValue {
     }
 
     private boolean transition(State terminal, Object resolved, ProtosObjectValue failed) {
+        return transition(this, terminal, resolved, failed);
+    }
+
+    /**
+     * The single authoritative terminal transition. {@code lifecycle} is this Future for an
+     * ordinary transition (the outer monitor is then reentrant), or the owning Actor, or an
+     * Actor-less execution domain, whose existing monitor orders the termination cutover for a
+     * Timing publication. Registered Timing observations are decided immediately at the state
+     * change, before notification snapshots are prepared; every notification runs afterwards,
+     * outside every monitor.
+     */
+    private boolean transition(
+            Object lifecycle, State terminal, Object resolved, ProtosObjectValue failed) {
         Waiter[] wake;
         Observer[] notify;
         ProtosFutureValue adoptionSource;
         Observer adoptionObserver;
-        synchronized (this) {
-            if (state != State.PENDING) return false;
-            state = terminal;
-            value = resolved;
-            error = failed;
-            adoptionSource = adoptedSource;
-            adoptionObserver = adoptedObserver;
-            adoptedSource = null;
-            adoptedObserver = null;
-            wake = new Waiter[waiters.size()];
-            for (int index = 0; index < wake.length; index++) {
-                wake[index] = waiters.get(index);
+        ProtosTimingCapabilityValue.Operation[] timed = null;
+        synchronized (lifecycle) {
+            if (lifecycle != this && terminationBegun(lifecycle)) return false;
+            synchronized (this) {
+                if (state != State.PENDING) return false;
+                state = terminal;
+                value = resolved;
+                error = failed;
+                // A terminal Future retains no producer, so no completed operation is kept alive.
+                cancellationProducer = null;
+                if (timedObservations != null) {
+                    timed = ProtosTimingCapabilityValue.selectAtSourceTerminal(
+                            timedObservations, terminal, resolved, failed);
+                    timedObservations = null;
+                }
+                adoptionSource = adoptedSource;
+                adoptionObserver = adoptedObserver;
+                adoptedSource = null;
+                adoptedObserver = null;
+                wake = new Waiter[waiters.size()];
+                for (int index = 0; index < wake.length; index++) {
+                    wake[index] = waiters.get(index);
+                }
+                waiters.clear();
+                notify = new Observer[observers.size()];
+                for (int index = 0; index < notify.length; index++) {
+                    notify[index] = observers.get(index);
+                }
+                observers.clear();
             }
-            waiters.clear();
-            notify = new Observer[observers.size()];
-            for (int index = 0; index < notify.length; index++) {
-                notify[index] = observers.get(index);
-            }
-            observers.clear();
         }
         if (adoptionSource != null && adoptionObserver != null) adoptionSource.removeObserver(adoptionObserver);
         boolean soleWaiter = wake.length == 1;
         for (Waiter waiter : wake) waiter.ready(soleWaiter);
         for (Observer observer : notify) observer.terminal(this);
+        if (timed != null) {
+            for (ProtosTimingCapabilityValue.Operation observation : timed) observation.afterSelection();
+        }
         return true;
+    }
+
+    private static boolean terminationBegun(Object lifecycle) {
+        if (lifecycle instanceof ProtosActor actor) {
+            ProtosActor.LifecycleState current = actor.lifecycleState();
+            return current == ProtosActor.LifecycleState.TERMINATING
+                    || current == ProtosActor.LifecycleState.TERMINATED;
+        }
+        return ((ProtosActorExecutionDomain) lifecycle).actorTerminationBegunForRuntime();
     }
 
     private static final class Waiter implements ProtosTask.WaitDependency {

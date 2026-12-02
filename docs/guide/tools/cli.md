@@ -12,11 +12,11 @@ The dispatch code is
 
 | Command | What it does | Guide |
 |---|---|---|
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <file> [args...]` | Runs one source file | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>] -e <source> [args...]` | Runs one source String | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>]` | Starts the interactive REPL | below |
-| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
-| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <file> [args...]` | Runs one source file | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] -e <source> [args...]` | Runs one source String | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>]` | Starts the interactive REPL | below |
+| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
+| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
@@ -451,7 +451,7 @@ to the selected pre-existing directory. None affects Package Tool preflight.
 
 ### `protos debug`
 
-`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--allow-filesystem=<dir>] <file>` runs one file through the standard Debug Adapter Protocol
+`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] <file>` runs one file through the standard Debug Adapter Protocol
 debugger. Before guest execution it writes exactly one `PROTOS_DEBUG_READY`
 JSON record to standard output; afterwards guest output travels over DAP. It is
 intended to be launched by an editor integration rather than by hand.
@@ -564,7 +564,7 @@ protos lint --fail-on-warning src/main.protos
 | `--foreign-provider-path` | Not available: no dynamic plugin loading | Available |
 | `--allow-library` | Available: integrated generic FFM provider, finite C signature set; OS-provided libraries | Available with an explicit provider JAR |
 | `--inspect` | Available | Available |
-| `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
+| `--allow-network`, `--allow-resolver`, `--allow-entropy`, `--allow-clock`, `--allow-timing`, `--allow-filesystem=<dir>`, `--service` | Available | Available |
 | `--allow-execution` | Accepted; child launch not yet verified on the Native executable | Available; `wait()` returns an `ExitStatus` (see below) |
 | Java embedding | Not available | Available through the standard Polyglot API ([guide](../embedding/java.md)) |
 
@@ -596,6 +596,40 @@ Service mode itself grants no Clock. Package preflight and materialization
 receive no application Clock authority. Samples are wall time, not monotonic
 measurements; the [authority guide](../11-process-io-filesystems-and-authority.md)
 explains lifecycle and isolation.
+
+### Explicit monotonic timing (`--allow-timing`)
+
+`--allow-timing` grants only the initial application RootActor module's private
+`timing` slot, absent by default. It is independent of `--allow-clock`: neither
+flag implies the other, and it grants no Network, Entropy, Filesystem, Resolver,
+execution or inspection authority. `timing.monotonicNanoseconds()` returns an
+exact Integer; `timing.atNanoseconds(deadline)` and
+`timing.observeUntil(source, deadline)` return ordinary Futures. It is available
+for SOURCE, `-e`, REPL, debug, package/workspace run and services:
+
+```sh
+bin/protos --allow-timing protos/examples/timing/deadline.protos
+protos --allow-timing -e 'print(timing.atNanoseconds(timing.monotonicNanoseconds()).value())'
+protos --allow-timing
+protos debug --allow-timing entry.protos
+protos run --allow-timing Main
+protos --allow-timing --service=service server.protos
+protos run --allow-timing --service=service Server
+protos --allow-clock --allow-timing entry.protos
+```
+
+Placement, duplicates and bundled-Tool rejection follow `--allow-clock`: place
+the flag before the source, or after `debug`/`run` and before its entry; after
+the source path or expression it is an application argument. Selecting service
+mode does not imply Timing, but an explicitly authorized application service
+receives the grant in its initial RootActor module. Package tooling and
+preflight never inherit application Timing authority. A RootActor shares Timing with a spawned
+Actor only by passing it explicitly in `Actor.spawn` initialization arguments.
+Coordinates are exact nanoseconds of a monotonic, non-civil domain, not wall
+time; deadlines are not a hard real-time guarantee, and observing a deadline
+never cancels the observed work. The
+[authority guide](../11-process-io-filesystems-and-authority.md) explains the
+semantics, lifecycle and isolation.
 
 ### Explicit external OS execution (`--allow-execution`, D229-B1 / I166)
 

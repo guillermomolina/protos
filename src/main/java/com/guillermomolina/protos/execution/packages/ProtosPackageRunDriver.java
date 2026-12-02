@@ -20,6 +20,7 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Reso
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.io.IOException;
@@ -111,7 +112,26 @@ public final class ProtosPackageRunDriver {
             ExecutionGrant executionGrant)
             throws IOException {
         return execute(
-                request, provider, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant);
+                request,
+                provider,
+                networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
+        return execute(
+                request, provider, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant, timingGrant);
     }
 
     public static ProtosExecutionOutcome execute(
@@ -141,7 +161,28 @@ public final class ProtosPackageRunDriver {
             ExecutionGrant executionGrant)
             throws IOException {
         return execute(
-                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
+        return execute(
+                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                 ProtosPolyglotRuntimeHost::open);
     }
 
@@ -182,7 +223,30 @@ public final class ProtosPackageRunDriver {
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
         return execute(
-                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                runtimeHostFactory);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
+            throws IOException {
+        return execute(
+                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                 PRODUCTION_STAGES, runtimeHostFactory);
     }
 
@@ -247,7 +311,29 @@ public final class ProtosPackageRunDriver {
             Stages stages)
             throws IOException {
         return execute(
-                request, provider, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant, stages);
+                request,
+                provider,
+                networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                stages);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Stages stages)
+            throws IOException {
+        return execute(
+                request, provider, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant, timingGrant, stages);
     }
 
     static ProtosExecutionOutcome execute(
@@ -282,7 +368,31 @@ public final class ProtosPackageRunDriver {
             Stages stages)
             throws IOException {
         return execute(
-                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, stages,
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                stages);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Stages stages)
+            throws IOException {
+        return execute(
+                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, stages,
                 ProtosPolyglotRuntimeHost::open);
     }
 
@@ -320,10 +430,37 @@ public final class ProtosPackageRunDriver {
             Stages stages,
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
+        return execute(
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                stages,
+                runtimeHostFactory);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome execute(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Stages stages,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(networkGrant, "networkGrant");
@@ -339,7 +476,7 @@ public final class ProtosPackageRunDriver {
         if (requirements.isEmpty()) {
             try (ProtosPolyglotRuntimeHost runtimeHost = runtimeHostFactory.get()) {
                 return ProtosWorkspaceRunDriver.execute(
-                        request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                        request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                         runtimeHost);
             }
         }
@@ -374,7 +511,7 @@ public final class ProtosPackageRunDriver {
 
         try (scope) {
             return executeApplication(
-                    request, plan, scope, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                    request, plan, scope, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                     stages, runtimeHostFactory);
         }
     }
@@ -437,9 +574,31 @@ public final class ProtosPackageRunDriver {
                 request,
                 provider,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static boolean executeService(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding)
+            throws IOException {
+        return executeService(
+                request,
+                provider,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 serviceBinding);
     }
 
@@ -475,7 +634,31 @@ public final class ProtosPackageRunDriver {
             String serviceBinding)
             throws IOException {
         return executeService(
-                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static boolean executeService(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding)
+            throws IOException {
+        return executeService(
+                request, provider, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                 serviceBinding, ProtosPolyglotRuntimeHost::open);
     }
 
@@ -518,10 +701,37 @@ public final class ProtosPackageRunDriver {
             String serviceBinding,
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
+        return executeService(
+                request,
+                provider,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding,
+                runtimeHostFactory);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static boolean executeService(
+            ProtosWorkspaceRunDriver.Request request,
+            ProtosExactPackageMaterializationProvider provider,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(provider, "provider");
         Objects.requireNonNull(networkGrant, "networkGrant");
@@ -538,7 +748,7 @@ public final class ProtosPackageRunDriver {
         if (requirements.isEmpty()) {
             try (ProtosPolyglotRuntimeHost runtimeHost = runtimeHostFactory.get()) {
                 return ProtosWorkspaceRunDriver.executeService(
-                        request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant,
+                        request, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant,
                         serviceBinding, runtimeHost);
             }
         }
@@ -605,7 +815,7 @@ public final class ProtosPackageRunDriver {
                                 request.filesystemGrant()),
                         networkGrant,
                         resolverGrant,
-                        entropyGrant, clockGrant, executionGrant,
+                        entropyGrant, clockGrant, executionGrant, timingGrant,
                         serviceBinding,
                         stages::applicationProcessHosted,
                         runtimeHost);
@@ -628,7 +838,7 @@ public final class ProtosPackageRunDriver {
                 networkGrant,
                 entropyGrant,
                 ClockGrant.NONE,
-                ExecutionGrant.NONE,
+                ExecutionGrant.NONE, TimingGrant.NONE,
                 stages);
     }
 
@@ -640,10 +850,11 @@ public final class ProtosPackageRunDriver {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             Stages stages)
             throws IOException {
         return executeApplication(
-                request, plan, scope, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant,
+                request, plan, scope, networkGrant, ResolverGrant.NONE, entropyGrant, clockGrant, executionGrant, timingGrant,
                 stages, ProtosPolyglotRuntimeHost::open);
     }
 
@@ -656,6 +867,7 @@ public final class ProtosPackageRunDriver {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             Stages stages,
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory)
             throws IOException {
@@ -684,7 +896,7 @@ public final class ProtosPackageRunDriver {
                             request.filesystemGrant()),
                     networkGrant,
                     resolverGrant,
-                    entropyGrant, clockGrant, executionGrant,
+                    entropyGrant, clockGrant, executionGrant, timingGrant,
                     true,
                     "package application Process failed",
                     stages::applicationProcessHosted,

@@ -855,6 +855,23 @@ public final class ProtosActorBootstrap {
                             }
                             locals.put("clock", clock);
                         });
+        // TIMING.md: only the explicitly granted initial RootActor module receives timing, owned
+        // by the RootActor's execution domain; spawned Actors and imported modules never inherit it.
+        process.rootTimingForRuntime()
+                .ifPresent(
+                        timing -> {
+                            if (timing.retiredForRuntime()
+                                    || timing.ownerForRuntime().orElse(null) != process
+                                    || !timing.rootGrantForRuntime()
+                                    || !prelude.retainsTimingPrototypeForRuntime()
+                                    || timing.parent().orElse(null)
+                                            != prelude.timingPrototypeForRuntime()
+                                    || process.rootActorForRuntime() != actor) {
+                                throw new IllegalStateException(
+                                        "RootActor Timing grant belongs to another Core prelude");
+                            }
+                            locals.put("timing", timing);
+                        });
         process.rootResourcesForRuntime()
                 .ifPresent(
                         resources -> {

@@ -20,6 +20,7 @@ import com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExe
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ResolverGrant;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
@@ -200,9 +201,36 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
                 out,
                 err,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosStandaloneHostedSession open(
+            Path coreRoot,
+            Path sourceFile,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
+        return open(
+                coreRoot,
+                sourceFile,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant);
+                clockGrant, executionGrant, timingGrant);
     }
 
     /**
@@ -248,6 +276,35 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
             EntropyGrant entropyGrant, ClockGrant clockGrant,
             ExecutionGrant executionGrant)
             throws IOException {
+        return open(
+                coreRoot,
+                sourceFile,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosStandaloneHostedSession open(
+            Path coreRoot,
+            Path sourceFile,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
         Objects.requireNonNull(coreRoot, "coreRoot");
         Objects.requireNonNull(sourceFile, "sourceFile");
         Objects.requireNonNull(applicationArguments, "applicationArguments");
@@ -259,6 +316,7 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
 
         return openSession(
                 coreRoot,
@@ -269,7 +327,7 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
                 err,
                 networkGrant,
                 resolverGrant,
-                entropyGrant, clockGrant, executionGrant);
+                entropyGrant, clockGrant, executionGrant, timingGrant);
     }
 
     /** Convenience form: no application arguments, empty stdin, discarded stdout and stderr. */
@@ -304,7 +362,7 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
                 networkGrant,
                 entropyGrant,
                 ClockGrant.NONE,
-                ExecutionGrant.NONE);
+                ExecutionGrant.NONE, TimingGrant.NONE);
     }
 
     private static ProtosStandaloneHostedSession openSession(
@@ -316,7 +374,8 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
             OutputStream err,
             NetworkGrant networkGrant,
             EntropyGrant entropyGrant, ClockGrant clockGrant,
-            ExecutionGrant executionGrant)
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
             throws IOException {
         return openSession(
                 coreRoot,
@@ -328,7 +387,7 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
                 networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant);
+                clockGrant, executionGrant, timingGrant);
     }
 
     private static ProtosStandaloneHostedSession openSession(
@@ -341,7 +400,8 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
             NetworkGrant networkGrant,
             ResolverGrant resolverGrant,
             EntropyGrant entropyGrant, ClockGrant clockGrant,
-            ExecutionGrant executionGrant)
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
             throws IOException {
         Path sourcePath = sourceFile.toAbsolutePath().normalize();
         String characters = Files.readString(sourcePath, StandardCharsets.UTF_8);
@@ -368,7 +428,7 @@ public final class ProtosStandaloneHostedSession implements AutoCloseable {
                             ProtosStandaloneHostedExecution.writableBackend(err),
                             networkGrant,
                             resolverGrant,
-                            entropyGrant, clockGrant, executionGrant,
+                            entropyGrant, clockGrant, executionGrant, timingGrant,
                             runtimeHost);
             process = bootstrap.process();
             // bindProcess terminates the Process and closes the host itself when binding fails.

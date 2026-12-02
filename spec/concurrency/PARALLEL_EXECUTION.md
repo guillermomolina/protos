@@ -1061,6 +1061,14 @@ into isolated parallel execution, including through nested graphs or delegation
 parents. Admission fails with `NonParallelValue`; read-only observation grants
 no exception. Completed Integer samples remain ordinary P-compatible numbers.
 
+## D269-F2 Timing P boundary
+
+A Timing capability (`../io/TIMING.md`), including an Actor-local
+representation derived under `../io/TIMING.md` §8, cannot be captured, passed,
+returned or copied into isolated parallel execution, including through nested
+graphs or delegation parents. Admission fails with `NonParallelValue`.
+Completed Integer observations remain ordinary P-compatible numbers.
+
 ## Standard Library native resources (LIB028)
 
 Live FFI sessions, resources, native regions, pointer capabilities and

@@ -23,11 +23,13 @@ import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ResolverGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamBinding;
@@ -220,9 +222,30 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 request,
                 processObserver,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome execute(
+            Request request,
+            Consumer<ProtosProcessRuntime> processObserver,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return execute(
+                request,
+                processObserver,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 runtimeHost);
     }
 
@@ -255,10 +278,34 @@ public final class ProtosWorkspacePackageApplicationExecution {
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
             ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return execute(
+                request,
+                processObserver,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome execute(
+            Request request,
+            Consumer<ProtosProcessRuntime> processObserver,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(processObserver, "processObserver");
         Objects.requireNonNull(networkGrant, "networkGrant");
@@ -277,7 +324,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 request.authority(),
                 networkGrant,
                 resolverGrant,
-                entropyGrant, clockGrant, executionGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
                 false,
                 "workspace package application Process failed",
                 processObserver,
@@ -435,9 +482,40 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 entryKey,
                 authority,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                awaitTermination,
+                failureMessage,
+                processObserver,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome executeEntry(
+            Path coreRoot,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entryKey,
+            ApplicationAuthority authority,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            boolean awaitTermination,
+            String failureMessage,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return executeEntry(
+                coreRoot,
+                resolver,
+                entryKey,
+                authority,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 awaitTermination,
                 failureMessage,
                 processObserver,
@@ -488,10 +566,44 @@ public final class ProtosWorkspacePackageApplicationExecution {
             String failureMessage,
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return executeEntry(
+                coreRoot,
+                resolver,
+                entryKey,
+                authority,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                awaitTermination,
+                failureMessage,
+                processObserver,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static ProtosExecutionOutcome executeEntry(
+            Path coreRoot,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entryKey,
+            ApplicationAuthority authority,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            boolean awaitTermination,
+            String failureMessage,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(coreRoot, resolver);
 
         ProtosEncodingValue stdinEncoding =
@@ -522,22 +634,27 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             case HOST_ENTROPY -> runtimeHost.provisionHostEntropy(prelude);
                         };
                 ProtosClockCapabilityValue clock = null;
+                ProtosTimingCapabilityValue timing = null;
                 ProtosExternalExecutionCapabilityValue execution = null;
                 ProtosStandaloneProcessBootstrap.Result bootstrap;
                 try {
                     clock = clockGrant == ClockGrant.HOST_CLOCK
                             ? runtimeHost.provisionHostClock(prelude) : null;
+                    timing = timingGrant == TimingGrant.HOST_TIMING
+                            ? runtimeHost.provisionHostTiming(prelude) : null;
                     execution = executionGrant == ExecutionGrant.HOST_EXECUTION
                             ? runtimeHost.provisionHostExecution(
                                     prelude, authority.environmentNameDomain())
                             : null;
                     bootstrap = createApplicationProcess(
                             prelude, authority, stdinEncoding, stdoutEncoding, stderrEncoding,
-                            filesystem, network, resolverCapability, entropy, clock, execution);
+                            filesystem, network, resolverCapability, entropy, clock, execution,
+                            timing);
                     resolverHandedToProcess = true;
                 } catch (RuntimeException | Error failure) {
                     if (execution != null) execution.retireForRuntime();
                     if (clock != null) clock.retireForRuntime();
+                    if (timing != null) timing.retireForRuntime();
                     if (entropy != null) {
                         entropy.retireForRuntime();
                     }
@@ -564,7 +681,8 @@ public final class ProtosWorkspacePackageApplicationExecution {
             ProtosNetworkCapabilityValue network,
             ProtosResolverCapabilityValue resolverCapability,
             ProtosEntropyCapabilityValue entropy, ProtosClockCapabilityValue clock,
-            ProtosExternalExecutionCapabilityValue execution) {
+            ProtosExternalExecutionCapabilityValue execution,
+            ProtosTimingCapabilityValue timing) {
         return ProtosStandaloneProcessBootstrap.create(
                 prelude,
                 authority.applicationArguments(),
@@ -579,7 +697,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 filesystem.marker(),
                 network,
                 resolverCapability,
-                entropy, clock, execution);
+                entropy, clock, execution, timing);
     }
 
     private static ProtosExecutionOutcome executeBootstrappedEntry(
@@ -720,9 +838,39 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 entryKey,
                 authority,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding,
+                processObserver,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static boolean executeServiceEntry(
+            Path coreRoot,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entryKey,
+            ApplicationAuthority authority,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
+        return executeServiceEntry(
+                coreRoot,
+                resolver,
+                entryKey,
+                authority,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 serviceBinding,
                 processObserver,
                 runtimeHost);
@@ -771,10 +919,43 @@ public final class ProtosWorkspacePackageApplicationExecution {
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
+        return executeServiceEntry(
+                coreRoot,
+                resolver,
+                entryKey,
+                authority,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding,
+                processObserver,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static boolean executeServiceEntry(
+            Path coreRoot,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entryKey,
+            ApplicationAuthority authority,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding,
+            Consumer<ProtosProcessRuntime> processObserver,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         Objects.requireNonNull(resolver, "resolver");
         Objects.requireNonNull(entryKey, "entryKey");
         Objects.requireNonNull(authority, "authority");
@@ -817,22 +998,27 @@ public final class ProtosWorkspacePackageApplicationExecution {
                             case HOST_ENTROPY -> runtimeHost.provisionHostEntropy(prelude);
                         };
                 ProtosClockCapabilityValue clock = null;
+                ProtosTimingCapabilityValue timing = null;
                 ProtosExternalExecutionCapabilityValue execution = null;
                 ProtosStandaloneProcessBootstrap.Result bootstrap;
                 try {
                     clock = clockGrant == ClockGrant.HOST_CLOCK
                             ? runtimeHost.provisionHostClock(prelude) : null;
+                    timing = timingGrant == TimingGrant.HOST_TIMING
+                            ? runtimeHost.provisionHostTiming(prelude) : null;
                     execution = executionGrant == ExecutionGrant.HOST_EXECUTION
                             ? runtimeHost.provisionHostExecution(
                                     prelude, authority.environmentNameDomain())
                             : null;
                     bootstrap = createApplicationProcess(
                             prelude, authority, stdinEncoding, stdoutEncoding, stderrEncoding,
-                            filesystem, network, resolverCapability, entropy, clock, execution);
+                            filesystem, network, resolverCapability, entropy, clock, execution,
+                            timing);
                     resolverHandedToProcess = true;
                 } catch (RuntimeException | Error failure) {
                     if (execution != null) execution.retireForRuntime();
                     if (clock != null) clock.retireForRuntime();
+                    if (timing != null) timing.retireForRuntime();
                     if (entropy != null) {
                         entropy.retireForRuntime();
                     }
@@ -951,9 +1137,31 @@ public final class ProtosWorkspacePackageApplicationExecution {
         return executeService(
                 request,
                 networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static boolean executeService(
+            Request request,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
+        return executeService(
+                request,
+                networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 serviceBinding,
                 runtimeHost);
     }
@@ -989,10 +1197,35 @@ public final class ProtosWorkspacePackageApplicationExecution {
             String serviceBinding,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
+        return executeService(
+                request,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                serviceBinding,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    static boolean executeService(
+            Request request,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            String serviceBinding,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         ProtosWorkspacePackageModuleResolver resolver =
                 new ProtosWorkspacePackageModuleResolver(
                         request.projectRoot(),
@@ -1005,7 +1238,7 @@ public final class ProtosWorkspacePackageApplicationExecution {
                 request.authority(),
                 networkGrant,
                 resolverGrant,
-                entropyGrant, clockGrant, executionGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
                 serviceBinding,
                 ignored -> {},
                 runtimeHost);

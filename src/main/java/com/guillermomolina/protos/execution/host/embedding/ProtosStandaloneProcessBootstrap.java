@@ -27,6 +27,7 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamBinding;
@@ -243,6 +244,48 @@ public final class ProtosStandaloneProcessBootstrap {
             ProtosEntropyCapabilityValue defaultEntropy,
             ProtosClockCapabilityValue defaultClock,
             ProtosExternalExecutionCapabilityValue defaultExecution) {
+        return create(
+                prelude,
+                applicationArguments,
+                environmentNameDomain,
+                environmentEntries,
+                stdinBackend,
+                stdoutBackend,
+                stderrBackend,
+                stdinEncoding,
+                stdoutEncoding,
+                stderrEncoding,
+                defaultFilesystem,
+                defaultNetwork,
+                defaultResolver,
+                defaultEntropy,
+                defaultClock,
+                defaultExecution,
+                null);
+    }
+
+    /**
+     * Canonical standalone bootstrap additionally carrying an optional Timing grant, bound to the
+     * new Process before the initial RootActor Activation exists.
+     */
+    public static Result create(
+            ProtosPrelude prelude,
+            List<String> applicationArguments,
+            ProtosEnvironmentValue.NativeNameDomain environmentNameDomain,
+            List<ProtosEnvironmentValue.NativeEntry> environmentEntries,
+            ProtosProcessStandardStreamBinding.ReadableBackend stdinBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stdoutBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stderrBackend,
+            ProtosEncodingValue stdinEncoding,
+            ProtosEncodingValue stdoutEncoding,
+            ProtosEncodingValue stderrEncoding,
+            ProtosFilesystemValue defaultFilesystem,
+            ProtosNetworkCapabilityValue defaultNetwork,
+            ProtosResolverCapabilityValue defaultResolver,
+            ProtosEntropyCapabilityValue defaultEntropy,
+            ProtosClockCapabilityValue defaultClock,
+            ProtosExternalExecutionCapabilityValue defaultExecution,
+            ProtosTimingCapabilityValue defaultTiming) {
         return createInternal(
                 prelude,
                 applicationArguments,
@@ -258,7 +301,7 @@ public final class ProtosStandaloneProcessBootstrap {
                 defaultNetwork,
                 null,
                 defaultResolver,
-                defaultEntropy, defaultClock, defaultExecution);
+                defaultEntropy, defaultClock, defaultExecution, defaultTiming);
     }
 
     static Result createWithRootResources(
@@ -293,6 +336,7 @@ public final class ProtosStandaloneProcessBootstrap {
                 null,
                 null,
                 null,
+                null,
                 null);
     }
 
@@ -313,7 +357,8 @@ public final class ProtosStandaloneProcessBootstrap {
             ProtosResolverCapabilityValue defaultResolver,
             ProtosEntropyCapabilityValue defaultEntropy,
             ProtosClockCapabilityValue defaultClock,
-            ProtosExternalExecutionCapabilityValue defaultExecution) {
+            ProtosExternalExecutionCapabilityValue defaultExecution,
+            ProtosTimingCapabilityValue defaultTiming) {
         ProtosProcessRuntime process;
         try {
             Objects.requireNonNull(prelude, "prelude");
@@ -324,9 +369,15 @@ public final class ProtosStandaloneProcessBootstrap {
                     && defaultClock.representedDelegationParent(prelude) != prelude.clockPrototypeForRuntime()) {
                 throw new IllegalArgumentException("Clock grant belongs to another Prelude");
             }
+            if (defaultTiming != null
+                    && (!prelude.retainsTimingPrototypeForRuntime()
+                            || defaultTiming.parent().orElse(null) != prelude.timingPrototypeForRuntime()
+                            || !defaultTiming.rootGrantForRuntime())) {
+                throw new IllegalArgumentException("Timing grant belongs to another Prelude");
+            }
             process = new ProtosProcessRuntime(prelude.actorRefPrototypeForRuntime(),
                     defaultFilesystem, defaultNetwork, rootResources, defaultResolver,
-                    defaultEntropy, defaultClock, defaultExecution);
+                    defaultEntropy, defaultClock, defaultExecution, defaultTiming);
         } catch (RuntimeException | Error failure) {
             // A failed rebind must not revoke a grant already owned by another Process.
             if (defaultExecution != null && defaultExecution.ownerForRuntime().isEmpty()) {
@@ -334,6 +385,9 @@ public final class ProtosStandaloneProcessBootstrap {
             }
             if (defaultClock != null && defaultClock.ownerForRuntime().isEmpty()) {
                 defaultClock.retireForRuntime();
+            }
+            if (defaultTiming != null && defaultTiming.ownerForRuntime().isEmpty()) {
+                defaultTiming.retireForRuntime();
             }
             if (defaultEntropy != null && defaultEntropy.ownerForRuntime().isEmpty()) {
                 try {
@@ -381,6 +435,7 @@ public final class ProtosStandaloneProcessBootstrap {
             // No guest code ran, so no child exists; only launch authority is withdrawn.
             process.retireExecutionForRuntime();
             process.retireClockForRuntime();
+            process.retireTimingForRuntime();
             try {
                 process.retireResolverForRuntime();
             } catch (RuntimeException cleanupFailure) {

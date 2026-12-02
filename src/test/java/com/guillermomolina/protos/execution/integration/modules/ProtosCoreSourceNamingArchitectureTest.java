@@ -67,6 +67,7 @@ class ProtosCoreSourceNamingArchitectureTest {
                     "Bytes.protos",
                     "Entropy.protos",
                     "Clock.protos",
+                    "Timing.protos",
                     "Execution.protos",
                     "ChildProcess.protos",
                     "ExitStatus.protos",
@@ -106,6 +107,9 @@ class ProtosCoreSourceNamingArchitectureTest {
         // D243-C: Entropy is a one-owner Core source in its own directory.
         if (name.equals("Clock.protos")) {
             return CORE.resolve("clock").resolve(name);
+        }
+        if (name.equals("Timing.protos")) {
+            return CORE.resolve("timing").resolve(name);
         }
         if (EXECUTION_SOURCE_NAMES.contains(name)) {
             return CORE.resolve("execution").resolve(name);

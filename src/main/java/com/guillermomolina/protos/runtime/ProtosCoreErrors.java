@@ -31,6 +31,7 @@ public final class ProtosCoreErrors {
         REQUEST_OUTCOME_UNCERTAIN("RequestOutcomeUncertain"),
         NON_TRANSFERABLE_VALUE("NonTransferableValue"),
         NON_PARALLEL_VALUE("NonParallelValue"),
+        DEADLINE_EXCEEDED("DeadlineExceeded"),
         FOREIGN_ERROR("ForeignError"),
         INVALID_PREDICATE_RESULT("InvalidPredicateResult"),
         INVALID_COMPARATOR_RESULT("InvalidComparatorResult"),

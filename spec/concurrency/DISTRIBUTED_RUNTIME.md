@@ -424,7 +424,10 @@ only for same-Process creation in the exact authorized resolution environment,
 as specified by `ACTORS.md` §8. Bootstrap-reference validation and the atomic
 initialization-argument snapshot precede the creation cutover. Their retained
 scope is a hard placement/admission compatibility requirement, as the
-TcpAcceptor contract independently constrains placement to its Process. A scope
+TcpAcceptor contract independently constrains placement to its Process. A Timing
+capability in the initialization graph (`../io/TIMING.md` §8) imposes the same
+same-Process constraint and the same atomic graph validation; there is no
+remote Timing authority and no global or cross-Process monotonic coordinate. A scope
 mismatch is a validation failure; temporary absence of compatible capacity is
 post-cutover admission/backpressure, never a new synchronous spawn failure.
 Reference-bearing creation cannot reconsider an incompatible Process or

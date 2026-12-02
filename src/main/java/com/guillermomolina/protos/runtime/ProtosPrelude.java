@@ -51,6 +51,7 @@ public final class ProtosPrelude {
     private final ProtosClosureValue runtimeFilesystemOpenMethod;
     private final ProtosObjectValue runtimeEntropyPrototype;
     private final ProtosObjectValue runtimeClockPrototype;
+    private final ProtosObjectValue runtimeTimingPrototype;
     private final ExecutionProtocols runtimeExecutionProtocols;
 
     /**
@@ -480,6 +481,45 @@ public final class ProtosPrelude {
             ProtosClosureValue runtimeObjectEqualsMethod,
             ProtosClosureValue runtimeIntegerNegatedMethod,
             ProtosClosureValue runtimeIntegerPercentMethod) {
+        this(bindings, contextPrototype, runtimeBytesPrototype,
+                runtimeActorRefPrototype, runtimeTcpConnectionPrototype,
+                runtimeTcpListenerPrototype, runtimeIpAddressPrototype,
+                runtimeIpEndpointPrototype, standardModuleMembers,
+                semanticTransferFamilies, lazyStandardModuleMembers,
+                runtimeTcpAcceptorPrototype, runtimeFilesystemOpenMethod,
+                runtimeEntropyPrototype, runtimeClockPrototype,
+                runtimeExecutionProtocols, runtimeAnyPrototype,
+                runtimeAnyMatchMethod, runtimeObjectMatchMethod,
+                runtimeObjectEqualsMethod, runtimeIntegerNegatedMethod,
+                runtimeIntegerPercentMethod, null);
+    }
+
+    public ProtosPrelude(
+            ProtosObjectValue bindings,
+            ProtosObjectValue contextPrototype,
+            ProtosObjectValue runtimeBytesPrototype,
+            ProtosObjectValue runtimeActorRefPrototype,
+            ProtosObjectValue runtimeTcpConnectionPrototype,
+            ProtosObjectValue runtimeTcpListenerPrototype,
+            ProtosObjectValue runtimeIpAddressPrototype,
+            ProtosObjectValue runtimeIpEndpointPrototype,
+            Map<ProtosModuleKey, Map<String, ProtosObjectValue>>
+                    standardModuleMembers,
+            List<ProtosSemanticTransferFamily> semanticTransferFamilies,
+            Map<ProtosModuleKey, Map<String, Supplier<ProtosObjectValue>>>
+                    lazyStandardModuleMembers,
+            ProtosObjectValue runtimeTcpAcceptorPrototype,
+            ProtosClosureValue runtimeFilesystemOpenMethod,
+            ProtosObjectValue runtimeEntropyPrototype,
+            ProtosObjectValue runtimeClockPrototype,
+            ExecutionProtocols runtimeExecutionProtocols,
+            ProtosObjectValue runtimeAnyPrototype,
+            ProtosClosureValue runtimeAnyMatchMethod,
+            ProtosClosureValue runtimeObjectMatchMethod,
+            ProtosClosureValue runtimeObjectEqualsMethod,
+            ProtosClosureValue runtimeIntegerNegatedMethod,
+            ProtosClosureValue runtimeIntegerPercentMethod,
+            ProtosObjectValue runtimeTimingPrototype) {
         requireFrozenDirectChildOfObject(runtimeAnyPrototype, "Any");
         for (ProtosClosureValue method : new ProtosClosureValue[] {
                 runtimeAnyMatchMethod, runtimeObjectMatchMethod,
@@ -505,6 +545,8 @@ public final class ProtosPrelude {
         this.runtimeEntropyPrototype = runtimeEntropyPrototype;
         this.runtimeClockPrototype = runtimeClockPrototype;
         requireFrozenDirectChildOfObject(runtimeClockPrototype, "Clock");
+        this.runtimeTimingPrototype = runtimeTimingPrototype;
+        requireFrozenDirectChildOfObject(runtimeTimingPrototype, "Timing");
         this.runtimeExecutionProtocols = runtimeExecutionProtocols;
         if (runtimeExecutionProtocols != null) {
             requireFrozenDirectChildOfObject(runtimeExecutionProtocols.execution(), "Execution");
@@ -849,6 +891,19 @@ public final class ProtosPrelude {
             throw new IllegalStateException("this prelude does not retain the runtime Clock prototype");
         }
         return runtimeClockPrototype;
+    }
+
+    /** Private authority-free Timing protocol; reduced legacy fixtures cannot provision grants. */
+    public ProtosObjectValue timingPrototypeForRuntime() {
+        if (runtimeTimingPrototype == null) {
+            throw new IllegalStateException("this prelude does not retain the runtime Timing prototype");
+        }
+        return runtimeTimingPrototype;
+    }
+
+    /** Whether this Prelude can back a Timing grant. */
+    public boolean retainsTimingPrototypeForRuntime() {
+        return runtimeTimingPrototype != null;
     }
 
     /**

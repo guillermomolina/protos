@@ -1533,14 +1533,14 @@ ordinary Future/`IOError` boundary rather than weakening confinement.
 The bootstrap-local slots an initial module receives depend on who starts the
 Process. For the D247-C CLI interface (older releases do not provide these options):
 
-| Launcher | `process` | `filesystem` | `network` | `resolver` | `entropy` | `clock` |
-|---|---|---|---|---|---|---|
-| `protos file.protos`, `protos -e`, REPL, `protos debug file.protos` | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` |
-| `protos run <entry>` (including MODULE service), SOURCE service | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` |
-| Java Polyglot embedding (portable JVM only) | Bound | Only when the Context allows file access | Only when the Context allows socket access | Not bound | Only with `protos.AllowEntropy=true` | Only with `protos.AllowClock=true` |
-| Bundled Tools | Bound | Only confined capabilities that the Tool's launcher contract grants | Not bound | Not bound | Not bound | Not bound |
-| Java host with explicitly selected capabilities | Bound | As selected | As selected | Only if explicitly granted | Only if explicitly granted | Only if explicitly granted |
-| `ProtosRootActorServiceSession.open` (RootActor message-service entry) | Bound | Only with a `FilesystemGrant` directory | Only with `NetworkGrant.HOST_NETWORK` | Only with `ResolverGrant.HOST_RESOLVER` | Only with `EntropyGrant.HOST_ENTROPY` | Only with `ClockGrant.HOST_CLOCK` |
+| Launcher | `process` | `filesystem` | `network` | `resolver` | `entropy` | `clock` | `timing` |
+|---|---|---|---|---|---|---|---|
+| `protos file.protos`, `protos -e`, REPL, `protos debug file.protos` | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
+| `protos run <entry>` (including MODULE service), SOURCE service | Bound | Only with `--allow-filesystem=<dir>` | Only with `--allow-network` | Only with `--allow-resolver` | Only with `--allow-entropy` | Only with `--allow-clock` | Only with `--allow-timing` |
+| Java Polyglot embedding (portable JVM only) | Bound | Only when the Context allows file access | Only when the Context allows socket access | Not bound | Only with `protos.AllowEntropy=true` | Only with `protos.AllowClock=true` | Only with `protos.AllowTiming=true` |
+| Bundled Tools | Bound | Only confined capabilities that the Tool's launcher contract grants | Not bound | Not bound | Not bound | Not bound | Not bound |
+| Java host with explicitly selected capabilities | Bound | As selected | As selected | Only if explicitly granted | Only if explicitly granted | Only if explicitly granted | Only if explicitly granted |
+| `ProtosRootActorServiceSession.open` (RootActor message-service entry) | Bound | Only with a `FilesystemGrant` directory | Only with `NetworkGrant.HOST_NETWORK` | Only with `ResolverGrant.HOST_RESOLVER` | Only with `EntropyGrant.HOST_ENTROPY` | Only with `ClockGrant.HOST_CLOCK` | Only with `TimingGrant.HOST_TIMING` |
 
 The Native and portable JVM command lines use the same explicit CLI authority
 contract. `--allow-network` grants only initial TCP authority,
@@ -2129,5 +2129,71 @@ retire only the affected grant. Service READY preserves it. There is no guest
 `close()`. Invalid admission signals `InvalidIOArgument`, retirement signals
 `IOLifecycleError`, and provider failure signals `IOError` synchronously.
 See [`CLOCK.md`](../../spec/io/CLOCK.md).
+
+## Monotonic timing, timers and deadlines are explicit RootActor authority
+
+Timing is independently authorized with `--allow-timing` in the CLI or
+`Context.newBuilder("protos").option("protos.AllowTiming", "true")` in JVM
+embedding. Its default is absence. Like `clock`, the host installs a genuine
+`timing` local before the first expression of the initial RootActor SOURCE or
+MODULE, in a MODULE's private initializer context. Imports, later host
+evaluations, service READY and spawned Actors receive no automatic grant. Clock
+and Timing are independent: neither flag implies the other, and Process,
+Network, Filesystem, Resolver, Entropy, inspection and broad host access imply
+neither.
+
+```sh
+bin/protos --allow-timing protos/examples/timing/deadline.protos
+```
+
+```protos
+millisecond: 1000000
+deadline: timing.monotonicNanoseconds() + 250 * millisecond
+timing.atNanoseconds(deadline).value()             // a one-shot timer
+outcome: timing.observeUntil(work, deadline)        // work is any Future you own
+```
+
+`timing.monotonicNanoseconds()` synchronously returns an exact nonnegative
+Integer of nanoseconds since a non-civil origin of the grant's temporal domain.
+Samples never decrease and may repeat; nanoseconds are the unit, not the
+resolution, and the value has no relation to wall time, other Processes or
+other Nodes. Coordinates have no signed-64 maximum. Relative delays, periodic
+work, retries and backoff are ordinary Integer arithmetic and ordinary Protos
+composition over absolute deadlines.
+
+`timing.atNanoseconds(deadline)` returns a fresh Future that resolves to `null`
+no earlier than `deadline`; an elapsed deadline may already be resolved.
+`timing.observeUntil(source, deadline)` returns a fresh Future that mirrors the
+exact value, recorded Error or cancellation of `source` when `source` becomes
+terminal *before* `deadline`. If the deadline is reached first, or `source`
+becomes terminal exactly at the deadline, the observation fails with a fresh
+`DeadlineExceeded`, an Error that is neither an `IOError` nor `Cancelled`. The
+decisive event is the source's own terminal transition, not when a callback or
+waiting Task happens to run. Publication may be later than the deadline: Timing
+is not a hard real-time guarantee.
+
+Observing is not owning. A deadline never cancels the observed work, aborts a
+connection or closes a resource; cancelling an observation never cancels its
+source. Cancelling an observation or timer before its outcome is selected needs a
+temporal reading: if the deadline has already been reached the expiry outcome
+wins, and if the reading fails the Future fails with `IOError`. Host revocation
+preserves outcomes already selected and otherwise resolves an established timer
+expiry, fails an established observation expiry with `DeadlineExceeded`, or
+fails with `IOLifecycleError`. Cancelling owned work (`work.cancel()`), aborting a TCP connection
+(`connection.abort()`, [`NETWORK.md`](../../spec/io/NETWORK.md)) and observing
+a deadline are separate, explicit operations, and a deadline does not prove that
+an external operation had no effect.
+
+A RootActor may explicitly provision an Actor it spawns by passing `timing` in
+`Actor.spawn` initialization arguments; the worker receives its own
+Actor-local representation of the same temporal domain. Timing cannot cross
+ordinary messages, requests, replies, other Processes or P. When an Actor
+terminates, its still-pending timers and observations are cancelled; other
+Actors keep their representations. Process/Context termination and host
+revocation retire the grant without running guest code. Invalid arguments,
+retired authority, registration capacity and provider failure report
+`InvalidIOArgument`, `IOLifecycleError`, `IOCapacityExhausted` and `IOError`
+(failed Futures for the asynchronous operations, synchronous signals for
+`monotonicNanoseconds`). See [`TIMING.md`](../../spec/io/TIMING.md).
 
 [Back to the guide](README.md)

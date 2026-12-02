@@ -8,6 +8,15 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.262-SNAPSHOT
+
+- **I181-A.** Implement the independently granted monotonic Timing capability (D269-F2 and D269-F2.1-B), with source-backed public operations, exact Integer nanosecond coordinates, one-shot timers and non-owning Future deadline observation.
+- Select observation outcomes at the source Future's terminal transition, preserving value and Error identity, deadline precedence, cancellation isolation and Actor termination semantics.
+- Bound retained registrations, reconcile notification installation and withdrawal, and establish a single temporal frontier for host revocation.
+- Support explicit same-Process Actor.spawn provisioning, independent CLI and embedding authorization, and default-denied authority across imports, bundled tools and isolated parallel execution.
+- Keep host scheduling and notification withdrawal outside Truffle partial evaluation without introducing an unconditional clock sample or publication allocation for ordinary Futures.
+- Add deterministic lifecycle and concurrency regressions, CLI and embedding coverage, Native executable validation, documentation and examples.
+
 ## 0.4.261-SNAPSHOT
 
 - **TOOL016.** Derive Test Tool Standard Library progress groups from canonical library ownership: mixed conformance sources present under `conformance/standard-library/<canonical-owner>` (for example `html`, `json`, `text`, `text/base64url`), replacing the `data-text-test` catch-all and the duplicated library directory table. TOML, Markdown and XML official subdivisions, HTTP per-source groups and Core groups are preserved; dedicated library labels must agree with the authoritative owner, and contradictory sources fail closed. Each source is classified once per assignment, and only library groups with retained Cases are shown. No production Java changes.

@@ -565,6 +565,58 @@ print(\"started\")"
     fi
 fi
 
+# Monotonic Timing (TIMING.md): denied by default, granted only by --allow-timing
+# independently of --allow-clock, observed at runtime (never at image build), with
+# elapsed and pending one-shot timers, deadline observation, observer cancellation,
+# explicit same-Process spawn provisioning and termination cleanup of a distant timer.
+# The external timeout of a case is the harness bound, not a Timing semantic.
+timing_failures=0
+timing_cases=0
+timing_probe='print(context.hasSlot("timing"))'
+timing_operations='now: timing.monotonicNanoseconds()
+print(Integer.recognizes(now) && (now >= 0))
+print(timing.atNanoseconds(now).value() === null)
+print(timing.atNanoseconds(timing.monotonicNanoseconds() + 1000000).value() === null)
+done: timing.atNanoseconds(0)
+print(timing.observeUntil(done, timing.monotonicNanoseconds() + 60000000000).value() === null)
+distant: timing.atNanoseconds(now + 3600000000000)
+print(DeadlineExceeded.handle(() => { timing.observeUntil(distant, now).value(); false }, (error) => { true }))
+observation: timing.observeUntil(distant, now + 3600000000000)
+observation.cancel()
+print(Cancelled.handle(() => { observation.value(); false }, (error) => { true }))
+distant.cancel()'
+timing_exit='pending: timing.atNanoseconds(timing.monotonicNanoseconds() + 3600000000000)
+print("exiting")'
+
+run_timing_case() {
+    local name="$1"
+    local expected_status="$2"
+    local expected_output="$3"
+    shift 3
+    local case_out="${tmp_dir}/timing-${name}.out"
+    local case_err="${tmp_dir}/timing-${name}.err"
+    PROTOS_HOME="${root}" timeout -k 3s 60s "${native_bin}" "$@" >"${case_out}" 2>"${case_err}"
+    local case_status=$?
+    timing_cases=$((timing_cases + 1))
+    echo "NATIVE_TIMING_${name}_STATUS=${case_status}"
+    if [[ "${case_status}" -ne "${expected_status}" ]] ||
+       [[ "$(cat "${case_out}")" != "${expected_output}" ]] ||
+       grep -Fq 'Internal error' "${case_err}"; then
+        cat "${case_out}" "${case_err}" >&2
+        echo "NATIVE_TIMING_CASE_FAILURE=${name}" >&2
+        timing_failures=$((timing_failures + 1))
+    fi
+}
+
+run_timing_case DEFAULT_DENIED 0 'false' -e "${timing_probe}"
+run_timing_case CLOCK_DOES_NOT_IMPLY_TIMING 0 'false' --allow-clock -e "${timing_probe}"
+run_timing_case GRANTED 0 'true' --allow-timing -e "${timing_probe}"
+run_timing_case OPERATIONS 0 $'true\ntrue\ntrue\ntrue\ntrue\ntrue' --allow-timing -e "${timing_operations}"
+run_timing_case EXAMPLE_AND_SPAWN_PROVISIONING 0 \
+    $'true\n42\ndeadline exceeded\ncancelled by its owner\ntrue' \
+    --allow-timing "${root}/protos/examples/timing/deadline.protos"
+run_timing_case DISTANT_TIMER_TERMINATION 0 'exiting' --allow-timing -e "${timing_exit}"
+
 # I155 / D248-B: the explicit --allow-filesystem=<directory> grant on the real
 # Native executable. Every case asserts its exit status; success cases also
 # assert guest output and host-side effects, failure cases assert that no guest
@@ -1215,6 +1267,9 @@ if [[ "${resolver_failures}" -ne 0 ]]; then
 elif [[ "${execution_failures}" -ne 0 ]]; then
     echo "NATIVE_EXTERNAL_EXECUTION=FAIL" >&2
     false
+elif [[ "${timing_failures}" -ne 0 ]]; then
+    echo "NATIVE_TIMING=FAIL" >&2
+    false
 elif [[ "${lsp_status}" -ne 0 ]]; then
     echo "NATIVE_LSP_WORKSPACE_SYMBOLS=FAIL" >&2
     false
@@ -1245,5 +1300,6 @@ else
     echo "NATIVE_I115_CALLER_RECOVERY=PASS"
     echo "NATIVE_RESOLVER=PASS"
     echo "NATIVE_EXTERNAL_EXECUTION=PASS cases=${execution_cases}"
+    echo "NATIVE_TIMING=PASS cases=${timing_cases}"
     echo "NATIVE_REGRESSION_SUITE=PASS"
 fi

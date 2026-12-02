@@ -1170,6 +1170,14 @@ This closure preserves scheduler independence: concurrency may affect when an
 answer becomes available, but generic Core Future coordination does not expose
 implementation-selected timing as which answer is observed.
 
+The independently granted Timing capability (`../io/TIMING.md`) is such a
+facility with an independent semantic ordering rule: `observeUntil` compares
+one source Future's original terminal transition with an absolute monotonic
+deadline of an explicitly provisioned temporal domain, under the eligibility,
+selection, cancellation and registration rules of `../io/TIMING.md` §§4–6. It
+is not a generic race between independent producers, and its existence does
+not add `Future.race`, `Future.select` or a wait-any operation to Core.
+
 ## External OS launch and wait Futures (D229-B1)
 
 The `start`, `wait` and `terminate` Futures of `../io/EXTERNAL_PROCESS.md` are
@@ -1234,7 +1242,20 @@ P-result Future created from Actor-local code
 pure observation Future with no Actor-originated producer ownership
     -> follows the explicit contract of that observation facility
     -> merely holding the Future does not extend Actor lifetime
+
+Timing timer or deadline-observation Future (`../io/TIMING.md`)
+    -> Actor-originated non-task-backed Future; no Task is created
+    -> owns no source Future and never cancels it
+    -> Actor termination cutover cancels it while it is still pending, even
+       when its outcome was already selected but not yet published
+    -> an already terminal Future is never rewritten
+    -> Actor termination waits for no timer and runs no guest code
 ```
+
+The Timing row is the explicit exception of `../io/TIMING.md` §7 to the
+general non-task-backed row: it does not alter ordinary I/O commitment,
+the committed lifecycle-close publication rule or any other producer's
+cancellation contract.
 
 A Future object surviving as an ordinary value after its originating Actor has
 terminated does not keep that Actor incarnation alive, resurrect it, or authorize

@@ -309,7 +309,7 @@ final class ProtosI166ExternalExecutionCliTest {
         String help = run("--help").stdout();
         assertTrue(help.contains("--allow-execution (initial application RootActor only"), help);
         assertTrue(help.contains("protos run [--allow-network] [--allow-resolver] [--allow-entropy]"
-                + " [--allow-clock] [--allow-execution]"), help);
+                + " [--allow-clock] [--allow-timing] [--allow-execution]"), help);
     }
 
     @Test

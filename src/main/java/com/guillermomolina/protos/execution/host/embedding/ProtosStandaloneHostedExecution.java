@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
@@ -181,10 +182,37 @@ public final class ProtosStandaloneHostedExecution {
             EntropyGrant entropyGrant, ClockGrant clockGrant,
             ExecutionGrant executionGrant)
             throws IOException {
+        return executeFile(
+                coreRoot,
+                sourceFile,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosExecutionOutcome executeFile(
+            Path coreRoot,
+            Path sourceFile,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
         try (ProtosStandaloneHostedSession session =
                 ProtosStandaloneHostedSession.open(
                         coreRoot, sourceFile, applicationArguments, in, out, err,
-                        networkGrant, entropyGrant, clockGrant, executionGrant)) {
+                        networkGrant, entropyGrant, clockGrant, executionGrant, timingGrant)) {
             return session.initialOutcome();
         }
     }
@@ -285,6 +313,15 @@ public final class ProtosStandaloneHostedExecution {
     public enum ExecutionGrant {
         NONE,
         HOST_EXECUTION
+    }
+
+    /**
+     * Independent, explicit monotonic Timing authorization (TIMING.md); default denial. No other
+     * selection implies {@link #HOST_TIMING}, and every overload without this selection denies it.
+     */
+    public enum TimingGrant {
+        NONE,
+        HOST_TIMING
     }
 
     /** D243-C independent host entropy selection; existing entry points default to NONE. */
@@ -531,11 +568,46 @@ public final class ProtosStandaloneHostedExecution {
             FilesystemGrant filesystemGrant,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
+        return bootstrapProcess(
+                coreRoot,
+                moduleResolver,
+                applicationArguments,
+                stdinBackend,
+                stdoutBackend,
+                stderrBackend,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                filesystemGrant,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosStandaloneProcessBootstrap.Result bootstrapProcess(
+            Path coreRoot,
+            ProtosModuleResolver moduleResolver,
+            List<String> applicationArguments,
+            ProtosProcessStandardStreamBinding.ReadableBackend stdinBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stdoutBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stderrBackend,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            FilesystemGrant filesystemGrant,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
         Objects.requireNonNull(networkGrant, "networkGrant");
         Objects.requireNonNull(resolverGrant, "resolverGrant");
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
         Objects.requireNonNull(filesystemGrant, "filesystemGrant");
         Objects.requireNonNull(runtimeHost, "runtimeHost");
         return bootstrapProcessWithGrant(
@@ -547,7 +619,7 @@ public final class ProtosStandaloneHostedExecution {
                 stderrBackend,
                 networkGrant,
                 resolverGrant,
-                entropyGrant, clockGrant, executionGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
                 filesystemGrant,
                 runtimeHost);
     }
@@ -605,9 +677,35 @@ public final class ProtosStandaloneHostedExecution {
             NetworkGrant networkGrant, ResolverGrant resolverGrant, EntropyGrant entropyGrant, ClockGrant clockGrant,
             ExecutionGrant executionGrant,
             ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
+        return bootstrapProcess(
+                coreRoot,
+                moduleResolver,
+                applicationArguments,
+                stdinBackend,
+                stdoutBackend,
+                stderrBackend,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                runtimeHost);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosStandaloneProcessBootstrap.Result bootstrapProcess(
+            Path coreRoot, ProtosModuleResolver moduleResolver, List<String> applicationArguments,
+            ProtosProcessStandardStreamBinding.ReadableBackend stdinBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stdoutBackend,
+            ProtosProcessStandardStreamBinding.WritableBackend stderrBackend,
+            NetworkGrant networkGrant, ResolverGrant resolverGrant, EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            ProtosPolyglotRuntimeHost runtimeHost) throws IOException {
         return bootstrapProcess(coreRoot, moduleResolver, applicationArguments,
                 stdinBackend, stdoutBackend, stderrBackend, networkGrant, resolverGrant,
-                entropyGrant, clockGrant, executionGrant, FilesystemGrant.NONE, runtimeHost);
+                entropyGrant, clockGrant, executionGrant, timingGrant, FilesystemGrant.NONE, runtimeHost);
     }
 
     /** D248-B source compatibility: no Entropy grant. */
@@ -694,7 +792,7 @@ public final class ProtosStandaloneHostedExecution {
                 networkGrant,
                 resolverGrant,
                 entropyGrant,
-                ClockGrant.NONE, ExecutionGrant.NONE,
+                ClockGrant.NONE, ExecutionGrant.NONE, TimingGrant.NONE,
                 filesystemGrant,
                 runtimeHost);
     }
@@ -711,6 +809,7 @@ public final class ProtosStandaloneHostedExecution {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             FilesystemGrant filesystemGrant,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
@@ -733,11 +832,14 @@ public final class ProtosStandaloneHostedExecution {
                         case HOST_ENTROPY -> runtimeHost.provisionHostEntropy(prelude);
                     };
             ProtosClockCapabilityValue clock = null;
+            ProtosTimingCapabilityValue timing = null;
             ProtosExternalExecutionCapabilityValue execution = null;
             ProtosStandaloneProcessBootstrap.Result bootstrap;
             try {
                 clock = clockGrant == ClockGrant.HOST_CLOCK
                         ? runtimeHost.provisionHostClock(prelude) : null;
+                timing = timingGrant == TimingGrant.HOST_TIMING
+                        ? runtimeHost.provisionHostTiming(prelude) : null;
                 // Bound to the Process Context that later hosts this Process; never widens other
                 // authority and is withdrawn if that Context cannot create processes.
                 execution = executionGrant == ExecutionGrant.HOST_EXECUTION
@@ -757,10 +859,11 @@ public final class ProtosStandaloneHostedExecution {
                         filesystem.marker(),
                         network,
                         resolver,
-                        entropy, clock, execution);
+                        entropy, clock, execution, timing);
             } catch (RuntimeException | Error failure) {
                 if (execution != null) execution.retireForRuntime();
                 if (clock != null) clock.retireForRuntime();
+                if (timing != null) timing.retireForRuntime();
                 if (entropy != null) {
                     entropy.retireForRuntime();
                 }

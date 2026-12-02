@@ -718,6 +718,7 @@ Transferability currently follows these rules:
 -   TcpListener: not transferable
 -   TcpConnection: not transferable
 -   TcpAcceptor: explicitly delegable only for same-Process `Actor.spawn` initialization arguments, through the contract owned by `../io/NETWORK.md` §11; not transferable through `send()`/`request()` payloads or replies, and its delegation authorizes no transfer of any other resource
+-   Timing: explicitly delegable only for same-Process `Actor.spawn` initialization arguments, through the contract owned by `../io/TIMING.md` §8; not transferable through `send()`/`request()` payloads or replies
 -   Resolved module reference: not transferable outside the same-Process creation scope of §8
 -   Closure: not transferable
 -   Future: not transferable
@@ -2557,6 +2558,24 @@ parents, atomically with `NonTransferableValue`. No Actor inherits `clock`.
 Completed Integer samples remain ordinary transferable values. A RootActor may
 provide sampled values through normal messaging without transferring authority.
 The existing Process and TcpAcceptor transfer contracts are unchanged.
+
+## D269-F2 Timing transfer boundary
+
+A Timing capability (`../io/TIMING.md`) is delegable only through same-Process
+`Actor.spawn` initialization arguments, under the atomic validation, placement
+and Actor-local representation contract of §8 that also governs `TcpAcceptor`
+(`../io/TIMING.md` §8). The destination receives a new Actor-local
+representation sharing the same temporal domain; no source slot, pending Future
+or mutable identity crosses. Messages, requests, replies and cross-Process
+placement reject graphs reaching a Timing capability with
+`NonTransferableValue`. No Actor inherits `timing` implicitly; completed
+Integer observations remain ordinary transferable values.
+
+Actor termination retires the terminating Actor's own Timing registrations and
+cancels its still-pending Timing Futures under the exception of
+`../io/TIMING.md` §7 (see also `FUTURES_AND_TASKS.md` §24G). It introduces no
+new Actor execution category, mailbox timer event or termination obligation,
+and never revokes the Timing representation of another Actor.
 
 ## Standard Library native resources (LIB028)
 

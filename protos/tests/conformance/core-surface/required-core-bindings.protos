@@ -37,6 +37,7 @@ tests: [
             RequestOutcomeUncertain
             NonTransferableValue
             NonParallelValue
+            DeadlineExceeded
             ForeignError
             InvalidPredicateResult
             InvalidComparatorResult
@@ -85,6 +86,14 @@ tests: [
     Test("missing boolean binding", () => {
         Assertions.signals(SlotNotFound, () => {
             Boolean
+        })
+    }),
+    Test("Timing protocol and grant are not Prelude bindings", () => {
+        Assertions.signals(SlotNotFound, () => {
+            Timing
+        })
+        Assertions.signals(SlotNotFound, () => {
+            timing
         })
     }),
     Test("missing p binding", () => {

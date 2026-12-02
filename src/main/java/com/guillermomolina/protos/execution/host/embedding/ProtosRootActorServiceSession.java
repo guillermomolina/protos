@@ -21,6 +21,7 @@ import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.Reso
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExecution.NetworkGrant;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
@@ -194,9 +195,40 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             ExecutionGrant executionGrant)
             throws IOException {
         return open(
+                coreRoot,
+                sourceFile,
+                bootstrapBinding,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosRootActorServiceSession open(
+            Path coreRoot,
+            Path sourceFile,
+            String bootstrapBinding,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
+            throws IOException {
+        return open(
                 coreRoot, sourceFile, bootstrapBinding,
                 applicationArguments, in, out, err,
-                networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, Map.of());
+                networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, Map.of());
     }
 
     /**
@@ -311,6 +343,40 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             ExecutionGrant executionGrant,
             Map<String, String> applicationModules)
             throws IOException {
+        return open(
+                coreRoot,
+                sourceFile,
+                bootstrapBinding,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                applicationModules);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosRootActorServiceSession open(
+            Path coreRoot,
+            Path sourceFile,
+            String bootstrapBinding,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Map<String, String> applicationModules)
+            throws IOException {
         return openWithHost(
                 coreRoot,
                 sourceFile,
@@ -321,7 +387,7 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
                 err,
                 networkGrant,
                 resolverGrant,
-                entropyGrant, clockGrant, executionGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
                 FilesystemGrant.NONE,
                 applicationModules,
                 ProtosPolyglotRuntimeHost::open,
@@ -422,8 +488,37 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             ExecutionGrant executionGrant,
             FilesystemGrant filesystemGrant,
             Map<String, String> applicationModules) throws IOException {
+        return open(
+                coreRoot,
+                sourceFile,
+                bootstrapBinding,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                filesystemGrant,
+                applicationModules);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosRootActorServiceSession open(
+            Path coreRoot, Path sourceFile, String bootstrapBinding,
+            List<String> applicationArguments, InputStream in, OutputStream out, OutputStream err,
+            NetworkGrant networkGrant, ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            FilesystemGrant filesystemGrant,
+            Map<String, String> applicationModules) throws IOException {
         return openWithHost(coreRoot, sourceFile, bootstrapBinding, applicationArguments,
-                in, out, err, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, filesystemGrant,
+                in, out, err, networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, filesystemGrant,
                 applicationModules, ProtosPolyglotRuntimeHost::open,
                 (activation, process) -> {});
     }
@@ -525,8 +620,37 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
             BiConsumer<ProtosActivation, ProtosProcessRuntime> bootstrapHook) throws IOException {
         return openWithHost(
+                coreRoot,
+                sourceFile,
+                bootstrapBinding,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                applicationModules,
+                runtimeHostFactory,
+                bootstrapHook);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosRootActorServiceSession openWithHost(
+            Path coreRoot, Path sourceFile, String bootstrapBinding,
+            List<String> applicationArguments, InputStream in, OutputStream out, OutputStream err,
+            NetworkGrant networkGrant, ResolverGrant resolverGrant, EntropyGrant entropyGrant, ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            Map<String, String> applicationModules,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
+            BiConsumer<ProtosActivation, ProtosProcessRuntime> bootstrapHook) throws IOException {
+        return openWithHost(
                 coreRoot, sourceFile, bootstrapBinding, applicationArguments, in, out, err,
-                networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, FilesystemGrant.NONE,
+                networkGrant, resolverGrant, entropyGrant, clockGrant, executionGrant, timingGrant, FilesystemGrant.NONE,
                 applicationModules, runtimeHostFactory, bootstrapHook);
     }
 
@@ -638,6 +762,46 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
             Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
             BiConsumer<ProtosActivation, ProtosProcessRuntime> bootstrapHook)
             throws IOException {
+        return openWithHost(
+                coreRoot,
+                sourceFile,
+                bootstrapBinding,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant,
+                clockGrant,
+                executionGrant,
+                TimingGrant.NONE,
+                filesystemGrant,
+                applicationModules,
+                runtimeHostFactory,
+                bootstrapHook);
+    }
+
+    /** As the overload without a Timing selection, with an explicit {@link TimingGrant}. */
+    public static ProtosRootActorServiceSession openWithHost(
+            Path coreRoot,
+            Path sourceFile,
+            String bootstrapBinding,
+            List<String> applicationArguments,
+            InputStream in,
+            OutputStream out,
+            OutputStream err,
+            NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            FilesystemGrant filesystemGrant,
+            Map<String, String> applicationModules,
+            Supplier<ProtosPolyglotRuntimeHost> runtimeHostFactory,
+            BiConsumer<ProtosActivation, ProtosProcessRuntime> bootstrapHook)
+            throws IOException {
         Objects.requireNonNull(filesystemGrant, "filesystemGrant");
         Objects.requireNonNull(runtimeHostFactory, "runtimeHostFactory");
         Objects.requireNonNull(bootstrapHook, "bootstrapHook");
@@ -655,6 +819,7 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
         Objects.requireNonNull(entropyGrant, "entropyGrant");
         Objects.requireNonNull(clockGrant, "clockGrant");
         Objects.requireNonNull(executionGrant, "executionGrant");
+        Objects.requireNonNull(timingGrant, "timingGrant");
 
         Path sourcePath = sourceFile.toAbsolutePath().normalize();
         String characters = Files.readString(sourcePath, StandardCharsets.UTF_8);
@@ -682,7 +847,7 @@ public final class ProtosRootActorServiceSession implements AutoCloseable {
                             ProtosStandaloneHostedExecution.writableBackend(err),
                             networkGrant,
                             resolverGrant,
-                            entropyGrant, clockGrant, executionGrant,
+                            entropyGrant, clockGrant, executionGrant, timingGrant,
                             filesystemGrant,
                             runtimeHost);
             process = bootstrap.process();

@@ -656,7 +656,7 @@ Actor initial modules do not receive it implicitly.
 
 The same lifecycle placement applies to every other optional bootstrap-local
 grant of the RootActor initial module, including the D253-C1 `clock` slot
-(`../io/CLOCK.md`), the D229-B1 `execution` slot
+(`../io/CLOCK.md`), the D269-F2 `timing` slot (`../io/TIMING.md`), the D229-B1 `execution` slot
 (`../io/EXTERNAL_PROCESS.md`) and the D223-A1 `resolver` slot
 (`../io/PROCESS_IO.md`, Root resolver capability provisioning). The
 `std:network/resolvers` module (`../io/NETWORK.md` §14.1) and its grant are

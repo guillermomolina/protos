@@ -23,6 +23,7 @@ import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import java.io.IOException;
@@ -83,6 +84,9 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
     private boolean entropyRetired;
     private final List<ProtosClockCapabilityValue> clockCapabilities = new ArrayList<>();
     private boolean clockRetired;
+    /** Independent custody of provisioned Timing grants, each with its own temporal domain. */
+    private final List<ProtosTimingCapabilityValue> timingCapabilities = new ArrayList<>();
+    private boolean timingRetired;
     /**
      * Host custody of provisioned, not yet retired external execution grants. Each grant's
      * launcher is bound to the one Process Context that hosts its Process; nothing is shared
@@ -558,6 +562,22 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
     }
 
     /**
+     * Provisions authority only after the caller explicitly selects HOST_TIMING. The temporal
+     * origin is captured now, at runtime; no notification service exists until needed.
+     */
+    public synchronized ProtosTimingCapabilityValue provisionHostTiming(ProtosPrelude prelude) {
+        Objects.requireNonNull(prelude, "prelude");
+        if (closed || timingRetired) {
+            throw new IllegalStateException("Polyglot runtime host is closed");
+        }
+        timingCapabilities.removeIf(ProtosTimingCapabilityValue::retiredForRuntime);
+        ProtosTimingCapabilityValue capability =
+                new ProtosTimingCapabilityValue(prelude, new ProtosHostTimingBackend());
+        timingCapabilities.add(capability);
+        return capability;
+    }
+
+    /**
      * Provisions authority only after the caller explicitly selects HOST_EXECUTION
      * (EXTERNAL_PROCESS.md §1). The grant has no launcher yet: {@link #hostProcess} binds it to
      * the Process Context that hosts its owning Process and enables native process creation in
@@ -740,6 +760,12 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
             capability.retireForRuntime();
         }
         clockCapabilities.clear();
+        // Timing revocation withdraws host notifications and runs no guest code.
+        timingRetired = true;
+        for (ProtosTimingCapabilityValue capability : timingCapabilities) {
+            capability.retireForRuntime();
+        }
+        timingCapabilities.clear();
         // Guest authority is revoked at once. Host custody is released afterwards: a grant whose
         // launches or children are discharged loses its idle workers and is forgotten; one that
         // still custodies a child is retained, with its workers, for a later reclamation.

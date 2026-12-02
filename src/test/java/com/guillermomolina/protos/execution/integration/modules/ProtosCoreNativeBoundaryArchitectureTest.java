@@ -122,6 +122,8 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                     // D243-C / I157: private host Entropy bridge, not a Core selector.
                     Map.entry("execution/facilities/ProtosEntropyHostFacility.java", 1),
                     Map.entry("execution/facilities/ProtosClockHostFacility.java", 1),
+                    // Private host Timing bridge; the public protocol is source-backed.
+                    Map.entry("execution/facilities/ProtosTimingHostFacility.java", 1),
                     // I166: private host external-execution bridge, not a Core selector.
                     Map.entry("execution/facilities/ProtosExternalExecutionHostFacility.java", 1),
                     // D244-C / I159: private HMAC-SHA256 JCA primitive,
@@ -147,6 +149,23 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
             assertFalse(prelude.bindings().hasLocalSlot(name), name);
         }
         assertFalse(prelude.isStandardModuleMemberForRuntime(clock));
+    }
+
+    @Test
+    void timingHasOnlySourceBackedPublicOperationsAndNoPublicGrantFactory() throws IOException {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosObjectValue timing = prelude.timingPrototypeForRuntime();
+        for (String selector : Set.of("monotonicNanoseconds", "atNanoseconds", "observeUntil")) {
+            assertSourceBacked(timing, selector);
+        }
+        assertNativeSelectors("Timing", timing, Set.of());
+        assertEquals(
+                Set.of("monotonicNanoseconds", "atNanoseconds", "observeUntil"),
+                timing.localSlotsSnapshot().keySet());
+        for (String name : Set.of("Timing", "timing", "_coreTimingBridge")) {
+            assertFalse(prelude.bindings().hasLocalSlot(name), name);
+        }
+        assertFalse(prelude.isStandardModuleMemberForRuntime(timing));
     }
 
     @Test
@@ -211,6 +230,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                             || relative.equals(
                                     "execution/facilities/ProtosEntropyHostFacility.java")
                             || relative.equals("execution/facilities/ProtosClockHostFacility.java")
+                            || relative.equals("execution/facilities/ProtosTimingHostFacility.java")
                             // I166: private host external-execution bridge.
                             || relative.equals(
                                     "execution/facilities/ProtosExternalExecutionHostFacility.java")

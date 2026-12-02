@@ -104,6 +104,11 @@ final class ProtosCliLearningMaterialsTest {
             arguments.add("--allow-entropy");
         }
 
+        // Timing examples demonstrate the explicitly granted monotonic capability.
+        if (path.startsWith(Path.of("protos", "examples", "timing"))) {
+            arguments.add("--allow-timing");
+        }
+
         arguments.add(path.toString());
         Result result = run(arguments.toArray(String[]::new));
 

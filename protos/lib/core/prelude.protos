@@ -39,6 +39,7 @@ _corePreludeBindings: Context {
     RequestOutcomeUncertain: RequestOutcomeUncertain
     NonTransferableValue: NonTransferableValue
     NonParallelValue: NonParallelValue
+    DeadlineExceeded: DeadlineExceeded
     ForeignError: ForeignError
     InvalidPredicateResult: InvalidPredicateResult
     InvalidComparatorResult: InvalidComparatorResult

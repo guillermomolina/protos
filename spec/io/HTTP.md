@@ -764,10 +764,13 @@ This first server is suitable for development, loopback, trusted networks, and
 deployment behind a genuinely protective ingress.
 
 It is **not** declared safe for direct exposure to hostile Internet traffic.
-Protos does not yet define a portable clock, deadline, timeout, or Future-race
-contract sufficient to bound slow-client (slowloris) attacks or indefinite
-resource retention. Conforming implementations must not hide this limitation
-with implicit host timers or ambient host authority.
+The independently granted Timing capability (`TIMING.md`) lets applications
+observe absolute monotonic deadlines and compose explicit `TcpConnection.abort()`
+(`NETWORK.md`), but the HTTP facilities of this document define no timeout
+option, deadline configuration, automatic abort or slow-client eviction, and
+the availability of Timing alone does not bound slow-client (slowloris)
+attacks or indefinite resource retention. Conforming implementations must not
+hide this limitation with implicit host timers or ambient host authority.
 
 ## 12. Errors
 

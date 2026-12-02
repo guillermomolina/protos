@@ -6,7 +6,7 @@ Last updated: 2026-09-04
 
 This document is the primary normative owner of Protos Process I/O bootstrap, arguments, environment, standard streams, Actor delegation of Process-local I/O authority, and Process-termination I/O boundaries.
 
-The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `ENTROPY.md`, `CLOCK.md`, and `EXTERNAL_PROCESS.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
+The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, and `EXTERNAL_PROCESS.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
 
 ## 22. Protos Process and I/O Bootstrap
 
@@ -148,10 +148,10 @@ evaluation initializes the Process and its RootActor and executes the
 RootActor's initial module.
 
 Only that initial module receives the bootstrap-local slots defined in this
-section: `process` always, and `filesystem`, `network`, `resolver`, `entropy`, `clock` and `execution` only
+section: `process` always, and `filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing` and `execution` only
 when the corresponding independent authority is granted, under Root filesystem
 capability provisioning, Root network capability provisioning and Root resolver
-capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning and Root external execution capability provisioning. Later host entries do not receive implicit duplicates
+capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning and Root external execution capability provisioning. Later host entries do not receive implicit duplicates
 of those slots.
 
 Process arguments, environment, and standard streams are derived from the
@@ -168,7 +168,9 @@ one, so an embedded Process's initial `resolver` slot is absent (Root resolver
 capability provisioning). Entropy is independently controlled by the explicit
 `protos.AllowEntropy` option, defaulting to `false` (Root entropy capability
 provisioning). Clock is independently controlled by `protos.AllowClock`,
-default `false` (Root Clock capability provisioning). External execution is
+default `false` (Root Clock capability provisioning). Timing is independently
+controlled by `protos.AllowTiming`, default `false` (Root Timing capability
+provisioning). External execution is
 independently controlled by `protos.AllowExecution`, default `false`; no other
 Context permission, including permission to create host processes, confers it
 (Root external execution capability provisioning).
@@ -666,6 +668,29 @@ not imply it. Clock grants none of those permissions. Later host evaluations,
 imports and spawned Actors receive no automatic `clock` slot. Service READY
 preserves the grant; Process/Context termination or host revocation retires it.
 
+### Root Timing capability provisioning (D269-F2)
+
+`TIMING.md` owns the independently host-granted monotonic Timing protocol.
+Only when explicitly authorized, the host installs the genuine grant as the
+local slot `timing` before the first expression of the initial RootActor SOURCE
+or MODULE. In a MODULE it belongs to the private initializer context, never
+implicitly to the public module object. This applies to both direct-entry and
+message-service bootstrap. Without authorization the slot is absent, not bound
+to `null`. The slot is installed once per Process incarnation: later host
+evaluations and the resumption of a suspended initialization never duplicate
+it.
+
+The CLI selects `--allow-timing` independently. Standard Polyglot embedding
+selects `protos.AllowTiming`, default `false`; `allowAllAccess`, host access,
+`allowIO`, file/socket/native access, host thread creation, inspection,
+`protos.AllowClock` and `protos.AllowEntropy` do not imply it. Timing grants
+none of those permissions, and Clock does not imply Timing or the reverse.
+Imports, service READY and spawned Actors receive no automatic `timing` slot;
+explicit same-Process `Actor.spawn` provisioning is owned by `TIMING.md` §8.
+Timing authority has its own lifecycle: service READY preserves the grant;
+Process termination, Context shutdown or host revocation retires it and its
+registrations without guest execution (`TIMING.md` §7).
+
 ### Root external execution capability provisioning (D229-B1)
 
 `EXTERNAL_PROCESS.md` owns the independently host-granted external OS execution
@@ -680,8 +705,8 @@ The slot is bootstrap-local, not a prelude/global binding, import effect,
 service locator, public module export or recoverable Process operation.
 Imported modules, later host-initiated entries and Actors created from the
 RootActor do not inherit it; explicit Actor delegation is governed by
-`EXTERNAL_PROCESS.md` §9. Process, Filesystem, Network, Resolver, Entropy and
-Clock authority, socket/file/thread or host-process-creation permission,
+`EXTERNAL_PROCESS.md` §9. Process, Filesystem, Network, Resolver, Entropy,
+Clock and Timing authority, socket/file/thread or host-process-creation permission,
 import authority, foreign interop and inspection do not imply it, and it
 implies none of them.
 
@@ -689,7 +714,7 @@ The standalone CLI selects the grant with `--allow-execution`. Standard
 Polyglot embedding selects it with the explicit option `protos.AllowExecution`.
 Both default to `false`. No generic host permission suffices: in particular
 `allowCreateProcess`, `allowAllAccess`, `allowIO`, native access, FFM,
-`protos.AllowEntropy`, `protos.AllowClock` and the Filesystem, Network and
+`protos.AllowEntropy`, `protos.AllowClock`, `protos.AllowTiming` and the Filesystem, Network and
 Resolver selections do not imply it. Selecting it never widens the native
 permissions the host actually confers, and a host that cannot sustain the
 custody and cleanup obligations of `EXTERNAL_PROCESS.md` §8 does not provision
@@ -703,7 +728,7 @@ independent grant of another Process or Context.
 
 ### Host grants and trusted native libraries (D259-B2+A)
 
-Filesystem, Network, Resolver, Entropy, Clock, external execution, and other
+Filesystem, Network, Resolver, Entropy, Clock, Timing, external execution, and other
 capability grants govern the corresponding Protos APIs of a Protos Process.
 They do not confine a C library the host explicitly authorized as
 `TRUSTED_IN_PROCESS` (`../semantics/FFI.md`): such a library runs with the
@@ -728,13 +753,13 @@ When the host explicitly selects the optional RootActor message-service bootstra
 entry (`../concurrency/ACTORS.md` §32), the RootActor's initial module receives
 exactly the bootstrap-local capabilities that an ordinary initial RootActor
 module receives under the same host grants: `process` always, and each of
-`filesystem`, `network`, `resolver`, `entropy`, `clock`, `execution` and, where applicable, `resources` only when
+`filesystem`, `network`, `resolver`, `entropy`, `clock`, `timing`, `execution` and, where applicable, `resources` only when
 the existing host policy provisions it, under Root bootstrap acquisition, Root
 filesystem capability provisioning, Root network capability provisioning, Root
-resolver capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning and Root external execution capability provisioning. These grants remain independent of one another.
+resolver capability provisioning, Root entropy capability provisioning, Root Clock capability provisioning, Root Timing capability provisioning and Root external execution capability provisioning. These grants remain independent of one another.
 
 Selecting the message-service entry is not itself a grant. In particular it is
-not authorization to grant Network, Resolver, Entropy, Clock or external execution, it creates no capability that the
+not authorization to grant Network, Resolver, Entropy, Clock, Timing or external execution, it creates no capability that the
 host policy would not otherwise provision, and it does not imply any other grant.
 Module source that the host makes resolvable for the Process, such as an
 embedding's application module catalog, is code, not authority: modules loaded

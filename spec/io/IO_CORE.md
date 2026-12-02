@@ -6,7 +6,7 @@ Last updated: 2026-09-04
 
 This document is the primary normative owner of cross-cutting I/O capability, asynchronous-operation, commitment, lifecycle, wrapper-ownership, concrete-capability-shape, and pay-as-you-grow rules.
 
-The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, and `EXTERNAL_PROCESS.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
+The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, and `EXTERNAL_PROCESS.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
 
 ## 1. Scope
 
@@ -17,6 +17,13 @@ observation. The general Future rule for operations that may wait does not
 require a Future for this operation. Ordinary synchronous Error signaling
 applies, using `InvalidIOArgument`, `IOError` and `IOLifecycleError` as defined
 by that owner; no new Error prototype, Closable or lifecycle Future is added.
+
+`Timing.monotonicNanoseconds()` (`TIMING.md`) is likewise a synchronous
+authorized host observation with ordinary synchronous signaling.
+`Timing.atNanoseconds` and `Timing.observeUntil` are asynchronous operations
+returning ordinary non-task-backed Futures under `TIMING.md`. Their Actor
+termination behavior is the specific exception of `TIMING.md` §7; it does not
+modify the commitment, lifecycle or committed-close rules of this document.
 
 This document defines:
 
@@ -131,7 +138,9 @@ The portable I/O categories are deliberately small:
   recorded terminal lifecycle Error.
 - `IOCapacityExhausted` is used when a bounded standard output facility cannot
   admit additional required retained output state and rejects the operation under
-  its capacity/admission contract before contribution.
+  its capacity/admission contract before contribution, and when a Timing
+  temporal domain refuses an additional registration under the bounded
+  registration admission contract of `TIMING.md` §6.
 - `EncodingError` is used for strict standard encoding/decoding or required
   native-to-Protos text-representation failure where the text/encoding contract
   defines failure rather than replacement.

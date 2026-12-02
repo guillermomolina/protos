@@ -37,6 +37,13 @@ tests: [
             Cancelled.signal()
         })
     }),
+    Test("signal deadline exceeded prototype is not an IOError", () => {
+        Assertions.signals(DeadlineExceeded, () => {
+            DeadlineExceeded().signal()
+        })
+        Assertions.require(DeadlineExceeded.parent() === Error)
+        Assertions.require((DeadlineExceeded.parent() === IOError) === false)
+    }),
     Test("signal wrong arity", () => {
         Assertions.signals(Error, () => {
             Error().signal(1)

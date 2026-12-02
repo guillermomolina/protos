@@ -26,6 +26,7 @@ To supply your own Protos modules from Java, continue with
 | Suspending `Future.value()` inside a host-invoked Closure | Implemented (PLAT054-3E2) |
 | Default `filesystem` / `network` slots | Only when the Context grants file / socket access (PLAT054-3E3, 3E4) |
 | Explicit `clock` (`protos.AllowClock`) | Only with explicit `true`; default `false` (D253-C1 / I163) |
+| Explicit `timing` (`protos.AllowTiming`) | Only with explicit `true`; default `false`; independent of `protos.AllowClock` |
 | Explicit `entropy` (`protos.AllowEntropy`) | Only when the embedding Context selects `true`; default `false` (D243-C / I157) |
 | Explicit `execution` (`protos.AllowExecution`) | Only with explicit `true` **and** a host that permits process creation (`allowCreateProcess(true)`); host file access is not required and is never granted by it; default `false`. Partial: with an embedder-supplied process handler `wait()` fails with `IOError` (Protos cannot verify its provenance), and a `Context` close cannot be retried when a child, pipe or pump is still outstanding (D229-B1 / I166) |
 | Foreign providers (`java:` and other schemes) in a standard Context | Not available: no Context option or API configures them; see [Foreign interoperability](../interop/README.md) |
@@ -94,8 +95,8 @@ returns an empty scope.
 and runs as the RootActor's initial module. Only that initial module receives
 the bootstrap-local slots: `process` always, `filesystem` / `network` only
 when their Context permissions allow them, and `entropy` only when explicitly
-selected by `protos.AllowEntropy`, and `clock` only by `protos.AllowClock`
-(see below). A source with a syntax error fails before bootstrap.
+selected by `protos.AllowEntropy`, `clock` only by `protos.AllowClock`, and
+`timing` only by `protos.AllowTiming` (see below). A source with a syntax error fails before bootstrap.
 
 **Later evaluations** are further direct entries into the same RootActor. Each
 one gets a fresh standalone `moduleContext`. There is no REPL namespace: a
@@ -144,7 +145,8 @@ The standalone CLI separately accepts `--allow-resolver` for its application
 entries. This does not add a Resolver option to the standard Polyglot `Context`
 API or make socket access imply name-resolution authority. The reusable
 `ProtosStandaloneHostedSession.open` overload can independently select
-`NetworkGrant`, `ResolverGrant`, `EntropyGrant` and `ClockGrant`; legacy
+`NetworkGrant`, `ResolverGrant`, `EntropyGrant`, `ClockGrant`,
+`ExecutionGrant` and `TimingGrant`; legacy
 overloads continue selecting `ResolverGrant.NONE`.
 
 ## Authority and thread policy
@@ -357,6 +359,33 @@ guest `close()`. Samples are exact epoch-nanoseconds Integers, with no monotonic
 or physical-resolution promise. This Java embedding is supported on the JVM;
 Java Native Image embedding remains unsupported. The standalone Native CLI
 supports its own explicit `--allow-clock` authorization.
+
+## Explicit Timing authorization
+
+```java
+try (Context context = Context.newBuilder("protos")
+        .option("protos.AllowTiming", "true")
+        .build()) {
+    context.eval("protos",
+            "deadline: timing.monotonicNanoseconds() + 1000000\n"
+            + "timing.atNanoseconds(deadline).value()\n");
+}
+```
+
+The option defaults to `false`. Only the first initial RootActor module receives
+its private `timing` grant (in a MODULE, its private initializer context); later
+evaluations, imported MODULEs and spawned Actors receive none unless the guest
+explicitly passes it in `Actor.spawn` initialization arguments.
+`allowAllAccess`, I/O and host-thread permissions, `protos.AllowClock` and
+`protos.AllowEntropy` never imply Timing. Each grant owns one monotonic temporal
+domain whose origin is captured when the Process is provisioned, at runtime; no
+host notification thread exists until a pending timer or deadline observation
+needs one. The grant is retired, and its pending registrations released without
+running guest code, on Process termination, Context shutdown or host revocation.
+Closing one Context does not revoke another's grant. Coordinates are exact
+nanoseconds with no wall-clock meaning and no hard real-time promise. This Java
+embedding is supported on the JVM; the standalone Native CLI supports its own
+explicit `--allow-timing` authorization.
 
 ## Explicit external execution authorization
 

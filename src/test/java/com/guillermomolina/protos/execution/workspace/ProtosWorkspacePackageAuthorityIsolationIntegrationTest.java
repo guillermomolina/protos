@@ -29,6 +29,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ResolverGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.execution.ProtosWorkspacePackageApplicationExecution.NetworkGrant;
 import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
@@ -214,6 +216,30 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                             ProtosNetworkCapabilityValue.class, result.indexedAt(0));
             assertSame(result.indexedAt(1), network.representedDelegationParent(null));
             assertTrue(runtimeHost.networkHostInitializedForTesting());
+        }
+    }
+
+    @Test
+    void timingSelectionReachesOnlyTheApplicationAndIsIndependentOfClock() throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("NetworkGrant/module.protos"), """
+                [context.hasSlot("timing"), context.hasSlot("clock")]
+                """);
+        ProtosStandardLibraryModuleResolver standard = new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY);
+        try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
+            AtomicReference<ProtosProcessRuntime> tool = new AtomicReference<>();
+            ProtosWorkspacePackagePreflight.build(CORE, TOOL_ROOT, project, standard, tool::set, host);
+            assertTrue(tool.get().rootTimingForRuntime().isEmpty(), "package tooling gets no Timing");
+            for (TimingGrant grant : TimingGrant.values()) {
+                ProtosExecutionOutcome outcome = ProtosWorkspaceRunDriver.execute(
+                        driverRequest(project, standard), NetworkGrant.NONE, ResolverGrant.NONE,
+                        EntropyGrant.NONE, ClockGrant.NONE, ExecutionGrant.NONE, grant, host);
+                assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state());
+                ProtosArrayValue values = assertInstanceOf(ProtosArrayValue.class, outcome.value());
+                assertEquals(grant == TimingGrant.HOST_TIMING, values.indexedAt(0));
+                assertEquals(false, values.indexedAt(1));
+            }
         }
     }
 

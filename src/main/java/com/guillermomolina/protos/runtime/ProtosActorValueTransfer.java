@@ -399,6 +399,38 @@ public final class ProtosActorValueTransfer {
                                 descriptor, source));
             }
 
+            if (value instanceof ProtosTimingCapabilityValue timing) {
+                // TIMING.md §8 source stage, spawn only, as for a TcpAcceptor: one inert
+                // descriptor per identity carrying the shared temporal domain. Slots, parent and
+                // structural state of the source representation are omitted and never visited.
+                if (materializing || !spawnDelegation) {
+                    throw nonTransferable();
+                }
+                ProtosTimingCapabilityValue.SpawnDelegation descriptor;
+                try {
+                    descriptor = timing.prepareSpawnDelegationForRuntime(source);
+                } catch (IllegalArgumentException | IllegalStateException rejected) {
+                    throw nonTransferable();
+                }
+                semanticRecords = true;
+                return remember(value, descriptor);
+            }
+            if (value instanceof ProtosTimingCapabilityValue.SpawnDelegation descriptor) {
+                // Destination stage: one fresh Actor-local representation per descriptor
+                // identity. Outside the spawn scope a descriptor fails closed.
+                if (!materializing || !spawnDelegation) {
+                    throw nonTransferable();
+                }
+                try {
+                    return remember(
+                            value,
+                            ProtosTimingCapabilityValue.materializeSpawnDelegationForRuntime(
+                                    descriptor, source));
+                } catch (IllegalArgumentException | IllegalStateException rejected) {
+                    throw nonTransferable();
+                }
+            }
+
             if (value instanceof ProtosExternalExecutionCapabilityValue grant) {
                 // EXTERNAL_PROCESS.md §9 source stage: an explicitly sent grant or view crosses as
                 // one inert descriptor per identity, checked against the sending Actor and its
@@ -633,6 +665,11 @@ public final class ProtosActorValueTransfer {
                     // I125-B: the delegated capability loses its local slots (including any
                     // hash override) and delegates to the canonical prototype at the destination.
                     current = prelude.tcpAcceptorPrototypeForRuntime();
+                } else if (current instanceof ProtosTimingCapabilityValue
+                        && memo.get(current) instanceof ProtosTimingCapabilityValue.SpawnDelegation) {
+                    // The delegated representation likewise loses its local slots and delegates
+                    // to the destination's canonical Timing prototype.
+                    current = prelude.timingPrototypeForRuntime();
                 } else if (current instanceof ProtosObjectValue candidate) {
                     if (candidate.hasLocalSlot("hash")) {
                         return candidate == ProtosObjectValue.rootObject();
@@ -641,6 +678,7 @@ public final class ProtosActorValueTransfer {
                 } else if (current instanceof ProtosSemanticTransferRecord
                         || current instanceof ProtosPathComponents
                         || current instanceof ProtosTcpAcceptorValue.SpawnDelegation
+                        || current instanceof ProtosTimingCapabilityValue.SpawnDelegation
                         || ProtosModuleReferenceSupport.isSpawnDelegation(current)) {
                     current = memo.get(current);
                 } else {

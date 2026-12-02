@@ -91,6 +91,9 @@ final class ProtosCliPolyglotRoutingArchitectureTest {
         // D243-C: explicit Entropy selection remains independent.
         assertTrue(source.contains("EntropyGrant.HOST_ENTROPY"));
         assertTrue(source.contains("ClockGrant.HOST_CLOCK"));
+        // Timing is selected independently of Clock and every other grant.
+        assertTrue(source.contains("TimingGrant.HOST_TIMING"));
+        assertTrue(source.contains("applicationExecutionGrant(), applicationTimingGrant()"));
         assertTrue(source.contains("networkGrant, EntropyGrant.NONE, FilesystemGrant.NONE"));
         assertTrue(source.matches("(?s).*applicationEntropyGrant\\(\\),\\s*applicationClockGrant\\(\\).*"));
         assertTrue(source.contains("entropyGrant, clockGrant,"));

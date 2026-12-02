@@ -23,6 +23,17 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.522] - 2026-12-02
+
+### D269-F2 / D269-F2.1-B / I181-A — Explicit monotonic Timing and deadline observation
+
+- Establish `io/TIMING.md` as the primary normative owner of the independently granted Timing capability, exact monotonic Integer coordinates, absolute one-shot timers and non-owning Future deadline observation.
+- Define deadline ordering at the source Future's original terminal transition, expiry precedence, provider failures, bounded registration custody and a single host-revocation frontier.
+- Reconcile `concurrency/FUTURES_AND_TASKS.md` and `concurrency/ACTORS.md` with the explicit Actor termination exception for still-pending Timing Futures, preserving ordinary Future and I/O commitment semantics.
+- Define explicit same-Process spawn provisioning and non-transferability across ordinary Actor communication, distributed placement and isolated parallel execution in the corresponding concurrency owners.
+- Reconcile `io/IO_CORE.md`, `io/PROCESS_IO.md`, `io/CLOCK.md` and `io/HTTP.md` with independent Timing authority, bootstrap, lifecycle and explicit application-level deadline composition.
+- Register `DeadlineExceeded` directly under `Error` in `semantics/ERRORS.md`, reconcile module authority in `semantics/MODULES.md`, and update the normative ownership references.
+
 ## [0.1.521] - 2026-12-01
 
 ### D267-C1-R1 / I179 — Structured HTML Standard Library

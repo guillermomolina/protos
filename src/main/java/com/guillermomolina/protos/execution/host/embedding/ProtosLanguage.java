@@ -104,6 +104,17 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     static final OptionKey<Boolean> ALLOW_CLOCK = new OptionKey<>(false);
 
     /**
+     * Independent of allowAllAccess, I/O, host thread creation, foreign access, inspection,
+     * Clock and Entropy: only this option provisions the monotonic Timing grant.
+     */
+    @Option(
+            name = "AllowTiming",
+            help = "Explicitly grant monotonic Timing to this Context's initial RootActor module.",
+            category = OptionCategory.USER,
+            stability = OptionStability.STABLE)
+    static final OptionKey<Boolean> ALLOW_TIMING = new OptionKey<>(false);
+
+    /**
      * EXTERNAL_PROCESS.md §1: independent explicit embedding selection of external OS execution.
      * allowCreateProcess, allowAllAccess, allowIO and every other permission neither imply nor
      * replace it; the host's process-creation permission remains a separate precondition.

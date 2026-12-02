@@ -73,6 +73,7 @@ final class ProtosPackagedCoreEmbeddingTest {
         assertFalse(core.startsWith(sourceTree), "Core must not come from the checkout: " + core);
         assertTrue(Files.isRegularFile(core.resolve("Context.protos")));
         assertTrue(Files.isRegularFile(core.resolve("clock/Clock.protos")));
+        assertTrue(Files.isRegularFile(core.resolve("timing/Timing.protos")));
         return core;
     }
 
@@ -100,6 +101,9 @@ final class ProtosPackagedCoreEmbeddingTest {
             assertFalse(bindings.hasMember("network"), "no default Network authority");
             assertFalse(bindings.hasMember("clock"), "no default Clock authority");
             assertTrue(embedded(context).processForTesting().rootClockForRuntime().isEmpty());
+            // No default Timing grant, so no temporal domain, registration or notification service.
+            assertFalse(bindings.hasMember("timing"), "no default Timing authority");
+            assertTrue(embedded(context).processForTesting().rootTimingForRuntime().isEmpty());
             // Pay as you grow: ordinary Closure calls allocate no Task and start no Actor carrier.
             assertEquals(
                     0,

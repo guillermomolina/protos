@@ -76,6 +76,7 @@ public final class ProtosProcessRuntime {
     private final ProtosResolverCapabilityValue rootResolver;
     private final ProtosEntropyCapabilityValue rootEntropy;
     private final ProtosClockCapabilityValue rootClock;
+    private final ProtosTimingCapabilityValue rootTiming;
     private final ProtosExternalExecutionCapabilityValue rootExecution;
     /**
      * External OS children under this Process's exclusive custody: live children, exited children
@@ -241,6 +242,24 @@ public final class ProtosProcessRuntime {
             ProtosEntropyCapabilityValue rootEntropy,
             ProtosClockCapabilityValue rootClock,
             ProtosExternalExecutionCapabilityValue rootExecution) {
+        this(actorRefPrototype, rootFilesystem, rootNetwork, rootResources, rootResolver,
+                rootEntropy, rootClock, rootExecution, null);
+    }
+
+    /**
+     * Optional Timing grant (TIMING.md). Null is denial; a grant binds to precisely this
+     * incarnation and is retired at its termination cutover, independently of every other grant.
+     */
+    public ProtosProcessRuntime(
+            ProtosObjectValue actorRefPrototype,
+            ProtosFilesystemValue rootFilesystem,
+            ProtosNetworkCapabilityValue rootNetwork,
+            ProtosMapValue rootResources,
+            ProtosResolverCapabilityValue rootResolver,
+            ProtosEntropyCapabilityValue rootEntropy,
+            ProtosClockCapabilityValue rootClock,
+            ProtosExternalExecutionCapabilityValue rootExecution,
+            ProtosTimingCapabilityValue rootTiming) {
         try {
             Objects.requireNonNull(actorRefPrototype, "actorRefPrototype");
             if (rootExecution != null) {
@@ -255,7 +274,14 @@ public final class ProtosProcessRuntime {
             if (rootClock != null) {
                 rootClock.bindOwnerForRuntime(this);
             }
+            if (rootTiming != null) {
+                rootTiming.bindOwnerForRuntime(this);
+            }
         } catch (RuntimeException | Error failure) {
+            if (rootTiming != null && (rootTiming.ownerForRuntime().isEmpty()
+                    || rootTiming.ownerForRuntime().orElse(null) == this)) {
+                rootTiming.retireForRuntime();
+            }
             if (rootExecution != null && (rootExecution.ownerForRuntime().isEmpty()
                     || rootExecution.ownerForRuntime().orElse(null) == this)) {
                 rootExecution.retireForRuntime();
@@ -286,6 +312,7 @@ public final class ProtosProcessRuntime {
         this.rootResolver = rootResolver;
         this.rootEntropy = rootEntropy;
         this.rootClock = rootClock;
+        this.rootTiming = rootTiming;
         this.rootExecution = rootExecution;
         this.rootFilesystem = rootFilesystem;
         this.rootNetwork = rootNetwork;
@@ -296,6 +323,7 @@ public final class ProtosProcessRuntime {
         } catch (RuntimeException | Error failure) {
             retireExecutionForRuntime();
             retireClockForRuntime();
+            retireTimingForRuntime();
             try {
                 retireEntropyForRuntime();
             } catch (RuntimeException cleanupFailure) {
@@ -419,6 +447,19 @@ public final class ProtosProcessRuntime {
     /** Host-only, idempotent revocation independent of all other grants. */
     public void retireClockForRuntime() {
         if (rootClock != null) rootClock.retireForRuntime();
+    }
+
+    /** Optional Timing grant, absent from the public Process capability. */
+    public Optional<ProtosTimingCapabilityValue> rootTimingForRuntime() {
+        return Optional.ofNullable(rootTiming);
+    }
+
+    /**
+     * Host-only, idempotent revocation of this Process's temporal domain, independent of all
+     * other grants and of any temporal domain provisioned to another Process.
+     */
+    public void retireTimingForRuntime() {
+        if (rootTiming != null) rootTiming.retireForRuntime();
     }
 
     /** Optional external execution grant, absent from the public Process capability. */
@@ -1110,6 +1151,7 @@ public final class ProtosProcessRuntime {
         // DNS work can start afterwards, and a running host lookup is never waited for. Pending
         // lookup Futures keep the ordinary Actor termination contract below.
         retireClockForRuntime();
+        retireTimingForRuntime();
         retireResolverForRuntime();
         retireEntropyForRuntime();
 

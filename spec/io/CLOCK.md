@@ -95,3 +95,8 @@ C1 excludes monotonic clocks, timers, deadlines, sleeps, timeouts, Future reads,
 remote clocks, direct grant delegation, ambient `now()`, `Instant.now()`,
 `Clock.now()` and a `std:datetime/clock` facade. Civil-clock observation does not
 provide HTTP deadline or slow-client bounds.
+
+Monotonic coordinates, one-shot timers and Future deadline observation are
+provided by the independent Timing capability (`TIMING.md`). Clock remains a
+wall-clock-only, non-delegable capability: neither grant implies the other, and
+Clock samples are not Timing deadlines.

@@ -266,6 +266,20 @@ public final class ProtosCoreBootstrap {
                     ProtosClockHostFacility.BOOTSTRAP_SLOT);
             throw failure;
         }
+        // Private lexical bridge for the authority-free source-backed Timing protocol. Loading
+        // samples no clock and creates no notification service.
+        bootstrapContext.createLocalSlot(
+                ProtosTimingHostFacility.BOOTSTRAP_SLOT,
+                ProtosTimingHostFacility.createBridge());
+        try {
+            sourceLoader
+                    .load(coreDirectory.resolve("timing/Timing.protos"))
+                    .call(bootstrapActivation);
+        } catch (RuntimeException | Error failure) {
+            bootstrapContext.removeLocalSlot(
+                    ProtosTimingHostFacility.BOOTSTRAP_SLOT);
+            throw failure;
+        }
         // EXTERNAL_PROCESS.md §1: private lexical bridge for the authority-free source-backed
         // external execution protocols. Loading only declares them: no grant, launcher, thread
         // or native resource exists until a host explicitly provisions a grant.
@@ -506,6 +520,17 @@ public final class ProtosCoreBootstrap {
         bootstrapContext.removeLocalSlot("Clock");
         requireSourceBackedClosure(clockPrototype, "epochNanoseconds");
         clockPrototype.freeze();
+        // Retain Timing privately, outside the public Prelude and every standard module.
+        ProtosObjectValue timingPrototype =
+                requirePrototype(
+                        bootstrapContext,
+                        "Timing",
+                        ProtosObjectValue.rootObject());
+        bootstrapContext.removeLocalSlot("Timing");
+        requireSourceBackedClosure(timingPrototype, "monotonicNanoseconds");
+        requireSourceBackedClosure(timingPrototype, "atNanoseconds");
+        requireSourceBackedClosure(timingPrototype, "observeUntil");
+        timingPrototype.freeze();
         // Retain the execution protocols privately, outside the public Prelude and every
         // standard module; their selectors must stay source-backed.
         ProtosPrelude.ExecutionProtocols executionProtocols =
@@ -646,6 +671,7 @@ public final class ProtosCoreBootstrap {
                 tcpAcceptorPrototype,
                 entropyPrototype,
                 clockPrototype,
+                timingPrototype,
                 executionProtocols.execution(),
                 executionProtocols.childProcess(),
                 executionProtocols.exitStatus(),
@@ -669,6 +695,7 @@ public final class ProtosCoreBootstrap {
                 tcpAcceptorPrototype,
                 entropyPrototype,
                 clockPrototype,
+                timingPrototype,
                 executionProtocols.execution(),
                 executionProtocols.childProcess(),
                 executionProtocols.exitStatus(),
@@ -707,7 +734,8 @@ public final class ProtosCoreBootstrap {
                 objectMatchMethod,
                 objectEqualsMethod,
                 requireSourceBackedClosure(integerPrototype, "negated"),
-                requireSourceBackedClosure(integerPrototype, "%"));
+                requireSourceBackedClosure(integerPrototype, "%"),
+                timingPrototype);
         // The source-backed facility hides its runtime behind guest code, so the Prelude keeps
         // that identity privately for runtimeForPrelude (semantic transfer and Actor consumers).
         prelude.bindModuleRuntimeForRuntime(moduleRuntime);

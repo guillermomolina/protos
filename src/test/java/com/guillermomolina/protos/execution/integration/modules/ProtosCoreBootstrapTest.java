@@ -57,6 +57,25 @@ class ProtosCoreBootstrapTest {
     }
 
     @Test
+    void timingIsPrivateFrozenSourceBackedAndNeverImplicitlyGranted() throws IOException {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
+        ProtosObjectValue timing = prelude.timingPrototypeForRuntime();
+        assertTrue(timing.isFrozen());
+        assertSame(ProtosObjectValue.rootObject(), timing.parent().orElseThrow());
+        assertEquals(
+                Set.of("monotonicNanoseconds", "atNanoseconds", "observeUntil"),
+                timing.localSlotsSnapshot().keySet());
+        assertSourceBackedObjectClosure(timing, "monotonicNanoseconds");
+        assertSourceBackedObjectClosure(timing, "atNanoseconds");
+        assertSourceBackedObjectClosure(timing, "observeUntil");
+        assertFalse(prelude.bindings().hasLocalSlot("Timing"));
+        assertFalse(prelude.bindings().hasLocalSlot("timing"));
+        assertFalse(prelude.bindings().hasLocalSlot("_coreTimingBridge"));
+        assertFalse(prelude.newExecutionContext().hasLocalSlot("timing"));
+        assertFalse(prelude.newExecutionContext().hasLocalSlot("_coreTimingBridge"));
+    }
+
+    @Test
     void bootstrapsContextPrototypeFromDistributableCoreSource()
             throws IOException {
         ProtosPrelude prelude =
@@ -188,6 +207,7 @@ class ProtosCoreBootstrapTest {
                         "RequestOutcomeUncertain",
                         "NonTransferableValue",
                         "NonParallelValue",
+                        "DeadlineExceeded",
                         "ForeignError",
                         "InvalidPredicateResult",
                         "InvalidComparatorResult",

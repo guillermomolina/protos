@@ -22,6 +22,7 @@ instead.
 | Task | Example |
 | --- | --- |
 | Sample wall time and construct an Instant (`--allow-clock`) | `clock/current-time.protos` |
+| Wait on a monotonic timer and observe work against an absolute deadline (`--allow-timing`) | `timing/deadline.protos` |
 | Hash and verify a password with explicit Argon2id entropy | `crypto/password-argon2id.protos` (requires `--allow-entropy`) |
 | Print a value | `hello-world.protos` |
 | Query the SQLite version with public `std:ffi` (`--foreign-provider-path`, see `ffi/README.md` and the [public guide](../../docs/guide/library/ffi.md)) | `ffi/sqlite-version-public.protos` |

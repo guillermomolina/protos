@@ -22,6 +22,7 @@ import com.guillermomolina.protos.execution.*;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.EntropyGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ClockGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ExecutionGrant;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.TimingGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.FilesystemGrant;
 import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution.ResolverGrant;
 import com.guillermomolina.protos.lsp.ProtosLanguageServerMain;
@@ -106,6 +107,7 @@ public final class ProtosCli {
     /** Explicit D243-C host Entropy grant for this application invocation only. */
     private boolean entropyAuthorized = false;
     private boolean clockAuthorized = false;
+    private boolean timingAuthorized = false;
     private boolean executionAuthorized = false;
     /**
      * Explicit D248-B host Filesystem grant for this application invocation only; reset by every
@@ -159,6 +161,7 @@ public final class ProtosCli {
                             || value.startsWith("--allow-resolver=")
                             || value.equals("--allow-entropy")
                             || value.equals("--allow-clock")
+                            || value.equals("--allow-timing")
                             || value.equals("--allow-execution")
                             || value.startsWith("--allow-execution=")
                             || value.equals(ALLOW_LIBRARY_OPTION)
@@ -210,6 +213,7 @@ public final class ProtosCli {
         resolverAuthorized = false;
         entropyAuthorized = false;
         clockAuthorized = false;
+        timingAuthorized = false;
         executionAuthorized = false;
         filesystemGrant = FilesystemGrant.NONE;
         try {
@@ -223,6 +227,7 @@ public final class ProtosCli {
             boolean allowResolver = false;
             boolean allowEntropy = false;
             boolean allowClock = false;
+            boolean allowTiming = false;
             boolean allowExecution = false;
             Path grantedFilesystemRoot = null;
             String requestedService = null;
@@ -236,6 +241,7 @@ public final class ProtosCli {
                             || args[first].startsWith("--allow-resolver=")
                             || args[first].equals("--allow-entropy")
                             || args[first].equals("--allow-clock")
+                            || args[first].equals("--allow-timing")
                             || args[first].equals("--allow-execution")
                             || args[first].startsWith("--allow-execution=")
                             || isFilesystemGrantOption(args[first])
@@ -294,6 +300,14 @@ public final class ProtosCli {
                         return usage(err, "--allow-entropy may be given only once");
                     }
                     allowEntropy = true;
+                    first++;
+                    continue;
+                }
+                if (args[first].equals("--allow-timing")) {
+                    if (allowTiming) {
+                        return usage(err, "--allow-timing may be given only once");
+                    }
+                    allowTiming = true;
                     first++;
                     continue;
                 }
@@ -379,6 +393,7 @@ public final class ProtosCli {
             resolverAuthorized = allowResolver;
             entropyAuthorized = allowEntropy;
             clockAuthorized = allowClock;
+            timingAuthorized = allowTiming;
             executionAuthorized = allowExecution;
             filesystemGrant = filesystemGrant(grantedFilesystemRoot);
 
@@ -387,7 +402,7 @@ public final class ProtosCli {
                     && !args[0].equals("debug")
                     && !args[0].equals("run")
                     && (allowResolver || allowNetwork
-                            || allowEntropy || allowClock || allowExecution
+                            || allowEntropy || allowClock || allowTiming || allowExecution
                             || grantedFilesystemRoot != null
                             || requestedService != null
                             || Arrays.stream(args).anyMatch(
@@ -396,6 +411,7 @@ public final class ProtosCli {
                                             || value.startsWith("--allow-resolver=")
                                             || value.equals("--allow-entropy")
                                             || value.equals("--allow-clock")
+                                            || value.equals("--allow-timing")
                                             || value.equals("--allow-execution")
                                             || value.startsWith("--allow-execution=")
                                             || value.equals(ALLOW_LIBRARY_OPTION)
@@ -407,7 +423,8 @@ public final class ProtosCli {
                         "application permissions and service mode are not available to bundled Tools");
             }
 
-            if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowExecution
+            if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowTiming
+                    || allowExecution
                     || grantedFilesystemRoot != null
                     || requestedService != null)
                     && args.length > 0
@@ -453,6 +470,7 @@ public final class ProtosCli {
                                 || args[entry].startsWith("--allow-resolver=")
                                 || args[entry].equals("--allow-entropy")
                                 || args[entry].equals("--allow-clock")
+                                || args[entry].equals("--allow-timing")
                                 || args[entry].equals("--allow-execution")
                                 || args[entry].startsWith("--allow-execution=")
                                 || isFilesystemGrantOption(args[entry])
@@ -505,6 +523,11 @@ public final class ProtosCli {
                             return usage(err, "--allow-clock may be given only once");
                         }
                         allowClock = true;
+                    } else if (args[entry].equals("--allow-timing")) {
+                        if (allowTiming) {
+                            return usage(err, "--allow-timing may be given only once");
+                        }
+                        allowTiming = true;
                     } else if (args[entry].startsWith("--allow-execution=")) {
                         return usage(err, "--allow-execution accepts no value");
                     } else if (args[entry].equals("--allow-execution")) {
@@ -546,6 +569,7 @@ public final class ProtosCli {
                 resolverAuthorized = allowResolver;
                 entropyAuthorized = allowEntropy;
                 clockAuthorized = allowClock;
+                timingAuthorized = allowTiming;
                 executionAuthorized = allowExecution;
                 filesystemGrant = filesystemGrant(grantedFilesystemRoot);
                 if (args[0].equals("debug")) {
@@ -698,7 +722,7 @@ public final class ProtosCli {
                         applicationResolverGrant(),
                         applicationEntropyGrant(),
                         applicationClockGrant(),
-                        applicationExecutionGrant(),
+                        applicationExecutionGrant(), applicationTimingGrant(),
                         filesystemGrant,
                         Map.of(),
                         this::openApplicationRuntimeHost,
@@ -869,7 +893,7 @@ public final class ProtosCli {
                         applicationResolverGrant(),
                         applicationEntropyGrant(),
                         applicationClockGrant(),
-                        applicationExecutionGrant(),
+                        applicationExecutionGrant(), applicationTimingGrant(),
                         filesystemGrant);
         ProtosCliPrintFacility.install(
                 session.activation(), session.process(), renderer);
@@ -953,7 +977,7 @@ public final class ProtosCli {
                                 applicationResolverGrant(),
                                 applicationEntropyGrant(),
                                 applicationClockGrant(),
-                                applicationExecutionGrant(),
+                                applicationExecutionGrant(), applicationTimingGrant(),
                                 serviceBinding,
                                 this::openApplicationRuntimeHost);
                 if (!normal) {
@@ -970,7 +994,7 @@ public final class ProtosCli {
                             request, provider, applicationNetworkGrant(),
                             applicationResolverGrant(),
                             applicationEntropyGrant(), applicationClockGrant(),
-                            applicationExecutionGrant(),
+                            applicationExecutionGrant(), applicationTimingGrant(),
                             this::openApplicationRuntimeHost);
 
             return workspaceOutcomeExitCode(outcome, err);
@@ -1756,7 +1780,7 @@ public final class ProtosCli {
                                 applicationResolverGrant(),
                                 applicationEntropyGrant(),
                                 applicationClockGrant(),
-                                applicationExecutionGrant(),
+                                applicationExecutionGrant(), applicationTimingGrant(),
                                 filesystemGrant)) {
             ProtosCliPrintFacility.install(
                     session.activation(), session.process(), renderer);
@@ -1937,6 +1961,11 @@ public final class ProtosCli {
         return clockAuthorized ? ClockGrant.HOST_CLOCK : ClockGrant.NONE;
     }
 
+    /** Independent of every other grant, Clock included; only --allow-timing selects it. */
+    private TimingGrant applicationTimingGrant() {
+        return timingAuthorized ? TimingGrant.HOST_TIMING : TimingGrant.NONE;
+    }
+
     /** Independent of every other grant; only an explicit --allow-execution selects it. */
     private ExecutionGrant applicationExecutionGrant() {
         return executionAuthorized ? ExecutionGrant.HOST_EXECUTION : ExecutionGrant.NONE;
@@ -1980,7 +2009,7 @@ public final class ProtosCli {
                         applicationResolverGrant(),
                         applicationEntropyGrant(),
                         applicationClockGrant(),
-                        applicationExecutionGrant(),
+                        applicationExecutionGrant(), applicationTimingGrant(),
                         filesystemGrant);
         ProtosCliPrintFacility.install(session.activation(), session.process(), renderer);
         return session;
@@ -2044,7 +2073,7 @@ public final class ProtosCli {
                 err,
                 networkGrant,
                 entropyGrant,
-                ClockGrant.NONE, ExecutionGrant.NONE,
+                ClockGrant.NONE, ExecutionGrant.NONE, TimingGrant.NONE,
                 filesystemGrant);
     }
 
@@ -2059,6 +2088,7 @@ public final class ProtosCli {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             FilesystemGrant filesystemGrant)
             throws IOException {
         return createSession(
@@ -2071,7 +2101,7 @@ public final class ProtosCli {
                 networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 filesystemGrant);
     }
 
@@ -2087,6 +2117,7 @@ public final class ProtosCli {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             FilesystemGrant filesystemGrant)
             throws IOException {
         ProtosPolyglotRuntimeHost runtimeHost = openApplicationRuntimeHost();
@@ -2103,7 +2134,7 @@ public final class ProtosCli {
                             ProtosStandaloneHostedExecution.writableBackend(err),
                             networkGrant,
                             resolverGrant,
-                            entropyGrant, clockGrant, executionGrant,
+                            entropyGrant, clockGrant, executionGrant, timingGrant,
                             filesystemGrant,
                             runtimeHost);
             bootstrapped = true;
@@ -2235,7 +2266,7 @@ public final class ProtosCli {
                 diagnostics,
                 networkGrant,
                 entropyGrant,
-                ClockGrant.NONE, ExecutionGrant.NONE);
+                ClockGrant.NONE, ExecutionGrant.NONE, TimingGrant.NONE);
     }
 
     private Session createDebugSession(
@@ -2247,7 +2278,8 @@ public final class ProtosCli {
             PrintStream diagnostics,
             ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
             EntropyGrant entropyGrant, ClockGrant clockGrant,
-            ExecutionGrant executionGrant)
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant)
             throws IOException {
         return createDebugSession(
                 core,
@@ -2257,7 +2289,7 @@ public final class ProtosCli {
                 controlOut,
                 diagnostics,
                 networkGrant,
-                entropyGrant, clockGrant, executionGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
                 FilesystemGrant.NONE);
     }
 
@@ -2287,7 +2319,7 @@ public final class ProtosCli {
                 diagnostics,
                 networkGrant,
                 entropyGrant,
-                ClockGrant.NONE, ExecutionGrant.NONE,
+                ClockGrant.NONE, ExecutionGrant.NONE, TimingGrant.NONE,
                 filesystemGrant);
     }
 
@@ -2302,6 +2334,7 @@ public final class ProtosCli {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             FilesystemGrant filesystemGrant)
             throws IOException {
         return createDebugSession(
@@ -2314,7 +2347,7 @@ public final class ProtosCli {
                 networkGrant,
                 ResolverGrant.NONE,
                 entropyGrant,
-                clockGrant, executionGrant,
+                clockGrant, executionGrant, timingGrant,
                 filesystemGrant);
     }
 
@@ -2330,6 +2363,7 @@ public final class ProtosCli {
             EntropyGrant entropyGrant,
             ClockGrant clockGrant,
             ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
             FilesystemGrant filesystemGrant)
             throws IOException {
         ProtosPolyglotRuntimeHost runtimeHost =
@@ -2348,7 +2382,7 @@ public final class ProtosCli {
                             ProtosPolyglotStandardStreamRouting.stderrBackend(),
                             networkGrant,
                             resolverGrant,
-                            entropyGrant, clockGrant, executionGrant,
+                            entropyGrant, clockGrant, executionGrant, timingGrant,
                             filesystemGrant,
                             runtimeHost);
             publishDebugReadiness(controlOut, runtimeHost.debugEndpoint());
@@ -2531,16 +2565,16 @@ public final class ProtosCli {
     private static void help(PrintStream out) {
         out.println(
                 "Usage:\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--service=<binding>] <file> [args...]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] -e <source> [args...]\n"
-                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <file> [args...]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] -e <source> [args...]\n"
+                        + "  protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] <file> [args...]\n"
                         + "  protos language-server\n"
-                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
+                        + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
-                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-execution]\n"
+                        + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution]\n"
                         + "  protos --allow-filesystem=<dir> <file> [args...]\n"
                         + "  protos --allow-filesystem=<dir> -e <source> [args...]\n"
                         + "  protos --allow-filesystem=<dir>\n"
@@ -2558,6 +2592,8 @@ public final class ProtosCli {
                         + "  --allow-network (application RootActor only; no DNS or filesystem)\n"
                         + "  --allow-entropy (application RootActor only; no other authority)\n"
                         + "  --allow-clock (initial application RootActor only; synchronous epoch nanoseconds)\n"
+                        + "  --allow-timing (initial application RootActor only; monotonic nanoseconds,\n"
+                        + "      one-shot timers and Future deadline observation; independent of --allow-clock)\n"
                         + "  --allow-execution (initial application RootActor only; direct OS child launch,\n"
                         + "      no shell, no Filesystem or other authority; before <file>, -e, REPL or the run/debug entry)\n"
                         + "  --allow-filesystem=<dir> (application RootActor only; one existing "

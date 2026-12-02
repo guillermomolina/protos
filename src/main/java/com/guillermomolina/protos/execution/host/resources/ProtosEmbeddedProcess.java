@@ -29,6 +29,7 @@ import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosExternalExecutionCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosClockCapabilityValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
@@ -184,6 +185,12 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         ProtosClockCapabilityValue clock = env.getOptions().get(ProtosLanguage.ALLOW_CLOCK)
                 ? new ProtosClockCapabilityValue(prelude, new ProtosHostClockBackend()) : null;
 
+        // TIMING.md: only protos.AllowTiming provisions Timing. The temporal origin is captured
+        // here, at runtime; no notification service exists until a pending operation needs one.
+        ProtosTimingCapabilityValue timing = env.getOptions().get(ProtosLanguage.ALLOW_TIMING)
+                        && prelude.retainsTimingPrototypeForRuntime()
+                ? new ProtosTimingCapabilityValue(prelude, new ProtosHostTimingBackend()) : null;
+
         // EXTERNAL_PROCESS.md §1: provisioned only by protos.AllowExecution, and only when the
         // host permits native process creation (Env.newProcessBuilder requires only that). Guest
         // Filesystem authority is independent: the launcher passes an explicit working directory
@@ -222,7 +229,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
                     filesystem,
                     network,
                     null,
-                    entropy, clock, execution);
+                    entropy, clock, execution, timing);
 
             if (filesystem != null) {
                 // No guest source has executed yet.
@@ -257,6 +264,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
             }
             if (execution != null) execution.retireForRuntime();
             if (clock != null) clock.retireForRuntime();
+            if (timing != null) timing.retireForRuntime();
             if (entropy != null) {
                 try {
                     entropy.retireForRuntime();
@@ -638,6 +646,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         passwordKdfCustody.close();
         // Termination revokes Process-local authority and retires its host resources.
         process.retireClockForRuntime();
+        process.retireTimingForRuntime();
         closeFilesystem();
         closeNetwork();
         closeEntropy();
@@ -665,6 +674,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         }
         passwordKdfCustody.close();
         process.retireClockForRuntime();
+        process.retireTimingForRuntime();
         closeFilesystem();
         closeNetwork();
         closeEntropy();
@@ -688,6 +698,7 @@ final class ProtosEmbeddedProcess implements ProtosProcessExecutionHost {
         process.requestTerminationForRuntime();
         passwordKdfCustody.close();
         process.retireClockForRuntime();
+        process.retireTimingForRuntime();
         closeFilesystem();
         closeNetwork();
         closeEntropy();
