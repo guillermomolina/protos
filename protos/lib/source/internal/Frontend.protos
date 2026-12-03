@@ -13,15 +13,21 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private shared entry point of strict source recognition.
+//! Private entry points of strict source recognition for the compiler and
+//! host tooling.
 //!
-//! The Standard Library parser, the compiler and tooling recognize source
-//! through this one path: the Standard Library lexer in strict mode, then the
-//! one ParserEngine. Callers supply every resource bound explicitly; the
-//! public tool-oriented defaults belong to `std:source/parser` alone.
+//! There is one lexical recognizer, the shared Scanner, and one grammar
+//! recognizer, the shared ParserEngine. The public `std:source/parser`
+//! composes the public `std:source/lexer` module with that ParserEngine; the
+//! entries here compose the Scanner with the same ParserEngine directly.
+//! Callers supply every resource bound explicitly; the public tool-oriented
+//! defaults belong to `std:source/parser` alone.
 //!
-//! `parseSource` answers `{ root, source, pieces }` exactly like the public
-//! operation. `parseTooling` also retains the source and pieces and answers
+//! `parseSource` answers `{ root, source, pieces }` with the shape of the
+//! public operation. When nothing is retained it scans only the significant
+//! tokens, since no lossless piece is ever observed; positions, limits and
+//! failures are those of the lossless scan. `parseTooling` also retains the
+//! source and pieces and answers
 //! `{ root, source, pieces, facts }`, where `facts` reports the sequence
 //! separators and written Closure and contextual forms observed while the
 //! tree was recognized. Every fact refers to the records of `root` itself, by
@@ -121,8 +127,12 @@ parseSource: (source, retainSource, maxScalars, maxPieces, maxRecords, maxDepth,
     })
     checkBounds(maxScalars, maxPieces, maxRecords, maxDepth)
 
-    lexed: Scanner.lex(source, false, maxScalars, maxPieces, hostDiagnostics)
-    tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth, null, hostDiagnostics)
+    // Without retention the pieces are never observed, so only the
+    // significant tokens the ParserEngine reads are materialized.
+    significantOnly: !retainSource
+    lexed: Scanner.lex(source, false, maxScalars, maxPieces, hostDiagnostics, significantOnly)
+    tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth, null, hostDiagnostics,
+        significantOnly)
 
     keptSource: null
     keptPieces: null
@@ -184,12 +194,22 @@ sourceRoot: (source) => {
 }
 
 // Whether the selected application Object source `selected` has exactly the
-// written tree of the standard Object source `standard`. Both are recognized
-// strictly and compared structurally; neither is canonicalized, executed or
-// evaluated. A lexical or syntax failure of either source propagates with its
-// private host diagnostic detail.
+// written tree of the standard Object source `standard`. The standard source
+// is recognized strictly first. A selected source with exactly the same
+// characters has that same written tree, so it is not recognized again;
+// any other selected source is recognized strictly and compared
+// structurally. Neither is canonicalized, executed or evaluated. A lexical
+// or syntax failure of either source propagates with its private host
+// diagnostic detail.
 sameObjectSource: (standard, selected) => {
     standardRoot: sourceRoot(standard)
-    selectedRoot: sourceRoot(selected)
-    WrittenTreeComparison.sameWrittenTree(standardRoot, selectedRoot)
+    String.recognizes(selected).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    same: true
+    if(standard !== selected) {
+        selectedRoot: sourceRoot(selected)
+        same = WrittenTreeComparison.sameWrittenTree(standardRoot, selectedRoot)
+    }
+    same
 }

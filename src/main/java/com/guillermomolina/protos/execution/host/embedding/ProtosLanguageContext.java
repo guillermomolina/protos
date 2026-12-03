@@ -587,12 +587,15 @@ final class ProtosLanguageContext {
             /*
              * The private compiler Context reads only trusted packaged implementation resources
              * and has no I/O permission. The Source keeps the exact identity and characters and is
-             * never shared through the language's Source cache with an application Context.
+             * never shared through the language's Source cache with an application Context. It is
+             * an internal implementation Source, so tools that exclude internal sources do not
+             * observe the private compiler's roots among application execution.
              */
             return Source.newBuilder(ProtosLanguage.ID, characters, exact.toString())
                     .uri(exact.toUri())
                     .mimeType(ProtosLanguage.MIME_TYPE)
                     .cached(false)
+                    .internal(true)
                     .build();
         }
         if (hostExecutionContext == null && standardEmbedding) {

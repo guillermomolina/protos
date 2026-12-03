@@ -20,7 +20,9 @@
 //! source scalar interval of every escape. A malformed literal answers its
 //! first diagnostic code with its private `hostOffset` and `hostMessage`; it
 //! never answers a value and the cursor ends at the end of the malformed
-//! region. Values are built incrementally as Bytes.
+//! region. Values are built incrementally as Bytes. A caller that does not
+//! read escape intervals passes `withEscapes: false`: recognition, decoding
+//! and failures are unchanged, no interval is collected and `escapes` is null.
 
 Utf8: import("./Utf8.protos")
 Builder: import("./ArrayBuilder.protos")
@@ -183,6 +185,15 @@ outcome: (diagnosticCode, decoded, spans) => {
     }
 }
 
+// The escape intervals collected by `spans`, or null when none were requested.
+collected: (spans) => {
+    result: null
+    if(spans !== null) {
+        result = spans.toArray()
+    }
+    result
+}
+
 // The outcome of a malformed literal with its private diagnostic detail.
 failed: (diagnosticCode, offset, message) => {
     {
@@ -195,12 +206,15 @@ failed: (diagnosticCode, offset, message) => {
 }
 
 // Ordinary single-line literal delimited by `quote` (39 or 34).
-scanQuoted: (cursor, quote) => {
+scanQuoted: (cursor, quote, withEscapes: true) => {
     bytes: cursor.bytes()
     literalStart: cursor.scalarOffset()
     cursor.advanceAscii(1)
     buffer: Utf8.emptyBytes()
-    spans: Builder.create()
+    spans: null
+    if(withEscapes) {
+        spans = Builder.create()
+    }
     diagnosticCode: null
     diagnosticOffset: literalStart
     diagnosticMessage: null
@@ -237,7 +251,9 @@ scanQuoted: (cursor, quote) => {
                     if(decoded >= 0) {
                         if(diagnosticCode === null) {
                             Utf8.appendScalar(buffer, decoded)
-                            spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
+                            if(withEscapes) {
+                                spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
+                            }
                         }
                     } else {
                         if(diagnosticCode === null) {
@@ -257,7 +273,7 @@ scanQuoted: (cursor, quote) => {
 
     result: null
     if(diagnosticCode === null) {
-        result = outcome(null, Utf8.decodeBuffer(buffer), spans.toArray())
+        result = outcome(null, Utf8.decodeBuffer(buffer), collected(spans))
     } else {
         result = failed(diagnosticCode, diagnosticOffset, diagnosticMessage)
     }
@@ -396,13 +412,16 @@ decodeEscapes: (raw) => {
 }
 
 // Triple-double-quoted multiline literal; the cursor is at its `"""`.
-scanTriple: (cursor) => {
+scanTriple: (cursor, withEscapes: true) => {
     bytes: cursor.bytes()
     literalStart: cursor.scalarOffset()
     cursor.advanceAscii(3)
     contentStart: cursor.byteOffset()
     contentEnd: -1
-    spans: Builder.create()
+    spans: null
+    if(withEscapes) {
+        spans = Builder.create()
+    }
     diagnosticCode: null
     diagnosticOffset: literalStart
     diagnosticMessage: null
@@ -426,7 +445,7 @@ scanTriple: (cursor) => {
                     escapeStart: cursor.scalarOffset()
                     decoded: readEscape(cursor)
                     if(decoded >= 0) {
-                        if(diagnosticCode === null) {
+                        if(withEscapes && (diagnosticCode === null)) {
                             spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
                         }
                     } else {
@@ -451,7 +470,7 @@ scanTriple: (cursor) => {
             result = failed(Errors.INVALID_TRIPLE_INDENTATION, literalStart,
                 "Triple-double-quoted String line does not match closing-delimiter indentation")
         } else {
-            result = outcome(null, decodeEscapes(normalized), spans.toArray())
+            result = outcome(null, decodeEscapes(normalized), collected(spans))
         }
     } else {
         result = failed(diagnosticCode, diagnosticOffset, diagnosticMessage)

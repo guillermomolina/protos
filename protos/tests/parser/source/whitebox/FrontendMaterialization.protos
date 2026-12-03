@@ -1,0 +1,478 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Private library internals of strict recognition: the significant-token
+// materialization of the shared Scanner against its lossless materialization
+// (tokens, exact scalar positions, logical piece limits, EOF reservation and
+// first-failure precedence), the trampolined ParserEngine at its exact depth
+// and record boundaries in both materializations, written source facts, the
+// private Object comparison and sequential ArrayBuilder appends. Every
+// expectation is derived either from the lossless materialization or from an
+// explicit literal; nothing is compared against a stored result.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+JSON: import("std:json/json")
+Scanner: import("../../../../lib/source/internal/Scanner.protos")
+Errors: import("../../../../lib/source/internal/Errors.protos")
+Kinds: import("../../../../lib/source/internal/TokenKinds.protos")
+ParserEngine: import("../../../../lib/source/internal/ParserEngine.protos")
+ParserErrors: import("../../../../lib/source/internal/ParserErrors.protos")
+Frontend: import("../../../../lib/source/internal/Frontend.protos")
+Comparison: import("../../../../lib/source/internal/WrittenTreeComparison.protos")
+Builder: import("../../../../lib/source/internal/ArrayBuilder.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+decimal: (value) => {
+    JSON.encode(JSON.number(value, 0))
+}
+
+isTrivia: (kind) => {
+    (kind == Kinds.HORIZONTAL_WHITESPACE) || (kind == Kinds.LINE_COMMENT) ||
+        (kind == Kinds.BLOCK_COMMENT)
+}
+
+// The first source failure signalled by `body` as `{ family, text }`, or
+// null when `body` completes. Any other Error propagates and fails the Test.
+failureOf: (body) => {
+    found: null
+    Errors.LexicalError.handle(() => {
+        Errors.LexerLimitError.handle(() => {
+            ParserErrors.ParseError.handle(() => {
+                ParserErrors.ParserLimitError.handle(() => {
+                    body()
+                    null
+                }, (error) => {
+                    found = { family: "PARSE-LIMIT"; text: "PARSE-LIMIT " + error.limit + " " + decimal(error.maximum) }
+                    null
+                })
+            }, (error) => {
+                found = { family: "SYNTAX"; text: "SYNTAX " + error.code + " " + decimal(error.start) + " " +
+                    decimal(error.end) }
+                null
+            })
+        }, (error) => {
+            found = { family: "LEX-LIMIT"; text: "LEX-LIMIT " + error.limit + " " + decimal(error.maximum) }
+            null
+        })
+    }, (error) => {
+        found = { family: "LEXICAL"; text: "LEXICAL " + error.code + " " + decimal(error.start) + " " +
+            decimal(error.end) }
+        null
+    })
+    found
+}
+
+// The failure family of `body`, or "OK" when it completes.
+familyOf: (body) => {
+    found: failureOf(body)
+    family: "OK"
+    if(found !== null) {
+        family = found.family
+    }
+    family
+}
+
+tokenText: (token) => {
+    token.kind + " " + decimal(token.start) + " " + decimal(token.end) + " [" + token.lexeme + "]"
+}
+
+// The strict lexical outcome of `source` under `maxPieces`, in one
+// materialization: the failure text, or every significant token in order.
+lexOutcome: (source, maxPieces, significantOnly) => {
+    tokens: Builder.create()
+    failure: failureOf(() => {
+        lexed: Scanner.lex(source, false, source.size(), maxPieces, false, significantOnly)
+        require(lexed.diagnostics.size() == 0)
+        for(piece in lexed.pieces) {
+            if(significantOnly) {
+                require(!isTrivia(piece.kind))
+            }
+            isTrivia(piece.kind).ifFalse(() => {
+                tokens.add(tokenText(piece))
+            })
+        }
+    })
+    result: "OK"
+    if(failure === null) {
+        for(line in tokens.toArray()) {
+            result = result + "\n" + line
+        }
+    } else {
+        result = failure.text
+    }
+    result
+}
+
+// Whether `source` lexes strictly under `maxPieces` in one materialization.
+lexAccepted: (source, maxPieces, significantOnly) => {
+    familyOf(() => {
+        Scanner.lex(source, false, source.size(), maxPieces, false, significantOnly)
+    }) == "OK"
+}
+
+// Number of lossless pieces of a source that lexes strictly, EOF included.
+piecesOf: (source) => {
+    Scanner.lex(source, false, source.size(), source.size() + 1).pieces.size()
+}
+
+lexicalCorpus: [
+    "",
+    "   \t  ",
+    "// only a comment",
+    "/* only a block */",
+    "/* a */ /* b */\t// c",
+    "a /* x */ b // y\n c",
+    "x\r\ny\rz\n\r\n",
+    "\r\n\r\n",
+    "f(a, b) { c }; d.e[0] = 1",
+    "𝑥: '😀' + \"é\" + 𝑦",
+    "'a\\n\\t\\\\\\'b\\u{1F600}c'",
+    "\"say \\\"hi\\\" \\u{41}\"",
+    "\"\"\"\n    first \\t line\n      second\n    \"\"\"",
+    "\"\"\"\r\n  a\r\n  \\u{1F600}\r\n  \"\"\"",
+    "0 7 12 1_000 1.5 2e10 1.5e-3 0x1F 0b101 123456789012345678901234567890",
+    "9223372036854775807 9223372036854775808 -9223372036854775808",
+    "a ... b <= c >= d == e === f != g !== h << i >> j && k || l ^m ~n",
+    "12__34",
+    "12_",
+    "0x1G",
+    "2e+",
+    "12name",
+    "'a\\qb'",
+    "'\\u{110000}'",
+    "'\\u{D800}'",
+    "'abc",
+    "'abc\ndef'",
+    "\"\"\"\n    a\n  b\n    \"\"\"",
+    "/* never closed",
+    "a ~~> b",
+    "a § b",
+    "e\u{301}",
+    "ok // trailing\n'unterminated"
+]
+lexicalCorpus.freeze()
+
+// Accepted programs covering every record family and contextual form.
+grammarCorpus: [
+    "",
+    "// comment only\n\n/* block */",
+    """
+    p: { ...base; x: a.b(c, d: 1, ...e) { f } }
+    q = r[0]
+    (m, n): [1, 'two', true, false, null]
+    o: %{ k: v }
+    s: super.call(this, context)
+    t: (u: 1, ...w) => -u + (u)
+    y: z => ^z
+    g: () => { return z }
+    if(a) { b } else { c }
+    while(a) { b }
+    { b } until(a)
+    for(i in xs) { i }
+    for(i, 0, 9, 2) { i }
+    match(a) { 1: b }
+    """,
+    "outer: (a) => (b) => { inner: (c, d: a) => { c(a, b, d) }; inner }",
+    "x: 1 + 2 * 3 - 4 / 5 % 6 << 7 >> 8 & 9 ~ 10 | 11 < 12 <= 13 == 14 && 15 || 16",
+    "v: ! - ~ ! - ~ value.member(1)[2]",
+    "a\r\n.b\r\n.c(1,\r\n  2)"
+]
+grammarCorpus.freeze()
+
+// Recognizes `source` strictly in one materialization under the given
+// structural bounds; answers the Program or signals.
+recognize: (source, maxRecords, maxDepth, significantOnly) => {
+    lexed: Scanner.lex(source, false, source.size(), source.size() + 1, false, significantOnly)
+    ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth, null, false, significantOnly)
+}
+
+recognizeOutcome: (source, maxRecords, maxDepth, significantOnly) => {
+    tree: null
+    failure: failureOf(() => {
+        tree = recognize(source, maxRecords, maxDepth, significantOnly)
+    })
+    result: null
+    if(failure === null) {
+        result = "OK " + decimal(tree.start) + " " + decimal(tree.end) + " " +
+            decimal(tree.expressions.size())
+    } else {
+        result = failure.text
+    }
+    result
+}
+
+// Whether `source` is recognized under the bounds in one materialization.
+recognizes: (source, maxRecords, maxDepth, significantOnly) => {
+    familyOf(() => { recognize(source, maxRecords, maxDepth, significantOnly) }) == "OK"
+}
+
+// The least bound accepted by `accepts`, which must accept `high`.
+leastAccepted: (high, accepts) => {
+    require(accepts(high))
+    low: 1
+    top: high
+    while(low < top) {
+        middle: (low + top).div(2)
+        if(accepts(middle)) {
+            top = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    low
+}
+
+LARGE: 1048576
+
+nested: (open, core, close, count) => {
+    text: core
+    index: 0
+    while(index < count) {
+        text = open + text + close
+        index = index + 1
+    }
+    text
+}
+
+repeatedText: (unit, count) => {
+    text: ""
+    index: 0
+    while(index < count) {
+        text = text + unit
+        index = index + 1
+    }
+    text
+}
+
+// Both materializations accept `source` with exactly the same least
+// `maxDepth` and least `maxRecords`, and reject one below each with the same
+// limit failure. The search starts from the bound the private frontend
+// derives from the source length, which always admits a valid source.
+requireSameBoundaries: (source) => {
+    derived: (4 * source.size()) + 8
+    for(compact in [false, true]) {
+        require(recognizes(source, derived, derived, compact))
+    }
+    depth: leastAccepted(derived, (bound) => {
+        recognizes(source, derived, bound, true)
+    })
+    records: leastAccepted(derived, (bound) => {
+        recognizes(source, bound, derived, true)
+    })
+    require(recognizeOutcome(source, derived, depth, false) == recognizeOutcome(source, derived, depth, true))
+    require(recognizeOutcome(source, records, derived, false) == recognizeOutcome(source, records, derived, true))
+    if(depth > 1) {
+        expected: "PARSE-LIMIT maxDepth " + decimal(depth - 1)
+        require(recognizeOutcome(source, derived, depth - 1, true) == expected)
+        require(recognizeOutcome(source, derived, depth - 1, false) == expected)
+    }
+    if(records > 1) {
+        expected: "PARSE-LIMIT maxRecords " + decimal(records - 1)
+        require(recognizeOutcome(source, records - 1, derived, true) == expected)
+        require(recognizeOutcome(source, records - 1, derived, false) == expected)
+    }
+    null
+}
+
+tests: [
+    Test("significant tokens equal the significant lossless pieces", () => {
+        for(source in lexicalCorpus) {
+            lossless: lexOutcome(source, source.size() + 1, false)
+            compact: lexOutcome(source, source.size() + 1, true)
+            require(lossless == compact)
+        }
+    }),
+    Test("significant tokens keep exact scalar positions around skipped trivia", () => {
+        tokens: Scanner.lex("a /* x */ b", false, 11, 12, false, true).pieces
+        require(tokens.size() == 3)
+        require(tokenText(tokens[0]) == "IDENTIFIER 0 1 [a]")
+        require(tokenText(tokens[1]) == "IDENTIFIER 10 11 [b]")
+        require(tokenText(tokens[2]) == "EOF 11 11 []")
+        crlf: Scanner.lex("x\r\ny", false, 4, 5, false, true).pieces
+        require(crlf.size() == 4)
+        require((crlf[1].kind == Kinds.NEWLINE) && (crlf[1].start == 1) && (crlf[1].end == 3))
+        require(crlf[1].lexeme == "\n")
+        require((crlf[2].start == 3) && (crlf[2].end == 4))
+        wide: Scanner.lex("'😀' x", false, 5, 6, false, true).pieces
+        require((wide[0].kind == Kinds.STRING) && (wide[0].lexeme == "😀"))
+        require((wide[0].start == 0) && (wide[0].end == 3) && (wide[1].start == 4))
+        empty: Scanner.lex("  // c", false, 6, 7, false, true).pieces
+        require((empty.size() == 1) && (tokenText(empty[0]) == "EOF 6 6 []"))
+    }),
+    Test("every logical piece is counted including skipped trivia and EOF", () => {
+        for(source in lexicalCorpus) {
+            limit: source.size() + 1
+            if(lexAccepted(source, limit, false)) {
+                limit = piecesOf(source)
+            }
+            bound: 1
+            while(bound <= (limit + 1)) {
+                require(lexOutcome(source, bound, false) == lexOutcome(source, bound, true))
+                bound = bound + 1
+            }
+        }
+        // A block comment, whitespace, an identifier and EOF: four pieces,
+        // although only the identifier and EOF are materialized.
+        require(lexOutcome("/* a */ b", 3, true) == "LEX-LIMIT maxPieces 3")
+        require(lexAccepted("/* a */ b", 4, true))
+        require(lexOutcome("   ", 1, true) == "LEX-LIMIT maxPieces 1")
+        require(lexAccepted("", 1, true))
+    }),
+    Test("significant-token scanning is strict only", () => {
+        Assertions.signals(Error, () => { Scanner.lex("a", true, 1, 2, false, true) })
+        Assertions.signals(Error, () => { Scanner.lex("a", false, 1, 2, false, 1) })
+        lossless: Scanner.lex("a // c", false, 6, 7).pieces
+        require((lossless.size() == 4) && (lossless[2].rawText == "// c"))
+        require(lossless[0].escapeSpans.size() == 0)
+    }),
+    Test("both materializations recognize the same written trees", () => {
+        for(source in grammarCorpus) {
+            lossless: recognize(source, LARGE, LARGE, false)
+            compact: recognize(source, LARGE, LARGE, true)
+            require(Comparison.sameWrittenTree(lossless, compact))
+            require((lossless.start == compact.start) && (lossless.end == compact.end))
+            require(lossless.expressions.size() == compact.expressions.size())
+            index: 0
+            while(index < lossless.expressions.size()) {
+                require(lossless.expressions[index].start == compact.expressions[index].start)
+                require(lossless.expressions[index].end == compact.expressions[index].end)
+                index = index + 1
+            }
+            unretained: Frontend.parseSource(source, false, source.size(), source.size() + 1, LARGE, LARGE)
+            retained: Frontend.parseSource(source, true, source.size(), source.size() + 1, LARGE, LARGE)
+            require((unretained.source === null) && (unretained.pieces === null))
+            require((retained.source === source) && (retained.pieces.size() == piecesOf(source)))
+            require(Comparison.sameWrittenTree(unretained.root, retained.root))
+        }
+    }),
+    Test("nested failures are identical in both materializations", () => {
+        failing: [
+            "f(1, (2 + ), 3)",
+            "[1, { a: }]",
+            "(a, a) => a",
+            "f(x: 1, x: 2)",
+            "1 = 2",
+            "if(a) { b } else",
+            "outer: (a) => { inner: (b) => { (c }",
+            "a\n  .b(\n",
+            "x: 'ok' + 'bad\\q'"
+        ]
+        for(source in failing) {
+            require(!recognizes(source, LARGE, LARGE, false))
+            require(recognizeOutcome(source, LARGE, LARGE, false) == recognizeOutcome(source, LARGE, LARGE, true))
+        }
+    }),
+    Test("deep nesting keeps exact depth and record boundaries", () => {
+        requireSameBoundaries(nested("(", "1", ")", 80))
+        requireSameBoundaries("x: " + repeatedText("- ", 80) + "1")
+        requireSameBoundaries(nested("f(", "a", ")", 40))
+        requireSameBoundaries(nested("[", "0", "]", 40))
+        requireSameBoundaries(nested("{ a: ", "0", " }", 25))
+        requireSameBoundaries(nested("(x) => { ", "x", " }", 25))
+        requireSameBoundaries(nested("if(a) { ", "b", " } else { c }", 15))
+    }),
+    Test("long flat sequences and operator chains keep their boundaries", () => {
+        requireSameBoundaries(repeatedText("a\n", 200))
+        semicolons: repeatedText("a; ", 199) + "a"
+        requireSameBoundaries(semicolons)
+        semicolonTree: recognize(semicolons, LARGE, LARGE, true)
+        require(semicolonTree.expressions.size() == 200)
+
+        trailingSemicolon: repeatedText("a; ", 200)
+        for(compact in [false, true]) {
+            require(familyOf(() => {
+                recognize(trailingSemicolon, LARGE, LARGE, compact)
+            }) == "SYNTAX")
+        }
+        requireSameBoundaries("x: 0" + repeatedText(" + 1 * 2", 100))
+        requireSameBoundaries("f(" + repeatedText("a, ", 100) + "b)")
+        requireSameBoundaries("v: ! - ~ a.b" + repeatedText(".c", 80))
+        long: recognize(repeatedText("a\n", 200), LARGE, LARGE, true)
+        require(long.expressions.size() == 200)
+        require((long.expressions[199].start == 398) && (long.expressions[199].end == 399))
+    }),
+    Test("separator facts keep their order and refer to the tree by identity", () => {
+        source: "a; b\nc"
+        result: Frontend.parseTooling(source, source.size(), source.size() + 1, LARGE, LARGE)
+        separators: result.facts.sequenceSeparators
+        expressions: result.root.expressions
+        require(separators.size() == 2)
+        require(separators[0].kind == "SEMICOLON")
+        require((separators[0].preceding === expressions[0]) && (separators[0].following === expressions[1]))
+        require(separators[1].kind == "LOGICAL_NEWLINE")
+        require((separators[1].preceding === expressions[1]) && (separators[1].following === expressions[2]))
+        require(result.source === source)
+        nestedSource: "{ a; b }; c"
+        nestedResult: Frontend.parseTooling(nestedSource, nestedSource.size(), nestedSource.size() + 1,
+            LARGE, LARGE)
+        nestedFacts: nestedResult.facts.sequenceSeparators
+        require(nestedFacts.size() == 2)
+        require(nestedFacts[0].context == "OBJECT_BODY")
+        require(nestedFacts[1].context == "PROGRAM")
+        require(nestedFacts[1].preceding === nestedResult.root.expressions[0])
+    }),
+    Test("Object comparison recognizes the standard source before any shortcut", () => {
+        standard: "Object: {\n    // the root\n    answer: (x) => { x + 1 }\n}\n"
+        require(Frontend.sameObjectSource(standard, standard))
+        require(Frontend.sameObjectSource(standard, "Object: { answer: (x) => { x + 1 } }"))
+        require(!Frontend.sameObjectSource(standard, "Object: { answer: (x) => { x - 1 } }"))
+        broken: "Object: { answer: (x) => { x + } }"
+        require(familyOf(() => { Frontend.sameObjectSource(broken, broken) }) == "SYNTAX")
+        require(familyOf(() => { Frontend.sameObjectSource(standard, broken) }) == "SYNTAX")
+        require(familyOf(() => { Frontend.sameObjectSource("'open", standard) }) == "LEXICAL")
+        Assertions.signals(Error, () => { Frontend.sameObjectSource(standard, 1) })
+    }),
+    Test("builder: sequential appends after indexed writes at chunk boundaries", () => {
+        builder: Builder.create()
+        markers: Builder.create()
+        index: 0
+        while(index < 200) {
+            marker: { position: index }
+            markers.add(marker)
+            builder.add(marker)
+            if((index == 63) || (index == 64) || (index == 127)) {
+                builder.put(index, markers.get(index))
+                require(builder.last() === marker)
+            }
+            index = index + 1
+        }
+        replaced: { position: "replaced" }
+        builder.put(128, replaced)
+        builder.add("tail")
+        require(builder.size() == 201)
+        require(builder.get(128) === replaced)
+        require(builder.get(200) == "tail")
+        first: builder.toArray()
+        second: builder.toArray()
+        require((first !== second) && (first.size() == 201) && (second.size() == 201))
+        index = 0
+        while(index < 200) {
+            expected: markers.get(index)
+            if(index == 128) {
+                expected = replaced
+            }
+            require((first[index] === expected) && (second[index] === expected))
+            index = index + 1
+        }
+        Assertions.signals(Error, () => { builder.get(201) })
+        Assertions.signals(Error, () => { builder.put(201, 0) })
+        Assertions.signals(Error, () => { builder.get(1.0) })
+    })
+]
+tests.freeze()

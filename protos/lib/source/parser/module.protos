@@ -22,8 +22,9 @@
 //! resolved, evaluated or executed. Positions are zero-based half-open Unicode
 //! scalar offsets. Recognition requires no I/O authority.
 
+Lexer: import("std:source/lexer")
 ParserErrors: import("../internal/ParserErrors.protos")
-Frontend: import("../internal/Frontend.protos")
+ParserEngine: import("../internal/ParserEngine.protos")
 
 /// Prototype of every syntax failure signalled by `parse`. Each occurrence is
 /// fresh and carries `code`, `start` and `end`.
@@ -54,5 +55,41 @@ this.parse: (
     maxRecords: 524290,
     maxDepth: 1024
 ) => {
-    Frontend.parseSource(source, retainSource, maxScalars, maxPieces, maxRecords, maxDepth)
+    String.recognizes(source).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    ((retainSource === true) || (retainSource === false)).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    for(bound in [maxScalars, maxPieces, maxRecords, maxDepth]) {
+        Integer.recognizes(bound).ifFalse(() => {
+            ParserErrors.signalArgument()
+        })
+    }
+    (maxScalars >= 0).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    ((maxPieces >= 1) && (maxRecords >= 1) && (maxDepth >= 1)).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+
+    lexed: Lexer.lex(
+        source,
+        recover: false,
+        maxScalars: maxScalars,
+        maxPieces: maxPieces
+    )
+    tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth)
+
+    keptSource: null
+    keptPieces: null
+    if(retainSource) {
+        keptSource = source
+        keptPieces = lexed.pieces
+    }
+    {
+        root: tree
+        source: keptSource
+        pieces: keptPieces
+    }
 }

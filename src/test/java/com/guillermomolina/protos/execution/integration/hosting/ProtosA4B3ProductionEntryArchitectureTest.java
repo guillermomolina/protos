@@ -78,6 +78,10 @@ final class ProtosA4B3ProductionEntryArchitectureTest {
         assertTrue(moduleRuntime.contains("materializeModuleSource(source)"));
         assertFalse(moduleRuntime.contains(".parsePublic(source.source())"));
         assertFalse(moduleRuntime.contains("compiler.compile(source).call(activation);"));
+        // Imported module bodies are admitted by the ordinary Truffle parse of the entered Context.
+        assertTrue(moduleRuntime.contains(
+                "languageContext.parsePublic(languageContext.materializeModuleSource(source));"));
+        assertFalse(moduleRuntime.contains("compiler.compileFor("));
         assertTrue(moduleRuntime.contains("ProtosPolyglotExecutionContext.open("));
         assertTrue(moduleRuntime.contains("executionContext.callEntered("));
         assertTrue(initialModule.contains("process.callInExecutionHostForRuntime("));

@@ -18,7 +18,10 @@ arguments: process.args()
 (arguments.size() > 0).ifFalse(() => { Error().signal() })
 mode: arguments[0]
 if(mode == "contracts") {
-    suites: [["UnicodeContract", import("./tests/parser/source/whitebox/UnicodeContract.protos")]]
+    suites: [
+        ["UnicodeContract", import("./tests/parser/source/whitebox/UnicodeContract.protos")],
+        ["FrontendMaterialization", import("./tests/parser/source/whitebox/FrontendMaterialization.protos")]
+    ]
     writer: TextWriter(process.stdout(), process.stdoutEncoding())
 
     JSON: import("std:json/json")
