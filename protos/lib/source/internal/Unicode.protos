@@ -438,3 +438,13 @@ isIdentifierContinue: (scalar) => {
     }
     result
 }
+
+// ASCII identifier-continuation membership, derived from isIdentifierContinue
+// itself (so `_` included), for sequential scanning of ASCII identifier runs.
+asciiIdentifierContinue: Builder.sized(128)
+asciiScalar = 0
+while(asciiScalar < 128) {
+    asciiIdentifierContinue[asciiScalar] = isIdentifierContinue(asciiScalar)
+    asciiScalar = asciiScalar + 1
+}
+frozen(asciiIdentifierContinue)

@@ -30,6 +30,12 @@ Errors: import("./Errors.protos")
 Builder: import("./ArrayBuilder.protos")
 Utf8: import("./Utf8.protos")
 
+// ASCII membership tables of the sequential runs, each derived from its
+// recognition predicate.
+horizontalWhitespace: Kinds.horizontalWhitespaceTable
+operatorCharacters: Kinds.operatorCharacterTable
+identifierContinue: Unicode.asciiIdentifierContinue
+
 newPiece: (pieceKind, first, last, raw, spelling, spans) => {
     {
         kind: pieceKind
@@ -236,14 +242,23 @@ scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
         null
     }
 
+    // The start scalar was already admitted by isIdentifierStart. ASCII
+    // continuation runs are consumed through their membership table; each
+    // non-ASCII scalar is decoded and classified by isIdentifierContinue.
     recognizeIdentifier: (startByte, startScalar) => {
-        ascii: cursor.peek() < 128
+        ascii: cursor.leadByte() < 128
         cursor.advance()
-        while(Unicode.isIdentifierContinue(cursor.peek())) {
-            if(cursor.peek() >= 128) {
-                ascii = false
+        running: true
+        while(running) {
+            cursor.skipAscii(identifierContinue)
+            running = false
+            if(cursor.leadByte() >= 128) {
+                if(Unicode.isIdentifierContinue(cursor.peek())) {
+                    ascii = false
+                    cursor.advance()
+                    running = true
+                }
             }
-            cursor.advance()
         }
         endByte: cursor.byteOffset()
         normalized: true
@@ -295,9 +310,7 @@ scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
     }
 
     recognizeSymbolic: (startByte, startScalar) => {
-        while(Kinds.isOperatorCharacter(cursor.peek())) {
-            cursor.advanceAscii(1)
-        }
+        cursor.skipAscii(operatorCharacters)
         spelling: cursor.text(startByte, cursor.byteOffset())
         if(Kinds.symbolicTokens.containsKey(spelling)) {
             emitKnown(Kinds.symbolicTokens[spelling], startScalar, spelling)
@@ -310,16 +323,7 @@ scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
 
     recognizeBlockComment: (startByte, startScalar) => {
         cursor.advanceAscii(2)
-        closed: false
-        while(!closed && !cursor.atEnd()) {
-            if((cursor.peek() == 42) && (cursor.peekAt(1) == 47)) {
-                cursor.advanceAscii(2)
-                closed = true
-            } else {
-                cursor.advance()
-            }
-        }
-        if(closed) {
+        if(cursor.skipBlockComment()) {
             emitTrivia(Kinds.BLOCK_COMMENT, startByte, startScalar)
         } else {
             malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null, startScalar,
@@ -333,10 +337,10 @@ scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
         startScalar: cursor.scalarOffset()
         current: cursor.peek()
 
-        if((current == 32) || (current == 9)) {
-            while((cursor.peek() == 32) || (cursor.peek() == 9)) {
-                cursor.advanceAscii(1)
-            }
+        // Bytes ahead are read only after an ASCII `/`, `"` or `.`, and only
+        // compared with ASCII scalars, so they stand for the scalars ahead.
+        if((current < 128) && horizontalWhitespace[current]) {
+            cursor.skipAscii(horizontalWhitespace)
             emitTrivia(Kinds.HORIZONTAL_WHITESPACE, startByte, startScalar)
         } else {
             if((current == 10) || (current == 13)) {
@@ -348,50 +352,54 @@ scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
                 }
                 emit(Kinds.NEWLINE, startScalar, raw, "\n", null)
             } else {
-                next: cursor.peekAt(1)
-                if((current == 47) && (next == 47)) {
-                    while((cursor.newlineLength() == 0) && !cursor.atEnd()) {
-                        cursor.advance()
-                    }
-                    emitTrivia(Kinds.LINE_COMMENT, startByte, startScalar)
-                } else {
-                    if((current == 47) && (next == 42)) {
-                        recognizeBlockComment(startByte, startScalar)
+                if(current == 47) {
+                    next: cursor.byteAhead(1)
+                    if(next == 47) {
+                        cursor.skipLine()
+                        emitTrivia(Kinds.LINE_COMMENT, startByte, startScalar)
                     } else {
-                        if(Unicode.isIdentifierStart(current)) {
-                            recognizeIdentifier(startByte, startScalar)
+                        if(next == 42) {
+                            recognizeBlockComment(startByte, startScalar)
                         } else {
-                            if((current >= 48) && (current <= 57)) {
-                                found: Numbers.scan(cursor)
-                                if(found === null) {
-                                    emitSpelled(Kinds.NUMBER, startByte, startScalar)
-                                } else {
-                                    malformed(found.code, startByte, startScalar, null, found.hostOffset,
-                                        () => { found.hostMessage })
-                                }
+                            recognizeSymbolic(startByte, startScalar)
+                        }
+                    }
+                } else {
+                    if(Unicode.isIdentifierStart(current)) {
+                        recognizeIdentifier(startByte, startScalar)
+                    } else {
+                        if((current >= 48) && (current <= 57)) {
+                            found: Numbers.scan(cursor)
+                            if(found === null) {
+                                emitSpelled(Kinds.NUMBER, startByte, startScalar)
                             } else {
-                                if(current == 39) {
-                                    recognizeString(startByte, startScalar, false)
+                                malformed(found.code, startByte, startScalar, null, found.hostOffset,
+                                    () => { found.hostMessage })
+                            }
+                        } else {
+                            if(current == 39) {
+                                recognizeString(startByte, startScalar, false)
+                            } else {
+                                if(current == 34) {
+                                    recognizeString(startByte, startScalar,
+                                        (cursor.byteAhead(1) == 34) && (cursor.byteAhead(2) == 34))
                                 } else {
-                                    if(current == 34) {
-                                        recognizeString(startByte, startScalar,
-                                            (next == 34) && (cursor.peekAt(2) == 34))
+                                    if((current == 46) && (cursor.byteAhead(1) == 46) &&
+                                            (cursor.byteAhead(2) == 46)) {
+                                        cursor.advanceAscii(3)
+                                        emitKnown(Kinds.ELLIPSIS, startScalar, Kinds.ELLIPSIS_SPELLING)
                                     } else {
-                                        if((current == 46) && (next == 46) && (cursor.peekAt(2) == 46)) {
-                                            cursor.advanceAscii(3)
-                                            emitSpelled(Kinds.ELLIPSIS, startByte, startScalar)
+                                        if((current < 128) && Kinds.structuralPunctuation.containsKey(current)) {
+                                            punctuation: Kinds.structuralPunctuation[current]
+                                            cursor.advanceAscii(1)
+                                            emitKnown(punctuation.kind, startScalar, punctuation.spelling)
                                         } else {
-                                            if((current < 128) && Kinds.structuralTokens.containsKey(current)) {
-                                                cursor.advanceAscii(1)
-                                                emitSpelled(Kinds.structuralTokens[current], startByte, startScalar)
+                                            if((current < 128) && operatorCharacters[current]) {
+                                                recognizeSymbolic(startByte, startScalar)
                                             } else {
-                                                if(Kinds.isOperatorCharacter(current)) {
-                                                    recognizeSymbolic(startByte, startScalar)
-                                                } else {
-                                                    cursor.advance()
-                                                    malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null,
-                                                        startScalar, () => { unexpectedScalarMessage(current) })
-                                                }
+                                                cursor.advance()
+                                                malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null,
+                                                    startScalar, () => { unexpectedScalarMessage(current) })
                                             }
                                         }
                                     }

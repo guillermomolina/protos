@@ -19,6 +19,8 @@
 //! LINE_COMMENT, BLOCK_COMMENT and ERROR are tool pieces for lossless source
 //! partitions; they are not grammar tokens.
 
+Builder: import("./ArrayBuilder.protos")
+
 IDENTIFIER: "IDENTIFIER"
 NUMBER: "NUMBER"
 STRING: "STRING"
@@ -109,19 +111,20 @@ symbolicTokens["<<"] = SHIFT_LEFT
 symbolicTokens[">>"] = SHIFT_RIGHT
 symbolicTokens.freeze()
 
-// Structural punctuation, keyed by ASCII scalar. `...` is recognized first.
-structuralTokens: Map()
-structuralTokens[40] = LPAREN
-structuralTokens[41] = RPAREN
-structuralTokens[123] = LBRACE
-structuralTokens[125] = RBRACE
-structuralTokens[91] = LBRACKET
-structuralTokens[93] = RBRACKET
-structuralTokens[46] = DOT
-structuralTokens[44] = COMMA
-structuralTokens[58] = COLON
-structuralTokens[59] = SEMICOLON
-structuralTokens.freeze()
+// Structural punctuation: the single definition of each kind and its fixed
+// ASCII spelling, keyed by that scalar. `...` is recognized first.
+structuralPunctuation: Map()
+for(definition in [["(", LPAREN], [")", RPAREN], ["{", LBRACE], ["}", RBRACE], ["[", LBRACKET],
+        ["]", RBRACKET], [".", DOT], [",", COMMA], [":", COLON], [";", SEMICOLON]]) {
+    structuralPunctuation[Encoding.UTF8.encode(definition[0])[0]] = {
+        kind: definition[1]
+        spelling: definition[0]
+    }.freeze()
+}
+structuralPunctuation.freeze()
+
+// The fixed spelling of ELLIPSIS.
+ELLIPSIS_SPELLING: "..."
 
 // The maximal symbolic candidate alphabet: ! $ % & * + - / < = > ? @ \ ^ | ~
 isOperatorCharacter: (scalar) => {
@@ -131,3 +134,25 @@ isOperatorCharacter: (scalar) => {
         (scalar == 64) || (scalar == 92) || (scalar == 94) || (scalar == 124) ||
         (scalar == 126)
 }
+
+// Horizontal whitespace: space and tab.
+isHorizontalWhitespace: (scalar) => {
+    (scalar == 32) || (scalar == 9)
+}
+
+// A frozen 128-entry membership table of the ASCII scalars admitted by
+// `admits`, for sequential scanning of ASCII runs.
+asciiTable: (admits) => {
+    table: Builder.sized(128)
+    scalar: 0
+    while(scalar < 128) {
+        table[scalar] = admits(scalar)
+        scalar = scalar + 1
+    }
+    table.freeze()
+    table
+}
+
+// Derived from the predicates above; both alphabets are entirely ASCII.
+horizontalWhitespaceTable: asciiTable(isHorizontalWhitespace)
+operatorCharacterTable: asciiTable(isOperatorCharacter)

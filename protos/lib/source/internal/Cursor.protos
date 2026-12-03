@@ -28,11 +28,17 @@ create: (source) => {
     scalarPosition: 0
 
     // Byte offset `count` scalars after byte offset `from`, or -1 past the end.
+    // An ASCII lead byte is stepped over without consulting its width.
     skipFrom: (from, count) => {
         position: from
         remaining: count
         while((remaining > 0) && (position < byteLimit)) {
-            position = position + Utf8.width(sourceBytes[position])
+            lead: sourceBytes[position]
+            if(lead < 128) {
+                position = position + 1
+            } else {
+                position = position + Utf8.width(lead)
+            }
             remaining = remaining - 1
         }
         if(remaining > 0) {
@@ -69,21 +75,124 @@ create: (source) => {
             }
             result
         }
+        // Lead byte of the current scalar, or -1 at the end of the source. It
+        // is the scalar itself exactly when it is below 128; it is never
+        // decoded.
+        leadByte: () => {
+            result: -1
+            if(bytePosition < byteLimit) {
+                result = sourceBytes[bytePosition]
+            }
+            result
+        }
+        // Byte `distance` bytes ahead of the cursor, or -1 past the end. While
+        // every byte before it is ASCII it is also the lead byte of the scalar
+        // `distance` scalars ahead, and so equals that scalar exactly when the
+        // scalar is ASCII: a multi-byte scalar never has an ASCII byte.
+        byteAhead: (distance) => {
+            position: bytePosition + distance
+            result: -1
+            if(position < byteLimit) {
+                result = sourceBytes[position]
+            }
+            result
+        }
         // Scalar `distance` scalars ahead (bounded lookahead), or -1.
         peekAt: (distance) => {
             position: skipFrom(bytePosition, distance)
             result: -1
             if((position >= 0) && (position < byteLimit)) {
-                result = Utf8.scalarAt(sourceBytes, position)
+                result = sourceBytes[position]
+                if(result >= 128) {
+                    result = Utf8.scalarAt(sourceBytes, position)
+                }
             }
             result
         }
         advance: () => {
             if(bytePosition < byteLimit) {
-                bytePosition = bytePosition + Utf8.width(sourceBytes[bytePosition])
+                lead: sourceBytes[bytePosition]
+                if(lead < 128) {
+                    bytePosition = bytePosition + 1
+                } else {
+                    bytePosition = bytePosition + Utf8.width(lead)
+                }
                 scalarPosition = scalarPosition + 1
             }
             null
+        }
+        // Consumes the longest run of ASCII bytes admitted by `table`, a
+        // frozen 128-entry Boolean Array indexed by ASCII scalar. Stops before
+        // the end of the source, a non-ASCII lead byte or an ASCII scalar the
+        // table does not admit. Each consumed byte is one scalar, and both
+        // offsets are updated once, after the run.
+        skipAscii: (table) => {
+            position: bytePosition
+            running: true
+            while(running && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value < 128) && table[value]) {
+                    position = position + 1
+                } else {
+                    running = false
+                }
+            }
+            scalarPosition = scalarPosition + (position - bytePosition)
+            bytePosition = position
+            null
+        }
+        // Consumes the body of a line comment: every scalar before the next
+        // CR, LF or the end of the source. CR and LF bytes never occur inside
+        // a multi-byte scalar, so the bytes are examined directly and scalars
+        // are counted by their lead bytes.
+        skipLine: () => {
+            position: bytePosition
+            scalars: 0
+            running: true
+            while(running && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value == 10) || (value == 13)) {
+                    running = false
+                } else {
+                    // Over valid UTF-8 every scalar has exactly one lead byte, and
+                    // continuation bytes (128 to 191) are not counted.
+                    if((value < 128) || (value >= 192)) {
+                        scalars = scalars + 1
+                    }
+                    position = position + 1
+                }
+            }
+            scalarPosition = scalarPosition + scalars
+            bytePosition = position
+            null
+        }
+        // Consumes a block comment body after its opening delimiter, through
+        // the first following `*/`, and answers true; or, when no delimiter
+        // follows, through the end of the source, and answers false. Both
+        // delimiter bytes are ASCII and never occur inside a multi-byte
+        // scalar, so the bytes are examined directly.
+        skipBlockComment: () => {
+            position: bytePosition
+            scalars: 0
+            closed: false
+            while(!closed && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value == 42) && ((position + 1) < byteLimit) && (sourceBytes[position + 1] == 47)) {
+                    position = position + 2
+                    scalars = scalars + 2
+                    closed = true
+                } else {
+                    // Over valid UTF-8 every scalar has exactly one lead byte, and
+                    // continuation bytes (128 to 191) are not counted.
+                    if((value < 128) || (value >= 192)) {
+                        scalars = scalars + 1
+                    }
+                    position = position + 1
+                }
+            }
+            scalarPosition = scalarPosition + scalars
+            bytePosition = position
+            closed
         }
         // Advances over `count` single-byte (ASCII) scalars already inspected.
         advanceAscii: (count) => {
