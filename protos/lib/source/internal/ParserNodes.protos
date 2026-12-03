@@ -83,15 +83,14 @@ create: (maxRecords, maxDepth, facts: null) => {
         null
     }
 
-    // A fresh labeled record, admitted before allocation.
-    record: (kindName, first, last) => {
+    // Admits and counts one labeled record, exactly once and before its
+    // construction. Each factory then builds the complete record in one
+    // object literal: `kind`, `start` and `end` followed by its variant slots
+    // in their fixed order.
+    admit: () => {
         admitRecord()
         records = records + 1
-        {
-            kind: kindName
-            start: first
-            end: last
-        }
+        null
     }
 
     // Registers the height of a completed record and checks its depth.
@@ -143,14 +142,13 @@ create: (maxRecords, maxDepth, facts: null) => {
                 kind: "Program"
                 start: 0
                 end: sourceSize
+                expressions: items
             }
-            node.expressions: items
             seal(node, tallest(items))
         }
         literal: (token) => {
-            node: record("Literal", token.start, token.end)
+            admit()
             literalKind: literalKinds[token.kind]
-            node.literalKind: literalKind
             literalValue: token.lexeme
             if(literalKind == "TRUE") {
                 literalValue = true
@@ -161,29 +159,55 @@ create: (maxRecords, maxDepth, facts: null) => {
             if(literalKind == "NULL") {
                 literalValue = null
             }
-            node.value: literalValue
+            node: {
+                kind: "Literal"
+                start: token.start
+                end: token.end
+                literalKind: literalKind
+                value: literalValue
+            }
             seal(node, 0)
         }
         name: (token) => {
-            node: record("Name", token.start, token.end)
-            node.name: token.lexeme
+            admit()
+            node: {
+                kind: "Name"
+                start: token.start
+                end: token.end
+                name: token.lexeme
+            }
             seal(node, 0)
         }
         intrinsic: (token) => {
-            node: record("Intrinsic", token.start, token.end)
-            node.name: token.lexeme
+            admit()
+            node: {
+                kind: "Intrinsic"
+                start: token.start
+                end: token.end
+                name: token.lexeme
+            }
             seal(node, 0)
         }
         group: (open, close, inner) => {
-            node: record("Group", open.start, close.end)
-            node.expression: inner
+            admit()
+            node: {
+                kind: "Group"
+                start: open.start
+                end: close.end
+                expression: inner
+            }
             seal(node, heightOf(inner))
         }
         member: (target, nameToken) => {
-            node: record("Member", target.start, nameToken.end)
-            node.receiver: target
-            node.name: nameToken.lexeme
-            node.nameSpan: covering(nameToken)
+            admit()
+            node: {
+                kind: "Member"
+                start: target.start
+                end: nameToken.end
+                receiver: target
+                name: nameToken.lexeme
+                nameSpan: covering(nameToken)
+            }
             seal(node, heightOf(target))
         }
         callExpression: (target, items, open, close, trailing) => {
@@ -191,11 +215,16 @@ create: (maxRecords, maxDepth, facts: null) => {
             (trailing === null).ifFalse(() => {
                 last = trailing.end
             })
-            node: record("Call", target.start, last)
-            node.receiver: target
-            node.arguments: items
-            node.argumentSpan: between(open.start, close.end)
-            node.trailingBody: trailing
+            admit()
+            node: {
+                kind: "Call"
+                start: target.start
+                end: last
+                receiver: target
+                arguments: items
+                argumentSpan: between(open.start, close.end)
+                trailingBody: trailing
+            }
             seal(node, larger(larger(heightOf(target), tallest(items)), heightOf(trailing)))
             ((facts === null) || (trailing === null)).ifFalse(() => {
                 facts.trailing(node, trailing)
@@ -203,44 +232,74 @@ create: (maxRecords, maxDepth, facts: null) => {
             node
         }
         superSend: (keyword, nameToken, items, open, close) => {
-            node: record("SuperSend", keyword.start, close.end)
-            node.name: nameToken.lexeme
-            node.nameSpan: covering(nameToken)
-            node.arguments: items
-            node.argumentSpan: between(open.start, close.end)
+            admit()
+            node: {
+                kind: "SuperSend"
+                start: keyword.start
+                end: close.end
+                name: nameToken.lexeme
+                nameSpan: covering(nameToken)
+                arguments: items
+                argumentSpan: between(open.start, close.end)
+            }
             seal(node, tallest(items))
         }
         index: (target, selector, open, close) => {
-            node: record("Index", target.start, close.end)
-            node.receiver: target
-            node.index: selector
-            node.bracketSpan: between(open.start, close.end)
+            admit()
+            node: {
+                kind: "Index"
+                start: target.start
+                end: close.end
+                receiver: target
+                index: selector
+                bracketSpan: between(open.start, close.end)
+            }
             seal(node, larger(heightOf(target), heightOf(selector)))
         }
         arrayConstruction: (open, close, items) => {
-            node: record("ArrayConstruction", open.start, close.end)
-            node.arguments: items
+            admit()
+            node: {
+                kind: "ArrayConstruction"
+                start: open.start
+                end: close.end
+                arguments: items
+            }
             seal(node, tallest(items))
         }
         mapConstruction: (percent, entryTable) => {
-            node: record("MapConstruction", percent.start, entryTable.end)
-            node.table: entryTable
+            admit()
+            node: {
+                kind: "MapConstruction"
+                start: percent.start
+                end: entryTable.end
+                table: entryTable
+            }
             seal(node, heightOf(entryTable))
         }
         object: (first, parent, items, open, close) => {
-            node: record("Object", first, close.end)
-            node.parentExpression: parent
-            node.items: items
-            node.bodySpan: between(open.start, close.end)
+            admit()
+            node: {
+                kind: "Object"
+                start: first
+                end: close.end
+                parentExpression: parent
+                items: items
+                bodySpan: between(open.start, close.end)
+            }
             seal(node, larger(heightOf(parent), tallest(items)))
         }
         closure: (parameterItems, form, parameterFirst, parameterLast, arrow, closureBody) => {
-            node: record("Closure", parameterFirst, closureBody.end)
-            node.parameters: parameterItems
-            node.parameterForm: form
-            node.parameterSpan: between(parameterFirst, parameterLast)
-            node.arrowSpan: covering(arrow)
-            node.body: closureBody
+            admit()
+            node: {
+                kind: "Closure"
+                start: parameterFirst
+                end: closureBody.end
+                parameters: parameterItems
+                parameterForm: form
+                parameterSpan: between(parameterFirst, parameterLast)
+                arrowSpan: covering(arrow)
+                body: closureBody
+            }
             seal(node, larger(tallest(parameterItems), heightOf(closureBody)))
             ((facts === null) || (parameterItems.size() != 1)).ifFalse(() => {
                 facts.singleParameterClosure(node, form)
@@ -248,47 +307,77 @@ create: (maxRecords, maxDepth, facts: null) => {
             node
         }
         unary: (operatorToken, operand) => {
-            node: record("Unary", operatorToken.start, operand.end)
-            node.operator: operatorToken.lexeme
-            node.operatorSpan: covering(operatorToken)
-            node.operand: operand
+            admit()
+            node: {
+                kind: "Unary"
+                start: operatorToken.start
+                end: operand.end
+                operator: operatorToken.lexeme
+                operatorSpan: covering(operatorToken)
+                operand: operand
+            }
             seal(node, heightOf(operand))
         }
         binary: (operatorToken, left, right) => {
-            node: record("Binary", left.start, right.end)
-            node.operator: operatorToken.lexeme
-            node.operatorSpan: covering(operatorToken)
-            node.left: left
-            node.right: right
+            admit()
+            node: {
+                kind: "Binary"
+                start: left.start
+                end: right.end
+                operator: operatorToken.lexeme
+                operatorSpan: covering(operatorToken)
+                left: left
+                right: right
+            }
             seal(node, larger(heightOf(left), heightOf(right)))
         }
         slotCreation: (target, operatorToken, assigned) => {
-            node: record("SlotCreation", target.start, assigned.end)
-            node.target: target
-            node.operatorSpan: covering(operatorToken)
-            node.value: assigned
+            admit()
+            node: {
+                kind: "SlotCreation"
+                start: target.start
+                end: assigned.end
+                target: target
+                operatorSpan: covering(operatorToken)
+                value: assigned
+            }
             seal(node, larger(heightOf(target), heightOf(assigned)))
         }
         assignment: (target, operatorToken, assigned) => {
-            node: record("Assignment", target.start, assigned.end)
-            node.target: target
-            node.operatorSpan: covering(operatorToken)
-            node.value: assigned
+            admit()
+            node: {
+                kind: "Assignment"
+                start: target.start
+                end: assigned.end
+                target: target
+                operatorSpan: covering(operatorToken)
+                value: assigned
+            }
             seal(node, larger(heightOf(target), heightOf(assigned)))
         }
         multipleSlotCreation: (targetItems, open, close, operatorToken, assigned) => {
-            node: record("MultipleSlotCreation", open.start, assigned.end)
-            node.targets: targetItems
-            node.targetSpan: between(open.start, close.end)
-            node.operatorSpan: covering(operatorToken)
-            node.value: assigned
+            admit()
+            node: {
+                kind: "MultipleSlotCreation"
+                start: open.start
+                end: assigned.end
+                targets: targetItems
+                targetSpan: between(open.start, close.end)
+                operatorSpan: covering(operatorToken)
+                value: assigned
+            }
             seal(node, larger(tallest(targetItems), heightOf(assigned)))
         }
         nonLocalReturn: (keyword, operand) => {
-            node: record("NonLocalReturn", keyword.start, operand.end)
-            node.spelling: keyword.lexeme
-            node.keywordSpan: covering(keyword)
-            node.expression: operand
+            admit()
+            node: {
+                kind: "NonLocalReturn"
+                start: keyword.start
+                end: operand.end
+                spelling: keyword.lexeme
+                keywordSpan: covering(keyword)
+                expression: operand
+            }
             seal(node, heightOf(operand))
         }
         contextualIf: (keyword, open, close, test, trueBranch, elseToken, falseBranch) => {
@@ -298,12 +387,17 @@ create: (maxRecords, maxDepth, facts: null) => {
                 last = falseBranch.end
                 elseRegion = covering(elseToken)
             })
-            node: record("ContextualIf", keyword.start, last)
-            node.condition: test
-            node.headerSpan: between(open.start, close.end)
-            node.trueBody: trueBranch
-            node.elseSpan: elseRegion
-            node.falseBody: falseBranch
+            admit()
+            node: {
+                kind: "ContextualIf"
+                start: keyword.start
+                end: last
+                condition: test
+                headerSpan: between(open.start, close.end)
+                trueBody: trueBranch
+                elseSpan: elseRegion
+                falseBody: falseBranch
+            }
             seal(node, larger(larger(heightOf(test), heightOf(trueBranch)), heightOf(falseBranch)))
             (facts === null).ifFalse(() => {
                 facts.trailing(node, trueBranch)
@@ -314,10 +408,15 @@ create: (maxRecords, maxDepth, facts: null) => {
             node
         }
         contextualWhile: (keyword, open, close, test, loopBody) => {
-            node: record("ContextualWhile", keyword.start, loopBody.end)
-            node.condition: test
-            node.headerSpan: between(open.start, close.end)
-            node.body: loopBody
+            admit()
+            node: {
+                kind: "ContextualWhile"
+                start: keyword.start
+                end: loopBody.end
+                condition: test
+                headerSpan: between(open.start, close.end)
+                body: loopBody
+            }
             seal(node, larger(heightOf(test), heightOf(loopBody)))
             (facts === null).ifFalse(() => {
                 facts.trailing(node, loopBody)
@@ -325,29 +424,40 @@ create: (maxRecords, maxDepth, facts: null) => {
             node
         }
         contextualUntil: (loopBody, keyword, open, close, test) => {
-            node: record("ContextualUntil", loopBody.start, close.end)
-            node.body: loopBody
-            node.keywordSpan: covering(keyword)
-            node.condition: test
-            node.headerSpan: between(open.start, close.end)
+            admit()
+            keywordRegion: covering(keyword)
+            node: {
+                kind: "ContextualUntil"
+                start: loopBody.start
+                end: close.end
+                body: loopBody
+                keywordSpan: keywordRegion
+                condition: test
+                headerSpan: between(open.start, close.end)
+            }
             seal(node, larger(heightOf(loopBody), heightOf(test)))
             (facts === null).ifFalse(() => {
-                facts.contextualUntil(node, loopBody, node.keywordSpan,
+                facts.contextualUntil(node, loopBody, keywordRegion,
                     between(keyword.start, close.end))
             })
             node
         }
         contextualFor: (keyword, form, binderToken, open, close, source, first, stop, increment, loopBody) => {
-            node: record("ContextualFor", keyword.start, loopBody.end)
-            node.form: form
-            node.binder: binderToken.lexeme
-            node.binderSpan: covering(binderToken)
-            node.headerSpan: between(open.start, close.end)
-            node.iterable: source
-            node.initial: first
-            node.terminal: stop
-            node.step: increment
-            node.body: loopBody
+            admit()
+            node: {
+                kind: "ContextualFor"
+                start: keyword.start
+                end: loopBody.end
+                form: form
+                binder: binderToken.lexeme
+                binderSpan: covering(binderToken)
+                headerSpan: between(open.start, close.end)
+                iterable: source
+                initial: first
+                terminal: stop
+                step: increment
+                body: loopBody
+            }
             seal(node, larger(larger(larger(heightOf(source), heightOf(first)),
                 larger(heightOf(stop), heightOf(increment))), heightOf(loopBody)))
             (facts === null).ifFalse(() => {
@@ -356,54 +466,89 @@ create: (maxRecords, maxDepth, facts: null) => {
             node
         }
         contextualMatch: (keyword, open, close, subjectExpression, entryTable) => {
-            node: record("ContextualMatch", keyword.start, entryTable.end)
-            node.subject: subjectExpression
-            node.headerSpan: between(open.start, close.end)
-            node.table: entryTable
+            admit()
+            node: {
+                kind: "ContextualMatch"
+                start: keyword.start
+                end: entryTable.end
+                subject: subjectExpression
+                headerSpan: between(open.start, close.end)
+                table: entryTable
+            }
             seal(node, larger(heightOf(subjectExpression), heightOf(entryTable)))
         }
         bracedBody: (open, close, items) => {
-            node: record("BracedBody", open.start, close.end)
-            node.expressions: items
+            admit()
+            node: {
+                kind: "BracedBody"
+                start: open.start
+                end: close.end
+                expressions: items
+            }
             seal(node, tallest(items))
         }
         argument: (form, first, label, operand) => {
-            node: record("Argument", first, operand.end)
-            node.form: form
+            admit()
             labelName: null
             labelSpan: null
             (label === null).ifFalse(() => {
                 labelName = label.lexeme
                 labelSpan = covering(label)
             })
-            node.name: labelName
-            node.nameSpan: labelSpan
-            node.expression: operand
+            node: {
+                kind: "Argument"
+                start: first
+                end: operand.end
+                form: form
+                name: labelName
+                nameSpan: labelSpan
+                expression: operand
+            }
             seal(node, heightOf(operand))
         }
         parameter: (form, first, nameToken, initializer, last) => {
-            node: record("Parameter", first, last)
-            node.form: form
-            node.name: nameToken.lexeme
-            node.nameSpan: covering(nameToken)
-            node.defaultValue: initializer
+            admit()
+            node: {
+                kind: "Parameter"
+                start: first
+                end: last
+                form: form
+                name: nameToken.lexeme
+                nameSpan: covering(nameToken)
+                defaultValue: initializer
+            }
             seal(node, heightOf(initializer))
         }
         objectItem: (form, first, item) => {
-            node: record("ObjectItem", first, item.end)
-            node.form: form
-            node.expression: item
+            admit()
+            node: {
+                kind: "ObjectItem"
+                start: first
+                end: item.end
+                form: form
+                expression: item
+            }
             seal(node, heightOf(item))
         }
         mapTable: (open, close, items) => {
-            node: record("MapTable", open.start, close.end)
-            node.entries: items
+            admit()
+            node: {
+                kind: "MapTable"
+                start: open.start
+                end: close.end
+                entries: items
+            }
             seal(node, tallest(items))
         }
         mapEntry: (keyExpression, valueExpression) => {
-            node: record("MapEntry", keyExpression.start, valueExpression.end)
-            node.key: keyExpression
-            node.value: valueExpression
+            admit()
+            node: {
+                kind: "MapEntry"
+                start: keyExpression.start
+                end: valueExpression.end
+                key: keyExpression
+                value: valueExpression
+            }
             seal(node, larger(heightOf(keyExpression), heightOf(valueExpression)))
         }
     }

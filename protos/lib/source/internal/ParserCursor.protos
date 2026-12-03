@@ -110,7 +110,21 @@ create: (pieces, significantOnly: false) => {
         scan = scan + 1
     }
 
+    // The cursor position, its token and that token's kind. The cached
+    // token and kind change only through `moveTo`, at every change of
+    // `index`. `count` is at least 1: the pieces always end with EOF.
     index: 0
+    currentToken: tokens[0]
+    currentKind: currentToken.kind
+
+    moveTo: (position) => {
+        if(position != index) {
+            index = position
+            currentToken = tokens[position]
+            currentKind = currentToken.kind
+        }
+        null
+    }
 
     kindOf: (position) => {
         result: Kinds.EOF
@@ -201,7 +215,7 @@ create: (pieces, significantOnly: false) => {
             index
         }
         current: () => {
-            tokens[index]
+            currentToken
         }
         kindAt: (position) => {
             kindOf(position)
@@ -210,24 +224,26 @@ create: (pieces, significantOnly: false) => {
             tokens[position].lexeme
         }
         at: (kind) => {
-            tokens[index].kind == kind
+            currentKind == kind
         }
         nextAt: (kind) => {
             kindOf(index + 1) == kind
         }
         atWord: (word) => {
-            isWordAt(index, word)
+            (currentKind == Kinds.IDENTIFIER) && (currentToken.lexeme == word)
         }
         // Answers the current token and moves forward, never past EOF.
         advance: () => {
-            token: tokens[index]
+            token: currentToken
             if(index < last) {
-                index = index + 1
+                moveTo(index + 1)
             }
             token
         }
         skipNewlines: () => {
-            index = skipFrom(index)
+            if(currentKind == Kinds.NEWLINE) {
+                moveTo(skipFrom(index))
+            }
             null
         }
 
@@ -264,10 +280,12 @@ create: (pieces, significantOnly: false) => {
             result
         }
 
-        // `(header) {` with one present, non-spread header element.
+        // `(header) {` with one present, non-spread header element. The
+        // element scan runs only once the matched group is followed by `{`.
         singleHeaderAhead: () => {
-            (kindOf(index) == Kinds.LPAREN) && singleElement(index) &&
-                (kindOf(partnerAt(index) + 1) == Kinds.LBRACE)
+            close: partnerAt(index)
+            (currentKind == Kinds.LPAREN) && (close >= 0) && (kindOf(close + 1) == Kinds.LBRACE) &&
+                singleElement(index)
         }
 
         // `(binder in iterable) {`.
