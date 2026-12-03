@@ -9944,7 +9944,8 @@ final class CanonicalToBytecodeLowerer {
 
     private static boolean primitiveNumericSelector(String selector) {
         return switch (selector) {
-            case "+", "-", "*", "/", "div", "mod", "%", "<", "<=", ">", ">=", "==" -> true;
+            case "+", "-", "*", "/", "div", "mod", "%", "<", "<=", ">", ">=", "==",
+                    "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight" -> true;
             default -> false;
         };
     }
@@ -10332,6 +10333,8 @@ final class CanonicalToBytecodeLowerer {
             case "/" -> builder.beginNumberDivide(terminal, outcome, commitCell, commitToCell, assignmentSection);
             case "div" -> builder.beginNumberQuotient(terminal, outcome, commitCell, commitToCell, assignmentSection);
             case "mod", "%" -> builder.beginNumberRemainder(selector, terminal, outcome, commitCell, commitToCell, assignmentSection);
+            case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight" ->
+                    builder.beginIntegerBitwise(selector, terminal, outcome, commitCell, commitToCell, assignmentSection);
             case "<" -> builder.beginRichCompareLt(outcome);
             case "<=" -> builder.beginRichCompareLe(outcome);
             case ">" -> builder.beginRichCompareGt(outcome);
@@ -10350,6 +10353,7 @@ final class CanonicalToBytecodeLowerer {
             case "/" -> builder.endNumberDivide();
             case "div" -> builder.endNumberQuotient();
             case "mod", "%" -> builder.endNumberRemainder();
+            case "bitAnd", "bitOr", "bitXor", "shiftLeft", "shiftRight" -> builder.endIntegerBitwise();
             case "<" -> builder.endRichCompareLt();
             case "<=" -> builder.endRichCompareLe();
             case ">" -> builder.endRichCompareGt();

@@ -176,6 +176,7 @@ import com.oracle.truffle.api.source.Source;
             ProtosTaskCancellationException.class
         })
 @OperationProxy(value = ProtosNumberDivideNode.class, name = "NumberDivide")
+@OperationProxy(value = ProtosIntegerBitwiseNode.class, name = "IntegerBitwise")
 @OperationProxy(value = ProtosRichCompareLtNode.class, name = "RichCompareLt")
 @OperationProxy(value = ProtosRichCompareEqNode.class, name = "RichCompareEq")
 @OperationProxy(value = ProtosRichCompareLeNode.class, name = "RichCompareLe")

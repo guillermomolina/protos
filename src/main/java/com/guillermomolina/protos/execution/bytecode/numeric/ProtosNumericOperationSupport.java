@@ -80,6 +80,34 @@ final class ProtosNumericOperationSupport {
         return result;
     }
 
+    /**
+     * Execute the admitted standard Integer bitwise or shift operation without a
+     * method activation. An invalid operand domain signals the ordinary guest
+     * Error; an unrepresentable exact result is not an operand-domain failure
+     * and propagates unchanged, exactly as from the standard native method.
+     */
+    static Object bitwise(ProtosBytecodeRootNode root, VirtualFrame frame,
+            Object left, String selector, Object right) {
+        var prelude = ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
+        var operation = switch (selector) {
+            case "bitAnd" -> ProtosStandardIntegerProtocol.CanonicalIntegerOperation.AND;
+            case "bitOr" -> ProtosStandardIntegerProtocol.CanonicalIntegerOperation.OR;
+            case "bitXor" -> ProtosStandardIntegerProtocol.CanonicalIntegerOperation.XOR;
+            case "shiftLeft" -> ProtosStandardIntegerProtocol.CanonicalIntegerOperation.SHIFT_LEFT;
+            case "shiftRight" -> ProtosStandardIntegerProtocol.CanonicalIntegerOperation.SHIFT_RIGHT;
+            default -> throw new IllegalArgumentException("not a bitwise selector");
+        };
+        Object result = ProtosStandardIntegerProtocol.tryExecuteCanonicalOperationOne(
+                operation,
+                ProtosNumericValueSupport.guestValue(left),
+                ProtosNumericValueSupport.guestValue(right),
+                prelude);
+        if (result == null) {
+            throw unsupported(root, frame);
+        }
+        return result;
+    }
+
     @TruffleBoundary
     private static Object compareCold(Object left, Object right, Relation relation) {
         if (!ProtosNumericValueSupport.isCurrentRealNumber(left)

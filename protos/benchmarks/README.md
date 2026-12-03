@@ -77,3 +77,35 @@ The complete PERF001 methodology and cross-repository publication contract are
 recorded in [`PERF001 benchmarking methodology`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/PERF001/PERF001_BENCHMARKING.md).
 
 Source-analysis workloads live in `source/`. Run `protos --allow-clock protos/benchmarks/source/Run.protos 5` or `protos --allow-clock protos/benchmarks/source/ParserRun.protos 5 2` from the repository root. See [the source-analysis guide](../../docs/guide/library/source.md).
+
+## SHA-256 diagnostic benchmark
+
+`crypto/Run.protos` is an opt-in diagnostic for the ordinary Protos
+`std:crypto/sha256` implementation. It is not part of the portable correctness
+corpus or of the integrated test suite. Run it from the repository root:
+
+    protos --allow-timing protos/benchmarks/crypto/Run.protos [repetitions]
+
+`repetitions` defaults to 3 and must lie in `1..100`. Each payload is built
+before measurement with the deterministic pattern `byte[i] = i.mod(256)`. The
+program times only the `digest` invocation with the explicitly granted
+monotonic Timing capability (`timing.monotonicNanoseconds()`); input
+generation, hexadecimal conversion, comparison and reporting are outside the
+measured interval. Without `--allow-timing` every digest is still validated and
+durations are reported as zero.
+
+For each payload the first invocation is reported as `sample=first` and the
+later invocations over the same input as `sample=subsequent`. A first
+invocation inside a running process is not a cold process start. Every line
+reports the payload size, sample category, repetition index, elapsed
+nanoseconds and the validated digest. No throughput threshold is asserted.
+
+| Bytes | Expected SHA-256 |
+|---:|---|
+| 6932 | `1194c764c79e1b4157dd706929b4e91393d7252635ccf98f15ea189bc984c285` |
+| 65536 | `7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2` |
+| 1550857 | `a42fba004fe0128f50efc0c64cbb2f0f8f01a82e0ddb16b31de543fe8770535e` |
+
+The 6932- and 1550857-byte sizes reproduce payload sizes reported during
+website acceptance; their contents are the deterministic pattern, not the
+website files.

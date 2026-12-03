@@ -50,75 +50,37 @@ public final class ProtosStandardIntegerProtocol {
         installCanonical(integerPrototype, CanonicalIntegerOperation.QUOTIENT);
         installCanonical(integerPrototype, CanonicalIntegerOperation.REMAINDER);
         installSourceBackedSelector(integerPrototype, "_coreIntegerPercent", "%");
-        for (BitwiseIntegerOperation operation : BitwiseIntegerOperation.values()) {
-            installBitwise(integerPrototype, operation);
-        }
+        installCanonical(integerPrototype, CanonicalIntegerOperation.AND);
+        installCanonical(integerPrototype, CanonicalIntegerOperation.OR);
+        installCanonical(integerPrototype, CanonicalIntegerOperation.XOR);
+        installBitNot(integerPrototype);
+        installCanonical(integerPrototype, CanonicalIntegerOperation.SHIFT_LEFT);
+        installCanonical(integerPrototype, CanonicalIntegerOperation.SHIFT_RIGHT);
     }
 
     /**
-     * D230-C1 (I135): the standard unbounded two's-complement bitwise messages. They are
-     * ordinary native slots of the common Integer prototype, dispatched and overridable like
-     * any other message; no guarded fast path admits them.
+     * The standard unbounded two's-complement {@code bitNot}. It is an
+     * ordinary native slot of the common Integer prototype, dispatched and overridable like
+     * any other message; no guarded fast path admits it.
      */
-    private enum BitwiseIntegerOperation {
-        AND("bitAnd", 1, false),
-        OR("bitOr", 1, false),
-        XOR("bitXor", 1, false),
-        NOT("bitNot", 0, false),
-        SHIFT_LEFT("shiftLeft", 1, true),
-        SHIFT_RIGHT("shiftRight", 1, true);
-
-        private final String selector;
-        private final int arity;
-        private final boolean shift;
-
-        BitwiseIntegerOperation(String selector, int arity, boolean shift) {
-            this.selector = selector;
-            this.arity = arity;
-            this.shift = shift;
-        }
-    }
-
-    private static void installBitwise(
-            ProtosObjectValue integerPrototype, BitwiseIntegerOperation operation) {
-        if (integerPrototype.hasLocalSlot(operation.selector)) {
-            throw new IllegalStateException(
-                    "Core Integer already defines a local " + operation.selector + " slot");
+    private static void installBitNot(ProtosObjectValue integerPrototype) {
+        if (integerPrototype.hasLocalSlot("bitNot")) {
+            throw new IllegalStateException("Core Integer already defines a local bitNot slot");
         }
         integerPrototype.createLocalSlot(
-                operation.selector,
+                "bitNot",
                 ProtosClosureValue.nativeClosure(
-                        (activation, supplied) ->
-                                executeBitwise(operation, activation, supplied)));
-    }
-
-    private static Object executeBitwise(
-            BitwiseIntegerOperation operation,
-            ProtosActivation activation,
-            List<?> supplied) {
-        Object receiver = requireIntegerReceiver(activation);
-        if (supplied.size() != operation.arity) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-        }
-        Object argument = operation.arity == 1 ? supplied.get(0) : null;
-        if (operation.arity == 1
-                && (!ProtosNumericValueSupport.isCurrentInteger(argument)
-                        || (operation.shift
-                                && ProtosNumericValueSupport.integerSignum(argument) < 0))) {
-            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-        }
-        ProtosPrelude prelude = activation.prelude().orElseThrow(
-                () -> new IllegalStateException("Integer bitwise operation requires Core prelude"));
-        return switch (operation) {
-            case AND -> ProtosNumericValueSupport.bitAndIntegers(receiver, argument, prelude);
-            case OR -> ProtosNumericValueSupport.bitOrIntegers(receiver, argument, prelude);
-            case XOR -> ProtosNumericValueSupport.bitXorIntegers(receiver, argument, prelude);
-            case NOT -> ProtosNumericValueSupport.bitNotInteger(receiver, prelude);
-            case SHIFT_LEFT ->
-                    ProtosNumericValueSupport.shiftLeftInteger(receiver, argument, prelude);
-            case SHIFT_RIGHT ->
-                    ProtosNumericValueSupport.shiftRightInteger(receiver, argument, prelude);
-        };
+                        (activation, supplied) -> {
+                            Object receiver = requireIntegerReceiver(activation);
+                            if (!supplied.isEmpty()) {
+                                throw new ProtosSignalException(
+                                        ProtosCoreErrors.newError(activation));
+                            }
+                            ProtosPrelude prelude = activation.prelude().orElseThrow(
+                                    () -> new IllegalStateException(
+                                            "Integer bitwise operation requires Core prelude"));
+                            return ProtosNumericValueSupport.bitNotInteger(receiver, prelude);
+                        }));
     }
 
     /**
@@ -174,7 +136,13 @@ public final class ProtosStandardIntegerProtocol {
         /** D197-C: the canonical exact quotient, an Integer or a Fraction. */
         EXACT_DIVIDE("/", true),
         QUOTIENT("div", true),
-        REMAINDER("mod", true);
+        REMAINDER("mod", true),
+        /** The unbounded two's-complement binary bitwise and shift messages. */
+        AND("bitAnd", false),
+        OR("bitOr", false),
+        XOR("bitXor", false),
+        SHIFT_LEFT("shiftLeft", false),
+        SHIFT_RIGHT("shiftRight", false);
 
         private final String selector;
         private final boolean requiresNonZeroDivisor;
@@ -182,6 +150,19 @@ public final class ProtosStandardIntegerProtocol {
         CanonicalIntegerOperation(String selector, boolean requiresNonZeroDivisor) {
             this.selector = selector;
             this.requiresNonZeroDivisor = requiresNonZeroDivisor;
+        }
+
+        /** Whether this operation is one of the Integer-only bitwise or shift messages. */
+        boolean isBitwise() {
+            return switch (this) {
+                case AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT -> true;
+                case ADD, SUBTRACT, MULTIPLY, EXACT_DIVIDE, QUOTIENT, REMAINDER -> false;
+            };
+        }
+
+        /** Whether this operation is a shift, whose count must be nonnegative. */
+        boolean isShift() {
+            return this == SHIFT_LEFT || this == SHIFT_RIGHT;
         }
 
         String selector() {
@@ -264,10 +245,16 @@ public final class ProtosStandardIntegerProtocol {
         return standard.operation;
     }
 
-    /** Stable proof that this exact installed native body cannot observe a return home. */
+    /**
+     * Stable proof that this exact installed native arithmetic body cannot observe a
+     * return home. The bitwise operations are excluded: their invocation keeps the
+     * ordinary native route, whose failure behavior differs from the compact
+     * arithmetic route.
+     */
     static boolean isCanonicalArithmetic(ProtosClosureValue closure) {
         return closure.nativeBodyOrNullForRuntime() instanceof StandardIntegerBody standard
-                && standard.owner == closure;
+                && standard.owner == closure
+                && !standard.operation.isBitwise();
     }
 
     /** Classifies an already selected method without performing another lookup. */
@@ -320,6 +307,16 @@ public final class ProtosStandardIntegerProtocol {
             return null;
         }
 
+        if (operation.isBitwise()) {
+            // Integer-only: no Boolean, Float, Fraction or Complex operand is coerced.
+            if (!ProtosNumericValueSupport.isCurrentInteger(supplied0)
+                    || (operation.isShift()
+                            && ProtosNumericValueSupport.integerSignum(supplied0) < 0)) {
+                return null;
+            }
+            return executeValidCanonicalOperation(operation, receiver, supplied0, prelude);
+        }
+
         if (prelude != null && operation != CanonicalIntegerOperation.QUOTIENT
                 && operation != CanonicalIntegerOperation.REMAINDER) {
             if (ProtosNumericValueSupport.isFraction(supplied0)) {
@@ -335,7 +332,7 @@ public final class ProtosStandardIntegerProtocol {
                 case ADD, SUBTRACT, MULTIPLY, EXACT_DIVIDE ->
                         executeMixedFloatOperation(operation, receiver,
                                 ProtosNumericValueSupport.currentFloatValue(supplied0));
-                case QUOTIENT, REMAINDER -> null;
+                case QUOTIENT, REMAINDER, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT -> null;
             };
         }
 
@@ -391,7 +388,7 @@ public final class ProtosStandardIntegerProtocol {
                     ProtosNumericValueSupport.multiplyIntegers(integer, n, prelude), d, prelude);
             // n is never zero: a canonical Fraction is nonzero.
             case EXACT_DIVIDE -> ProtosNumericValueSupport.normalizeExactRational(scaled, n, prelude);
-            case QUOTIENT, REMAINDER ->
+            case QUOTIENT, REMAINDER, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT ->
                     throw new IllegalArgumentException("Integer-only operation requires an Integer operand");
         };
     }
@@ -410,7 +407,7 @@ public final class ProtosStandardIntegerProtocol {
             case SUBTRACT -> ProtosComplexArithmetic.Operation.SUBTRACT;
             case MULTIPLY -> ProtosComplexArithmetic.Operation.MULTIPLY;
             case EXACT_DIVIDE -> ProtosComplexArithmetic.Operation.DIVIDE;
-            case QUOTIENT, REMAINDER ->
+            case QUOTIENT, REMAINDER, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT ->
                     throw new IllegalArgumentException("Integer-only operation requires an Integer operand");
         };
         return ProtosComplexArithmetic.binary(complexOperation, integer, complex, prelude);
@@ -433,6 +430,13 @@ public final class ProtosStandardIntegerProtocol {
                     ProtosNumericValueSupport.quotientIntegers(receiver, argument, prelude);
             case REMAINDER ->
                     ProtosNumericValueSupport.remainderIntegers(receiver, argument, prelude);
+            case AND -> ProtosNumericValueSupport.bitAndIntegers(receiver, argument, prelude);
+            case OR -> ProtosNumericValueSupport.bitOrIntegers(receiver, argument, prelude);
+            case XOR -> ProtosNumericValueSupport.bitXorIntegers(receiver, argument, prelude);
+            case SHIFT_LEFT ->
+                    ProtosNumericValueSupport.shiftLeftInteger(receiver, argument, prelude);
+            case SHIFT_RIGHT ->
+                    ProtosNumericValueSupport.shiftRightInteger(receiver, argument, prelude);
         };
     }
 
@@ -446,7 +450,7 @@ public final class ProtosStandardIntegerProtocol {
             case SUBTRACT -> left - right;
             case MULTIPLY -> left * right;
             case EXACT_DIVIDE -> left / right;
-            case QUOTIENT, REMAINDER ->
+            case QUOTIENT, REMAINDER, AND, OR, XOR, SHIFT_LEFT, SHIFT_RIGHT ->
                     throw new IllegalArgumentException(
                             "Integer-only operation cannot use a Float operand");
         };

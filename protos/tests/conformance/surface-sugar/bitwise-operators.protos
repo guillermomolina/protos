@@ -154,6 +154,51 @@ tests: [
         }
         Assertions.require(returnScenario() == 594)
         Assertions.signals(Error, () => (1 << -1) | 0)
+    }),
+    Test("shift operators equal their message sends for every count", () => {
+        values: Array(0, 1, -1, 4294967295, -9223372036854775808, 18446744073709551617)
+        counts: Array(0, 1, 31, 32, 62, 63, 64, 65, 1000)
+        values.each((x) => {
+            counts.each((n) => {
+                Assertions.require((x << n) === x.shiftLeft(n))
+                Assertions.require((x >> n) === x.shiftRight(n))
+            })
+        })
+        null
+    }),
+    Test("nested operators equal their nested message sends", () => {
+        mask: 4294967295
+        values: Array(0, 1, 2147483648, 4294967295, 1779033703)
+        values.each((x) => {
+            nested: ((x >> 7) | ((x << 25) & mask)) ~ ((x >> 18) | ((x << 14) & mask)) ~ (x >> 3)
+            sent: x.shiftRight(7).bitOr(x.shiftLeft(25).bitAnd(mask))
+                .bitXor(x.shiftRight(18).bitOr(x.shiftLeft(14).bitAnd(mask)))
+                .bitXor(x.shiftRight(3))
+            Assertions.require(nested === sent)
+            Assertions.require(nested >= 0)
+            Assertions.require(nested <= mask)
+        })
+        null
+    }),
+    Test("every binary operator evaluates receiver then argument exactly once", () => {
+        order: ""
+        operand: (tag, value) => {
+            order = order + tag
+            value
+        }
+        Assertions.require((operand("a", 12) & operand("b", 10)) == 8)
+        Assertions.require((operand("c", 12) | operand("d", 10)) == 14)
+        Assertions.require((operand("e", 12) ~ operand("f", 10)) == 6)
+        Assertions.require((operand("g", 3) << operand("h", 2)) == 12)
+        Assertions.require((operand("i", -8) >> operand("j", 1)) == -4)
+        Assertions.require(order == "abcdefghij")
+        order = ""
+        Assertions.require(
+            ((operand("a", 1) << operand("b", 4)) | (operand("c", 6) & operand("d", 3))) == 18)
+        Assertions.require(order == "abcd")
+        order = ""
+        Assertions.signals(Error, () => operand("a", 1) << operand("b", -1))
+        Assertions.require(order == "ab")
     })
 ]
 tests.freeze()

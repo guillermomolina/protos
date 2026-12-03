@@ -29,67 +29,6 @@ this.digest: (bytes) => {
     // argument validation without changing the digest input or result.
     ignoredBytesDomainValidation: Encoding.Latin1.decode(bytes)
 
-    mask32: 4294967295
-
-    word32: (value) => {
-        value & mask32
-    }
-
-    logicalShiftRight: (value, count) => {
-        word32(value) >> count
-    }
-
-    rotateRight: (value, count) => {
-        source: word32(value)
-
-        (source >> count) | word32(source << (32 - count))
-    }
-
-    xor3: (left, middle, right) => {
-        (word32(left) ~ word32(middle)) ~ word32(right)
-    }
-
-    // (x & y) ~ (~x & z); bitNot is unbounded, so the final AND restores 32 bits.
-    choose: (x, y, z) => {
-        word32((x & y) ~ ((~x) & z))
-    }
-
-    majority: (x, y, z) => {
-        word32((x & y) ~ (x & z) ~ (y & z))
-    }
-
-    upperSigma0: (value) => {
-        xor3(
-            rotateRight(value, 2),
-            rotateRight(value, 13),
-            rotateRight(value, 22)
-        )
-    }
-
-    upperSigma1: (value) => {
-        xor3(
-            rotateRight(value, 6),
-            rotateRight(value, 11),
-            rotateRight(value, 25)
-        )
-    }
-
-    lowerSigma0: (value) => {
-        xor3(
-            rotateRight(value, 7),
-            rotateRight(value, 18),
-            logicalShiftRight(value, 3)
-        )
-    }
-
-    lowerSigma1: (value) => {
-        xor3(
-            rotateRight(value, 17),
-            rotateRight(value, 19),
-            logicalShiftRight(value, 10)
-        )
-    }
-
     roundConstants: Array(
         1116352408,
         1899447441,
@@ -157,16 +96,17 @@ this.digest: (bytes) => {
         3329325298
     )
 
-    state: Array(
-        1779033703,
-        3144134277,
-        1013904242,
-        2773480762,
-        1359893119,
-        2600822924,
-        528734635,
-        1541459225
-    )
+    // One message schedule per digest, overwritten for every block.
+    schedule: Array(...roundConstants)
+
+    h0: 1779033703
+    h1: 3144134277
+    h2: 1013904242
+    h3: 2773480762
+    h4: 1359893119
+    h5: 2600822924
+    h6: 528734635
+    h7: 1541459225
 
     message: Encoding.UTF8.encode("")
     for(octet in bytes) {
@@ -181,14 +121,10 @@ this.digest: (bytes) => {
         zeroCount = zeroCount + 64
     }
 
-    appendZeros: null
-    appendZeros = (remaining) => {
-        if(remaining > 0) {
-            message.add(0)
-            appendZeros(remaining - 1)
-        }
+    while(zeroCount > 0) {
+        message.add(0)
+        zeroCount = zeroCount - 1
     }
-    appendZeros(zeroCount)
 
     bitLength: originalSize * 8
     lengthDivisors: Array(
@@ -205,93 +141,93 @@ this.digest: (bytes) => {
         message.add(bitLength.div(divisor).mod(256))
     }
 
-    processBlock: (blockOffset) => {
-        schedule: Array(...roundConstants)
-        scheduleIndex: 0
+    // Every word below is a nonnegative 32-bit Integer; each shift and sum
+    // stays within the signed 64-bit range before the explicit word mask.
+    mask32: 4294967295
+    paddedSize: message.size()
+    blockOffset: 0
 
-        for(ignoredConstant in roundConstants) {
-            if(scheduleIndex < 16) {
-                offset: blockOffset + scheduleIndex * 4
-                value:
-                    message[offset] * 16777216 +
-                    message[offset + 1] * 65536 +
-                    message[offset + 2] * 256 +
-                    message[offset + 3]
-
-                schedule[scheduleIndex] = value
-            }
-
-            if(scheduleIndex >= 16) {
-                value:
-                    schedule[scheduleIndex - 16] +
-                    lowerSigma0(schedule[scheduleIndex - 15]) +
-                    schedule[scheduleIndex - 7] +
-                    lowerSigma1(schedule[scheduleIndex - 2])
-
-                schedule[scheduleIndex] = word32(value)
-            }
-
-            scheduleIndex = scheduleIndex + 1
+    while(blockOffset < paddedSize) {
+        j: 0
+        while(j < 16) {
+            offset: blockOffset + j * 4
+            schedule[j] =
+                (message[offset] << 24) |
+                (message[offset + 1] << 16) |
+                (message[offset + 2] << 8) |
+                message[offset + 3]
+            j = j + 1
         }
 
-        (a, b, c, d, e, f, g, h): state
+        while(j < 64) {
+            x: schedule[j - 15]
+            y: schedule[j - 2]
+            sigma0:
+                ((x >> 7) | ((x << 25) & mask32)) ~
+                ((x >> 18) | ((x << 14) & mask32)) ~
+                (x >> 3)
+            sigma1:
+                ((y >> 17) | ((y << 15) & mask32)) ~
+                ((y >> 19) | ((y << 13) & mask32)) ~
+                (y >> 10)
+            schedule[j] =
+                (schedule[j - 16] + sigma0 + schedule[j - 7] + sigma1) & mask32
+            j = j + 1
+        }
 
-        roundIndex: 0
-        for(constant in roundConstants) {
-            temporary1: word32(
-                h +
-                upperSigma1(e) +
-                choose(e, f, g) +
-                constant +
-                schedule[roundIndex]
-            )
+        a: h0
+        b: h1
+        c: h2
+        d: h3
+        e: h4
+        f: h5
+        g: h6
+        h: h7
 
-            temporary2: word32(
-                upperSigma0(a) +
-                majority(a, b, c)
-            )
+        round: 0
+        while(round < 64) {
+            sigma1:
+                ((e >> 6) | ((e << 26) & mask32)) ~
+                ((e >> 11) | ((e << 21) & mask32)) ~
+                ((e >> 25) | ((e << 7) & mask32))
+            // g ~ (e & (f ~ g)) is the standard choose without a complement.
+            choose: g ~ (e & (f ~ g))
+            temporary1:
+                (h + sigma1 + choose + roundConstants[round] + schedule[round]) & mask32
+
+            sigma0:
+                ((a >> 2) | ((a << 30) & mask32)) ~
+                ((a >> 13) | ((a << 19) & mask32)) ~
+                ((a >> 22) | ((a << 10) & mask32))
+            majority: (a & b) | (c & (a | b))
+            temporary2: (sigma0 + majority) & mask32
 
             h = g
             g = f
             f = e
-            e = word32(d + temporary1)
+            e = (d + temporary1) & mask32
             d = c
             c = b
             b = a
-            a = word32(temporary1 + temporary2)
+            a = (temporary1 + temporary2) & mask32
 
-            roundIndex = roundIndex + 1
+            round = round + 1
         }
 
-        state[0] = word32(state[0] + a)
-        state[1] = word32(state[1] + b)
-        state[2] = word32(state[2] + c)
-        state[3] = word32(state[3] + d)
-        state[4] = word32(state[4] + e)
-        state[5] = word32(state[5] + f)
-        state[6] = word32(state[6] + g)
-        state[7] = word32(state[7] + h)
+        h0 = (h0 + a) & mask32
+        h1 = (h1 + b) & mask32
+        h2 = (h2 + c) & mask32
+        h3 = (h3 + d) & mask32
+        h4 = (h4 + e) & mask32
+        h5 = (h5 + f) & mask32
+        h6 = (h6 + g) & mask32
+        h7 = (h7 + h) & mask32
+
+        blockOffset = blockOffset + 64
     }
-
-    processBlocks: null
-    processBlocks = (start, end) => {
-        length: end - start
-
-        if(length == 1) {
-            processBlock(start * 64)
-        }
-
-        if(length > 1) {
-            middle: start + length.div(2)
-            processBlocks(start, middle)
-            processBlocks(middle, end)
-        }
-    }
-
-    processBlocks(0, message.size().div(64))
 
     result: Encoding.UTF8.encode("")
-    for(value in state) {
+    for(value in Array(h0, h1, h2, h3, h4, h5, h6, h7)) {
         result.add(value.div(16777216).mod(256))
         result.add(value.div(65536).mod(256))
         result.add(value.div(256).mod(256))

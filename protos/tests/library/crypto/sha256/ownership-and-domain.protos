@@ -16,6 +16,34 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+patternInput: (size) => {
+    input: Encoding.UTF8.encode("")
+    index: 0
+    while(index < size) {
+        input.add(index.mod(256))
+        index = index + 1
+    }
+    input
+}
+
+copyOf: (bytes) => {
+    copy: Encoding.UTF8.encode("")
+    for(octet in bytes) {
+        copy.add(octet)
+    }
+    copy
+}
+
+sameOctets: (left, right) => {
+    same: left.size() == right.size()
+    index: 0
+    while(same && (index < left.size())) {
+        same = left[index] == right[index]
+        index = index + 1
+    }
+    same
+}
+
 tests: [
     Test("fresh result", () => {
         tool009LegacyCase: () => {
@@ -69,6 +97,58 @@ tests: [
             SHA256: import("std:crypto/sha256")
             SHA256.digest(Array())
         })
+    }),
+    Test("invalid inputs remain rejected", () => {
+        SHA256: import("std:crypto/sha256")
+        Assertions.signals(Error, () => SHA256.digest("abc"))
+        Assertions.signals(Error, () => SHA256.digest(null))
+        Assertions.signals(Error, () => SHA256.digest(12))
+        Assertions.signals(Error, () => SHA256.digest(Array(97, 98, 99)))
+        Assertions.signals(Error, () => SHA256.digest({}))
+    }),
+    Test("independent results and later input mutation", () => {
+        SHA256: import("std:crypto/sha256")
+        input: patternInput(130)
+        first: SHA256.digest(input)
+        second: SHA256.digest(input)
+        Assertions.require(first !== second)
+        Assertions.require(sameOctets(first, second))
+        expected: copyOf(second)
+
+        first[0] = (first[0] + 1).mod(256)
+        Assertions.require(sameOctets(second, expected))
+        Assertions.require(!sameOctets(first, expected))
+
+        input[0] = 255
+        input.add(7)
+        Assertions.require(sameOctets(second, expected))
+        Assertions.require(!sameOctets(SHA256.digest(input), expected))
+    }),
+    Test("multi-block input octets are unchanged", () => {
+        SHA256: import("std:crypto/sha256")
+        input: patternInput(200)
+        SHA256.digest(input)
+        Assertions.require(sameOctets(input, patternInput(200)))
+    }),
+    Test("frozen input is hashed without mutation", () => {
+        SHA256: import("std:crypto/sha256")
+        input: patternInput(130)
+        expected: SHA256.digest(patternInput(130))
+        input.freeze()
+        Assertions.require(sameOctets(SHA256.digest(input), expected))
+        Assertions.require(sameOctets(input, patternInput(130)))
+    }),
+    Test("successive calls keep no schedule or chaining state", () => {
+        SHA256: import("std:crypto/sha256")
+        small: Encoding.UTF8.encode("abc")
+        large: patternInput(200)
+        smallFirst: SHA256.digest(small)
+        largeFirst: SHA256.digest(large)
+        smallSecond: SHA256.digest(small)
+        largeSecond: SHA256.digest(large)
+        Assertions.require(sameOctets(smallFirst, smallSecond))
+        Assertions.require(sameOctets(largeFirst, largeSecond))
+        Assertions.require(!sameOctets(smallFirst, largeFirst))
     })
 ]
 tests.freeze()

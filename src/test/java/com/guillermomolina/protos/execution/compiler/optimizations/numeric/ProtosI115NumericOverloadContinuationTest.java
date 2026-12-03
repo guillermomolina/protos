@@ -471,14 +471,14 @@ final class ProtosI115NumericOverloadContinuationTest {
         assertEquals(Boolean.TRUE, result);
     }
 
-    private static void assertResolved(ProtosFutureValue future, String decimal) {
+    static void assertResolved(ProtosFutureValue future, String decimal) {
         assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
         assertEquals(decimal, ProtosNumericValueSupport.integerDecimalText(
                 future.resolvedValue().orElseThrow()));
     }
 
     /* One Core, one Actor execution domain and a host-controlled gate. */
-    private static final class Harness {
+    static final class Harness {
         final ProtosActivation activation;
         final ProtosActorExecutionDomain domain;
         final ProtosPrelude prelude;

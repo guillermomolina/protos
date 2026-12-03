@@ -207,6 +207,30 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosIntegerBitwiseNode.java",
+      "class": "ProtosIntegerBitwiseNode",
+      "method": "rootOf(Node)",
+      "family": "BytecodeNode",
+      "operation": "get",
+      "arity": 1,
+      "arguments": "NODE_ARGUMENT=node",
+      "occurrence": 0,
+      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
+      "pe_reachability": "NOT_PE_REACHABLE"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosIntegerBitwiseNode.java",
+      "class": "ProtosIntegerBitwiseNode",
+      "method": "bytecodeOf(Node)",
+      "family": "BytecodeNode",
+      "operation": "get",
+      "arity": 1,
+      "arguments": "NODE_ARGUMENT=node",
+      "occurrence": 0,
+      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
+      "pe_reachability": "NOT_PE_REACHABLE"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberAddFastPathsBase.java",
       "class": "ProtosNumberAddFastPathsBase",
       "method": "rootOf(Node)",

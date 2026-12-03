@@ -1,0 +1,133 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Opt-in SHA-256 diagnostic benchmark. Run from the repository root:
+//
+//     protos --allow-timing protos/benchmarks/crypto/Run.protos [repetitions]
+//
+// Every input is built before its measurement: octet i is i.mod(256). Only
+// the digest invocation is timed, with the explicitly granted monotonic
+// Timing capability; without it the harness still validates every digest and
+// reports zero durations. The first invocation of each payload is reported
+// separately from the later invocations over the same input. A first
+// invocation inside an already running process is not a cold process start.
+
+SHA256: import("std:crypto/sha256")
+JSON: import("std:json/json")
+
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+timed: context.hasSlot("timing")
+maxRepetitions: 100
+
+// Decimal text of an Integer through the canonical JSON number encoding.
+decimal: (value) => {
+    JSON.encode(JSON.number(value, 0))
+}
+
+sample: () => {
+    result: 0
+    if(timed) {
+        result = timing.monotonicNanoseconds()
+    }
+    result
+}
+
+parseCount: (text) => {
+    value: 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        ((octet >= 48) && (octet <= 57)).ifFalse(() => {
+            Error().signal()
+        })
+        value = (value * 10) + (octet - 48)
+    }
+    ((value < 1) || (value > maxRepetitions)).ifTrue(() => {
+        Error().signal()
+    })
+    value
+}
+
+patternInput: (size) => {
+    input: Encoding.UTF8.encode("")
+    index: 0
+    while(index < size) {
+        input.add(index.mod(256))
+        index = index + 1
+    }
+    input
+}
+
+lowerHex: (digestBytes) => {
+    digits: Array(
+        "0", "1", "2", "3",
+        "4", "5", "6", "7",
+        "8", "9", "a", "b",
+        "c", "d", "e", "f"
+    )
+
+    result: ""
+    for(octet in digestBytes) {
+        result =
+            result +
+            digits[octet.div(16)] +
+            digits[octet.mod(16)]
+    }
+    result
+}
+
+// The first and last sizes are the payload sizes reported by website
+// acceptance; their contents are the deterministic pattern, not those files.
+payloads: Array(
+    Array(6932, "1194c764c79e1b4157dd706929b4e91393d7252635ccf98f15ea189bc984c285"),
+    Array(65536, "7daca2095d0438260fa849183dfc67faa459fdf4936e1bc91eec6b281b27e4c2"),
+    Array(1550857, "a42fba004fe0128f50efc0c64cbb2f0f8f01a82e0ddb16b31de543fe8770535e")
+)
+
+arguments: process.args()
+repetitions: 3
+if(arguments.size() > 0) {
+    repetitions = parseCount(arguments[0])
+}
+
+measured: 0
+
+measure: (input, expected, category, index) => {
+    before: sample()
+    digest: SHA256.digest(input)
+    after: sample()
+    hex: lowerHex(digest)
+    (hex == expected).ifFalse(() => {
+        Error().signal()
+    })
+    measured = measured + 1
+    writer.writeLine("sha256 bytes=" + decimal(input.size()) + " sample=" + category +
+        " repetition=" + decimal(index) + " nanos=" + decimal(after - before) +
+        " digest=" + hex).value()
+    null
+}
+
+for(payload in payloads) {
+    (size, expected): payload
+    input: patternInput(size)
+    measure(input, expected, "first", 0)
+    repetition: 1
+    while(repetition <= repetitions) {
+        measure(input, expected, "subsequent", repetition)
+        repetition = repetition + 1
+    }
+}
+
+writer.writeLine("BENCHMARK digests=" + decimal(measured) + " timed=" +
+    decimal(timed.ifTrueIfFalse(() => { 1 }, () => { 0 }))).value()
+measured

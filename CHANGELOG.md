@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.272-SNAPSHOT
+
+- **PERF052.** Rewrite `std:crypto/sha256` compression in ordinary Protos with scalar `while` loops, scalar chaining and working variables, one message schedule per digest and inline sigma/choose/majority bitwise expressions, removing the per-block schedule allocation, recursive block traversal and per-round helper closures while preserving validation, snapshot, padding, result ownership and digests.
+- Admit the standard binary Integer `bitAnd`, `bitOr`, `bitXor`, `shiftLeft` and `shiftRight` as canonical Integer operations and lower them to a new `IntegerBitwise` Bytecode DSL operation that computes admitted signed-64 results directly (shift counts only in `[0, 63]`, left shifts guarded by an exact reverse-shift check), completes other standard operands with the exact kernels and invokes non-standard selected behavior through the existing numeric overload and continuation machinery; `bitNot` and the compact arithmetic builtin route are unchanged.
+- Add SHA-256 binary padding-boundary and multi-block vectors, ownership tests, bitwise operator/message conformance, direct-operation architecture and suspension tests, and the opt-in `protos/benchmarks/crypto/Run.protos` diagnostic benchmark.
+
 ## 0.4.271-SNAPSHOT
 
 - **DOC030.** Complete learning material for published features: add JSON, TOML, CSV, URI and I/O helper library guides; add tutorial chapters 15–18 (structured data, documents, source analysis, application libraries) and lessons for reflective slots, Set/IdentitySet, resolved imports, Timing deadline observation and command-line options; extend the return-home lesson with BUG048 method-send and extraction cases.
