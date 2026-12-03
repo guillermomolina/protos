@@ -38,6 +38,39 @@ admitted: (uri) => {
     Assertions.require(Html.render(Html.a(attributes, "x")) == expected)
 }
 
+// The social URL contexts as [form, selector, HTTPS required].
+socialContexts: Array(
+    Array("property", "og:url", false),
+    Array("property", "og:image", false),
+    Array("name", "twitter:image", true)
+)
+socialContexts.freeze()
+
+socialMeta: (uriContext, uri) => {
+    attributes: Map()
+    attributes[uriContext[0]] = uriContext[1]
+    attributes["content"] = uri
+    attributes
+}
+
+socialAdmitted: (uriContext, uri) => {
+    attributes: socialMeta(uriContext, uri)
+    expected: "<meta content=\"".concat(Html.escapeAttribute(uri), "\" ", uriContext[0], "=\"", uriContext[1], "\">")
+    Assertions.require(Html.render(Html.meta(attributes)) == expected)
+    Assertions.require(Html.render(Html.element("meta", attributes)) == expected)
+    Assertions.require(Html.render({ kind: "element"; name: "meta"; attributes: attributes; children: Array() }) == expected)
+}
+
+socialRejected: (uriContext, uri) => {
+    attributes: socialMeta(uriContext, uri)
+    Assertions.signals(Error, () => { Html.meta(attributes) })
+    caught: Assertions.signals(Error, () => {
+        Html.render({ kind: "element"; name: "meta"; attributes: attributes; children: Array() })
+    })
+    Assertions.require(caught.parent() !== Html.HtmlLimitError)
+}
+
+// Every URI rejected for ordinary attributes is rejected in all social contexts.
 rejected: (uri) => {
     attributes: Map()
     attributes["href"] = uri
@@ -45,6 +78,30 @@ rejected: (uri) => {
     Assertions.signals(Error, () => {
         Html.render({ kind: "element"; name: "a"; attributes: attributes; children: Array() })
     })
+    for(uriContext in socialContexts) { socialRejected(uriContext, uri) }
+    true
+}
+
+// Admitted in ordinary URI attributes, rejected in every social uriContext.
+relativeOnly: (uri) => {
+    admitted(uri)
+    for(uriContext in socialContexts) { socialRejected(uriContext, uri) }
+    true
+}
+
+// Absolute HTTP: Open Graph only. Absolute HTTPS: every social uriContext.
+socialHttp: (uri) => {
+    admitted(uri)
+    for(uriContext in socialContexts) {
+        if(uriContext[2]) { socialRejected(uriContext, uri) } else { socialAdmitted(uriContext, uri) }
+    }
+    true
+}
+
+socialHttps: (uri) => {
+    admitted(uri)
+    for(uriContext in socialContexts) { socialAdmitted(uriContext, uri) }
+    true
 }
 
 tests: [
@@ -202,6 +259,74 @@ tests: [
     Test("exact length boundary 2048", () => {
         admitted("/".concat(repeat("a", 2047)))
         rejected("/".concat(repeat("a", 2048)))
+    }),
+    Test("relative references are rejected in social URL contexts", () => {
+        for(uri in Array(
+            "/docs/guide", "guide.html", "./guide.html", "../guide.html", "?page=2", "#installation",
+            "docs/file%20name.html", "/", "?", "#", "/a%20b", "?q=%2f%2e%25", "#%2F"
+        )) { relativeOnly(uri) }
+        true
+    }),
+    Test("absolute HTTP is Open Graph only and HTTPS is admitted everywhere", () => {
+        socialHttp("http://example.com/page")
+        socialHttp("http://www.protoslang.com/social.png")
+        socialHttp("HTTP://example.com/")
+        socialHttp("hTtP://example.com/x")
+        socialHttps("https://www.protoslang.com/")
+        socialHttps("https://www.protoslang.com/social.png")
+        socialHttps("HTTPS://example.com/x")
+        socialHttps("hTtPs://example.com")
+        rejected("ftp://example.com/")
+        rejected("httpss://example.com/")
+        rejected("javascript:alert(1)")
+        rejected("data:image/png;base64,AAAA")
+    }),
+    Test("social URL ports and hosts follow the ordinary policy", () => {
+        socialHttps("https://example.com:1/")
+        socialHttps("https://example.com:65535/")
+        socialHttps("https://example.com:00443/")
+        socialHttp("http://example.com:8080/")
+        socialHttps("https://a.b-c.example.com/")
+        socialHttps("https://EXAMPLE.com/")
+        socialHttps("https://localhost/")
+        socialHttps("https://123.example/")
+        rejected("https://example.com:0/")
+        rejected("https://example.com:65536/")
+        rejected("https://127.0.0.1/")
+        rejected("https://xn--bcher-kva.example/")
+        rejected("https://user@example.com/")
+    }),
+    Test("social URL spelling is preserved exactly", () => {
+        uri: "HTTPS://Example.COM:0443/A/./b/../c%20d?Q=%7e&r=1#F"
+        expected: "<meta content=\"HTTPS://Example.COM:0443/A/./b/../c%20d?Q=%7e&amp;r=1#F\" property=\"og:image\">"
+        Assertions.require(Html.render(Html.meta(%{"property": "og:image"; "content": uri})) == expected)
+        Assertions.require(Html.render(Html.meta(%{"name": "twitter:image"; "content": uri})) == "<meta content=\"HTTPS://Example.COM:0443/A/./b/../c%20d?Q=%7e&amp;r=1#F\" name=\"twitter:image\">")
+        Assertions.require(Html.render(Html.meta(%{"property": "og:url"; "content": "https://example.com/s?a=1&b=2"})) == "<meta content=\"https://example.com/s?a=1&amp;b=2\" property=\"og:url\">")
+    }),
+    Test("social URL percent escapes follow the ordinary policy", () => {
+        socialHttps("https://example.com/?q=%2f%2e%25")
+        socialHttps("https://example.com/#%2F")
+        socialHttps("https://example.com/a%20b")
+        for(encoded in Array("%2e", "%2E", "%2f", "%2F", "%5c", "%5C", "%25")) {
+            rejected("https://example.com/a".concat(encoded, "b"))
+        }
+        rejected("https://example.com/%ZZ")
+        rejected("https://example.com/?q=%0a")
+        rejected("https://example.com/a b")
+        rejected("https://example.com/caf\u{e9}")
+        true
+    }),
+    Test("exact social URL length boundary 2048", () => {
+        prefix: "https://example.com/"
+        atLimit: prefix.concat(repeat("a", 2048 - prefix.size()))
+        overLimit: prefix.concat(repeat("a", 2049 - prefix.size()))
+        Assertions.require(atLimit.size() == 2048)
+        Assertions.require(overLimit.size() == 2049)
+        for(uriContext in socialContexts) {
+            socialAdmitted(uriContext, atLimit)
+            socialRejected(uriContext, overLimit)
+        }
+        true
     })
 ]
 tests.freeze()

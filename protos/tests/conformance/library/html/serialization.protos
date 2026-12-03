@@ -126,6 +126,59 @@ tests: [
         Assertions.require(open.attributes.size() == 1)
         open.children = Array("b")
         Assertions.require(Html.render(open) == "<div id=\"x\">b</div>")
+    }),
+    Test("complete document with social metadata", () => {
+        document: Html.fragment(
+            Html.doctype(),
+            Html.html(%{"lang": "en"},
+                Html.head(
+                    Html.meta(%{"charset": "utf-8"}),
+                    Html.title("Protos"),
+                    Html.meta(%{"name": "description"; "content": "A prototype-based language."}),
+                    Html.link(%{"rel": "canonical"; "href": "https://www.protoslang.com/"}),
+                    Html.meta(%{"property": "og:type"; "content": "website"}),
+                    Html.meta(%{"property": "og:site_name"; "content": "Protos"}),
+                    Html.meta(%{"property": "og:title"; "content": "Protos programming language"}),
+                    Html.meta(%{"property": "og:description"; "content": "A prototype-based language."}),
+                    Html.meta(%{"property": "og:url"; "content": "https://www.protoslang.com/"}),
+                    Html.meta(%{"property": "og:image"; "content": "https://www.protoslang.com/social.png"}),
+                    Html.meta(%{"property": "og:image:alt"; "content": "Protos programming language"}),
+                    Html.meta(%{"property": "og:image:width"; "content": "512"}),
+                    Html.meta(%{"property": "og:image:height"; "content": "512"}),
+                    Html.meta(%{"name": "twitter:card"; "content": "summary"}),
+                    Html.meta(%{"name": "twitter:title"; "content": "Protos programming language"}),
+                    Html.meta(%{"name": "twitter:description"; "content": "A prototype-based language."}),
+                    Html.meta(%{"name": "twitter:image"; "content": "https://www.protoslang.com/social.png"}),
+                    Html.meta(%{"name": "twitter:image:alt"; "content": "Protos programming language"})),
+                Html.body(Html.p("Hello & welcome")))
+        )
+        expected: """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Protos</title><meta content="A prototype-based language." name="description"><link href="https://www.protoslang.com/" rel="canonical"><meta content="website" property="og:type"><meta content="Protos" property="og:site_name"><meta content="Protos programming language" property="og:title"><meta content="A prototype-based language." property="og:description"><meta content="https://www.protoslang.com/" property="og:url"><meta content="https://www.protoslang.com/social.png" property="og:image"><meta content="Protos programming language" property="og:image:alt"><meta content="512" property="og:image:width"><meta content="512" property="og:image:height"><meta content="summary" name="twitter:card"><meta content="Protos programming language" name="twitter:title"><meta content="A prototype-based language." name="twitter:description"><meta content="https://www.protoslang.com/social.png" name="twitter:image"><meta content="Protos programming language" name="twitter:image:alt"></head><body><p>Hello &amp; welcome</p></body></html>"""
+        Assertions.require(Html.render(document) == expected)
+    }),
+    Test("social attribute order ignores Map insertion order", () => {
+        first: Html.meta(%{"property": "og:title"; "content": "T"})
+        second: Html.meta(%{"content": "T"; "property": "og:title"})
+        Assertions.require(Html.render(first) == "<meta content=\"T\" property=\"og:title\">")
+        Assertions.require(Html.render(second) == "<meta content=\"T\" property=\"og:title\">")
+        Assertions.require(Html.render(Html.meta(%{"name": "twitter:card"; "content": "summary"})) == "<meta content=\"summary\" name=\"twitter:card\">")
+        Assertions.require(Html.render(Html.meta(%{"content": "summary"; "name": "twitter:card"})) == "<meta content=\"summary\" name=\"twitter:card\">")
+    }),
+    Test("repeated and fragmented metadata keeps exact occurrences", () => {
+        shared: Html.meta(%{"property": "og:title"; "content": "T"})
+        node: Html.head(
+            Html.meta(%{"property": "og:image"; "content": "https://example.com/a.png"}),
+            Html.meta(%{"property": "og:image:alt"; "content": "A"}),
+            Html.meta(%{"property": "og:image"; "content": "https://example.com/b.png"}),
+            Html.fragment(
+                Html.meta(%{"property": "og:image:height"; "content": "2"}),
+                Html.meta(%{"property": "og:image:width"; "content": "1"})),
+            shared,
+            Html.fragment(shared, Html.fragment(shared)),
+            Html.meta(%{"property": "og:title"; "content": "U"})
+        )
+        expected: """<head><meta content="https://example.com/a.png" property="og:image"><meta content="A" property="og:image:alt"><meta content="https://example.com/b.png" property="og:image"><meta content="2" property="og:image:height"><meta content="1" property="og:image:width"><meta content="T" property="og:title"><meta content="T" property="og:title"><meta content="T" property="og:title"><meta content="U" property="og:title"></head>"""
+        Assertions.require(Html.render(node) == expected)
+        Assertions.require(Html.render(node) == expected)
     })
 ]
 tests.freeze()

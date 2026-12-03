@@ -58,7 +58,7 @@ for(name in elementNames) {
 add: (element, kind, ...names) => {
     for(name in names) { kinds[element][name] = kind }
 }
-add("meta", "string", "charset", "name", "content")
+add("meta", "string", "charset", "name", "content", "property")
 add("link", "string", "rel", "type", "media")
 add("link", "uri", "href")
 add("a", "string", "rel", "hreflang", "type")
@@ -79,7 +79,17 @@ add("del", "uri", "cite")
 for(name in elementNames) { kinds[name].freeze() }
 kinds.freeze()
 
-metaNames: lookup("description", "author", "viewport", "robots", "keywords", "theme-color")
+metaNames: lookup(
+    "description", "author", "viewport", "robots", "keywords", "theme-color",
+    "twitter:title", "twitter:description", "twitter:image:alt", "twitter:card", "twitter:image"
+)
+metaProperties: lookup(
+    "og:title", "og:description", "og:site_name", "og:image:alt", "og:type",
+    "og:url", "og:image", "og:image:width", "og:image:height"
+)
+openGraphTypes: lookup("website", "article")
+twitterCards: lookup("summary", "summary_large_image")
+decimalDigits: lookup("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
 linkRelations: lookup("stylesheet", "canonical", "alternate")
 alignments: lookup("left", "center", "right")
 
@@ -102,6 +112,48 @@ extension: (name) => {
         index = index + 1
     }
     true
+}
+
+// A canonical positive ASCII decimal String: [1-9][0-9]*, with no numeric
+// conversion and no bound on its length.
+dimension: (text) => {
+    if(text.size() == 0) { fail() }
+    leading: true
+    text.each((scalar) => {
+        decimalDigits.containsKey(scalar).ifFalse(() => { fail() })
+        if(leading && (scalar == "0")) { fail() }
+        leading = false
+    })
+}
+
+// Exactly one metadata form: charset alone, name with content, or property
+// with content. Social content restrictions depend on the selector.
+metadata: (attributes) => {
+    has: (key) => { attributes.containsKey(key) }
+    charset: has("charset")
+    named: has("name")
+    described: has("property")
+    content: has("content")
+    if(charset) {
+        if(named || described || content) { fail() }
+        if(attributes["charset"] != "utf-8") { fail() }
+        ^null
+    }
+    (content && (named != described)).ifFalse(() => { fail() })
+    value: attributes["content"]
+    if(named) {
+        selected: attributes["name"]
+        metaNames.containsKey(selected).ifFalse(() => { fail() })
+        if(selected == "twitter:card") { twitterCards.containsKey(value).ifFalse(() => { fail() }) }
+        if(selected == "twitter:image") { Links.admitHttps(value) }
+        ^null
+    }
+    selector: attributes["property"]
+    metaProperties.containsKey(selector).ifFalse(() => { fail() })
+    if(selector == "og:type") { openGraphTypes.containsKey(value).ifFalse(() => { fail() }) }
+    if((selector == "og:url") || (selector == "og:image")) { Links.admitAbsolute(value) }
+    if((selector == "og:image:width") || (selector == "og:image:height")) { dimension(value) }
+    null
 }
 
 kindOf: (element, name) => {
@@ -151,16 +203,7 @@ traverse: (element, attributes, visit) => {
         visit(name, kind, value)
     })
     has: (name) => { attributes.containsKey(name) }
-    if(element == "meta") {
-        charset: has("charset")
-        named: has("name") || has("content")
-        if(charset == named) { fail() }
-        if(charset && (attributes["charset"] != "utf-8")) { fail() }
-        if(named) {
-            (has("name") && has("content")).ifFalse(() => { fail() })
-            metaNames.containsKey(attributes["name"]).ifFalse(() => { fail() })
-        }
-    }
+    if(element == "meta") { metadata(attributes) }
     if((element == "link") && has("rel")) {
         linkRelations.containsKey(attributes["rel"]).ifFalse(() => { fail() })
     }

@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.270-SNAPSHOT
+
+- **I192.** Implement D273-C2-R1 safe social metadata admission in `std:html`: `meta` admits exactly `charset` alone, `name` with `content`, or `property` with `content`, adding the closed Open Graph vocabulary through `property` and the closed Twitter Card vocabulary through `name`, with exact `og:type`/`twitter:card` enumerations and canonical positive decimal String image dimensions validated without numeric conversion.
+- Refactor the single HTML URI admission into one shared parse with absolute HTTP/HTTPS (`og:url`, `og:image`) and absolute HTTPS (`twitter:image`) profiles, preserving the existing URI policy, exact spelling, public exports, escaping, ordering, limits and failure behavior.
+- Add `social-metadata.protos` and extend URI admission, serialization, limits and stress conformance; update `spec/semantics/HTML.md` (specification 0.1.524) and the HTML guide.
+
 ## 0.4.269-SNAPSHOT
 
 - **BUG048.** Correct remaining internal fixtures that relied on method sends returning to the creator's home: indexed-operation, buffered and text reader/writer callback, Range inline, construct-protocol and residual call-graph tests now route non-local returns through an explicitly homed owner Closure.

@@ -170,6 +170,74 @@ tests: [
         Assertions.signals(Html.HtmlLimitError, () => { result = Html.render(node, limits: %{"maxOutputBytes": 10}) })
         Assertions.require(result === null)
         Assertions.require(Html.render(node) == "<div><p>a</p><p>b</p></div>")
+    }),
+    // 1 node + 4 name scalars + 2 entries + 7 + 8 attribute-name scalars +
+    // 1 + 14 value scalars + 44 output bytes = 81.
+    Test("exact social dimension metadata accounting", () => {
+        node: Html.meta(%{"property": "og:image:width"; "content": "1"})
+        expected: "<meta content=\"1\" property=\"og:image:width\">"
+        Assertions.require(expected.size() == 44)
+        Assertions.require(Html.render(node) == expected)
+        boundary(node, "maxOutputBytes", 44)
+        boundary(node, "maxWork", 81)
+        Assertions.require(limited(node, "maxDepth", 0) == expected)
+        Assertions.require(limited(node, "maxNodes", 1) == expected)
+    }),
+    // 1 node + 4 + 2 entries + 7 + 4 attribute-name scalars + 7 + 12 value
+    // scalars + 44 output bytes = 81.
+    Test("exact Twitter metadata accounting", () => {
+        node: Html.meta(%{"name": "twitter:card"; "content": "summary"})
+        expected: "<meta content=\"summary\" name=\"twitter:card\">"
+        Assertions.require(expected.size() == 44)
+        Assertions.require(Html.render(node) == expected)
+        boundary(node, "maxOutputBytes", 44)
+        boundary(node, "maxWork", 81)
+    }),
+    // U+00E9 is two output bytes and & emits five: 1 + 4 + 2 + 7 + 8 + 2 + 8
+    // + 44 output bytes = 76.
+    Test("escaped Unicode social text accounting", () => {
+        node: Html.meta(%{"property": "og:title"; "content": "\u{e9}&"})
+        Assertions.require(Html.render(node) == "<meta content=\"\u{e9}&amp;\" property=\"og:title\">")
+        boundary(node, "maxOutputBytes", 44)
+        boundary(node, "maxWork", 76)
+    }),
+    // 22 URL scalars emit 26 bytes: 1 + 4 + 2 + 7 + 8 + 22 + 6 + 61 = 111.
+    Test("social URL with an escaped ampersand accounting", () => {
+        node: Html.meta(%{"property": "og:url"; "content": "https://a.com/?x=1&y=2"})
+        Assertions.require(Html.render(node) == "<meta content=\"https://a.com/?x=1&amp;y=2\" property=\"og:url\">")
+        boundary(node, "maxOutputBytes", 61)
+        boundary(node, "maxWork", 111)
+    }),
+    // The false Boolean entry is charged (1 + 6) but emits nothing:
+    // 1 + 4 + 3 entries + 7 + 8 + 6 + 7 + 7 + 43 output bytes = 86.
+    Test("false Boolean global attribute on social metadata accounting", () => {
+        node: Html.meta(%{"property": "og:type"; "content": "website"; "hidden": false})
+        Assertions.require(Html.render(node) == "<meta content=\"website\" property=\"og:type\">")
+        boundary(node, "maxOutputBytes", 43)
+        boundary(node, "maxWork", 86)
+    }),
+    // One fragment occurrence plus two independent 81-unit meta occurrences.
+    Test("repeated shared social metadata accounting", () => {
+        shared: Html.meta(%{"name": "twitter:card"; "content": "summary"})
+        node: Html.fragment(shared, shared)
+        Assertions.require(Html.render(node) == "<meta content=\"summary\" name=\"twitter:card\"><meta content=\"summary\" name=\"twitter:card\">")
+        boundary(node, "maxOutputBytes", 88)
+        boundary(node, "maxWork", 1 + 81 + 81)
+        boundary(node, "maxNodes", 3)
+        boundary(node, "maxDepth", 1)
+    }),
+    Test("social metadata limit failures are fresh and leave later renders intact", () => {
+        node: Html.meta(%{"property": "og:image:height"; "content": "512"})
+        expected: "<meta content=\"512\" property=\"og:image:height\">"
+        first: exceeds(node, "maxWork", 50)
+        second: exceeds(node, "maxWork", 50)
+        Assertions.require(first !== second)
+        Assertions.require(first !== Html.HtmlLimitError)
+        result: null
+        Assertions.signals(Html.HtmlLimitError, () => { result = Html.render(node, limits: %{"maxOutputBytes": 20}) })
+        Assertions.require(result === null)
+        Assertions.require(Html.render(node) == expected)
+        Assertions.require(Html.render(Html.meta(%{"name": "twitter:card"; "content": "summary"})) == "<meta content=\"summary\" name=\"twitter:card\">")
     })
 ]
 tests.freeze()

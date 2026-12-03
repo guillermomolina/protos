@@ -115,6 +115,60 @@ Html.render(Html.input(%{"type": "checkbox"; "checked": true; "disabled": true})
 The only admitted `input` is a disabled checkbox; `meta`, `link.rel` and
 `align` also have small fixed value sets.
 
+## Social metadata
+
+A `meta` element takes exactly one of three forms, plus any global
+attributes: `charset` alone (only `"utf-8"`), `name` with `content`, or
+`property` with `content`. Open Graph metadata uses `property`; Twitter Cards
+use `name`. Every value, including `content`, is a String and is matched
+exactly, without trimming or case folding.
+
+| Selector | Content |
+| --- | --- |
+| `property`: `og:title`, `og:description`, `og:site_name`, `og:image:alt` | any String |
+| `property`: `og:type` | `website` or `article` |
+| `property`: `og:url`, `og:image` | absolute `http` or `https` URL |
+| `property`: `og:image:width`, `og:image:height` | positive decimal String such as `"512"` |
+| `name`: `twitter:title`, `twitter:description`, `twitter:image:alt` | any String |
+| `name`: `twitter:card` | `summary` or `summary_large_image` |
+| `name`: `twitter:image` | absolute `https` URL |
+
+The existing named metadata (`description`, `author`, `viewport`, `robots`,
+`keywords`, `theme-color`) keeps accepting any String content. Dimensions are
+Strings with no leading zero, sign, space or non-ASCII digit; they are never
+converted to numbers. Social URLs pass the same URI admission described below,
+and must additionally be absolute: relative references are rejected there.
+
+```protos
+Html.meta(%{"property": "og:title"; "content": "Protos"})
+Html.meta(%{"property": "og:image:width"; "content": "512"})
+Html.meta(%{"name": "twitter:card"; "content": "summary_large_image"})
+```
+
+A head composing social metadata with the other metadata operations:
+
+```protos
+Html.head(
+    Html.meta(%{"charset": "utf-8"}),
+    Html.title("Protos"),
+    Html.meta(%{"name": "description"; "content": "A prototype-based language."}),
+    Html.link(%{"rel": "canonical"; "href": "https://www.protoslang.com/"}),
+    Html.meta(%{"property": "og:type"; "content": "website"}),
+    Html.meta(%{"property": "og:title"; "content": "Protos"}),
+    Html.meta(%{"property": "og:image"; "content": "https://www.protoslang.com/social.png"}),
+    Html.meta(%{"name": "twitter:card"; "content": "summary"}),
+    Html.meta(%{"name": "twitter:image"; "content": "https://www.protoslang.com/social.png"})
+)
+// ...<meta content="website" property="og:type">...
+```
+
+Content is escaped like every attribute value, and metadata keeps its exact
+child order and repeated occurrences. The vocabulary is deliberately closed:
+other Open Graph or Twitter fields (`og:video`, `twitter:player`, ...) are
+rejected. The library never fetches or authenticates these URLs, does not
+generate metadata automatically, and does not promise how any crawler will
+interpret it.
+
 ## URI admission
 
 `a.href`, `link.href`, `img.src`, `blockquote.cite` and `del.cite` accept only

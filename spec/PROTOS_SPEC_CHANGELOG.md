@@ -23,6 +23,15 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.524] - 2026-12-03
+
+### D273-C2-R1 / I192 — Safe social metadata admission in std:html
+
+- Extend `semantics/HTML.md` §6.2 with `meta.property` and exactly three exclusive `meta` forms: `charset` alone, `name` with `content`, or `property` with `content`.
+- Admit the closed Open Graph vocabulary (`og:title`, `og:description`, `og:site_name`, `og:image:alt`, `og:type`, `og:url`, `og:image`, `og:image:width`, `og:image:height`) through `property` and the closed Twitter Card vocabulary (`twitter:title`, `twitter:description`, `twitter:image:alt`, `twitter:card`, `twitter:image`) through `name`, with exact case-sensitive selectors; reject every other field, prefix or extension.
+- Define contextual `content` admission: ordinary Strings, the exact `og:type` and `twitter:card` enumerations, canonical positive ASCII decimal String dimensions without numeric conversion, and §7.1 absolute HTTP/HTTPS (`og:url`, `og:image`) or absolute HTTPS (`twitter:image`) references under the complete existing URI policy.
+- Preserve the structured HTML architecture, public exports, existing named metadata, URI policy and exact spelling, escaping, deterministic attribute ordering, child occurrence order, resource limits, logical work and failure behavior.
+
 ## [0.1.523] - 2026-12-02
 
 ### I191 — Standard Library source analysis

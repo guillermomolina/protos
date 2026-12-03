@@ -133,8 +133,10 @@ screenPort: (port) => {
     if(value < 1) { fail() }
 }
 
+// The single URI admission operation. `absoluteRequired` rejects relative
+// references; `httpsRequired` additionally rejects every scheme but HTTPS.
 // Answers the exact admitted String or signals an ordinary Error.
-admit: (text) => {
+admitReference: (text, absoluteRequired, httpsRequired) => {
     String.recognizes(text).ifFalse(() => { fail() })
     size: text.size()
     if((size == 0) || (size > maximumSize)) { fail() }
@@ -143,10 +145,12 @@ admit: (text) => {
     if((source.size() >= 2) && (source[0] == 47) && (source[1] == 47)) { fail() }
     reference: Uri.parse(text)
     if(reference.scheme === null) {
+        if(absoluteRequired) { fail() }
         if(reference.host !== null) { fail() }
     }
     if(reference.scheme !== null) {
         (same(reference.scheme, "http") || same(reference.scheme, "https")).ifFalse(() => { fail() })
+        if(httpsRequired) { same(reference.scheme, "https").ifFalse(() => { fail() }) }
         if(reference.host === null) { fail() }
         if(reference.userInfo !== null) { fail() }
         screenHost(reference.host)
@@ -155,3 +159,12 @@ admit: (text) => {
     screenPath(reference.path)
     text
 }
+
+// Ordinary URI attributes: relative references or absolute HTTP(S).
+admit: (text) => { admitReference(text, false, false) }
+
+// Absolute HTTP or HTTPS references with an authority only.
+admitAbsolute: (text) => { admitReference(text, true, false) }
+
+// Absolute HTTPS references with an authority only.
+admitHttps: (text) => { admitReference(text, true, true) }

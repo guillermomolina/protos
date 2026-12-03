@@ -2,7 +2,7 @@
 
 Language version: 0.1
 Status: Draft
-Decision: D267-C1-R1
+Decision: D267-C1-R1, D273-C2-R1
 
 This document is the primary normative owner of `std:html`, an independently
 importable, authority-free ordinary Standard Library MODULE. It introduces no
@@ -178,7 +178,7 @@ Element-specific String attributes:
 
 | Element | Attributes |
 | --- | --- |
-| `meta` | `charset`, `name`, `content` |
+| `meta` | `charset`, `name`, `property`, `content` |
 | `link` | `rel`, `type`, `media` |
 | `a` | `rel`, `hreflang`, `type` |
 | `img` | `alt`, `width`, `height`, `loading` |
@@ -191,16 +191,63 @@ Element-specific String attributes:
 
 Values must be Strings. Additional exact restrictions:
 
-- `meta.charset` is only `"utf-8"`; `meta.name` is only one of `"description"`,
-  `"author"`, `"viewport"`, `"robots"`, `"keywords"`, `"theme-color"`.
-- Apart from global attributes a `meta` element carries exactly `charset`, or
-  exactly the pair `name` and `content`.
+- `meta` is constrained by §6.2.1.
 - `link.rel` is only `"stylesheet"`, `"canonical"` or `"alternate"`.
 - `input` is admitted only with `type` `"checkbox"` and `disabled` canonical
   `true`.
 - `align` is only `"left"`, `"center"` or `"right"`.
 
 No other microsyntax restriction applies to admitted String values.
+
+#### 6.2.1 Metadata
+
+Apart from global attributes, a `meta` element carries exactly one of these
+three forms; every other combination of `charset`, `name`, `property` and
+`content` is rejected, including a missing selector, missing `content`, both
+selectors, or `charset` together with any of the other three:
+
+1. `charset` alone, whose value is only `"utf-8"`;
+2. `name` and `content`;
+3. `property` and `content`.
+
+Presence is decided by the attribute entry, not by its value. Every selector,
+`charset` and `content` value is a String; no coercion, trimming or case
+normalization occurs. Selector, enumeration and dimension matching is exact
+and case-sensitive.
+
+`meta.name` is only one of the following; `content` is admitted as stated:
+
+| `name` | `content` |
+| --- | --- |
+| `description`, `author`, `viewport`, `robots`, `keywords`, `theme-color` | any String |
+| `twitter:title`, `twitter:description`, `twitter:image:alt` | any String |
+| `twitter:card` | exactly `summary` or `summary_large_image` |
+| `twitter:image` | an absolute HTTPS reference admitted by §7.1 |
+
+`meta.property` is only one of the following Open Graph properties:
+
+| `property` | `content` |
+| --- | --- |
+| `og:title`, `og:description`, `og:site_name`, `og:image:alt` | any String |
+| `og:type` | exactly `website` or `article` |
+| `og:url`, `og:image` | an absolute HTTP or HTTPS reference admitted by §7.1 |
+| `og:image:width`, `og:image:height` | a canonical positive decimal String |
+
+A canonical positive decimal String matches `[1-9][0-9]*` over the ASCII
+digits only. It remains a String: it is never converted to a number and no
+upper bound applies beyond the resource limits of §10.
+
+Open Graph properties are not admitted as `name`, Twitter names are not
+admitted as `property`, and no other selector is admitted, in particular no
+other Open Graph or Twitter field, prefix or extension (for example `og:video`,
+`og:audio`, `twitter:player`, `twitter:app:name:iphone`) and no general RDFa
+`property`. `property` is admitted on no other element.
+
+Metadata `content` is serialized as an ordinary double-quoted attribute value
+(§5, §8). Admission is per element: metadata completeness, document-wide
+uniqueness, grouping of image properties and placement within `head` are not
+validated, and metadata is never generated, deduplicated, grouped or
+reordered.
 
 ### 6.3 Boolean attributes
 
@@ -263,6 +310,7 @@ value 1 through 65535.
 
 A relative reference is admitted when it is path-absolute, an ordinary
 relative path, a literal `./` or `../` path, query-only or fragment-only.
+Relative references remain admitted in every URI attribute of §6.4.
 
 In the parsed path component the percent encodings `%2e`, `%2f`, `%5c` and
 `%25`, compared with case-insensitive hexadecimal digits, are rejected.
@@ -275,6 +323,24 @@ Rejected examples: the empty String, `//example.com`, `javascript:example`,
 `data:example`, `file:example`, `mailto:example`, `https:example.com`,
 `https://user@example.com`, `https://example.com/%ZZ`, `%2e%2e/docs`,
 `/docs%2fother`, `/docs%5cother`.
+
+### 7.1 Social metadata URL contexts
+
+The social metadata URL contexts of §6.2.1 apply the complete admission policy
+above, through the same single parse of the input, with exactly these
+additional requirements:
+
+- `og:url` and `og:image` content must be an absolute reference with scheme
+  `http` or `https`;
+- `twitter:image` content must be an absolute reference with scheme `https`.
+
+Scheme comparison remains ASCII case-insensitive, an authority with an admitted
+host remains required, and the 2048-character maximum and every rejection rule
+above remain in force. Every relative reference is rejected in these contexts.
+No other restriction applies, and the admitted value keeps its exact original
+spelling. Admission performs no network, DNS, HTTP or filesystem access, does
+not resolve the reference, does not authenticate its destination, and makes no
+server-side request-forgery claim.
 
 ## 8. Serialization
 

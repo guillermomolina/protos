@@ -155,6 +155,24 @@ tests: [
         Assertions.require(items.size() == 2)
         attributes["more"] = "open"
         Assertions.require(Html.render(node) == "<div id=\"keep\">a<em>b</em></div>")
+    }),
+    // The 32761 dimension scalars are charged once as a value and once more as
+    // emitted bytes, so 32768 work units or output bytes are insufficient.
+    Test("long canonical social image dimensions", () => {
+        digits: "9".concat(repeat("0123456789", 3276))
+        Assertions.require(digits.size() == 32761)
+        for(selector in Array("og:image:width", "og:image:height")) {
+            node: Html.meta(%{"property": selector; "content": digits})
+            Assertions.require(node.attributes["content"] === digits)
+            expected: "<meta content=\"".concat(digits, "\" property=\"", selector, "\">")
+            Assertions.require(Html.render(node) == expected)
+            Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxWork": 32768}) })
+            Assertions.require(Html.render(node) == expected)
+            Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxOutputBytes": 32768}) })
+            Assertions.require(Html.render(node) == expected)
+            Assertions.require(Html.render(node, limits: %{"maxOutputBytes": expected.size(); "maxWork": 131072}) == expected)
+        }
+        true
     })
 ]
 tests.freeze()

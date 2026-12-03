@@ -1,0 +1,381 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Safe social metadata admission for the meta element: the closed Open Graph
+//! and Twitter Card vocabulary, its exclusive attribute forms and contextual
+//! content admission. Every URL below is local test data and is never fetched.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Html: import("std:html")
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+structural: (attributes) => {
+    record: { kind: "element"; name: "meta"; attributes: attributes; children: Array() }
+    record
+}
+
+// An ordinary Error, never HtmlLimitError, from every public admission path.
+ordinary: (action) => {
+    caught: Assertions.signals(Error, action)
+    Assertions.require(caught.parent() !== Html.HtmlLimitError)
+    caught
+}
+
+rejectsMeta: (attributes) => {
+    ordinary(() => { Html.meta(attributes) })
+    ordinary(() => { Html.element("meta", attributes) })
+    ordinary(() => { Html.render(structural(attributes)) })
+}
+
+// Both constructors and an independent structural record render `expected`.
+admitsMeta: (attributes, expected) => {
+    specific: Html.meta(attributes)
+    generic: Html.element("meta", attributes)
+    Assertions.require(specific !== generic)
+    Assertions.require(specific.kind == "element")
+    Assertions.require(specific.name == "meta")
+    Assertions.require(specific.children.size() == 0)
+    Assertions.require(specific.slotNames().size() == 4)
+    Assertions.require(specific.attributes !== attributes)
+    Assertions.require(specific.attributes.size() == attributes.size())
+    attributes.each((key, value) => {
+        Assertions.require(specific.attributes[key] === value)
+        Assertions.require(generic.attributes[key] === value)
+    })
+    Assertions.require(Html.render(specific) == expected)
+    Assertions.require(Html.render(generic) == expected)
+    Assertions.require(Html.render(structural(attributes)) == expected)
+    specific
+}
+
+property: (selector, content) => { %{"property": selector; "content": content} }
+named: (selector, content) => { %{"name": selector; "content": content} }
+
+openGraph: Array(
+    Array("og:type", "website"),
+    Array("og:site_name", "Protos"),
+    Array("og:title", "Protos programming language"),
+    Array("og:description", "An experimental prototype-based programming language."),
+    Array("og:url", "https://www.protoslang.com/"),
+    Array("og:image", "https://www.protoslang.com/social.png"),
+    Array("og:image:alt", "Protos programming language"),
+    Array("og:image:width", "512"),
+    Array("og:image:height", "512")
+)
+openGraph.freeze()
+
+twitter: Array(
+    Array("twitter:card", "summary"),
+    Array("twitter:title", "Protos programming language"),
+    Array("twitter:description", "An experimental prototype-based programming language."),
+    Array("twitter:image", "https://www.protoslang.com/social.png"),
+    Array("twitter:image:alt", "Protos programming language")
+)
+twitter.freeze()
+
+textProperties: Array("og:title", "og:description", "og:site_name", "og:image:alt")
+textProperties.freeze()
+textNames: Array("twitter:title", "twitter:description", "twitter:image:alt")
+textNames.freeze()
+
+// One representative valid content per selector, as [form, selector, content].
+everySelector: () => {
+    result: Array()
+    for(entry in openGraph) { result = Array(...result, Array("property", entry[0], entry[1])) }
+    for(entry in twitter) { result = Array(...result, Array("name", entry[0], entry[1])) }
+    result
+}
+
+metaOf: (form, selector, content) => {
+    attributes: Map()
+    attributes[form] = selector
+    attributes["content"] = content
+    attributes
+}
+
+tests: [
+    Test("the complete Open Graph vocabulary", () => {
+        for(entry in openGraph) {
+            admitsMeta(property(entry[0], entry[1]),
+                "<meta content=\"".concat(entry[1], "\" property=\"", entry[0], "\">"))
+        }
+        admitsMeta(property("og:type", "article"), "<meta content=\"article\" property=\"og:type\">")
+        true
+    }),
+    Test("the complete Twitter Card vocabulary", () => {
+        for(entry in twitter) {
+            admitsMeta(named(entry[0], entry[1]),
+                "<meta content=\"".concat(entry[1], "\" name=\"", entry[0], "\">"))
+        }
+        admitsMeta(named("twitter:card", "summary_large_image"), "<meta content=\"summary_large_image\" name=\"twitter:card\">")
+        true
+    }),
+    Test("existing named metadata keeps ordinary String content", () => {
+        for(name in Array("description", "author", "viewport", "robots", "keywords", "theme-color")) {
+            for(content in Array("", "summary", "http://example.com/", "0", "javascript:x", "website")) {
+                admitsMeta(named(name, content), "<meta content=\"".concat(content, "\" name=\"", name, "\">"))
+            }
+        }
+        admitsMeta(%{"charset": "utf-8"}, "<meta charset=\"utf-8\">")
+        true
+    }),
+    Test("constructor results are fresh and frozen", () => {
+        attributes: property("og:title", "T")
+        first: Html.meta(attributes)
+        second: Html.meta(attributes)
+        Assertions.require(first !== second)
+        Assertions.require(first.attributes !== second.attributes)
+        Assertions.require(first.children !== second.children)
+        Assertions.signals(Error, () => { first.attributes["content"] = "U" })
+        Assertions.signals(Error, () => { first.name = "link" })
+        attributes["content"] = "changed"
+        Assertions.require(Html.render(first) == "<meta content=\"T\" property=\"og:title\">")
+    }),
+    Test("social meta elements are void", () => {
+        ordinary(() => { Html.meta(property("og:title", "T"), "x") })
+        ordinary(() => { Html.element("meta", named("twitter:card", "summary"), Html.fragment()) })
+        ordinary(() => {
+            Html.render({ kind: "element"; name: "meta"; attributes: property("og:title", "T"); children: Array("") })
+        })
+    }),
+    Test("every selector presence combination", () => {
+        accepted: 0
+        mask: 0
+        while(mask < 16) {
+            attributes: Map()
+            if(mask % 2 == 1) { attributes["charset"] = "utf-8" }
+            if(mask.div(2) % 2 == 1) { attributes["name"] = "description" }
+            if(mask.div(4) % 2 == 1) { attributes["property"] = "og:title" }
+            if(mask.div(8) % 2 == 1) { attributes["content"] = "c" }
+            if((mask == 1) || (mask == 10) || (mask == 12)) {
+                Html.render(Html.meta(attributes))
+                Html.render(Html.element("meta", attributes))
+                Html.render(structural(attributes))
+                accepted = accepted + 1
+            } else {
+                rejectsMeta(attributes)
+            }
+            mask = mask + 1
+        }
+        Assertions.require(accepted == 3)
+    }),
+    Test("mixed charset and selector forms are rejected", () => {
+        rejectsMeta(%{"charset": "utf-8"; "property": "og:title"; "content": "c"})
+        rejectsMeta(%{"charset": "utf-8"; "name": "twitter:card"; "content": "summary"})
+        rejectsMeta(%{"name": "twitter:card"; "property": "og:type"; "content": "website"})
+        rejectsMeta(%{"charset": "UTF-8"})
+        rejectsMeta(%{"property": "og:title"})
+        rejectsMeta(%{"name": "twitter:title"})
+    }),
+    Test("global attributes compose with social metadata", () => {
+        admitsMeta(%{"property": "og:title"; "content": "T"; "id": "i"; "class": "c"; "lang": "en"; "dir": "ltr"; "title": "t"; "role": "none"},
+            "<meta class=\"c\" content=\"T\" dir=\"ltr\" id=\"i\" lang=\"en\" property=\"og:title\" role=\"none\" title=\"t\">")
+        admitsMeta(%{"name": "twitter:card"; "content": "summary"; "data-k": "v"; "aria-label": "a"},
+            "<meta aria-label=\"a\" content=\"summary\" data-k=\"v\" name=\"twitter:card\">")
+        admitsMeta(%{"property": "og:type"; "content": "website"; "hidden": true},
+            "<meta content=\"website\" hidden property=\"og:type\">")
+        admitsMeta(%{"property": "og:type"; "content": "website"; "hidden": false},
+            "<meta content=\"website\" property=\"og:type\">")
+        admitsMeta(%{"charset": "utf-8"; "hidden": false; "data-x": "1"}, "<meta charset=\"utf-8\" data-x=\"1\">")
+        admitsMeta(%{"name": "description"; "content": "d"; "hidden": true}, "<meta content=\"d\" hidden name=\"description\">")
+        true
+    }),
+    Test("unknown and misplaced selectors are rejected", () => {
+        for(selector in Array(
+            "og:video", "og:audio", "og:locale", "og:determiner", "og:image:type", "og:image:secure_url",
+            "og:image:url", "article:author", "fb:app_id", "og:", "og", "og:*", "og:title:extra",
+            "twitter:title", "twitter:card", "description", "author", "theme-color",
+            "", "OG:title", "og:Title", "Og:type", " og:title", "og:title ", "og:title;", "og :title",
+            "og.title", "og-title", "og:image:width:", "og:imag"
+        )) { rejectsMeta(property(selector, "1")) }
+        for(selector in Array(
+            "twitter:player", "twitter:app:name:iphone", "twitter:site", "twitter:creator",
+            "twitter:image:src", "twitter:", "twitter", "twitter:*", "og:title", "og:image",
+            "og:type", "", "Twitter:card", "twitter:Card", "TWITTER:TITLE", " twitter:title",
+            "twitter:title ", "twitter:title,", "twitter.title", "twitter:titl", "Description"
+        )) { rejectsMeta(named(selector, "summary")) }
+        true
+    }),
+    Test("property is admitted only on meta", () => {
+        for(element in Array("div", "link", "a", "span", "html", "head", "title", "img")) {
+            ordinary(() => { Html.element(element, %{"property": "og:title"}) })
+            ordinary(() => {
+                Html.render({ kind: "element"; name: element; attributes: %{"property": "og:title"}; children: Array() })
+            })
+        }
+        true
+    }),
+    Test("active attributes stay rejected on social metadata", () => {
+        for(active in Array("http-equiv", "onclick", "onload", "style", "srcdoc", "itemprop", "scheme", "src", "href", "nonce")) {
+            attributes: property("og:title", "T")
+            attributes[active] = "x"
+            rejectsMeta(attributes)
+            other: named("twitter:card", "summary")
+            other[active] = "x"
+            rejectsMeta(other)
+        }
+        true
+    }),
+    Test("selector and content values must be Strings", () => {
+        ran: false
+        closure: () => { ran = true; "website" }
+        values: Array(null, 1, 1.5, true, false, Array("x"), %{"x": "y"}, { value: "x" }, closure)
+        for(value in values) {
+            for(entry in everySelector()) {
+                rejectsMeta(metaOf(entry[0], entry[1], value))
+                rejectsMeta(metaOf(entry[0], value, entry[2]))
+            }
+            for(name in Array("description", "author", "viewport", "robots", "keywords", "theme-color")) {
+                rejectsMeta(named(name, value))
+            }
+            rejectsMeta(%{"charset": value})
+        }
+        Assertions.require(ran == false)
+    }),
+    Test("exact Open Graph type and Twitter Card enumerations", () => {
+        for(value in Array("Website", "WEBSITE", "Article", " website", "website ", "", "book", "profile",
+            "video.movie", "website article", "website,article")) {
+            rejectsMeta(property("og:type", value))
+        }
+        for(value in Array("Summary", "SUMMARY", "summary ", " summary", "", "player", "app",
+            "summary_large", "summary-large-image", "summary summary_large_image", "large_image")) {
+            rejectsMeta(named("twitter:card", value))
+        }
+        true
+    }),
+    Test("canonical positive decimal dimensions", () => {
+        wide: "18446744073709551616"
+        hundreds: "1".concat(repeat("0", 300))
+        for(value in Array("1", "9", "10", "512", "100", wide, hundreds)) {
+            for(selector in Array("og:image:width", "og:image:height")) {
+                node: admitsMeta(property(selector, value),
+                    "<meta content=\"".concat(value, "\" property=\"", selector, "\">"))
+                Assertions.require(node.attributes["content"] === value)
+            }
+        }
+        Assertions.require(hundreds.size() == 301)
+        true
+    }),
+    Test("non-canonical dimensions are rejected", () => {
+        digits: "1".concat(repeat("0", 500))
+        for(value in Array(
+            "", "0", "00", "01", "-1", "+1", "1.0", "1e3", "0x10", "1_000", " 1", "1 ", "1 0", "1\t0",
+            "1\n", "a", "1a", "A1", "1,000", "1/2", "\u{663}", "1\u{663}", "\u{FF11}", "1\u{FF10}",
+            "\u{1D7CF}", "1\u{1D7CE}", "\u{0}", "1\u{0}", digits.concat("x"), digits.concat("\u{0}"),
+            "1".concat(repeat("0", 499), " ")
+        )) {
+            rejectsMeta(property("og:image:width", value))
+            rejectsMeta(property("og:image:height", value))
+        }
+        true
+    }),
+    Test("ordinary social text is escaped exactly", () => {
+        text: "a&b <c> \"d\" 'e'\r&amp; e\u{301} \u{1F600}"
+        escaped: "a&amp;b &lt;c&gt; &quot;d&quot; &#39;e&#39;&#13;&amp;amp; e\u{301} \u{1F600}"
+        for(selector in textProperties) {
+            admitsMeta(property(selector, text), "<meta content=\"".concat(escaped, "\" property=\"", selector, "\">"))
+            admitsMeta(property(selector, ""), "<meta content=\"\" property=\"".concat(selector, "\">"))
+        }
+        for(selector in textNames) {
+            admitsMeta(named(selector, text), "<meta content=\"".concat(escaped, "\" name=\"", selector, "\">"))
+            admitsMeta(named(selector, ""), "<meta content=\"\" name=\"".concat(selector, "\">"))
+        }
+        true
+    }),
+    Test("hostile HTML-looking content stays one attribute value", () => {
+        hostile: "\"><script>alert(1)</script><meta property=\"og:title\" content=\"x"
+        rendered: Html.render(Html.head(Html.meta(property("og:description", hostile))))
+        Assertions.require(rendered == "<head><meta content=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;meta property=&quot;og:title&quot; content=&quot;x\" property=\"og:description\"></head>")
+        other: Html.render(Html.meta(named("twitter:title", "' onload='x")))
+        Assertions.require(other == "<meta content=\"&#39; onload=&#39;x\" name=\"twitter:title\">")
+    }),
+    Test("U+0000 in social text is rejected during rendering", () => {
+        for(selector in textProperties) {
+            node: Html.meta(property(selector, "a\u{0}b"))
+            ordinary(() => { Html.render(node) })
+            ordinary(() => { Html.render(structural(property(selector, "\u{0}"))) })
+        }
+        for(selector in textNames) {
+            node: Html.meta(named(selector, "a\u{0}b"))
+            ordinary(() => { Html.render(node) })
+        }
+        true
+    }),
+    Test("valid structural records render", () => {
+        for(entry in everySelector()) {
+            attributes: metaOf(entry[0], entry[1], entry[2])
+            Assertions.require(Html.render(structural(attributes)) == "<meta content=\"".concat(entry[2], "\" ", entry[0], "=\"", entry[1], "\">"))
+        }
+        true
+    }),
+    Test("mutated structural attributes are revalidated at every render", () => {
+        mutations: Array(
+            (map) => { map["property"] = "og:video" },
+            (map) => { map["name"] = "twitter:card" },
+            (map) => { map.remove("content") },
+            (map) => { map["charset"] = "utf-8" },
+            (map) => { map["property"] = "og:type"; map["content"] = "book" },
+            (map) => { map["property"] = "og:image:width"; map["content"] = "012" },
+            (map) => { map["property"] = "og:image:height"; map["content"] = "1x" },
+            (map) => { map["property"] = "og:url"; map["content"] = "/relative" },
+            (map) => { map["property"] = "og:image"; map["content"] = "javascript:x" },
+            (map) => { map["content"] = 512 },
+            (map) => { map["content"] = null }
+        )
+        for(mutate in mutations) {
+            attributes: property("og:title", "T")
+            node: structural(attributes)
+            parent: Html.head(Html.title("x"), node)
+            Assertions.require(Html.render(node) == "<meta content=\"T\" property=\"og:title\">")
+            Assertions.require(Html.render(parent) == "<head><title>x</title><meta content=\"T\" property=\"og:title\"></head>")
+            mutate(attributes)
+            ordinary(() => { Html.render(node) })
+            ordinary(() => { Html.render(parent) })
+            ordinary(() => { Html.render(Html.fragment(parent)) })
+        }
+        twitterAttributes: named("twitter:card", "summary")
+        twitterNode: structural(twitterAttributes)
+        Html.render(twitterNode)
+        twitterAttributes["content"] = "player"
+        ordinary(() => { Html.render(twitterNode) })
+        twitterAttributes["name"] = "twitter:image"
+        twitterAttributes["content"] = "http://example.com/i.png"
+        ordinary(() => { Html.render(twitterNode) })
+        twitterAttributes["content"] = "https://example.com/i.png"
+        Assertions.require(Html.render(twitterNode) == "<meta content=\"https://example.com/i.png\" name=\"twitter:image\">")
+    }),
+    Test("construction snapshots a valid caller-owned Map", () => {
+        attributes: property("og:image", "https://example.com/a.png")
+        node: Html.meta(attributes)
+        attributes["content"] = "javascript:x"
+        attributes["property"] = "og:video"
+        Assertions.require(Html.render(node) == "<meta content=\"https://example.com/a.png\" property=\"og:image\">")
+        Assertions.signals(Error, () => { node.attributes["content"] = "x" })
+        Assertions.signals(Error, () => { node.attributes["extra"] = "x" })
+    })
+]
+tests.freeze()
