@@ -5,9 +5,9 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -70,7 +70,7 @@ final class ProtosI115FactorialControlInliningTest {
             context.enter();
             try {
                 CanonicalSequence sequence = (CanonicalSequence) new Canonicalizer()
-                        .canonicalize(new ProtosParser(FACTORIAL).parseProgram());
+                        .canonicalize(ProtosTestFrontend.parse(FACTORIAL));
                 Source source = Source.newBuilder(
                         ProtosLanguage.ID, FACTORIAL, "i115-factorial-inline.protos").build();
                 ProtosBytecodeRootNode module =
@@ -112,7 +112,7 @@ final class ProtosI115FactorialControlInliningTest {
             context.enter();
             try {
                 CanonicalSequence sequence = (CanonicalSequence) new Canonicalizer()
-                        .canonicalize(new ProtosParser(FIBONACCI).parseProgram());
+                        .canonicalize(ProtosTestFrontend.parse(FIBONACCI));
                 Source source = Source.newBuilder(
                         ProtosLanguage.ID, FIBONACCI, "i115-fibonacci-inline.protos").build();
                 ProtosBytecodeRootNode module =

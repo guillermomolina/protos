@@ -20,7 +20,7 @@ import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
 import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
 import com.guillermomolina.protos.analysis.ProtosStaticCompletionResult;
 import com.guillermomolina.protos.analysis.ProtosStaticMemberCompletionSite;
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
 import com.guillermomolina.protos.source.SourceSpan;
@@ -39,7 +39,9 @@ import java.util.function.Supplier;
  * names, and only a D228-A1 parser-proven selector site accepts member
  * names. This class never reads the session, evaluates guest source,
  * guesses names or launches a language server. Each runtime provider is
- * invoked lazily, at most once, and only after its own site is proven.</p>
+ * invoked lazily, at most once, and only after its own site is proven. Every
+ * source and name is recognized by the Protos frontend of the analysis owner
+ * that the REPL session supplies and reuses.</p>
  */
 final class ProtosReplSourceCompletion {
     private static final int MAX_SOURCE_CHARS = 65536;
@@ -83,12 +85,13 @@ final class ProtosReplSourceCompletion {
 
     /** D227-A1 composition without an approved selector provider. */
     static Optional<Result> complete(
+            ProtosStaticAnalysisCore analysis,
             String pending,
             String line,
             int cursor,
             List<String> liveNames) {
         Objects.requireNonNull(liveNames, "liveNames");
-        return complete(pending, line, cursor, () -> liveNames, null);
+        return complete(analysis, pending, line, cursor, () -> liveNames, null);
     }
 
     /**
@@ -97,12 +100,14 @@ final class ProtosReplSourceCompletion {
      *     candidates
      */
     static Optional<Result> complete(
+            ProtosStaticAnalysisCore analysis,
             String pending,
             String line,
             int cursor,
             Supplier<List<String>> liveNames,
             Function<ProtosStaticMemberCompletionSite, List<MemberName>>
                     memberNames) {
+        Objects.requireNonNull(analysis, "analysis");
         Objects.requireNonNull(pending, "pending");
         Objects.requireNonNull(line, "line");
         Objects.requireNonNull(liveNames, "liveNames");
@@ -127,7 +132,6 @@ final class ProtosReplSourceCompletion {
 
         var snapshot = new ProtosDocumentSnapshot(
                 "memory:/repl-completion.protos", 0, source);
-        var analysis = new ProtosStaticAnalysisCore();
 
         Optional<ProtosStaticMemberCompletionSite> memberSite =
                 analysis.memberCompletionSite(snapshot, offset);
@@ -135,7 +139,7 @@ final class ProtosReplSourceCompletion {
             return memberNames == null
                     ? Optional.empty()
                     : completeMember(
-                            source, prefixLength, offset,
+                            analysis, source, prefixLength, offset,
                             memberSite.orElseThrow(), memberNames);
         }
 
@@ -148,7 +152,7 @@ final class ProtosReplSourceCompletion {
         if (proven.isEmpty()) {
             try {
                 for (TokenOccurrence token :
-                        new ProtosLexer(source).tokenizeOccurrences()) {
+                        analysis.frontend().recognizeLexical(source).tokens()) {
                     SourceSpan span = token.span();
                     if (token.token().type() == TokenType.IDENTIFIER
                             && span.startOffset() < offset
@@ -164,7 +168,7 @@ final class ProtosReplSourceCompletion {
                         break;
                     }
                 }
-            } catch (ProtosLexer.LexicalError invalid) {
+            } catch (LexicalError invalid) {
                 return Optional.empty();
             }
         }
@@ -193,7 +197,7 @@ final class ProtosReplSourceCompletion {
                 break;
             }
             if (matches(name, before, after)
-                    && isIdentifier(name)) {
+                    && isIdentifier(analysis, name)) {
                 unique.putIfAbsent(
                         name, new Candidate(name, Kind.LIVE_BINDING));
             }
@@ -225,6 +229,7 @@ final class ProtosReplSourceCompletion {
     }
 
     private static Optional<Result> completeMember(
+            ProtosStaticAnalysisCore analysis,
             String source,
             int prefixLength,
             int offset,
@@ -250,7 +255,7 @@ final class ProtosReplSourceCompletion {
                 break;
             }
             String name = member.name();
-            if (matches(name, before, after) && isMemberName(name)) {
+            if (matches(name, before, after) && isMemberName(analysis, name)) {
                 unique.putIfAbsent(name, new Candidate(
                         name,
                         member.own() ? Kind.MEMBER_OWN : Kind.MEMBER_DELEGATED));
@@ -274,19 +279,20 @@ final class ProtosReplSourceCompletion {
                 && name.endsWith(after);
     }
 
-    private static boolean isIdentifier(String name) {
-        return isSingleToken(name, false);
+    private static boolean isIdentifier(ProtosStaticAnalysisCore analysis, String name) {
+        return isSingleToken(analysis, name, false);
     }
 
     /** A structural member name: an identifier or a reserved word valid after {@code .}. */
-    private static boolean isMemberName(String name) {
-        return isSingleToken(name, true);
+    private static boolean isMemberName(ProtosStaticAnalysisCore analysis, String name) {
+        return isSingleToken(analysis, name, true);
     }
 
-    private static boolean isSingleToken(String name, boolean memberName) {
+    private static boolean isSingleToken(
+            ProtosStaticAnalysisCore analysis, String name, boolean memberName) {
         try {
             List<TokenOccurrence> tokens =
-                    new ProtosLexer(name).tokenizeOccurrences();
+                    analysis.frontend().recognizeLexical(name).tokens();
             if (tokens.size() != 2) {
                 return false;
             }
@@ -302,7 +308,7 @@ final class ProtosReplSourceCompletion {
                     && tokens.get(0).span().startOffset() == 0
                     && tokens.get(0).span().endOffset() == name.length()
                     && tokens.get(1).token().type() == TokenType.EOF;
-        } catch (ProtosLexer.LexicalError invalid) {
+        } catch (LexicalError invalid) {
             return false;
         }
     }

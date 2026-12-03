@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -29,7 +30,6 @@ import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.Selec
 import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.SourceBinding;
 import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.StandardForward;
 import com.guillermomolina.protos.execution.ProtosPreparedCalls.PreparedArgumentVector;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -294,7 +294,7 @@ class ProtosI143SelectedNamedBindingTest {
     }
 
     private static ProtosClosureValue sourceClosure(String text) {
-        SurfaceSequence program = new ProtosParser(text).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(text);
         CanonicalClosure definition = assertInstanceOf(
                 CanonicalClosure.class,
                 new Canonicalizer().canonicalize(

@@ -1,0 +1,195 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private shared entry point of strict source recognition.
+//!
+//! The Standard Library parser, the compiler and tooling recognize source
+//! through this one path: the Standard Library lexer in strict mode, then the
+//! one ParserEngine. Callers supply every resource bound explicitly; the
+//! public tool-oriented defaults belong to `std:source/parser` alone.
+//!
+//! `parseSource` answers `{ root, source, pieces }` exactly like the public
+//! operation. `parseTooling` also retains the source and pieces and answers
+//! `{ root, source, pieces, facts }`, where `facts` reports the sequence
+//! separators and written Closure and contextual forms observed while the
+//! tree was recognized. Every fact refers to the records of `root` itself, by
+//! identity; nothing is copied, reconstructed or serialized.
+
+Scanner: import("./Scanner.protos")
+ArrayBuilder: import("./ArrayBuilder.protos")
+ParserErrors: import("./ParserErrors.protos")
+ParserEngine: import("./ParserEngine.protos")
+WrittenTreeComparison: import("./WrittenTreeComparison.protos")
+
+// Requires Integer bounds inside their exact domains.
+checkBounds: (maxScalars, maxPieces, maxRecords, maxDepth) => {
+    for(bound in [maxScalars, maxPieces, maxRecords, maxDepth]) {
+        Integer.recognizes(bound).ifFalse(() => {
+            ParserErrors.signalArgument()
+        })
+    }
+    (maxScalars >= 0).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    ((maxPieces >= 1) && (maxRecords >= 1) && (maxDepth >= 1)).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    null
+}
+
+// A fresh collector of written-source facts for one recognition.
+collector: () => {
+    separators: ArrayBuilder.create()
+    parameterForms: ArrayBuilder.create()
+    trailingBodies: ArrayBuilder.create()
+    elseSuffixes: ArrayBuilder.create()
+    untilSuffixes: ArrayBuilder.create()
+    {
+        separator: (sequenceContext, precedingRecord, separatorKind, span, followingRecord) => {
+            fact: {}
+            fact.context: sequenceContext
+            fact.preceding: precedingRecord
+            fact.kind: separatorKind
+            fact.separatorSpan: span
+            fact.following: followingRecord
+            separators.add(fact)
+        }
+        singleParameterClosure: (closureRecord, parameterForm) => {
+            parameterForms.add({
+                closure: closureRecord
+                form: parameterForm
+            })
+        }
+        trailing: (ownerRecord, bodyRecord) => {
+            trailingBodies.add({
+                owner: ownerRecord
+                body: bodyRecord
+            })
+        }
+        contextualElse: (ownerRecord, span, falseRecord) => {
+            elseSuffixes.add({
+                owner: ownerRecord
+                elseSpan: span
+                falseBody: falseRecord
+            })
+        }
+        contextualUntil: (ownerRecord, bodyRecord, keywordRegion, suffixRegion) => {
+            untilSuffixes.add({
+                owner: ownerRecord
+                body: bodyRecord
+                untilSpan: keywordRegion
+                suffixSpan: suffixRegion
+            })
+        }
+        record: () => ({
+            sequenceSeparators: separators.toArray()
+            singleParameterClosureForms: parameterForms.toArray()
+            trailingClosureOrigins: trailingBodies.toArray()
+            contextualElseOrigins: elseSuffixes.toArray()
+            contextualUntilOrigins: untilSuffixes.toArray()
+        })
+    }
+}
+
+// Answers `{ root, source, pieces }`. With `retainSource: true`, `source` is
+// the given String and `pieces` the unaltered lexer Array; otherwise both are
+// null. Arguments are checked exactly as by the public parser; lexical,
+// syntax and limit failures propagate unchanged and no partial result exists.
+// With `hostDiagnostics: true` a lexical or syntax failure also carries its
+// private host diagnostic detail; the public parser never requests it.
+parseSource: (source, retainSource, maxScalars, maxPieces, maxRecords, maxDepth, hostDiagnostics: false) => {
+    String.recognizes(source).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    ((retainSource === true) || (retainSource === false)).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    ((hostDiagnostics === true) || (hostDiagnostics === false)).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    checkBounds(maxScalars, maxPieces, maxRecords, maxDepth)
+
+    lexed: Scanner.lex(source, false, maxScalars, maxPieces, hostDiagnostics)
+    tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth, null, hostDiagnostics)
+
+    keptSource: null
+    keptPieces: null
+    if(retainSource) {
+        keptSource = source
+        keptPieces = lexed.pieces
+    }
+    {
+        root: tree
+        source: keptSource
+        pieces: keptPieces
+    }
+}
+
+// Answers `{ root, source, pieces, facts }` with the source and lexer pieces
+// retained. `facts` holds the Arrays `sequenceSeparators`,
+// `singleParameterClosureForms`, `trailingClosureOrigins`,
+// `contextualElseOrigins` and `contextualUntilOrigins`, each in the order the
+// facts were completed during recognition. Failures are those of
+// `parseSource` and always carry the private host diagnostic detail.
+parseTooling: (source, maxScalars, maxPieces, maxRecords, maxDepth) => {
+    String.recognizes(source).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    checkBounds(maxScalars, maxPieces, maxRecords, maxDepth)
+
+    lexed: Scanner.lex(source, false, maxScalars, maxPieces, true)
+    observed: collector()
+    tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth, observed, true)
+    keptSource: source
+    keptFacts: observed.record()
+    {
+        root: tree
+        source: keptSource
+        pieces: lexed.pieces
+        facts: keptFacts
+    }
+}
+
+// Answers the lexical partition `{ pieces, diagnostics }` of `source` through
+// the shared lexical entry. Strict recognition with `hostDiagnostics: true`
+// signals failures with their private host detail; recovering recognition
+// answers exactly the public lossless result.
+lexSource: (source, recover, maxScalars, maxPieces, hostDiagnostics: false) => {
+    Scanner.lex(source, recover, maxScalars, maxPieces, hostDiagnostics)
+}
+
+// The written root of `source` under the bounds derived from its own scalar
+// length: every piece but EOF consumes at least one scalar, and each record or
+// nesting level consumes at least one piece or a bounded constant. Nothing is
+// retained.
+sourceRoot: (source) => {
+    String.recognizes(source).ifFalse(() => {
+        ParserErrors.signalArgument()
+    })
+    scalars: source.size()
+    bound: (4 * scalars) + 8
+    parseSource(source, false, scalars, scalars + 1, bound, bound, true).root
+}
+
+// Whether the selected application Object source `selected` has exactly the
+// written tree of the standard Object source `standard`. Both are recognized
+// strictly and compared structurally; neither is canonicalized, executed or
+// evaluated. A lexical or syntax failure of either source propagates with its
+// private host diagnostic detail.
+sameObjectSource: (standard, selected) => {
+    standardRoot: sourceRoot(standard)
+    selectedRoot: sourceRoot(selected)
+    WrittenTreeComparison.sameWrittenTree(standardRoot, selectedRoot)
+}

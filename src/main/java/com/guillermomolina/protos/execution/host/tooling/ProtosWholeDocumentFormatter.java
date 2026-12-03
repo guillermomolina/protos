@@ -20,7 +20,8 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
 import com.guillermomolina.protos.analysis.ProtosSourceLayoutView;
 import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
-import com.guillermomolina.protos.analysis.ProtosStaticParseResult;
+import com.guillermomolina.protos.lexer.LexicalError;
+import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -34,7 +35,9 @@ import java.util.function.Consumer;
  * <p>Invalid or incomplete source fails closed before formatter bootstrap:
  * the exact original snapshot text is returned unchanged with an inert
  * failure reason. Successfully parsed source is formatted by the exact
- * bundled TOOL010 policy through {@link ProtosFormatterToolBootstrap}.</p>
+ * bundled TOOL010 policy through {@link ProtosFormatterToolBootstrap}. One
+ * strict tooling recognition by the caller's analysis owner both validates
+ * the source and provides its layout.</p>
  */
 public final class ProtosWholeDocumentFormatter {
 
@@ -86,26 +89,22 @@ public final class ProtosWholeDocumentFormatter {
             Path coreRoot,
             Path formatterToolRoot,
             ProtosModuleResolver standardLibraryResolver,
+            ProtosStaticAnalysisCore analysis,
             ProtosDocumentSnapshot snapshot,
             Consumer<ProtosProcessRuntime> processObserver,
             ProtosPolyglotRuntimeHost runtimeHost)
             throws IOException {
+        Objects.requireNonNull(analysis, "analysis");
         Objects.requireNonNull(snapshot, "snapshot");
 
-        ProtosStaticAnalysisCore analysis =
-                new ProtosStaticAnalysisCore();
-
-        ProtosStaticParseResult parsed =
-                analysis.parse(snapshot);
-
-        if (parsed instanceof ProtosStaticParseResult.Failed failed) {
+        ProtosSourceLayoutView sourceLayout;
+        try {
+            sourceLayout = analysis.sourceLayout(snapshot);
+        } catch (ParseError | LexicalError rejected) {
             return Result.failure(
                     snapshot.characters(),
-                    failed.message());
+                    rejected.getMessage());
         }
-
-        ProtosSourceLayoutView sourceLayout =
-                analysis.sourceLayout(snapshot);
 
         return Result.success(
                 ProtosFormatterToolBootstrap.formatStructural(

@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -32,7 +33,7 @@ class ProtosStaticLintTest {
     private static final String FRESH =
             ProtosStaticLintDiagnostic.ALWAYS_DIFFERENT_FRESH_OBJECT;
 
-    private final ProtosStaticAnalysisCore core = new ProtosStaticAnalysisCore();
+    private final ProtosStaticAnalysisCore core = ProtosTestFrontend.analysis();
 
     @Test
     void reportsWholeUnreachableSuffixAfterDirectNonLocalReturn() {
@@ -248,7 +249,7 @@ class ProtosStaticLintTest {
 
     @Test
     void findingsStayBoundToTheirSnapshotWhichFreshnessRejectsAfterReplacement() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("lint");
         ProtosDocumentSnapshot old =
                 new ProtosDocumentSnapshot("untitled:stale", 1, "a === { x: 1 }");

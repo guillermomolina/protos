@@ -16,11 +16,12 @@
  */
 package com.guillermomolina.protos.analysis;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.LexicalProjection;
+import com.guillermomolina.protos.execution.ProtosPolyglotExecutionContext;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
-import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.parser.ast.SurfaceArgument;
 import com.guillermomolina.protos.parser.ast.SurfaceCall;
 import com.guillermomolina.protos.parser.ast.SurfaceClosure;
@@ -83,8 +84,10 @@ final class ProtosStaticSignatureHelp {
     }
 
     static Optional<ProtosStaticSignatureHelpResult> resolve(
+            ProtosPolyglotExecutionContext frontend,
             ProtosDocumentSnapshot snapshot,
             int sourceOffset) {
+        Objects.requireNonNull(frontend, "frontend");
         Objects.requireNonNull(snapshot, "snapshot");
         String source = snapshot.characters();
         if (sourceOffset < 0
@@ -93,14 +96,14 @@ final class ProtosStaticSignatureHelp {
             return Optional.empty();
         }
 
-        List<TokenOccurrence> tokens;
-        List<ProtosLexer.TriviaOccurrence> trivia = new ArrayList<>();
+        LexicalProjection lexed;
         try {
-            tokens = new ProtosLexer(source).tokenizeOccurrencesWithTrivia(trivia::add);
-        } catch (ProtosLexer.LexicalError invalid) {
+            lexed = frontend.recognizeLexical(source);
+        } catch (LexicalError invalid) {
             return Optional.empty();
         }
-        for (ProtosLexer.TriviaOccurrence occurrence : trivia) {
+        List<TokenOccurrence> tokens = lexed.tokens();
+        for (TriviaOccurrence occurrence : lexed.trivia()) {
             if (ProtosStaticCompletion.insideComment(occurrence, sourceOffset)) {
                 return Optional.empty();
             }
@@ -140,7 +143,7 @@ final class ProtosStaticSignatureHelp {
         List<TokenOccurrence> parsedTokens = tokens;
         String synthetic = null;
         Repair repair = null;
-        SurfaceSequence program = parse(source);
+        SurfaceSequence program = ProtosStaticAnalysisCore.parseOrNull(frontend, source);
         if (program == null) {
             if (straddled) {
                 return Optional.empty();
@@ -153,14 +156,14 @@ final class ProtosStaticSignatureHelp {
                     + repair.text()
                     + source.substring(sourceOffset);
             try {
-                parsedTokens = new ProtosLexer(repaired).tokenizeOccurrences();
-            } catch (ProtosLexer.LexicalError invalid) {
+                parsedTokens = frontend.recognizeLexical(repaired).tokens();
+            } catch (LexicalError invalid) {
                 return Optional.empty();
             }
             if (!preservesOriginalTokens(tokens, before, repair, sourceOffset, parsedTokens)) {
                 return Optional.empty();
             }
-            program = parse(repaired);
+            program = ProtosStaticAnalysisCore.parseOrNull(frontend, repaired);
             if (program == null) {
                 return Optional.empty();
             }
@@ -585,13 +588,5 @@ final class ProtosStaticSignatureHelp {
             name = SYNTHETIC_BASE + suffix;
         }
         return name;
-    }
-
-    private static SurfaceSequence parse(String source) {
-        try {
-            return new ProtosParser(source).parseProgram();
-        } catch (ParseError | ProtosLexer.LexicalError rejected) {
-            return null;
-        }
     }
 }

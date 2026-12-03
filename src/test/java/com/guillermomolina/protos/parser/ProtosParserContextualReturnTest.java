@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -473,7 +474,7 @@ class ProtosParserContextualReturnTest {
     }
 
     private SurfaceSequence parse(String source) {
-        return new ProtosParser(source).parseProgram();
+        return ProtosTestFrontend.parse(source);
     }
 
     private void assertName(String expected, SurfaceExpression expression) {

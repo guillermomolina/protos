@@ -41,6 +41,31 @@ signalLexical: (diagnosticCode, first, last) => {
     occurrence.signal()
 }
 
+// Signals a fresh LexicalError for the scalar interval [first, last) that also
+// carries the private `hostOffset`, the exact scalar position of the
+// diagnostic, and `hostMessage`, its description. Public lexing never signals
+// this form.
+signalHostLexical: (diagnosticCode, first, last, offset, message) => {
+    occurrence: LexicalError {
+        code: diagnosticCode
+        start: first
+        end: last
+        hostOffset: offset
+        hostMessage: message
+    }
+    occurrence.signal()
+}
+
+// A private diagnostic detail: the exact scalar position and description of
+// the failure observed while recognizing a malformed region.
+detail: (diagnosticCode, offset, message) => {
+    {
+        code: diagnosticCode
+        hostOffset: offset
+        hostMessage: message
+    }
+}
+
 // Signals a fresh LexerLimitError naming the exceeded bound.
 signalLimit: (limitName, bound) => {
     occurrence: LexerLimitError {

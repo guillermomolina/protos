@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -30,7 +31,6 @@ import com.guillermomolina.protos.execution.CanonicalNonSuspensionAnalysis.Resul
 import com.guillermomolina.protos.execution.CanonicalNonSuspensionAnalysis.SelectedSend;
 import com.guillermomolina.protos.execution.CanonicalNonSuspensionAnalysis.SendSelection;
 import com.guillermomolina.protos.execution.CanonicalNonSuspensionAnalysis.Subject;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.guillermomolina.protos.semantic.ast.CanonicalCreate;
@@ -707,6 +707,6 @@ class ProtosI107NonSuspensionFactsTest {
     }
 
     private CanonicalSequence canonicalize(String source) {
-        return (CanonicalSequence) canonicalizer.canonicalize(new ProtosParser(source).parseProgram());
+        return (CanonicalSequence) canonicalizer.canonicalize(ProtosTestFrontend.parse(source));
     }
 }

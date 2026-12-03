@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -90,7 +91,7 @@ class ProtosParserClosureTest {
                         "closure-equals-default-rejected.protos"));
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser(source).parseProgram());
+                () -> ProtosTestFrontend.parse(source));
     }
 
     @Test
@@ -166,7 +167,7 @@ class ProtosParserClosureTest {
     }
 
     private SurfaceExpression only(String source) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         assertEquals(1, program.expressions().size());
         return program.expressions().get(0);
     }

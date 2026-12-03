@@ -261,10 +261,7 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                         ProtosActivation module = prelude.newModuleActivation();
                         CallTarget bytecodeRoot =
                                 new ProtosSourceCompiler()
-                                        .compileBytecode(
-                                                source,
-                                                ProtosLanguageContext.current()
-                                                        .languageForTesting());
+                                        .compileFor(ProtosLanguageContext.current(), source);
                         ProtosClosureValue closure =
                                 assertInstanceOf(
                                         ProtosClosureValue.class,

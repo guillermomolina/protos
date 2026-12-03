@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,7 +34,7 @@ class ProtosStaticCompletionTest {
     private static final List<String> RESERVED =
             List.of("this", "context", "true", "false", "null");
 
-    private final ProtosStaticAnalysisCore core = new ProtosStaticAnalysisCore();
+    private final ProtosStaticAnalysisCore core = ProtosTestFrontend.analysis();
 
     @Test
     void partialPrefixOffersProvenParametersThenReservedSyntax() {
@@ -207,7 +208,7 @@ class ProtosStaticCompletionTest {
 
     @Test
     void sessionCompletionIsSnapshotBoundAndBecomesStale() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("w");
         String source = "f: (first) => fi";
         session.putDocument("w", new ProtosDocumentSnapshot("doc", 1, source));

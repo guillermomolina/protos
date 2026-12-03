@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -28,7 +29,7 @@ class ProtosParserExpressionSeparatorTest {
     @Test
     void semicolonAndNewlineProduceOneOrderedSequence() {
         SurfaceSequence program =
-                new ProtosParser("first; second\nthird; fourth").parseProgram();
+                ProtosTestFrontend.parse("first; second\nthird; fourth");
 
         assertEquals(4, program.expressions().size());
         assertEquals("first", ((SurfaceName) program.expressions().get(0)).name());
@@ -39,21 +40,21 @@ class ProtosParserExpressionSeparatorTest {
 
     @Test
     void leadingSemicolonIsRejected() {
-        assertThrows(ParseError.class, () -> new ProtosParser("; first").parseProgram());
+        assertThrows(ParseError.class, () -> ProtosTestFrontend.parse("; first"));
     }
 
     @Test
     void trailingSemicolonIsRejected() {
-        assertThrows(ParseError.class, () -> new ProtosParser("first;").parseProgram());
+        assertThrows(ParseError.class, () -> ProtosTestFrontend.parse("first;"));
     }
 
     @Test
     void consecutiveSemicolonsAreRejected() {
-        assertThrows(ParseError.class, () -> new ProtosParser("first;; second").parseProgram());
+        assertThrows(ParseError.class, () -> ProtosTestFrontend.parse("first;; second"));
     }
 
     @Test
     void semicolonCannotReachAcrossLogicalNewline() {
-        assertThrows(ParseError.class, () -> new ProtosParser("first;\nsecond").parseProgram());
+        assertThrows(ParseError.class, () -> ProtosTestFrontend.parse("first;\nsecond"));
     }
 }

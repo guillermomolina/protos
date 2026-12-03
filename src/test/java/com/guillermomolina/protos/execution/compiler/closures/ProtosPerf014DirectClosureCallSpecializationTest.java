@@ -17,11 +17,11 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -489,7 +489,7 @@ final class ProtosPerf014DirectClosureCallSpecializationTest {
     private static CanonicalSequence canonicalize(String characters) {
         return (CanonicalSequence)
                 new Canonicalizer()
-                        .canonicalize(new ProtosParser(characters).parseProgram());
+                        .canonicalize(ProtosTestFrontend.parse(characters));
     }
 
     private static ProtosActivation moduleActivation() {

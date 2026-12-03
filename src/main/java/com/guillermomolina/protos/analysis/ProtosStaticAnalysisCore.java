@@ -17,10 +17,13 @@
 
 package com.guillermomolina.protos.analysis;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.execution.ProtosPolyglotExecutionContext;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.source.SourceSpan;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -29,11 +32,39 @@ import java.util.OptionalInt;
 /**
  * Editor-neutral static source-analysis entry point.
  *
- * <p>The initial LM009-F1 surface deliberately owns no workspace state, LSP
- * serialization, Truffle Context, guest execution, or module-resolution policy.
- * It reuses the real Protos parser directly.</p>
+ * <p>The surface deliberately owns no workspace state, LSP serialization, guest execution, or
+ * module-resolution policy. Every source is recognized by the Protos compiler frontend of one
+ * host execution Context, which this analysis owns or borrows from its caller; recognition
+ * establishes no Process and no guest value escapes it. An owned Context is created once for
+ * the analysis, reused by every operation, and closed deterministically by {@link #close()}.</p>
  */
-public final class ProtosStaticAnalysisCore {
+public final class ProtosStaticAnalysisCore implements AutoCloseable {
+    private final ProtosPolyglotExecutionContext frontend;
+    private final boolean ownsFrontend;
+
+    /** An independently owned analysis with its own frontend Context, closed by {@link #close()}. */
+    public ProtosStaticAnalysisCore() {
+        this(ProtosPolyglotExecutionContext.open(
+                        InputStream.nullInputStream(),
+                        OutputStream.nullOutputStream(),
+                        OutputStream.nullOutputStream()),
+                true);
+    }
+
+    /** An analysis over the caller's frontend Context, which {@link #close()} leaves open. */
+    public ProtosStaticAnalysisCore(ProtosPolyglotExecutionContext frontend) {
+        this(frontend, false);
+    }
+
+    private ProtosStaticAnalysisCore(ProtosPolyglotExecutionContext frontend, boolean ownsFrontend) {
+        this.frontend = Objects.requireNonNull(frontend, "frontend");
+        this.ownsFrontend = ownsFrontend;
+    }
+
+    /** The host execution Context whose Protos frontend recognizes every analyzed source. */
+    public ProtosPolyglotExecutionContext frontend() {
+        return frontend;
+    }
 
     public ProtosStaticParseResult parse(ProtosDocumentSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
@@ -41,14 +72,14 @@ public final class ProtosStaticAnalysisCore {
         try {
             return new ProtosStaticParseResult.Parsed(
                     snapshot,
-                    new ProtosParser(snapshot.characters()).parseProgram());
+                    frontend.recognizeProgram(snapshot.characters()));
         } catch (ParseError error) {
             return new ProtosStaticParseResult.Failed(
                     snapshot,
                     error.getMessage(),
                     error.span(),
                     error.isUnexpectedEndOfSource());
-        } catch (ProtosLexer.LexicalError error) {
+        } catch (LexicalError error) {
             // An ordinary lexical error in edited source is a document failure,
             // not a server fault. The lexer reports one exact offset and no
             // extent, so the span is that empty point; an error without a
@@ -65,6 +96,15 @@ public final class ProtosStaticAnalysisCore {
         }
     }
 
+    /** The written tree of {@code source}, or {@code null} when it is lexically or syntactically invalid. */
+    static SurfaceSequence parseOrNull(ProtosPolyglotExecutionContext frontend, String source) {
+        try {
+            return frontend.recognizeProgram(source);
+        } catch (ParseError | LexicalError rejected) {
+            return null;
+        }
+    }
+
     /**
      * Builds source-layout metadata only on explicit tooling demand.
      *
@@ -74,7 +114,8 @@ public final class ProtosStaticAnalysisCore {
     public ProtosSourceLayoutView sourceLayout(
             ProtosDocumentSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
-        return ProtosSourceLayoutView.create(snapshot);
+        return ProtosSourceLayoutView.create(
+                snapshot, frontend.recognizeTooling(snapshot.characters()));
     }
 
     /**
@@ -135,7 +176,7 @@ public final class ProtosStaticAnalysisCore {
             ProtosDocumentSnapshot snapshot,
             int sourceOffset) {
         Objects.requireNonNull(snapshot, "snapshot");
-        return ProtosStaticCompletion.complete(snapshot, sourceOffset);
+        return ProtosStaticCompletion.complete(frontend, snapshot, sourceOffset);
     }
 
     /**
@@ -151,7 +192,7 @@ public final class ProtosStaticAnalysisCore {
             ProtosDocumentSnapshot snapshot,
             int sourceOffset) {
         Objects.requireNonNull(snapshot, "snapshot");
-        return ProtosStaticMemberCompletion.find(snapshot, sourceOffset);
+        return ProtosStaticMemberCompletion.find(frontend, snapshot, sourceOffset);
     }
 
     /**
@@ -168,7 +209,7 @@ public final class ProtosStaticAnalysisCore {
             ProtosDocumentSnapshot snapshot,
             int sourceOffset) {
         Objects.requireNonNull(snapshot, "snapshot");
-        return ProtosStaticSignatureHelp.resolve(snapshot, sourceOffset);
+        return ProtosStaticSignatureHelp.resolve(frontend, snapshot, sourceOffset);
     }
 
     /**
@@ -206,5 +247,13 @@ public final class ProtosStaticAnalysisCore {
             return List.of();
         }
         return ProtosStaticLint.check(successful);
+    }
+
+    /** Closes the owned frontend Context; a borrowed one is left to its owner. */
+    @Override
+    public void close() {
+        if (ownsFrontend) {
+            frontend.close();
+        }
     }
 }

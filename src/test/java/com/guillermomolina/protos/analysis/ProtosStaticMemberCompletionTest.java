@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.guillermomolina.protos.source.SourceSpan;
@@ -24,7 +25,7 @@ import org.junit.jupiter.api.Test;
 
 final class ProtosStaticMemberCompletionTest {
     private static Optional<ProtosStaticMemberCompletionSite> site(String source, int offset) {
-        return new ProtosStaticAnalysisCore().memberCompletionSite(
+        return ProtosTestFrontend.analysis().memberCompletionSite(
                 new ProtosDocumentSnapshot("memory:/member-completion.protos", 0, source),
                 offset);
     }

@@ -17,12 +17,12 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
@@ -545,8 +545,7 @@ final class ProtosPerf006B3DTopLevelTaskPublicationTest {
         return (CanonicalSequence)
                 new Canonicalizer()
                         .canonicalize(
-                                new ProtosParser(characters)
-                                        .parseProgram());
+                                ProtosTestFrontend.parse(characters));
     }
 
     private static ProtosActivation moduleActivation() {

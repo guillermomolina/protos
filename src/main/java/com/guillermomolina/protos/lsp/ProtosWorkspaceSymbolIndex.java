@@ -48,11 +48,13 @@ import java.util.function.Function;
 /** Session-local incremental D082 index for one exact canonical ProjectBinding root. */
 final class ProtosWorkspaceSymbolIndex {
     private final Path projectRoot;
-    private final ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore();
+    /** The server session's analysis core, shared by every index and document. */
+    private final ProtosStaticAnalysisCore analysis;
     private final Map<SourceKey, CachedSource> cache = new HashMap<>();
 
-    ProtosWorkspaceSymbolIndex(Path projectRoot) {
+    ProtosWorkspaceSymbolIndex(Path projectRoot, ProtosStaticAnalysisCore analysis) {
         this.projectRoot = requireAbsoluteNormalized(projectRoot, "projectRoot");
+        this.analysis = Objects.requireNonNull(analysis, "analysis");
     }
 
     synchronized List<ProtosWorkspaceSymbolSearch.Candidate> snapshot(

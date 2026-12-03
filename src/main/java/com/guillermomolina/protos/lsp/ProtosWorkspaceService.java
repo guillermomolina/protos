@@ -148,7 +148,9 @@ final class ProtosWorkspaceService implements WorkspaceService {
         for (ProtosProjectBinding binding : bindings) {
             Path root = binding.projection().canonicalProjectRoot();
             ProtosWorkspaceSymbolIndex index =
-                    indexes.computeIfAbsent(root, ProtosWorkspaceSymbolIndex::new);
+                    indexes.computeIfAbsent(
+                            root,
+                            path -> new ProtosWorkspaceSymbolIndex(path, documents.analysisCore()));
             try {
                 candidates.addAll(index.snapshot(binding, documents::currentSnapshot));
             } catch (RuntimeException rejected) {

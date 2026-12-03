@@ -17,13 +17,13 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
@@ -136,7 +136,7 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
                 Source source = Source.newBuilder(
                         ProtosLanguage.ID, characters, "bug013-lazy-promotion.protos").build();
                 CanonicalSequence canonical = (CanonicalSequence) new Canonicalizer()
-                        .canonicalize(new ProtosParser(characters).parseProgram());
+                        .canonicalize(ProtosTestFrontend.parse(characters));
                 ProtosClosureValue owner = assertInstanceOf(
                         ProtosClosureValue.class,
                         new CanonicalToBytecodeLowerer(language, source)

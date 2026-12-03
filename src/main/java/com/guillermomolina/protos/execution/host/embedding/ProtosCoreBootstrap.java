@@ -88,8 +88,8 @@ public final class ProtosCoreBootstrap {
         Objects.requireNonNull(coreDirectory, "coreDirectory");
         Objects.requireNonNull(moduleResolver, "moduleResolver");
 
-        // I190-A: an explicitly authorized private compiler Context is already entered and must
-        // not open a host Context; it reuses this same single Core initialization.
+        // A private compiler Context is already entered and must not open a host Context; it
+        // reuses this same single Core initialization.
         if (ProtosPolyglotExecutionContext.hasEnteredContextForRuntime()
                 || ProtosPolyglotExecutionContext.hasEnteredCompilerContextForRuntime()) {
             return bootstrapEntered(coreDirectory, moduleResolver);
@@ -127,6 +127,7 @@ public final class ProtosCoreBootstrap {
 
     private ProtosPrelude bootstrapEntered(
             Path coreDirectory, ProtosModuleResolver moduleResolver) throws IOException {
+        requireStandardObject(coreDirectory);
         publishStandardRoot(coreDirectory);
 
         ProtosObjectValue bootstrapContext =
@@ -974,6 +975,22 @@ public final class ProtosCoreBootstrap {
                                 styledTextFacility)));
     }
 
+
+    /**
+     * The standard root Object is distribution-defined. An application bootstrap first makes its
+     * Context's compiler frontend ready, which publishes the one root from the packaged trusted
+     * Object if no Context did so before, and then requires the selected Core's {@code
+     * Object.protos} to have the written tree of that standard Object, even when the root is
+     * already frozen. Both happen before the global root publication monitor is acquired. The
+     * private compiler Context itself bootstraps only the packaged trusted Core.
+     */
+    private static void requireStandardObject(Path coreDirectory) throws IOException {
+        ProtosLanguageContext entered = ProtosLanguageContext.current();
+        if (entered.isCompilerContextForRuntime()) {
+            return;
+        }
+        entered.compilerFrontendForRuntime().requireCompatibleObject(coreDirectory);
+    }
 
     private void publishStandardRoot(Path coreDirectory) throws IOException {
         ProtosObjectValue object = ProtosObjectValue.rootObject();

@@ -79,9 +79,7 @@ class ProtosSourceCompilerTest {
                                                     .mimeType(ProtosLanguage.MIME_TYPE)
                                                     .build();
                                     return new ProtosSourceCompiler()
-                                            .compileBytecode(
-                                                    source,
-                                                    context.languageForTesting());
+                                            .compileFor(context, source);
                                 }));
     }
 
@@ -89,7 +87,7 @@ class ProtosSourceCompilerTest {
     void sourceCompilationUsesGraalPyStyleTruffleBoundary() throws NoSuchMethodException {
         assertTrue(
                 ProtosSourceCompiler.class
-                        .getDeclaredMethod("compileBytecode", Source.class, ProtosLanguage.class)
+                        .getDeclaredMethod("compileFor", ProtosLanguageContext.class, Source.class)
                         .isAnnotationPresent(CompilerDirectives.TruffleBoundary.class));
     }
 
@@ -114,9 +112,7 @@ class ProtosSourceCompilerTest {
                                             .mimeType(ProtosLanguage.MIME_TYPE)
                                             .build();
                             return new ProtosSourceCompiler()
-                                    .compileBytecode(
-                                            source,
-                                            ProtosLanguageContext.current().languageForTesting())
+                                    .compileFor(ProtosLanguageContext.current(), source)
                                     .call(prelude.newModuleActivation());
                         });
 
@@ -137,9 +133,7 @@ class ProtosSourceCompilerTest {
                                     .mimeType(ProtosLanguage.MIME_TYPE)
                                     .build();
                     return new ProtosSourceCompiler()
-                            .compileBytecode(
-                                    source,
-                                    context.languageForTesting())
+                            .compileFor(context, source)
                             .call(activation);
                 });
     }

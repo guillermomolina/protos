@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.charset.StandardCharsets;
@@ -50,7 +51,7 @@ final class ProtosBindingSurfaceNegativeFixtureTest {
                             StandardCharsets.UTF_8);
             assertThrows(
                     ParseError.class,
-                    () -> new ProtosParser(source).parseProgram(),
+                    () -> ProtosTestFrontend.parse(source),
                     fixture);
         }
     }
