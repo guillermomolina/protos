@@ -384,12 +384,15 @@ Do not add warning suppressions merely to make tooling pass. Use a narrowly
 scoped suppression only when the warning is genuinely inapplicable and the 
 reason is defensible. 
 
-## Experimental I190-A frontend bootstrap maintenance
+## Protos frontend bootstrap maintenance
 
-I190-A is an experimental feasibility slice of the Protos-native compiler
-frontend; it is not an accepted production frontend. Its test-scoped owner
-(`src/test/java/.../execution/frontend/ProtosI190AFrontend*.java`) and the
-human-executed launcher `scripts/i190-a.py` are the only entry points:
+Every Protos source is recognized by the Protos-native compiler frontend: the
+production owner `ProtosCompilerFrontend` of each requesting language Context
+bootstraps one private compiler Context from the checked-in generated seed
+`GeneratedFrontendSeed.java` and recognizes through
+`std:source/internal/Frontend.protos`. There is no Java lexer or parser in the
+product. The human-executed launcher `scripts/i190-a.py` is the maintenance
+entry point:
 
 - `python3 scripts/i190-a.py generate --stage0 <exe>` regenerates the
 checked-in `GeneratedFrontendSeed.java` with an explicitly selected
@@ -402,58 +405,53 @@ emitter `protos/lib/source/internal/bootstrap/SeedEmitter.protos` and the
 maintainer-only direct-file entry
 `protos/lib/source/internal/GenerateBootstrapSeed.protos`, run from the
 repository root by a stage-zero executable whose own Standard Library
-provides `std:source/parser`. The candidate resolves only through the
-existing Standard Library resolver (`std:source/parser`,
-`std:source/lexer`, relative `std:` SOURCE identities); no package or
-bundled-tool route is admitted.
+provides `std:source/parser`. Any change to an inventory source requires
+regeneration before the product can bootstrap its frontend; an ordinary
+Maven or Make build never needs a stage-zero executable.
 - `python3 scripts/i190-a.py accept [--phase P ...]` runs the selected
-phases: `focused` (bounded JVM regression, `ProtosI190AFrontendTest`, only
-with `-Dprotos.i190a=true`), `exhaustive` (whole-inventory self-parse and
-regeneration over one owner, plus the 18-process CoreRoot matrix), `native`
-(implicit-Engine Native candidate), `jvm-poison` and `native-poison` (legacy
-Java recognition disabled; the poisoned Native executable is built in
-`target/i190-a/poison-native` and never replaces the ordinary probe).
-`--native-probe` and `--native-poison-probe` reuse existing executables;
-`--explicit-engine-diagnostic` adds explicit-Engine Native runs reported
-separately as diagnostics.
+phases: `focused` (`ProtosCompilerFrontendTest` and
+`ProtosPrivateFrontendTest` in the ordinary JVM suite), `exhaustive`
+(whole-inventory self-parse and deterministic regeneration over one owner,
+plus the fresh-process CoreRoot/Object matrix), `native` (implicit-Engine
+Native probe built by the test-only `native-i190-a` profile) and `absence`
+(no handwritten recognizer class in the product classes or JAR).
+`--native-probe` reuses an existing executable; a probe whose `contract`
+answer differs is rejected before running.
 
-Bounded regression versus exhaustive acceptance: the JUnit class holds only
-bounded witnesses and shares one initialized owner wherever independent
-ownership, initialization or termination is not itself under test; fresh
-processes are used only where the process-wide Object root must be
-unpublished, each with a bounded lifetime. Whole-inventory self-parse,
-regeneration and the CoreRoot matrix are maintenance acceptance and MUST NOT
-become ordinary Maven test-suite workloads.
+Whole-inventory self-parse, regeneration, the CoreRoot matrix and
+initialization cancellation are maintenance acceptance and MUST NOT become
+ordinary Maven test-suite workloads; fresh processes are used only where the
+process-wide Object root must still be unpublished.
 
-Acceptance contract: a probe executable answers `contract` (without creating
-an Engine, Context or Core) and Native phases, including supplied
-executables, reject any executable whose contract differs before running.
-Mandatory PASS witnesses count only when printed by the requested probe
-case. Focused results are reported per testcase from a fresh Surefire report
-(passed, failed, errored, skipped, missing, duplicate), independently of the
-aggregate Maven exit, which separately fails the phase. The Native poison
-image is linked from staged classes with
-`native:compile-no-fork@build-i190-a-probe` into
-`target/i190-a/poison-native`.
+Ownership and cancellation obligations remain mandatory witnesses, observed
+on actual execution through test-only Truffle `ExecutionListener` gates with
+bounded waits (never production hooks): one owner per requesting Context; an
+admitted active recognition does not block another owner; overlapping use of
+one owner waits for its owner-local exclusion; ordinary source errors poison
+no owner; closing one owner leaves others usable; cancelling the requesting
+Context during an active recognition and during initialization is observed by
+that recognition, never reported as a source diagnostic, closes the private
+Context, releases compiler references and leaves the owner unusable; a
+cancelled initialization publishes no partially initialized root and a later
+ordinary bootstrap publishes it. An idle parent close is a lifetime check,
+not a cancellation witness. The absence gate checks exact class names in the
+current product classes and the fresh current product JAR (project
+coordinates; never a stage-zero JAR); a failing `Class.forName` in a Native
+probe is not proof of physical absence.
 
-Cancellation witnesses must prove that the selected callback was reached, the
-cancellation was issued and observed, the canceller did not fail, the owner is
-`FAILED` with the `initialization cancelled` classification, Context closure is
-confirmed and compiler-owned references are released; every wait is bounded.
-Any other failure (missing resources, unexpected initialization error) never
-satisfies a cancellation witness. Root cancellation additionally requires an
-unfrozen root afterwards and its later ordinary publication.
+Report the frontend's status with these distinct levels and never conflate
+them: edited but unvalidated integration; passed focused regression
+(`accept --phase focused`); passed exhaustive maintenance
+(`--phase exhaustive`, `--phase absence`); passed installed JVM and Native
+acceptance (`--phase native` and installed-distribution checks). None of
+these alone accepts the frontend work item.
 
-Unresolved, not to be reported as passed or approved:
-
-- ordinary (implicit-Engine) Native embedding fails to obtain the Truffle
-internal resources; explicit-Engine Native success is diagnostic evidence
-only, and combined acceptance cannot report unconditional PASS while this
-witness fails;
-- CoreRoot compatibility differences between baseline and candidate:
-structurally changed `Object` behavior, missing CoreRoot publication state,
-and malformed `Object` source acceptance. They are feasibility findings, not
-authorized semantic changes; PLAT083 and I190-B own their resolution.
+The former handwritten Java lexer and parser survive only as the temporary
+test-only differential oracle (`HandwrittenLexerOracle`,
+`HandwrittenParserOracle` and their helpers under `src/test/java`), used by
+the existing differential tests until the first integrated acceptance gate
+and then deleted. No production code may refer to them and new tests must
+not depend on them.
 
 ## Dependencies 
 

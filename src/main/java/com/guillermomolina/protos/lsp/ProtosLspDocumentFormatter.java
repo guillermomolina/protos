@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.lsp;
 
 import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
+import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
 import com.guillermomolina.protos.execution.ProtosPolyglotRuntimeHost;
 import com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver;
 import com.guillermomolina.protos.execution.ProtosToolchainRoots;
@@ -33,16 +34,18 @@ import java.nio.file.Path;
  */
 @FunctionalInterface
 interface ProtosLspDocumentFormatter {
-    ProtosWholeDocumentFormatter.Result format(ProtosDocumentSnapshot snapshot) throws Exception;
+    ProtosWholeDocumentFormatter.Result format(
+            ProtosStaticAnalysisCore analysis, ProtosDocumentSnapshot snapshot) throws Exception;
 
     static ProtosLspDocumentFormatter toolchain() {
-        return snapshot -> {
+        return (analysis, snapshot) -> {
             Path core = ProtosToolchainRoots.core();
             try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
                 return ProtosWholeDocumentFormatter.format(
                         core,
                         ProtosToolchainRoots.formatterTool(core),
                         new ProtosStandardLibraryModuleResolver(core.getParent()),
+                        analysis,
                         snapshot,
                         ignored -> {},
                         runtimeHost);

@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
 import com.guillermomolina.protos.analysis.ProtosStaticMemberCompletionSite;
 import java.util.List;
 import java.util.function.Function;
@@ -37,6 +38,8 @@ import org.jline.reader.ParsedLine;
  * the D228-A1 selector provider are separate and lazy.</p>
  */
 final class ProtosReplJLineCompleter implements Completer {
+    /** The REPL session's analysis owner, reused by every completion request. */
+    private final ProtosStaticAnalysisCore analysis;
     private final Supplier<String> pendingSource;
     private final Supplier<List<String>> liveBindingNames;
     private final Function<ProtosStaticMemberCompletionSite,
@@ -44,6 +47,7 @@ final class ProtosReplJLineCompleter implements Completer {
 
     // Retains the batch-3 commands-only adapter contract.
     ProtosReplJLineCompleter() {
+        analysis = null;
         pendingSource = null;
         liveBindingNames = null;
         selectorNames = null;
@@ -51,8 +55,10 @@ final class ProtosReplJLineCompleter implements Completer {
 
     // Retains the D227-A1 contract: no approved selector provider.
     ProtosReplJLineCompleter(
+            ProtosStaticAnalysisCore analysis,
             Supplier<String> pendingSource,
             Supplier<List<String>> liveBindingNames) {
+        this.analysis = Objects.requireNonNull(analysis, "analysis");
         this.pendingSource =
                 Objects.requireNonNull(pendingSource, "pendingSource");
         this.liveBindingNames =
@@ -61,10 +67,12 @@ final class ProtosReplJLineCompleter implements Completer {
     }
 
     ProtosReplJLineCompleter(
+            ProtosStaticAnalysisCore analysis,
             Supplier<String> pendingSource,
             Supplier<List<String>> liveBindingNames,
             Function<ProtosStaticMemberCompletionSite,
                     List<ProtosReplSourceCompletion.MemberName>> selectorNames) {
+        this.analysis = Objects.requireNonNull(analysis, "analysis");
         this.pendingSource =
                 Objects.requireNonNull(pendingSource, "pendingSource");
         this.liveBindingNames =
@@ -114,6 +122,7 @@ final class ProtosReplJLineCompleter implements Completer {
 
         try {
             var completion = ProtosReplSourceCompletion.complete(
+                    analysis,
                     pendingSource.get(),
                     line.line(),
                     cursor,

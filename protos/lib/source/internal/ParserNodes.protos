@@ -29,10 +29,15 @@
 //! walked again. `nesting` counts the records known to enclose the position
 //! being parsed; it is a lower bound of the final depth, checked whenever the
 //! parser descends, before scheduling the nested grammar continuation.
+//!
+//! An optional facts collector, absent by default, is told of written forms
+//! (single-parameter Closures, trailing bodies, contextual `else` and `until`
+//! suffixes) once their record has been sealed. It receives the constructed
+//! records themselves and never affects construction or accounting.
 
 ParserErrors: import("./ParserErrors.protos")
 
-create: (maxRecords, maxDepth) => {
+create: (maxRecords, maxDepth, facts: null) => {
     heights: IdentityMap()
     records: 1
     nesting: 0
@@ -192,6 +197,10 @@ create: (maxRecords, maxDepth) => {
             node.argumentSpan: between(open.start, close.end)
             node.trailingBody: trailing
             seal(node, larger(larger(heightOf(target), tallest(items)), heightOf(trailing)))
+            ((facts === null) || (trailing === null)).ifFalse(() => {
+                facts.trailing(node, trailing)
+            })
+            node
         }
         superSend: (keyword, nameToken, items, open, close) => {
             node: record("SuperSend", keyword.start, close.end)
@@ -233,6 +242,10 @@ create: (maxRecords, maxDepth) => {
             node.arrowSpan: covering(arrow)
             node.body: closureBody
             seal(node, larger(tallest(parameterItems), heightOf(closureBody)))
+            ((facts === null) || (parameterItems.size() != 1)).ifFalse(() => {
+                facts.singleParameterClosure(node, form)
+            })
+            node
         }
         unary: (operatorToken, operand) => {
             node: record("Unary", operatorToken.start, operand.end)
@@ -292,6 +305,13 @@ create: (maxRecords, maxDepth) => {
             node.elseSpan: elseRegion
             node.falseBody: falseBranch
             seal(node, larger(larger(heightOf(test), heightOf(trueBranch)), heightOf(falseBranch)))
+            (facts === null).ifFalse(() => {
+                facts.trailing(node, trueBranch)
+                (falseBranch === null).ifFalse(() => {
+                    facts.contextualElse(node, elseRegion, falseBranch)
+                })
+            })
+            node
         }
         contextualWhile: (keyword, open, close, test, loopBody) => {
             node: record("ContextualWhile", keyword.start, loopBody.end)
@@ -299,6 +319,10 @@ create: (maxRecords, maxDepth) => {
             node.headerSpan: between(open.start, close.end)
             node.body: loopBody
             seal(node, larger(heightOf(test), heightOf(loopBody)))
+            (facts === null).ifFalse(() => {
+                facts.trailing(node, loopBody)
+            })
+            node
         }
         contextualUntil: (loopBody, keyword, open, close, test) => {
             node: record("ContextualUntil", loopBody.start, close.end)
@@ -307,6 +331,11 @@ create: (maxRecords, maxDepth) => {
             node.condition: test
             node.headerSpan: between(open.start, close.end)
             seal(node, larger(heightOf(loopBody), heightOf(test)))
+            (facts === null).ifFalse(() => {
+                facts.contextualUntil(node, loopBody, node.keywordSpan,
+                    between(keyword.start, close.end))
+            })
+            node
         }
         contextualFor: (keyword, form, binderToken, open, close, source, first, stop, increment, loopBody) => {
             node: record("ContextualFor", keyword.start, loopBody.end)
@@ -321,6 +350,10 @@ create: (maxRecords, maxDepth) => {
             node.body: loopBody
             seal(node, larger(larger(larger(heightOf(source), heightOf(first)),
                 larger(heightOf(stop), heightOf(increment))), heightOf(loopBody)))
+            (facts === null).ifFalse(() => {
+                facts.trailing(node, loopBody)
+            })
+            node
         }
         contextualMatch: (keyword, open, close, subjectExpression, entryTable) => {
             node: record("ContextualMatch", keyword.start, entryTable.end)

@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -73,11 +74,9 @@ class ProtosParserMatchTest {
         assertThrows(
                 ParseError.class,
                 () ->
-                        new ProtosParser(
-                                        "subject match {\n"
+                        ProtosTestFrontend.parse("subject match {\n"
                                                 + "case _ => 1\n"
-                                                + "}")
-                                .parseProgram());
+                                                + "}"));
     }
 
     @Test
@@ -303,7 +302,7 @@ class ProtosParserMatchTest {
     @Test
     void i176DoesNotAttachNewlineSeparatedBraces() {
         SurfaceSequence program =
-                new ProtosParser("match(value)\n{ body }").parseProgram();
+                ProtosTestFrontend.parse("match(value)\n{ body }");
         assertEquals(2, program.expressions().size());
         assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
         assertInstanceOf(SurfaceObject.class, program.expressions().get(1));
@@ -316,7 +315,7 @@ class ProtosParserMatchTest {
         assertEquals(source.indexOf('{'), match.table().span().startOffset());
 
         SurfaceSequence program =
-                new ProtosParser("match(value) // note\n{ body }").parseProgram();
+                ProtosTestFrontend.parse("match(value) // note\n{ body }");
         assertEquals(2, program.expressions().size());
         assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
     }
@@ -334,7 +333,7 @@ class ProtosParserMatchTest {
                 "match(value) { x: 1\n y }")) {
             assertThrows(
                     ParseError.class,
-                    () -> new ProtosParser(source).parseProgram(),
+                    () -> ProtosTestFrontend.parse(source),
                     source);
         }
     }
@@ -344,7 +343,7 @@ class ProtosParserMatchTest {
     }
 
     private SurfaceExpression only(String source) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         assertEquals(1, program.expressions().size());
         return program.expressions().get(0);
     }

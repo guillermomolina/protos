@@ -48,6 +48,7 @@ protos/lib/source/lexer/module.protos
 protos/lib/source/internal/ArrayBuilder.protos
 protos/lib/source/internal/Cursor.protos
 protos/lib/source/internal/Errors.protos
+protos/lib/source/internal/Frontend.protos
 protos/lib/source/internal/NumberScanner.protos
 protos/lib/source/internal/ParserCursor.protos
 protos/lib/source/internal/ParserEngine.protos
@@ -59,6 +60,7 @@ protos/lib/source/internal/TokenKinds.protos
 protos/lib/source/internal/Unicode.protos
 protos/lib/source/internal/UnicodeData.protos
 protos/lib/source/internal/Utf8.protos
+protos/lib/source/internal/WrittenTreeComparison.protos
 protos/lib/text/base64url/module.protos
 protos/lib/collections/array/module.protos
 protos/lib/collections/internal/ArrayTraversal.protos

@@ -26,11 +26,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-final class TokenCursor {
+final class HandwrittenOracleTokenCursor {
     private final List<TokenOccurrence> tokens;
     private int index;
 
-    TokenCursor(List<TokenOccurrence> tokens) {
+    HandwrittenOracleTokenCursor(List<TokenOccurrence> tokens) {
         this.tokens = List.copyOf(Objects.requireNonNull(tokens, "tokens"));
         if (this.tokens.isEmpty()
                 || this.tokens.get(this.tokens.size() - 1).token().type() != TokenType.EOF) {

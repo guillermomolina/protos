@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -36,7 +37,7 @@ import org.junit.jupiter.api.Test;
 class ProtosParserPostfixFoundationTest {
     @Test
     void parsesLeftAssociatedMemberCallAndIndexChain() {
-        SurfaceSequence program = new ProtosParser("factory().items[0].name").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("factory().items[0].name");
 
         SurfaceMember name = assertInstanceOf(SurfaceMember.class, program.expressions().get(0));
         assertEquals("name", name.name());
@@ -50,8 +51,7 @@ class ProtosParserPostfixFoundationTest {
 
     @Test
     void reservedSpellingsAreAcceptedAsStructuralMemberNames() {
-        SurfaceSequence program = new ProtosParser(
-                "obj.this.context.args.super.true.false.null").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("obj.this.context.args.super.true.false.null");
 
         SurfaceMember member = assertInstanceOf(
                 SurfaceMember.class, program.expressions().get(0));
@@ -68,8 +68,7 @@ class ProtosParserPostfixFoundationTest {
 
     @Test
     void parsesArgumentsSpreadAndLayoutInsideOpenCall() {
-        SurfaceSequence program = new ProtosParser(
-                "foo(\n  first,\n  ...rest\n)").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("foo(\n  first,\n  ...rest\n)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));
@@ -81,7 +80,7 @@ class ProtosParserPostfixFoundationTest {
 
     @Test
     void leadingDotContinuesACompletedExpressionAcrossNewline() {
-        SurfaceSequence program = new ProtosParser("value\n.member()").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("value\n.member()");
 
         assertEquals(1, program.expressions().size());
         SurfaceCall call = assertInstanceOf(
@@ -92,7 +91,7 @@ class ProtosParserPostfixFoundationTest {
 
     @Test
     void parenthesizedExpressionRemainsVisibleInSurfaceAst() {
-        SurfaceSequence program = new ProtosParser("(value).member").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("(value).member");
 
         SurfaceMember member = assertInstanceOf(
                 SurfaceMember.class, program.expressions().get(0));
@@ -103,7 +102,7 @@ class ProtosParserPostfixFoundationTest {
     @Test
     void arrayConstructionRemainsVisibleInSurfaceAst() {
         SurfaceSequence program =
-                new ProtosParser("[first, ...rest]").parseProgram();
+                ProtosTestFrontend.parse("[first, ...rest]");
 
         SurfaceArrayConstruction array = assertInstanceOf(
                 SurfaceArrayConstruction.class,
@@ -119,7 +118,7 @@ class ProtosParserPostfixFoundationTest {
     @Test
     void arrayConstructionParticipatesInOrdinaryPostfixIndexing() {
         SurfaceSequence program =
-                new ProtosParser("[value][0]").parseProgram();
+                ProtosTestFrontend.parse("[value][0]");
 
         SurfaceIndex index = assertInstanceOf(
                 SurfaceIndex.class,
@@ -133,7 +132,7 @@ class ProtosParserPostfixFoundationTest {
     @Test
     void arrayConstructionUsesCallLayoutAndRejectsTrailingComma() {
         SurfaceSequence program =
-                new ProtosParser("[\n  first,\n  ...rest\n]").parseProgram();
+                ProtosTestFrontend.parse("[\n  first,\n  ...rest\n]");
 
         SurfaceArrayConstruction array = assertInstanceOf(
                 SurfaceArrayConstruction.class,
@@ -145,10 +144,10 @@ class ProtosParserPostfixFoundationTest {
 
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("[first,]").parseProgram());
+                () -> ProtosTestFrontend.parse("[first,]"));
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("[first,\n]").parseProgram());
+                () -> ProtosTestFrontend.parse("[first,\n]"));
     }
 
     @Test
@@ -159,7 +158,7 @@ class ProtosParserPostfixFoundationTest {
                         + "  other: call()\n"
                         + "}";
 
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         SurfaceMapConstruction map = assertInstanceOf(
                 SurfaceMapConstruction.class,
                 program.expressions().get(0));
@@ -171,7 +170,7 @@ class ProtosParserPostfixFoundationTest {
     @Test
     void mapConstructionSupportsSemicolonAndOrdinaryPostfixIndexing() {
         SurfaceSequence program =
-                new ProtosParser("%{ \"a\": 1; \"b\": 2 }[\"a\"]").parseProgram();
+                ProtosTestFrontend.parse("%{ \"a\": 1; \"b\": 2 }[\"a\"]");
 
         SurfaceIndex index = assertInstanceOf(
                 SurfaceIndex.class,
@@ -186,15 +185,15 @@ class ProtosParserPostfixFoundationTest {
     void mapConstructionRejectsCommaEntriesAndTrailingSemicolon() {
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("%{ \"a\": 1, \"b\": 2 }").parseProgram());
+                () -> ProtosTestFrontend.parse("%{ \"a\": 1, \"b\": 2 }"));
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("%{ \"a\": 1; }").parseProgram());
+                () -> ProtosTestFrontend.parse("%{ \"a\": 1; }"));
     }
 
     @Test
     void callArgumentKeepsItsSurfaceExpression() {
-        SurfaceSequence program = new ProtosParser("foo(bar.baz)").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("foo(bar.baz)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));

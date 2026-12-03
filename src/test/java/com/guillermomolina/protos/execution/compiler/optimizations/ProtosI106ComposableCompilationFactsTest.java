@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -26,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalCall;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
@@ -447,6 +447,6 @@ class ProtosI106ComposableCompilationFactsTest {
 
     private CanonicalSequence canonicalize(String source) {
         return (CanonicalSequence)
-                canonicalizer.canonicalize(new ProtosParser(source).parseProgram());
+                canonicalizer.canonicalize(ProtosTestFrontend.parse(source));
     }
 }

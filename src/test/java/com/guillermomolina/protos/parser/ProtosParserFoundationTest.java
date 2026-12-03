@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -31,9 +32,7 @@ import org.junit.jupiter.api.Test;
 class ProtosParserFoundationTest {
     @Test
     void parsesFoundationPrimaryExpressionsAcrossLogicalLines() {
-        SurfaceSequence program = new ProtosParser(
-                "42\n\"x\"\nname\nthis\ncontext\nargs\ntrue\nfalse\nnull")
-                .parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("42\n\"x\"\nname\nthis\ncontext\nargs\ntrue\nfalse\nnull");
 
         assertEquals(9, program.expressions().size());
         assertEquals(new SurfaceLiteral(SurfaceLiteral.Kind.NUMBER, "42", new SourceSpan(0, 2)),
@@ -50,7 +49,7 @@ class ProtosParserFoundationTest {
 
     @Test
     void acceptsBlankLinesWithoutCreatingExpressions() {
-        SurfaceSequence program = new ProtosParser("\n\nalpha\n\n\nbeta\n").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("\n\nalpha\n\n\nbeta\n");
 
         assertEquals(
                 List.of(
@@ -62,7 +61,7 @@ class ProtosParserFoundationTest {
 
     @Test
     void emptyProgramProducesEmptySequenceAtEof() {
-        SurfaceSequence program = new ProtosParser("").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("");
 
         assertEquals(List.of(), program.expressions());
         assertEquals(new SourceSpan(0, 0), program.span());
@@ -72,7 +71,7 @@ class ProtosParserFoundationTest {
     void parseErrorsCarryTheUnexpectedTokenSpan() {
         ParseError error = assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("name\n)").parseProgram());
+                () -> ProtosTestFrontend.parse("name\n)"));
 
         assertEquals(new SourceSpan(5, 6), error.span());
     }

@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -72,7 +73,7 @@ class ProtosParserTrailingClosureTest {
 
     @Test
     void newlineAfterCompletedCallDoesNotAttachTrailingClosure() {
-        SurfaceSequence program = new ProtosParser("foo()\n{ body }").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("foo()\n{ body }");
 
         assertEquals(2, program.expressions().size());
         assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
@@ -154,7 +155,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void newlineBeforeBodyDoesNotFormContextualWhile() {
         SurfaceSequence program =
-                new ProtosParser("while(condition)\n{ body }").parseProgram();
+                ProtosTestFrontend.parse("while(condition)\n{ body }");
 
         assertEquals(2, program.expressions().size());
         SurfaceCall call = assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
@@ -164,8 +165,7 @@ class ProtosParserTrailingClosureTest {
 
     @Test
     void contextualWhileIsAnExpressionInSlotCreationAndAssignment() {
-        SurfaceSequence program = new ProtosParser(
-                "result: while(a) { b }\nresult = while(a) { b }").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("result: while(a) { b }\nresult = while(a) { b }");
 
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
@@ -178,7 +178,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualWhileIsAnOrdinaryCallArgument() {
         SurfaceSequence program =
-                new ProtosParser("foo(while(a) { b }, other)").parseProgram();
+                ProtosTestFrontend.parse("foo(while(a) { b }, other)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));
@@ -190,7 +190,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualWhileInsideGroupRemainsContextual() {
         SurfaceSequence program =
-                new ProtosParser("(while(a) { b })").parseProgram();
+                ProtosTestFrontend.parse("(while(a) { b })");
 
         SurfaceGroup group = assertInstanceOf(
                 SurfaceGroup.class, program.expressions().get(0));
@@ -200,7 +200,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualWhileParticipatesInLaterPostfixSuffixes() {
         SurfaceSequence program =
-                new ProtosParser("while(a) { b }.name[0]").parseProgram();
+                ProtosTestFrontend.parse("while(a) { b }.name[0]");
 
         SurfaceIndex index = assertInstanceOf(
                 SurfaceIndex.class, program.expressions().get(0));
@@ -214,7 +214,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualWhileNestsInsideItsBody() {
         SurfaceSequence program =
-                new ProtosParser("while(a) { while(b) { c } }").parseProgram();
+                ProtosTestFrontend.parse("while(a) { while(b) { c } }");
 
         SurfaceContextualWhile outer = assertInstanceOf(
                 SurfaceContextualWhile.class, program.expressions().get(0));
@@ -318,7 +318,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void newlineBeforeTrueBranchDoesNotFormContextualIf() {
         SurfaceSequence program =
-                new ProtosParser("if(condition)\n{ body }").parseProgram();
+                ProtosTestFrontend.parse("if(condition)\n{ body }");
 
         assertEquals(2, program.expressions().size());
         SurfaceCall call = assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
@@ -329,7 +329,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void newlineBeforeElseEndsTheSingleArmContextualIf() {
         SurfaceSequence program =
-                new ProtosParser("if(a) { b }\nelse { c }").parseProgram();
+                ProtosTestFrontend.parse("if(a) { b }\nelse { c }");
 
         assertEquals(2, program.expressions().size());
         SurfaceContextualIf conditional = assertInstanceOf(
@@ -346,7 +346,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void lineCommentBeforeElsePreventsPairing() {
         SurfaceSequence program =
-                new ProtosParser("if(a) { b } // note\nelse { c }").parseProgram();
+                ProtosTestFrontend.parse("if(a) { b } // note\nelse { c }");
 
         assertEquals(2, program.expressions().size());
         assertNull(assertInstanceOf(
@@ -371,7 +371,7 @@ class ProtosParserTrailingClosureTest {
 
     @Test
     void elseWithoutAttachedBodyIsNotPaired() {
-        assertThrows(ParseError.class, () -> new ProtosParser("if(a) { b } else\n{ c }").parseProgram());
+        assertThrows(ParseError.class, () -> ProtosTestFrontend.parse("if(a) { b } else\n{ c }"));
     }
 
     @Test
@@ -404,8 +404,7 @@ class ProtosParserTrailingClosureTest {
 
     @Test
     void contextualIfIsAnExpressionInSlotCreationAndAssignment() {
-        SurfaceSequence program = new ProtosParser(
-                "result: if(flag) { 1 }\nresult = if(flag) { 2 } else { 3 }").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("result: if(flag) { 1 }\nresult = if(flag) { 2 } else { 3 }");
 
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
@@ -420,7 +419,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualIfIsAnOrdinaryCallArgument() {
         SurfaceSequence program =
-                new ProtosParser("consume(if(flag) { 3 } else { 4 }, other)").parseProgram();
+                ProtosTestFrontend.parse("consume(if(flag) { 3 } else { 4 }, other)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));
@@ -432,7 +431,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualIfInsideGroupRemainsContextual() {
         SurfaceSequence program =
-                new ProtosParser("(if(flag) { item }).name").parseProgram();
+                ProtosTestFrontend.parse("(if(flag) { item }).name");
 
         SurfaceMember member = assertInstanceOf(
                 SurfaceMember.class, program.expressions().get(0));
@@ -443,7 +442,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualIfParticipatesInLaterPostfixSuffixes() {
         SurfaceSequence program =
-                new ProtosParser("if(flag) { item }.name[0]").parseProgram();
+                ProtosTestFrontend.parse("if(flag) { item }.name[0]");
 
         SurfaceIndex index = assertInstanceOf(
                 SurfaceIndex.class, program.expressions().get(0));
@@ -457,7 +456,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void postfixSuffixesBindToTheCompleteTwoArmContextualIf() {
         SurfaceSequence program =
-                new ProtosParser("if(a) { b } else { c }.name(1)").parseProgram();
+                ProtosTestFrontend.parse("if(a) { b } else { c }.name(1)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));
@@ -556,7 +555,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void newlineBetweenBodyAndUntilDoesNotAttach() {
         SurfaceSequence program =
-                new ProtosParser("{ a }\nuntil(b)").parseProgram();
+                ProtosTestFrontend.parse("{ a }\nuntil(b)");
 
         assertEquals(2, program.expressions().size());
         assertInstanceOf(SurfaceObject.class, program.expressions().get(0));
@@ -567,7 +566,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void lineCommentBeforeUntilPreventsTheContextualForm() {
         SurfaceSequence program =
-                new ProtosParser("{ a } // note\nuntil(b)").parseProgram();
+                ProtosTestFrontend.parse("{ a } // note\nuntil(b)");
 
         assertEquals(2, program.expressions().size());
         assertInstanceOf(SurfaceObject.class, program.expressions().get(0));
@@ -623,7 +622,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void untilRemainsAnOrdinaryIdentifierOutsideTheContextualForm() {
         SurfaceSequence program =
-                new ProtosParser("until: 1\nuntil = until + 1").parseProgram();
+                ProtosTestFrontend.parse("until: 1\nuntil = until + 1");
 
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
@@ -635,9 +634,8 @@ class ProtosParserTrailingClosureTest {
 
     @Test
     void contextualUntilIsAnExpressionInSlotCreationArgumentAndGroup() {
-        SurfaceSequence program = new ProtosParser(
-                "result: { a } until(b)\nresult = { a } until(b)\n"
-                        + "foo({ a } until(b), other)\n({ a } until(b))").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("result: { a } until(b)\nresult = { a } until(b)\n"
+                        + "foo({ a } until(b), other)\n({ a } until(b))");
 
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
@@ -658,7 +656,7 @@ class ProtosParserTrailingClosureTest {
     @Test
     void contextualUntilParticipatesInLaterPostfixSuffixes() {
         SurfaceSequence program =
-                new ProtosParser("{ a } until(b).name[0](1)").parseProgram();
+                ProtosTestFrontend.parse("{ a } until(b).name[0](1)");
 
         SurfaceCall call = assertInstanceOf(
                 SurfaceCall.class, program.expressions().get(0));
@@ -701,7 +699,7 @@ class ProtosParserTrailingClosureTest {
     }
 
     private SurfaceExpression only(String source) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         assertEquals(1, program.expressions().size());
         return program.expressions().get(0);
     }

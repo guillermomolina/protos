@@ -30,6 +30,11 @@
 //! final tree nests. Pending grammar continuations are ordinary invocation-local
 //! Closures, drained by one loop instead of the host call stack. Each nested
 //! descent is admitted against `maxDepth` before its work is scheduled.
+//!
+//! An optional facts collector, absent by default, receives the sequence
+//! separators consumed while recognizing and the written records they join.
+//! It never changes recognition, accounting or failure precedence; without
+//! it no separator record is built.
 
 Kinds: import("./TokenKinds.protos")
 ArrayBuilder: import("./ArrayBuilder.protos")
@@ -96,25 +101,54 @@ parentKinds["Member"] = true
 parentKinds["Group"] = true
 parentKinds.freeze()
 
-// Answers the Program record without recursively invoking nested recognition.
-parse: (pieces, sourceSize, maxRecords, maxDepth) => {
-    cursor: ParserCursor.create(pieces)
-    nodes: ParserNodes.create(maxRecords, maxDepth)
+// Sequence owners named by separator facts.
+PROGRAM: "PROGRAM"
+CLOSURE_BODY: "CLOSURE_BODY"
+OBJECT_BODY: "OBJECT_BODY"
+MAP_CONSTRUCTION: "MAP_CONSTRUCTION"
 
-    unexpected: () => {
-        token: cursor.current()
-        if(token.kind == Kinds.EOF) {
-            ParserErrors.signalParse(ParserErrors.UNEXPECTED_EOF, sourceSize, sourceSize)
+// Answers the Program record without recursively invoking nested recognition.
+// A non-null `facts` collector is told of every sequence separator and of the
+// written forms reported by the node factory. With `hostDiagnostics: true`
+// every syntax failure also carries a private `hostMessage` built from the
+// tokens already recognized.
+parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: false) => {
+    cursor: ParserCursor.create(pieces)
+    nodes: ParserNodes.create(maxRecords, maxDepth, facts)
+    collecting: facts !== null
+
+    // Signals the syntax failure; `describe` builds the private message only
+    // when host diagnostics were requested.
+    failure: (diagnosticCode, first, last, describe) => {
+        if(hostDiagnostics) {
+            ParserErrors.signalHostParse(diagnosticCode, first, last, describe())
         } else {
-            ParserErrors.signalParse(ParserErrors.UNEXPECTED_TOKEN, token.start, token.end)
+            ParserErrors.signalParse(diagnosticCode, first, last)
         }
     }
+    // `expectation` names what was required, or is null.
+    unexpectedFor: (expectation) => {
+        token: cursor.current()
+        describe: () => {
+            text: "Unexpected " + token.kind
+            (expectation === null).ifFalse(() => {
+                text = "Expected " + expectation + " but found " + token.kind
+            })
+            text
+        }
+        if(token.kind == Kinds.EOF) {
+            failure(ParserErrors.UNEXPECTED_EOF, sourceSize, sourceSize, describe)
+        } else {
+            failure(ParserErrors.UNEXPECTED_TOKEN, token.start, token.end, describe)
+        }
+    }
+    unexpected: () => { unexpectedFor(null) }
     expect: (kind) => {
-        cursor.at(kind).ifFalse(() => { unexpected() })
+        cursor.at(kind).ifFalse(() => { unexpectedFor(kind) })
         cursor.advance()
     }
     memberName: () => {
-        ParserCursor.isMemberName(cursor.current().kind).ifFalse(() => { unexpected() })
+        ParserCursor.isMemberName(cursor.current().kind).ifFalse(() => { unexpectedFor("a member name") })
         cursor.advance()
     }
 
@@ -142,25 +176,66 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
 
     // The four sequence owners provide their distinct element productions.
     // Flat sequences reuse one continuation and never accumulate call depth.
-    parseSequence: (closeKind, element, done) => {
+    // While collecting, a consumed separator is reported once the element it
+    // precedes is complete, so nested facts precede the enclosing one.
+    parseSequence: (owner, closeKind, element, done) => {
         items: ArrayBuilder.create()
+        separatorKind: null
+        separatorSpan: null
+        newlinePreceding: null
+        newlineFollowing: null
+        newlineSpan: null
         more: null
         read: () => {
             child(element, (value) => {
+                (separatorKind === null).ifFalse(() => {
+                    if(separatorKind == "LOGICAL_NEWLINE") {
+                        newlinePreceding = items.last()
+                        newlineFollowing = value
+                        newlineSpan = separatorSpan
+                    } else {
+                        facts.separator(owner, items.last(), separatorKind, separatorSpan, value)
+                    }
+                    separatorKind = null
+                    separatorSpan = null
+                })
                 items.add(value)
                 later(more)
             })
         }
         more = () => {
             if(cursor.at(Kinds.SEMICOLON)) {
-                cursor.advance()
+                token: cursor.advance()
+                if(collecting) {
+                    separatorKind = "SEMICOLON"
+                    separatorSpan = nodes.span(token.start, token.end)
+                }
                 later(read)
             } else {
+                if(newlineFollowing !== null) {
+                    facts.separator(owner, newlinePreceding,
+                        "LOGICAL_NEWLINE", newlineSpan, newlineFollowing)
+                    newlinePreceding = null
+                    newlineFollowing = null
+                    newlineSpan = null
+                }
                 if(cursor.at(Kinds.NEWLINE)) {
-                    cursor.skipNewlines()
+                    opening: cursor.current()
+                    closing: opening
+                    if(collecting) {
+                        while(cursor.at(Kinds.NEWLINE)) {
+                            closing = cursor.advance()
+                        }
+                    } else {
+                        cursor.skipNewlines()
+                    }
                     if(cursor.at(closeKind)) {
                         answer(done, items.toArray())
                     } else {
+                        if(collecting) {
+                            separatorKind = "LOGICAL_NEWLINE"
+                            separatorSpan = nodes.span(opening.start, closing.end)
+                        }
                         later(read)
                     }
                 } else {
@@ -177,7 +252,7 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
     }
     parseBracedBody = (done) => {
         open: expect(Kinds.LBRACE)
-        parseSequence(Kinds.RBRACE, parseExpression, (items) => {
+        parseSequence(CLOSURE_BODY, Kinds.RBRACE, parseExpression, (items) => {
             closing: expect(Kinds.RBRACE)
             answer(done, nodes.bracedBody(open, closing, items))
         })
@@ -198,7 +273,7 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
         first: cursor.current().start
         (parent === null).ifFalse(() => { first = parent.start })
         open: expect(Kinds.LBRACE)
-        parseSequence(Kinds.RBRACE, parseObjectItem, (items) => {
+        parseSequence(OBJECT_BODY, Kinds.RBRACE, parseObjectItem, (items) => {
             closing: expect(Kinds.RBRACE)
             answer(done, nodes.object(first, parent, items, open, closing))
         })
@@ -214,7 +289,7 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
     }
     parseMapTable: (done) => {
         open: expect(Kinds.LBRACE)
-        parseSequence(Kinds.RBRACE, parseMapEntry, (items) => {
+        parseSequence(MAP_CONSTRUCTION, Kinds.RBRACE, parseMapEntry, (items) => {
             closing: expect(Kinds.RBRACE)
             answer(done, nodes.mapTable(open, closing, items))
         })
@@ -223,8 +298,9 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
     newLabels: () => ({ seen: Map(); repeated: null })
     checkLabels: (labels) => {
         (labels.repeated === null).ifFalse(() => {
-            ParserErrors.signalParse(ParserErrors.DUPLICATE_ARGUMENT_LABEL,
-                labels.repeated.start, labels.repeated.end)
+            repeated: labels.repeated
+            failure(ParserErrors.DUPLICATE_ARGUMENT_LABEL, repeated.start, repeated.end,
+                () => { "Duplicate named argument: " + repeated.lexeme })
         })
     }
     parseArgument: (labels, done) => {
@@ -285,7 +361,8 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
     }
     registerParameter: (names, token) => {
         if(names.containsKey(token.lexeme)) {
-            ParserErrors.signalParse(ParserErrors.DUPLICATE_PARAMETER, token.start, token.end)
+            failure(ParserErrors.DUPLICATE_PARAMETER, token.start, token.end,
+                () => { "Expected a unique parameter name but found " + token.kind })
         } else {
             names[token.lexeme] = true
         }
@@ -663,9 +740,15 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
             operator: cursor.current()
             eligible: assignmentTargets
             code: ParserErrors.INVALID_ASSIGNMENT_TARGET
-            if(creation) { eligible = creationTargets; code = ParserErrors.INVALID_SLOT_TARGET }
+            expectation: "an assignment target before '='"
+            if(creation) {
+                eligible = creationTargets
+                code = ParserErrors.INVALID_SLOT_TARGET
+                expectation = "a slot-creation target before ':'"
+            }
             eligible.containsKey(target.kind).ifFalse(() => {
-                ParserErrors.signalParse(code, operator.start, operator.end)
+                failure(code, operator.start, operator.end,
+                    () => { "Expected " + expectation + " but found " + operator.kind })
             })
             cursor.advance()
             cursor.skipNewlines()
@@ -695,7 +778,7 @@ parse: (pieces, sourceSize, maxRecords, maxDepth) => {
         }
     }
     result: null
-    parseSequence(Kinds.EOF, parseExpression, (items) => {
+    parseSequence(PROGRAM, Kinds.EOF, parseExpression, (items) => {
         expect(Kinds.EOF)
         result = nodes.program(sourceSize, items)
     })

@@ -37,10 +37,14 @@ public final class ProtosLanguageServerMain {
     /** Runs one client-owned standard-LSP session over the supplied byte streams. */
     public static void run(InputStream input, OutputStream output) throws Exception {
         ProtosLanguageServer server = new ProtosLanguageServer(System::exit);
-        ProtosLanguageServerStdio.start(
-                        server,
-                        Objects.requireNonNull(input, "input"),
-                        Objects.requireNonNull(output, "output"))
-                .get();
+        try {
+            ProtosLanguageServerStdio.start(
+                            server,
+                            Objects.requireNonNull(input, "input"),
+                            Objects.requireNonNull(output, "output"))
+                    .get();
+        } finally {
+            server.closeAnalysis();
+        }
     }
 }

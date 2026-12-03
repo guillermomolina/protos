@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -24,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosLexicalCell;
@@ -613,7 +613,7 @@ final class ProtosPerf025FrameMaterializationSliceTest {
     private static Object run(Fixture fixture, String characters) {
         Source source = Source.newBuilder(ProtosLanguage.ID, characters, "perf025-frame.protos").build();
         CanonicalSequence canonical =
-                (CanonicalSequence) new Canonicalizer().canonicalize(new ProtosParser(characters).parseProgram());
+                (CanonicalSequence) new Canonicalizer().canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(
                         fixture.language,
                         source)

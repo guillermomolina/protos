@@ -17,11 +17,11 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
@@ -213,7 +213,7 @@ final class ProtosI115EachSelectionOrderingTest {
                 (CanonicalSequence)
                         new Canonicalizer()
                                 .canonicalize(
-                                        new ProtosParser(characters).parseProgram());
+                                        ProtosTestFrontend.parse(characters));
 
         return new CanonicalToBytecodeLowerer(
                         LANGUAGE_REF.get(null), source)

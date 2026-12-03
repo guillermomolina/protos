@@ -28,10 +28,12 @@ import static com.guillermomolina.protos.documentation.ProtosDocumentationModel.
 import static com.guillermomolina.protos.documentation.ProtosDocumentationModel.Symbol;
 import static com.guillermomolina.protos.documentation.ProtosDocumentationModel.SymbolIdentity;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
+import com.guillermomolina.protos.lexer.LexicalError;
+import com.guillermomolina.protos.lexer.LineCommentOccurrence;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceCall;
 import com.guillermomolina.protos.parser.ast.SurfaceClosure;
 import com.guillermomolina.protos.parser.ast.SurfaceIntrinsic;
@@ -160,38 +162,41 @@ public final class ProtosStandardLibraryDocumentationExtractor {
         int documentedModules = 0;
         int documentedSymbols = 0;
 
-        for (Path sourcePath : sources) {
-            Path realSource = sourcePath.toRealPath();
-            if (!realSource.startsWith(realLibraryRoot)) {
-                throw new IOException("Standard Library source escaped protos/lib: " + sourcePath);
-            }
+        // One analysis owner recognizes every source of this extraction and is closed with it.
+        try (ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore()) {
+            for (Path sourcePath : sources) {
+                Path realSource = sourcePath.toRealPath();
+                if (!realSource.startsWith(realLibraryRoot)) {
+                    throw new IOException("Standard Library source escaped protos/lib: " + sourcePath);
+                }
 
-            Path relativeLibraryPath = libraryRoot.relativize(sourcePath);
-            validateNoCaseFoldAmbiguity(libraryRoot, relativeLibraryPath);
-            String logicalName = logicalModuleName(relativeLibraryPath);
-            String moduleName = "std:" + logicalName;
-            StandardModuleIdentity moduleIdentity = new StandardModuleIdentity(moduleName);
+                Path relativeLibraryPath = libraryRoot.relativize(sourcePath);
+                validateNoCaseFoldAmbiguity(libraryRoot, relativeLibraryPath);
+                String logicalName = logicalModuleName(relativeLibraryPath);
+                String moduleName = "std:" + logicalName;
+                StandardModuleIdentity moduleIdentity = new StandardModuleIdentity(moduleName);
 
-            Path repositoryRelativePath = root.relativize(sourcePath.toAbsolutePath().normalize());
-            String sourcePathText = slashPath(repositoryRelativePath);
-            String source = Files.readString(sourcePath, StandardCharsets.UTF_8);
-            ParsedModule parsed = parseModule(source, moduleIdentity, sourcePathText);
+                Path repositoryRelativePath = root.relativize(sourcePath.toAbsolutePath().normalize());
+                String sourcePathText = slashPath(repositoryRelativePath);
+                String source = Files.readString(sourcePath, StandardCharsets.UTF_8);
+                ParsedModule parsed = parseModule(analysis, source, moduleIdentity, sourcePathText);
 
-            modules.add(parsed.module());
-            symbols.addAll(parsed.symbols());
+                modules.add(parsed.module());
+                symbols.addAll(parsed.symbols());
 
-            if (parsed.module().documentation() == null) {
-                missingModules.add(moduleName);
-            } else {
-                documentedModules++;
-            }
-
-            for (Symbol symbol : parsed.symbols()) {
-                String symbolName = moduleName + "::" + symbol.identity().slotName();
-                if (symbol.documentation() == null) {
-                    missingSymbols.add(symbolName);
+                if (parsed.module().documentation() == null) {
+                    missingModules.add(moduleName);
                 } else {
-                    documentedSymbols++;
+                    documentedModules++;
+                }
+
+                for (Symbol symbol : parsed.symbols()) {
+                    String symbolName = moduleName + "::" + symbol.identity().slotName();
+                    if (symbol.documentation() == null) {
+                        missingSymbols.add(symbolName);
+                    } else {
+                        documentedSymbols++;
+                    }
                 }
             }
         }
@@ -257,18 +262,20 @@ public final class ProtosStandardLibraryDocumentationExtractor {
     }
 
     private static ParsedModule parseModule(
+            ProtosStaticAnalysisCore analysis,
             String source,
             StandardModuleIdentity moduleIdentity,
             String sourcePath) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        ToolingProjection tooling = analysis.frontend().recognizeTooling(source);
+        SurfaceSequence program = tooling.program();
         List<TopLevelSlot> topLevelSlots = topLevelSlots(program);
 
         String moduleDocumentation =
-                ProtosSourceDocumentation.moduleDocumentation(source);
+                ProtosSourceDocumentation.moduleDocumentation(source, tooling);
 
         Map<Integer, String> symbolDocumentation = new HashMap<>();
         for (ProtosSourceDocumentation.SlotDocumentation documented :
-                ProtosSourceDocumentation.slotDocumentation(source)) {
+                ProtosSourceDocumentation.slotDocumentation(source, tooling)) {
             symbolDocumentation.put(
                     documented.owner().span().startOffset(),
                     documented.documentation());
@@ -288,7 +295,8 @@ public final class ProtosStandardLibraryDocumentationExtractor {
                     new SourceProvenance(sourcePath, sourceRange(source, slot.expressionSpan()));
             symbols.add(new Symbol(identity, documentation, provenance, callable));
         }
-        symbols.addAll(standardMemberSymbols(source, moduleIdentity, sourcePath, topLevelSlots));
+        symbols.addAll(standardMemberSymbols(
+                analysis, source, tooling, moduleIdentity, sourcePath, topLevelSlots));
         symbols.sort(Comparator.comparingInt(symbol -> symbol.source().range().startLine()));
         return new ParsedModule(module, List.copyOf(symbols));
     }
@@ -303,12 +311,14 @@ public final class ProtosStandardLibraryDocumentationExtractor {
      * with no callable, whose provenance is the comment itself.</p>
      */
     private static List<Symbol> standardMemberSymbols(
+            ProtosStaticAnalysisCore analysis,
             String source,
+            ToolingProjection tooling,
             StandardModuleIdentity moduleIdentity,
             String sourcePath,
             List<TopLevelSlot> topLevelSlots) {
-        List<ProtosLexer.LineCommentOccurrence> comments = new ArrayList<>();
-        new ProtosLexer(source).tokenizeOccurrences(comments::add);
+        List<LineCommentOccurrence> comments =
+                ProtosSourceDocumentation.lineComments(source, tooling);
 
         Set<String> slotNames = new HashSet<>();
         for (TopLevelSlot slot : topLevelSlots) {
@@ -317,7 +327,7 @@ public final class ProtosStandardLibraryDocumentationExtractor {
 
         Set<String> declared = new HashSet<>();
         List<Symbol> symbols = new ArrayList<>();
-        for (ProtosLexer.LineCommentOccurrence comment : comments) {
+        for (LineCommentOccurrence comment : comments) {
             String text = comment.text();
             if (!text.startsWith("%")) {
                 continue;
@@ -339,7 +349,7 @@ public final class ProtosStandardLibraryDocumentationExtractor {
             }
             String name = body.substring(0, separator).strip();
             String documentation = body.substring(separator + 1).strip();
-            if (!isSlotIdentifier(name)) {
+            if (!isSlotIdentifier(analysis, name)) {
                 throw new IllegalArgumentException(
                         "`//% @standard-member` name is not a slot identifier in "
                                 + sourcePath + ": " + name);
@@ -382,14 +392,14 @@ public final class ProtosStandardLibraryDocumentationExtractor {
     }
 
     /** True when {@code name} lexes as exactly one ordinary identifier spelled identically. */
-    private static boolean isSlotIdentifier(String name) {
+    private static boolean isSlotIdentifier(ProtosStaticAnalysisCore analysis, String name) {
         if (name.isEmpty()) {
             return false;
         }
         List<TokenOccurrence> tokens;
         try {
-            tokens = new ProtosLexer(name).tokenizeOccurrences();
-        } catch (RuntimeException invalid) {
+            tokens = analysis.frontend().recognizeLexical(name).tokens();
+        } catch (LexicalError invalid) {
             return false;
         }
         List<TokenOccurrence> significant = tokens.stream()

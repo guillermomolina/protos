@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -23,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -458,7 +458,7 @@ class CanonicalMapConstructionExecutionTest {
         Source source = Source.newBuilder(ProtosLanguage.ID, characters, "map-construction.protos").build();
         CanonicalSequence sequence =
                 (CanonicalSequence)
-                        new Canonicalizer().canonicalize(new ProtosParser(characters).parseProgram());
+                        new Canonicalizer().canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(LANGUAGE_REF.get(null), source).lowerRoot(sequence);
     }
 }

@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -25,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -756,7 +756,7 @@ final class ProtosPerf026B2BooleanInlineCallbackTest {
         CanonicalSequence sequence =
                 (CanonicalSequence)
                         new Canonicalizer()
-                                .canonicalize(new ProtosParser(characters).parseProgram());
+                                .canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(LANGUAGE_REF.get(null), source)
                 .lowerRoot(sequence);
     }

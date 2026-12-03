@@ -20,6 +20,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Parser: import("std:source/parser")
+Lexer: import("std:source/lexer")
 Support: import("./ParserSupport.protos")
 
 require: (condition) => {
@@ -245,6 +246,40 @@ tests: [
         program: Support.root(source)
         require(program.expressions.size() == 5)
         require(program.expressions[1].receiver.name == "import")
+    }),
+    Test("a retaining result still owns exactly root, source and pieces", () => {
+        result: Parser.parse("a; b\n{ c } until(d)", retainSource: true)
+        Support.ownsExactly(result, ["root", "source", "pieces"])
+        Support.checkTree(result.root, result.source.size())
+    }),
+    Test("supplementary scalars and mixed line endings keep scalar coordinates", () => {
+        source: "a\r\n'\u{1F600}'\rb\n\u{10437}\r\n"
+        program: Support.root(source)
+        require(program.expressions.size() == 4)
+        spanIs(program.expressions[0], 0, 1)
+        spanIs(program.expressions[1], 3, 6)
+        require(program.expressions[1].value == "\u{1F600}")
+        spanIs(program.expressions[2], 7, 8)
+        spanIs(program.expressions[3], 9, 10)
+        spanIs(program, 0, source.size())
+        require(source.size() == 12)
+    }),
+    Test("public lexical, syntax and recovery diagnostics own exactly code, start and end", () => {
+        for(text in ["12__34", "'\\q'", "a ~~> b", "0x1G", "'\\u{110000}'"]) {
+            lexical: Assertions.signals(Lexer.LexicalError, () => { Parser.parse(text) })
+            Support.ownsExactly(lexical, ["code", "start", "end"])
+            strict: Assertions.signals(Lexer.LexicalError, () => { Lexer.lex(text) })
+            Support.ownsExactly(strict, ["code", "start", "end"])
+        }
+        for(text in ["1 + )", "f(1, ", "(a, a) => a", "f(x: 1, x: 2)"]) {
+            syntax: Assertions.signals(Parser.ParseError, () => { Parser.parse(text) })
+            Support.ownsExactly(syntax, ["code", "start", "end"])
+        }
+        recovered: Lexer.lex("12__34 '\\q' a ~~> b /* x", recover: true)
+        require(recovered.diagnostics.size() == 4)
+        for(diagnostic in recovered.diagnostics) {
+            Support.ownsExactly(diagnostic, ["code", "start", "end"])
+        }
     })
 ]
 tests.freeze()

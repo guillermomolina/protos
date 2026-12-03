@@ -669,20 +669,16 @@
             </build>
         </profile>
         <!--
-            I190-A focused Native acceptance (explicit, test-only): one separate executable
-            target/i190-a/native/protos-i190-a-probe whose main class is the experimental
-            ProtosI190AFrontendProbe, built from the normal product classes and resources plus
-            only the I190-A probe and helper test classes. The production native profile, its
-            artifact identity and its initialization policy are not affected; target/native/protos
-            is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
+            Protos frontend Native acceptance (explicit, test-only): one separate executable
+            target/i190-a/native/protos-i190-a-probe whose main class is the maintenance and
+            acceptance probe ProtosI190AFrontendProbe of the production Protos compiler frontend,
+            built from the normal product classes and resources plus only the probe, its test
+            owner adapter and the temporary test-only differential oracle classes. The production
+            native profile, its artifact identity and its initialization policy are not affected;
+            target/native/protos is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
 
-            The isolated poison executable reuses this profile without restaging or recompiling:
-            the launcher (scripts/i190-a.py accept phase native-poison) copies the staged native
-            classes and init args into target/i190-a/poison-native, overlays the poisoned legacy
-            frontend classes, and links them with native:compile-no-fork@build-i190-a-probe,
-            selecting -Dprotos.i190a.directory, -Dprotos.i190a.classes,
-            -Dprotos.i190a.nativeOutput and -Dprotos.i190a.imageName, so neither the staged
-            product classes nor target/i190-a/native/protos-i190-a-probe are replaced.
+            -Dprotos.i190a.directory, -Dprotos.i190a.classes, -Dprotos.i190a.nativeOutput and
+            -Dprotos.i190a.imageName select the staging and output locations;
             -Dprotos.i190a.skipStaging=true skips the staging step when package is used.
         -->
         <profile>
@@ -717,9 +713,11 @@
                                         <copy todir="${protos.i190a.classes}">
                                             <fileset dir="${project.build.testOutputDirectory}">
                                                 <include name="com/guillermomolina/protos/execution/ProtosI190AFrontendProbe*.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend$*.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AGuestSurfaceProjection*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosFrontendTestOwner*.class"/>
+                                                <include name="com/guillermomolina/protos/lexer/HandwrittenLexerOracle*.class"/>
+                                                <include name="com/guillermomolina/protos/lexer/Unicode*.class"/>
+                                                <include name="com/guillermomolina/protos/parser/HandwrittenParserOracle*.class"/>
+                                                <include name="com/guillermomolina/protos/parser/HandwrittenOracleTokenCursor*.class"/>
                                             </fileset>
                                         </copy>
                                         <mkdir dir="${protos.i190a.classes}/META-INF/native-image/com.guillermomolina/protos-i190-a"/>
@@ -756,8 +754,8 @@
                             <classesDirectory>${protos.i190a.classes}</classesDirectory>
                             <buildArgs>
                                 <buildArg>-march=compatibility</buildArg>
-                                <buildArg>-H:+CopyLanguageResources</buildArg>
-                                <buildArg>-H:-IncludeLanguageResources</buildArg>
+                                <buildArg>-H:-CopyLanguageResources</buildArg>
+                                <buildArg>-H:+IncludeLanguageResources</buildArg>
                                 <buildArg>@${protos.i190a.directory}/native-image-init.args</buildArg>
                                 <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
                                 <buildArg>--initialize-at-run-time=com.guillermomolina.protos.execution.ProtosNioCapturedTreeFilesystemBackend</buildArg>

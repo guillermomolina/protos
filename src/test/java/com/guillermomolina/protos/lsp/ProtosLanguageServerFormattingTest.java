@@ -66,7 +66,7 @@ class ProtosLanguageServerFormattingTest {
     @Test
     void changedSourceYieldsOneFullDocumentEditOverTheOpenSnapshot() {
         List<ProtosDocumentSnapshot> seen = new ArrayList<>();
-        ProtosLanguageServer server = server(snapshot -> {
+        ProtosLanguageServer server = server((analysis, snapshot) -> {
             seen.add(snapshot);
             return success("value: 1\n");
         });
@@ -83,7 +83,7 @@ class ProtosLanguageServerFormattingTest {
     @Test
     void fullDocumentRangeEndsAtExactUtf16PositionOfMultilineSource() {
         String source = "a:1\r\nb: \"\u00e9\uD83D\uDE00\"\nc:3";
-        ProtosLanguageServer server = server(snapshot -> success("formatted\n"));
+        ProtosLanguageServer server = server((analysis, snapshot) -> success("formatted\n"));
         server.textDocuments().didOpen(open(URI, 1, source));
 
         List<? extends TextEdit> edits = format(server, URI, options(4, true));
@@ -98,18 +98,18 @@ class ProtosLanguageServerFormattingTest {
 
     @Test
     void unchangedFailedAndUnopenedDocumentsYieldNoEdits() {
-        ProtosLanguageServer unchanged = server(snapshot -> success(snapshot.characters()));
+        ProtosLanguageServer unchanged = server((analysis, snapshot) -> success(snapshot.characters()));
         unchanged.textDocuments().didOpen(open(URI, 1, "value: 1\n"));
         assertEquals(List.of(), format(unchanged, URI, options(4, true)));
 
-        ProtosLanguageServer failed = server(snapshot -> new ProtosWholeDocumentFormatter.Result(
+        ProtosLanguageServer failed = server((analysis, snapshot) -> new ProtosWholeDocumentFormatter.Result(
                 ProtosWholeDocumentFormatter.Status.FAILURE,
                 snapshot.characters(),
                 java.util.Optional.of("parse failure")));
         failed.textDocuments().didOpen(open(URI, 1, "foo("));
         assertEquals(List.of(), format(failed, URI, options(4, true)));
 
-        ProtosLanguageServer unopened = server(snapshot -> {
+        ProtosLanguageServer unopened = server((analysis, snapshot) -> {
             throw new AssertionError("unopened documents must not be formatted");
         });
         assertEquals(List.of(), format(unopened, URI, options(4, true)));
@@ -118,7 +118,7 @@ class ProtosLanguageServerFormattingTest {
     @Test
     void staleSnapshotResultIsNotReturned() {
         ProtosLanguageServer[] holder = new ProtosLanguageServer[1];
-        holder[0] = server(snapshot -> {
+        holder[0] = server((analysis, snapshot) -> {
             // The open document advances while the formatter is in flight.
             holder[0].textDocuments().didChange(change(URI, 2, "other:2"));
             return success("value: 1\n");
@@ -134,7 +134,7 @@ class ProtosLanguageServerFormattingTest {
     @Test
     void internalFormatterFailureCompletesRequestExceptionally() {
         IllegalStateException failure = new IllegalStateException("formatter bootstrap failed");
-        ProtosLanguageServer server = server(snapshot -> {
+        ProtosLanguageServer server = server((analysis, snapshot) -> {
             throw failure;
         });
         server.textDocuments().didOpen(open(URI, 1, "value:1"));

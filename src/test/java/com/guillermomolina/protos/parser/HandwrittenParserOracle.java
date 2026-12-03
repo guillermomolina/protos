@@ -17,7 +17,6 @@
 
 package com.guillermomolina.protos.parser;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
 import com.guillermomolina.protos.parser.ast.SurfaceArgument;
@@ -55,30 +54,36 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-public final class ProtosParser {
-    private final TokenCursor cursor;
-    private final ProtosParserSourceFacts.Builder sourceFacts;
+/**
+ * Temporary test-only differential oracle: the former handwritten Java parser, kept only so the
+ * existing differential tests can compare it with the production Protos parser until the first
+ * integrated acceptance gate. No production code refers to it and it is never the implementation
+ * under test.
+ */
+public final class HandwrittenParserOracle {
+    private final HandwrittenOracleTokenCursor cursor;
+    private final SourceFactsBuilder sourceFacts;
 
-    public ProtosParser(String source) {
-        this(new ProtosLexer(source).tokenizeOccurrences(), null);
+    public HandwrittenParserOracle(String source) {
+        this(new com.guillermomolina.protos.lexer.HandwrittenLexerOracle(source).tokenizeOccurrences(), null);
     }
 
-    ProtosParser(List<TokenOccurrence> tokens) {
+    HandwrittenParserOracle(List<TokenOccurrence> tokens) {
         this(tokens, null);
     }
 
-    public static ProtosParser forTooling(
+    public static HandwrittenParserOracle forTooling(
             List<TokenOccurrence> tokens,
-            ProtosParserSourceFacts.Builder sourceFacts) {
-        return new ProtosParser(
+            SourceFactsBuilder sourceFacts) {
+        return new HandwrittenParserOracle(
                 java.util.Objects.requireNonNull(tokens, "tokens"),
                 java.util.Objects.requireNonNull(sourceFacts, "sourceFacts"));
     }
 
-    private ProtosParser(
+    private HandwrittenParserOracle(
             List<TokenOccurrence> tokens,
-            ProtosParserSourceFacts.Builder sourceFacts) {
-        cursor = new TokenCursor(tokens);
+            SourceFactsBuilder sourceFacts) {
+        cursor = new HandwrittenOracleTokenCursor(tokens);
         this.sourceFacts = sourceFacts;
     }
 
@@ -780,7 +785,7 @@ public final class ProtosParser {
     }
 
     private TokenOccurrence consumeMemberName() {
-        if (TokenCursor.isMemberName(cursor.current().token().type())) {
+        if (HandwrittenOracleTokenCursor.isMemberName(cursor.current().token().type())) {
             return cursor.advance();
         }
         throw ParseError.expected("a member name", cursor.current());
@@ -1263,5 +1268,102 @@ public final class ProtosParser {
         return new SourceSpan(
                 expressions.get(0).span().startOffset(),
                 expressions.get(expressions.size() - 1).span().endOffset());
+    }
+
+    public static final class SourceFactsBuilder {
+        private final List<ProtosParserSourceFacts.SequenceSeparatorFact> sequenceSeparators =
+                new ArrayList<>();
+        private final List<ProtosParserSourceFacts.SingleParameterClosureSourceForm> singleParameterClosureForms =
+                new ArrayList<>();
+        private final List<ProtosParserSourceFacts.TrailingClosureOrigin> trailingClosureOrigins =
+                new ArrayList<>();
+        private final List<ProtosParserSourceFacts.ContextualElseOrigin> contextualElseOrigins =
+                new ArrayList<>();
+        private final List<ProtosParserSourceFacts.ContextualUntilOrigin> contextualUntilOrigins =
+                new ArrayList<>();
+
+        public void recordExpressionSeparator(
+                ProtosParserSourceFacts.SequenceContext context,
+                SurfaceExpression preceding,
+                ProtosParserSourceFacts.SequenceSeparatorKind kind,
+                SourceSpan separatorSpan,
+                SurfaceExpression following) {
+            sequenceSeparators.add(
+                    new ProtosParserSourceFacts.SequenceSeparatorFact(
+                            context,
+                            new ProtosParserSourceFacts.ExpressionElement(preceding),
+                            kind,
+                            separatorSpan,
+                            new ProtosParserSourceFacts.ExpressionElement(following)));
+        }
+
+        public void recordObjectItemSeparator(
+                SurfaceObjectItem preceding,
+                ProtosParserSourceFacts.SequenceSeparatorKind kind,
+                SourceSpan separatorSpan,
+                SurfaceObjectItem following) {
+            sequenceSeparators.add(
+                    new ProtosParserSourceFacts.SequenceSeparatorFact(
+                            ProtosParserSourceFacts.SequenceContext.OBJECT_BODY,
+                            new ProtosParserSourceFacts.ObjectItemElement(preceding),
+                            kind,
+                            separatorSpan,
+                            new ProtosParserSourceFacts.ObjectItemElement(following)));
+        }
+
+        public void recordMapEntrySeparator(
+                SurfaceMapConstruction.Entry preceding,
+                ProtosParserSourceFacts.SequenceSeparatorKind kind,
+                SourceSpan separatorSpan,
+                SurfaceMapConstruction.Entry following) {
+            sequenceSeparators.add(
+                    new ProtosParserSourceFacts.SequenceSeparatorFact(
+                            ProtosParserSourceFacts.SequenceContext.MAP_CONSTRUCTION,
+                            new ProtosParserSourceFacts.MapEntryElement(preceding),
+                            kind,
+                            separatorSpan,
+                            new ProtosParserSourceFacts.MapEntryElement(following)));
+        }
+
+        public void recordSingleParameterClosureForm(
+                SurfaceClosure closure,
+                ProtosParserSourceFacts.SingleParameterClosureForm form) {
+            singleParameterClosureForms.add(
+                    new ProtosParserSourceFacts.SingleParameterClosureSourceForm(closure, form));
+        }
+
+        public void recordTrailingClosureOrigin(
+                SurfaceExpression owner,
+                SurfaceClosure closure) {
+            trailingClosureOrigins.add(new ProtosParserSourceFacts.TrailingClosureOrigin(owner, closure));
+        }
+
+        public void recordContextualElseOrigin(
+                SurfaceContextualIf owner,
+                SourceSpan elseSpan,
+                SurfaceClosure falseBranch) {
+            contextualElseOrigins.add(
+                    new ProtosParserSourceFacts.ContextualElseOrigin(owner, elseSpan, falseBranch));
+        }
+
+        public void recordContextualUntilOrigin(SurfaceContextualUntil owner) {
+            contextualUntilOrigins.add(
+                    new ProtosParserSourceFacts.ContextualUntilOrigin(
+                            owner,
+                            owner.body(),
+                            owner.untilSpan(),
+                            new SourceSpan(
+                                    owner.untilSpan().startOffset(),
+                                    owner.span().endOffset())));
+        }
+
+        public ProtosParserSourceFacts build() {
+            return ProtosParserSourceFacts.of(
+                    sequenceSeparators,
+                    singleParameterClosureForms,
+                    trailingClosureOrigins,
+                    contextualElseOrigins,
+                    contextualUntilOrigins);
+        }
     }
 }

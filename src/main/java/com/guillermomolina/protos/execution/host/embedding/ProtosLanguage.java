@@ -50,8 +50,7 @@ import org.graalvm.options.OptionStability;
         id = ProtosLanguage.ID,
         name = "Protos",
         defaultMimeType = ProtosLanguage.MIME_TYPE,
-        characterMimeTypes = ProtosLanguage.MIME_TYPE,
-        internalResources = ProtosCoreResource.class)
+        characterMimeTypes = ProtosLanguage.MIME_TYPE)
 @Option.Group(ProtosLanguage.ID)
 public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext> {
     public static final String ID = "protos";
@@ -170,20 +169,24 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
 
     /**
      * Context close: terminates the embedded Process, if one was created, while the Context can
-     * still be entered (PROCESS_IO.md §28 Process-Control Boundary).
+     * still be entered (PROCESS_IO.md §28 Process-Control Boundary), then closes the private
+     * compiler Context of this Context's frontend, if one was created.
      */
     @Override
     protected void finalizeContext(ProtosLanguageContext context) {
         context.finalizeEmbeddedProcess();
+        context.finalizeCompilerFrontend();
     }
 
     /**
      * Last close step, reached also when a cancelled or exiting close skips finalization: the
-     * embedded Process admits nothing more and its carriers are stopped without waiting.
+     * embedded Process admits nothing more and its carriers are stopped without waiting, and the
+     * compiler frontend releases its references.
      */
     @Override
     protected void disposeContext(ProtosLanguageContext context) {
         context.disposeEmbeddedProcess();
+        context.disposeCompilerFrontend();
     }
 
     String languageHomeForRuntime() {
@@ -207,9 +210,8 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             throw new IllegalArgumentException(
                     "Protos top-level parsing does not accept host argument names");
         }
-        // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context
-        // selects recognition: the production parser unless an I190-A experiment installed an
-        // owner-local recognizer on that Context.
+        // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context's
+        // own Protos compiler frontend recognizes the source.
         return new ProtosHostEvalRootNode(
                         this,
                         sourceCompiler.compileFor(

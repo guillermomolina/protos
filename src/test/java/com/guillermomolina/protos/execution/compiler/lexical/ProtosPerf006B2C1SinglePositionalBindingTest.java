@@ -16,8 +16,8 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.*;
@@ -77,7 +77,7 @@ final class ProtosPerf006B2C1SinglePositionalBindingTest {
         return new ProtosClosureValue(d, c.lexicalContextsForClosureCapture(), c.receiver(), c.methodHome().orElse(null), c.returnHome().orElse(null), c.prelude().orElseThrow(), p);
     }
     private static CanonicalClosure closureDefinition(String s) { return assertInstanceOf(CanonicalClosure.class, canonicalize(s).expressions().get(0)); }
-    private static CanonicalSequence canonicalize(String s) { return (CanonicalSequence)new Canonicalizer().canonicalize(new ProtosParser(s).parseProgram()); }
+    private static CanonicalSequence canonicalize(String s) { return (CanonicalSequence)new Canonicalizer().canonicalize(ProtosTestFrontend.parse(s)); }
     private static ProtosActivation moduleActivation() {
         synchronized (com.guillermomolina.protos.runtime.ProtosObjectValue.rootObject()) {
             ProtosStandardObjectProtocol.install();

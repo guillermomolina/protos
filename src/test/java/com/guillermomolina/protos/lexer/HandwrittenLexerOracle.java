@@ -22,7 +22,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Lexer for the Protos Core v0.1 lexical grammar.
+ * Temporary test-only differential oracle: the former handwritten Java lexer, kept only so the
+ * existing differential tests can compare it with the production Protos lexer until the first
+ * integrated acceptance gate. No production code refers to it and it is never the implementation
+ * under test.
+ *
+ * <p>Lexer for the Protos Core v0.1 lexical grammar.
  *
  * <p>
  * The lexer is deliberately position-independent: parser context never changes
@@ -33,7 +38,7 @@ import java.util.Map;
  * maximal munch.
  * </p>
  */
-public final class ProtosLexer {
+public final class HandwrittenLexerOracle {
     private static final Map<String, TokenType> RESERVED_WORDS = Map.of(
             "this", TokenType.THIS,
             "context", TokenType.CONTEXT,
@@ -71,46 +76,7 @@ public final class ProtosLexer {
     private final String source;
     private int pos;
 
-    /**
-     * Raw ordinary line-comment occurrence exposed only to opt-in tooling.
-     *
-     * <p>The text excludes the leading {@code //}; the span includes the full
-     * comment and excludes the logical newline.</p>
-     */
-    public record LineCommentOccurrence(
-            String text,
-            com.guillermomolina.protos.source.SourceSpan span) {
-        public LineCommentOccurrence {
-            java.util.Objects.requireNonNull(text, "text");
-            java.util.Objects.requireNonNull(span, "span");
-        }
-    }
-
-    /**
-     * Tooling-only trivia categories absent from the ordinary token stream.
-     */
-    public enum TriviaKind {
-        HORIZONTAL_WHITESPACE,
-        LINE_COMMENT,
-        BLOCK_COMMENT
-    }
-
-    /**
-     * One tooling-only trivia occurrence in the immutable source input.
-     *
-     * <p>The span is the sole raw-source authority. The occurrence deliberately
-     * does not copy the source spelling.</p>
-     */
-    public record TriviaOccurrence(
-            TriviaKind kind,
-            com.guillermomolina.protos.source.SourceSpan span) {
-        public TriviaOccurrence {
-            java.util.Objects.requireNonNull(kind, "kind");
-            java.util.Objects.requireNonNull(span, "span");
-        }
-    }
-
-    public ProtosLexer(String source) {
+    public HandwrittenLexerOracle(String source) {
         this.source = source == null ? "" : source;
     }
 
@@ -819,33 +785,5 @@ public final class ProtosLexer {
     }
 
     private record StructuralIndentation(String prefix, int trailingLineStart) {
-    }
-
-    public static final class LexicalError extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        /** Source offset reported by the lexer, or -1 when unknown. */
-        private final int offset;
-
-        public LexicalError(String message) {
-            this(message, -1);
-        }
-
-        /**
-         * @param offset the UTF-16 source offset the lexer reports for this
-         *               error; it is already part of the message text
-         */
-        public LexicalError(String message, int offset) {
-            super(message);
-            this.offset = offset;
-        }
-
-        /**
-         * Returns the UTF-16 source offset reported by the lexer, so tooling
-         * never has to recover it from the message text.
-         */
-        public java.util.OptionalInt offset() {
-            return offset < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(offset);
-        }
     }
 }

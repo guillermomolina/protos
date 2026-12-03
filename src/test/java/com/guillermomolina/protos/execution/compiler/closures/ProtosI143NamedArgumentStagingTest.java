@@ -17,12 +17,12 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalCall;
@@ -117,7 +117,7 @@ class ProtosI143NamedArgumentStagingTest {
 
     private static CanonicalCall call(String source) {
         SurfaceSequence surface =
-                new ProtosParser(source).parseProgram();
+                ProtosTestFrontend.parse(source);
 
         return assertInstanceOf(
                 CanonicalCall.class,

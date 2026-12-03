@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.guillermomolina.protos.analysis.ProtosStaticMemberCompletionSite;
@@ -30,6 +31,7 @@ final class ProtosReplSourceCompletionTest {
             String pending, String line, int cursor,
             String... liveNames) {
         return ProtosReplSourceCompletion.complete(
+                ProtosTestFrontend.analysis(),
                 pending, line, cursor, List.of(liveNames));
     }
 
@@ -45,6 +47,7 @@ final class ProtosReplSourceCompletionTest {
             String pending, String line, int cursor,
             ProtosReplSourceCompletion.MemberName... names) {
         return ProtosReplSourceCompletion.complete(
+                ProtosTestFrontend.analysis(),
                 pending, line, cursor,
                 () -> {
                     throw new AssertionError("lexical provider used for a selector");
@@ -182,6 +185,7 @@ final class ProtosReplSourceCompletionTest {
         AtomicInteger observed = new AtomicInteger();
         List<ProtosStaticMemberCompletionSite> sites = new ArrayList<>();
         var result = ProtosReplSourceCompletion.complete(
+                ProtosTestFrontend.analysis(),
                 "", "object.mem", 10,
                 () -> List.of("memberLexical"),
                 site -> {
@@ -277,6 +281,7 @@ final class ProtosReplSourceCompletionTest {
                 "context.me", "\"dog.me\"", "// dog.me",
                 "dog.me = 1", "array[0].me")) {
             var result = ProtosReplSourceCompletion.complete(
+                    ProtosTestFrontend.analysis(),
                     "", line, line.endsWith(")") || line.endsWith("1")
                             ? line.indexOf("me") + 2
                             : line.length(),
@@ -298,6 +303,7 @@ final class ProtosReplSourceCompletionTest {
     void lexicalPathIsUnchangedAndNeverAsksForSelectors() {
         AtomicInteger selectors = new AtomicInteger();
         var withProvider = ProtosReplSourceCompletion.complete(
+                ProtosTestFrontend.analysis(),
                 "", "f: (first, second) => fir", 25,
                 () -> List.of("fire", "first"),
                 site -> {

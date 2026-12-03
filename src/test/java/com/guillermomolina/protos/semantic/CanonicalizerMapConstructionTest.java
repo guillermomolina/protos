@@ -17,10 +17,10 @@
 
 package com.guillermomolina.protos.semantic;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.semantic.ast.CanonicalLookup;
 import com.guillermomolina.protos.semantic.ast.CanonicalMapConstruction;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -34,12 +34,10 @@ class CanonicalizerMapConstructionTest {
         CanonicalSequence program = assertInstanceOf(
                 CanonicalSequence.class,
                 canonicalizer.canonicalize(
-                        new ProtosParser(
-                                        "%{\n"
+                        ProtosTestFrontend.parse("%{\n"
                                                 + "  key: value\n"
                                                 + "  other: next\n"
-                                                + "}")
-                                .parseProgram()));
+                                                + "}")));
 
         CanonicalMapConstruction map = assertInstanceOf(
                 CanonicalMapConstruction.class,

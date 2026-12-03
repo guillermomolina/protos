@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.documentation;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,14 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.documentation.ProtosDocumentationModel.StandardModuleIdentity;
 import com.guillermomolina.protos.documentation.ProtosDocumentationModel.Symbol;
-import com.guillermomolina.protos.lexer.ProtosLexer;
-import com.guillermomolina.protos.lexer.ProtosLexer.LineCommentOccurrence;
+import com.guillermomolina.protos.lexer.LineCommentOccurrence;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,11 +48,11 @@ class ProtosStandardLibraryDocumentationExtractorTest {
     @Test
     void lineCommentObservationIsOptInAndTokenStable() {
         String source = "value: 1 // ordinary\n//! module docs\n";
-        List<TokenOccurrence> ordinary = new ProtosLexer(source).tokenizeOccurrences();
+        List<TokenOccurrence> ordinary = ProtosTestFrontend.tokenOccurrences(source);
 
-        List<LineCommentOccurrence> comments = new ArrayList<>();
-        List<TokenOccurrence> observed =
-                new ProtosLexer(source).tokenizeOccurrences(comments::add);
+        var tooling = ProtosTestFrontend.tooling(source);
+        List<LineCommentOccurrence> comments = ProtosSourceDocumentation.lineComments(source, tooling);
+        List<TokenOccurrence> observed = tooling.tokens();
 
         assertEquals(ordinary, observed);
         assertEquals(2, comments.size());

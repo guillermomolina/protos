@@ -20,6 +20,7 @@ package com.guillermomolina.protos.lsp;
 import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
 import com.guillermomolina.protos.analysis.ProtosDocumentSymbol;
 import com.guillermomolina.protos.analysis.ProtosDocumentSymbols;
+import com.guillermomolina.protos.analysis.ProtosStaticAnalysisCore;
 import com.guillermomolina.protos.analysis.ProtosStaticAnalysisSession;
 import com.guillermomolina.protos.analysis.ProtosStaticCompletionResult;
 import com.guillermomolina.protos.analysis.ProtosStaticDefinitionResult;
@@ -116,6 +117,11 @@ final class ProtosTextDocumentService implements TextDocumentService {
     private volatile LanguageClient client;
     private volatile boolean hierarchicalDocumentSymbolsEnabled;
     private volatile Predicate<String> navigationSourceAuthority = ignored -> false;
+
+    /** The analysis core of the server's shared session. */
+    ProtosStaticAnalysisCore analysisCore() {
+        return session.core();
+    }
 
     ProtosTextDocumentService(ProtosStaticAnalysisSession session) {
         this(session, ProtosLspDocumentFormatter.toolchain());
@@ -234,7 +240,7 @@ final class ProtosTextDocumentService implements TextDocumentService {
 
         ProtosWholeDocumentFormatter.Result result;
         try {
-            result = documentFormatter.format(captured.get());
+            result = documentFormatter.format(session.core(), captured.get());
         } catch (Exception failure) {
             return CompletableFuture.failedFuture(failure);
         }

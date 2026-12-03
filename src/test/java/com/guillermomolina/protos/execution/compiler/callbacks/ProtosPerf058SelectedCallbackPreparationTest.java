@@ -24,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -333,7 +332,7 @@ final class ProtosPerf058SelectedCallbackPreparationTest {
         Source source = Source.newBuilder(
                 ProtosLanguage.ID, characters, "selected-callback-preparation.protos").build();
         CanonicalSequence sequence = (CanonicalSequence) new Canonicalizer()
-                .canonicalize(new ProtosParser(characters).parseProgram());
+                .canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(LANGUAGE_REF.get(null), source).lowerRoot(sequence);
     }
 

@@ -13,7 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! I190-A stage-zero maintenance entry point of the frontend seed generator.
+//! Stage-zero maintenance entry point of the frontend seed generator.
 //!
 //! Maintainer-only direct-file program: it is not a MODULE initializer, no
 //! Standard Library MODULE or SOURCE imports it, and it is never part of the
@@ -94,6 +94,28 @@ grantedBytes: (relative) => {
     result
 }
 
+// Whether `left` and `right` hold the same octets in the same order.
+sameBytes: (left, right) => {
+    same: left.size() == right.size()
+    index: 0
+    while(same && (index < left.size())) {
+        same = left[index] == right[index]
+        index = index + 1
+    }
+    same
+}
+
+// The String of well-formed UTF-8 `bytes`. Decoding replaces malformed input,
+// so a line whose decoded String does not encode back to the same octets is
+// rejected instead of admitting a substituted identity.
+strictText: (bytes) => {
+    text: Encoding.UTF8.decode(bytes)
+    sameBytes(Encoding.UTF8.encode(text), bytes).ifFalse(() => {
+        stop("inventory contains malformed UTF-8")
+    })
+    text
+}
+
 // The identities of an LF-ended inventory, in order. Empty lines, carriage
 // returns and a missing final LF are rejected.
 inventoryLines: (bytes) => {
@@ -113,7 +135,7 @@ inventoryLines: (bytes) => {
             (line.size() > 0).ifFalse(() => {
                 stop("inventory contains an empty line")
             })
-            lines = [...lines, Encoding.UTF8.decode(line)]
+            lines = [...lines, strictText(line)]
             line = Encoding.UTF8.encode("")
         } else {
             line.add(octet)
@@ -129,7 +151,13 @@ arguments: process.args()
 inventory: arguments[0]
 output: arguments[1]
 
-identities: inventoryLines(grantedBytes(inventory))
+inventoryBytes: grantedBytes(inventory)
+identities: inventoryLines(inventoryBytes)
+// The emitted MANIFEST_SHA256 digests the canonical inventory bytes; they must
+// be exactly the bytes read, in the same order.
+sameBytes(SeedEmitter.manifestBytes(identities), inventoryBytes).ifFalse(() => {
+    stop("inventory is not in canonical LF-ended form")
+})
 seen: Map()
 for(identity in identities) {
     seen.containsKey(identity).ifTrue(() => {

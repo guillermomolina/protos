@@ -52,27 +52,5 @@ this.LexerLimitError: Errors.LexerLimitError
 /// `maxPieces` pieces including EOF, signals a fresh LexerLimitError and
 /// answers no partial result.
 this.lex: (source, recover: false, maxScalars: 262144, maxPieces: 262145) => {
-    String.recognizes(source).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    ((recover === true) || (recover === false)).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    Integer.recognizes(maxScalars).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    (maxScalars >= 0).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    Integer.recognizes(maxPieces).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    (maxPieces >= 1).ifFalse(() => {
-        Errors.signalArgument()
-    })
-    (source.size() <= maxScalars).ifFalse(() => {
-        Errors.signalLimit("maxScalars", maxScalars)
-    })
-
-    Scanner.scan(source, recover, maxPieces)
+    Scanner.lex(source, recover, maxScalars, maxPieces)
 }

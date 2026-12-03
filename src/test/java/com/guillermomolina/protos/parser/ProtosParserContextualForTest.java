@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -144,8 +145,7 @@ class ProtosParserContextualForTest {
 
     @Test
     void contextualForIsAnExpressionInSlotCreationAndAssignment() {
-        SurfaceSequence program = new ProtosParser(
-                "result: for(x in xs) { x }\nresult = for(i, 0, 1) { i }").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("result: for(x in xs) { x }\nresult = for(i, 0, 1) { i }");
 
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
@@ -193,7 +193,7 @@ class ProtosParserContextualForTest {
     @Test
     void newlineBeforeBodyPreventsTheContextualForm() {
         SurfaceSequence program =
-                new ProtosParser("for(i, a, b)\n{ body }").parseProgram();
+                ProtosTestFrontend.parse("for(i, a, b)\n{ body }");
         assertEquals(2, program.expressions().size());
         SurfaceCall call = assertInstanceOf(SurfaceCall.class, program.expressions().get(0));
         assertEquals(3, call.arguments().size());
@@ -201,10 +201,10 @@ class ProtosParserContextualForTest {
 
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("for(x in xs)\n{ body }").parseProgram());
+                () -> ProtosTestFrontend.parse("for(x in xs)\n{ body }"));
         assertThrows(
                 ParseError.class,
-                () -> new ProtosParser("for(x in xs) // note\n{ body }").parseProgram());
+                () -> ProtosTestFrontend.parse("for(x in xs) // note\n{ body }"));
     }
 
     @Test
@@ -241,7 +241,7 @@ class ProtosParserContextualForTest {
     @Test
     void forAndInRemainOrdinaryIdentifiersOutsideTheContextualForm() {
         SurfaceSequence program =
-                new ProtosParser("for: 1\nin: for\nfor = in + 1").parseProgram();
+                ProtosTestFrontend.parse("for: 1\nin: for\nfor = in + 1");
         SurfaceSlotCreation creation = assertInstanceOf(
                 SurfaceSlotCreation.class, program.expressions().get(0));
         assertEquals("for", assertInstanceOf(SurfaceName.class, creation.target()).name());
@@ -249,7 +249,7 @@ class ProtosParserContextualForTest {
     }
 
     private SurfaceExpression only(String source) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         assertEquals(1, program.expressions().size());
         return program.expressions().get(0);
     }
