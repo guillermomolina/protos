@@ -247,8 +247,8 @@ public final class ProtosModuleRuntime {
                 Objects.requireNonNull(resolver.loadSource(key), "module source")
                         .requireKey(key);
         ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-        // Exactly compileBytecode unless an I190-A experiment installed a recognizer on this
-        // Context; either way the one compile-from-Surface tail lowers the body.
+        // The Context's Protos compiler frontend recognizes the body for the one
+        // compile-from-Surface tail.
         return compiler.compileFor(
                 languageContext, languageContext.materializeModuleSource(source));
     }
@@ -536,9 +536,8 @@ public final class ProtosModuleRuntime {
                         .orElse(null);
         if (process == null) {
             /*
-             * I190-A: an explicitly authorized private compiler Context is already entered and
-             * hosts no Process; its confined modules execute in it rather than in a temporary
-             * host Context opened per import.
+             * A private compiler Context is already entered and hosts no Process; its confined
+             * modules execute in it rather than in a temporary host Context opened per import.
              */
             ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
             if (entered != null && entered.isCompilerContextForRuntime()) {

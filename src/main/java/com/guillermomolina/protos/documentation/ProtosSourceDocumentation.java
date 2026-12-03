@@ -19,9 +19,10 @@ package com.guillermomolina.protos.documentation;
 
 import com.guillermomolina.protos.analysis.ProtosDocumentSymbol;
 import com.guillermomolina.protos.analysis.ProtosDocumentSymbols;
-import com.guillermomolina.protos.lexer.ProtosLexer;
-import com.guillermomolina.protos.lexer.ProtosLexer.LineCommentOccurrence;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
+import com.guillermomolina.protos.lexer.LineCommentOccurrence;
+import com.guillermomolina.protos.lexer.TriviaKind;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.source.SourceSpan;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,7 +33,10 @@ import java.util.Objects;
  * D138 source-local documentation projection.
  *
  * <p>This layer identifies source owners and deterministically associates authored
- * source documentation without changing Protos execution semantics.</p>
+ * source documentation without changing Protos execution semantics. Every operation reads
+ * the one strict tooling projection of its source, recognized by the caller's Protos frontend
+ * owner; names and comments come from its projected tree and trivia, never from a second
+ * recognition.</p>
  */
 public final class ProtosSourceDocumentation {
     private ProtosSourceDocumentation() {
@@ -44,13 +48,12 @@ public final class ProtosSourceDocumentation {
      * <p>The source unit itself is the module owner. Named slot owners are
      * explicit Surface slot-creation occurrences in source order.</p>
      */
-    public static SourceOwners owners(String source) {
-        String normalizedSource = source == null ? "" : source;
+    public static SourceOwners owners(String source, ToolingProjection tooling) {
+        String normalizedSource = admitted(source, tooling);
 
         List<SlotOwner> slots = new ArrayList<>();
         for (ProtosDocumentSymbol symbol :
-                ProtosDocumentSymbols.from(
-                        new ProtosParser(normalizedSource).parseProgram())) {
+                ProtosDocumentSymbols.from(tooling.program())) {
             collect(symbol, slots);
         }
 
@@ -69,13 +72,12 @@ public final class ProtosSourceDocumentation {
      *
      * @return authored module documentation, or {@code null} when absent
      */
-    public static String moduleDocumentation(String source) {
-        String normalizedSource = source == null ? "" : source;
+    public static String moduleDocumentation(String source, ToolingProjection tooling) {
+        String normalizedSource = admitted(source, tooling);
 
-        List<LineCommentOccurrence> comments = new ArrayList<>();
-        new ProtosLexer(normalizedSource).tokenizeOccurrences(comments::add);
+        List<LineCommentOccurrence> comments = lineComments(normalizedSource, tooling);
 
-        var program = new ProtosParser(normalizedSource).parseProgram();
+        var program = tooling.program();
         int firstConstructOffset = program.expressions().isEmpty()
                 ? normalizedSource.length()
                 : program.expressions().get(0).span().startOffset();
@@ -127,13 +129,12 @@ public final class ProtosSourceDocumentation {
      * lines, ordinary comments, unrelated constructs, and non-owner forms break
      * association and fail closed.</p>
      */
-    public static List<SlotDocumentation> slotDocumentation(String source) {
-        String normalizedSource = source == null ? "" : source;
+    public static List<SlotDocumentation> slotDocumentation(String source, ToolingProjection tooling) {
+        String normalizedSource = admitted(source, tooling);
 
-        List<LineCommentOccurrence> comments = new ArrayList<>();
-        new ProtosLexer(normalizedSource).tokenizeOccurrences(comments::add);
+        List<LineCommentOccurrence> comments = lineComments(normalizedSource, tooling);
 
-        List<SlotOwner> slots = owners(normalizedSource).slots();
+        List<SlotOwner> slots = owners(normalizedSource, tooling).slots();
         List<SlotDocumentation> result = new ArrayList<>();
 
         int commentIndex = 0;
@@ -200,6 +201,38 @@ public final class ProtosSourceDocumentation {
         }
 
         return List.copyOf(result);
+    }
+
+    /**
+     * The ordinary line comments of {@code source}, in source order, from its projected
+     * {@code LINE_COMMENT} trivia: the text excludes the leading {@code //} and the span
+     * excludes the logical newline.
+     */
+    public static List<LineCommentOccurrence> lineComments(String source, ToolingProjection tooling) {
+        String normalizedSource = admitted(source, tooling);
+        List<LineCommentOccurrence> comments = new ArrayList<>();
+        for (TriviaOccurrence occurrence : tooling.trivia()) {
+            if (occurrence.kind() == TriviaKind.LINE_COMMENT) {
+                SourceSpan span = occurrence.span();
+                comments.add(new LineCommentOccurrence(
+                        normalizedSource.substring(span.startOffset() + 2, span.endOffset()),
+                        span));
+            }
+        }
+        return List.copyOf(comments);
+    }
+
+    /**
+     * Requires {@code tooling} to be the projection of exactly {@code source}: the projection
+     * carries the source the frontend recognized and retained with it.
+     */
+    private static String admitted(String source, ToolingProjection tooling) {
+        String normalizedSource = source == null ? "" : source;
+        Objects.requireNonNull(tooling, "tooling");
+        if (!tooling.source().equals(normalizedSource)) {
+            throw new IllegalArgumentException("tooling projection does not belong to the source");
+        }
+        return normalizedSource;
     }
 
     /** Owners belonging to one module source unit. */

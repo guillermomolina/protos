@@ -322,7 +322,7 @@ final class ProtosReplLexicalObservationTest {
 
             // A computed receiver is never a proven site, so nothing runs.
             String computed = "makeProbe().to";
-            assertTrue(new ProtosStaticAnalysisCore().memberCompletionSite(
+            assertTrue(ProtosTestFrontend.analysis().memberCompletionSite(
                     new ProtosDocumentSnapshot("memory:/d228.protos", 0, computed),
                     computed.length()).isEmpty());
 

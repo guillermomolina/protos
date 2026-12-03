@@ -1,0 +1,142 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private structural comparison of two written Surface ASTs.
+//!
+//! `sameWrittenTree(first, second)` answers whether two successfully
+//! recognized written trees are structurally identical apart from source
+//! positions: record kinds, ordered children and sequence lengths, the
+//! presence of every optional record, span and label, and every spelling,
+//! form and literal payload must agree. Record `start`/`end` and the
+//! coordinates inside span records are ignored; whether an optional span is
+//! present is not. Nothing is canonicalized, evaluated or rendered: two trees
+//! that differ only in comments and layout are equal, while different numeric
+//! or operator spellings, parameter forms or argument forms are not.
+//!
+//! The traversal keeps its pending pairs in an explicit worklist, so tree depth
+//! never reaches the host call stack. Inputs must be valid written trees; a
+//! record of an unknown kind signals an Error rather than answering false.
+
+// Variant slots of every record kind with their roles: "node" (a record),
+// "optional" (a record or null), "nodes" (an Array of records), "span",
+// "optionalSpan", "text", "optionalText" and "value" (a literal payload).
+schema: Map()
+schema["Program"] = [["expressions", "nodes"]]
+schema["Literal"] = [["literalKind", "text"], ["value", "value"]]
+schema["Name"] = [["name", "text"]]
+schema["Intrinsic"] = [["name", "text"]]
+schema["Group"] = [["expression", "node"]]
+schema["Member"] = [["receiver", "node"], ["name", "text"], ["nameSpan", "span"]]
+schema["Call"] = [["receiver", "node"], ["arguments", "nodes"], ["argumentSpan", "span"],
+    ["trailingBody", "optional"]]
+schema["SuperSend"] = [["name", "text"], ["nameSpan", "span"], ["arguments", "nodes"],
+    ["argumentSpan", "span"]]
+schema["Index"] = [["receiver", "node"], ["index", "node"], ["bracketSpan", "span"]]
+schema["ArrayConstruction"] = [["arguments", "nodes"]]
+schema["MapConstruction"] = [["table", "node"]]
+schema["Object"] = [["parentExpression", "optional"], ["items", "nodes"], ["bodySpan", "span"]]
+schema["Closure"] = [["parameters", "nodes"], ["parameterForm", "text"], ["parameterSpan", "span"],
+    ["arrowSpan", "span"], ["body", "node"]]
+schema["Unary"] = [["operator", "text"], ["operatorSpan", "span"], ["operand", "node"]]
+schema["Binary"] = [["operator", "text"], ["operatorSpan", "span"], ["left", "node"],
+    ["right", "node"]]
+schema["SlotCreation"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+schema["MultipleSlotCreation"] = [["targets", "nodes"], ["targetSpan", "span"],
+    ["operatorSpan", "span"], ["value", "node"]]
+schema["Assignment"] = [["target", "node"], ["operatorSpan", "span"], ["value", "node"]]
+schema["NonLocalReturn"] = [["spelling", "text"], ["keywordSpan", "span"], ["expression", "node"]]
+schema["ContextualIf"] = [["condition", "node"], ["headerSpan", "span"], ["trueBody", "node"],
+    ["elseSpan", "optionalSpan"], ["falseBody", "optional"]]
+schema["ContextualWhile"] = [["condition", "node"], ["headerSpan", "span"], ["body", "node"]]
+schema["ContextualUntil"] = [["body", "node"], ["keywordSpan", "span"], ["condition", "node"],
+    ["headerSpan", "span"]]
+schema["ContextualFor"] = [["form", "text"], ["binder", "text"], ["binderSpan", "span"],
+    ["headerSpan", "span"], ["iterable", "optional"], ["initial", "optional"],
+    ["terminal", "optional"], ["step", "optional"], ["body", "node"]]
+schema["ContextualMatch"] = [["subject", "node"], ["headerSpan", "span"], ["table", "node"]]
+schema["BracedBody"] = [["expressions", "nodes"]]
+schema["Argument"] = [["form", "text"], ["name", "optionalText"], ["nameSpan", "optionalSpan"],
+    ["expression", "node"]]
+schema["Parameter"] = [["form", "text"], ["name", "text"], ["nameSpan", "span"],
+    ["defaultValue", "optional"]]
+schema["ObjectItem"] = [["form", "text"], ["expression", "node"]]
+schema["MapTable"] = [["entries", "nodes"]]
+schema["MapEntry"] = [["key", "node"], ["value", "node"]]
+schema.freeze()
+
+// Variant slots of the record kind of `node`; an unknown kind is not a
+// written tree.
+variantsOf: (node) => {
+    schema.containsKey(node.kind).ifFalse(() => {
+        Error().signal()
+    })
+    schema[node.kind]
+}
+
+// Answers true when `first` and `second` are the same written tree apart
+// from source positions.
+sameWrittenTree: (first, second) => {
+    lefts: Map()
+    rights: Map()
+    lefts[0] = first
+    rights[0] = second
+    count: 1
+    same: true
+    while(same && (count > 0)) {
+        count = count - 1
+        left: lefts[count]
+        right: rights[count]
+        if(left.kind == right.kind) {
+            variants: variantsOf(left)
+            position: 0
+            while(same && (position < variants.size())) {
+                slot: variants[position][0]
+                role: variants[position][1]
+                a: left.slotValue(slot)
+                b: right.slotValue(slot)
+                if((a === null) || (b === null)) {
+                    same = (a === null) && (b === null)
+                } else {
+                    if((role == "node") || (role == "optional")) {
+                        lefts[count] = a
+                        rights[count] = b
+                        count = count + 1
+                    }
+                    if(role == "nodes") {
+                        if(a.size() == b.size()) {
+                            index: 0
+                            while(index < a.size()) {
+                                lefts[count] = a[index]
+                                rights[count] = b[index]
+                                count = count + 1
+                                index = index + 1
+                            }
+                        } else {
+                            same = false
+                        }
+                    }
+                    // Present spans agree whatever their coordinates.
+                    if((role == "text") || (role == "optionalText") || (role == "value")) {
+                        same = a == b
+                    }
+                }
+                position = position + 1
+            }
+        } else {
+            same = false
+        }
+    }
+    same
+}

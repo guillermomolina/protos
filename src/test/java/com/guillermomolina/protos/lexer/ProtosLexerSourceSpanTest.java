@@ -17,11 +17,11 @@
 
 package com.guillermomolina.protos.lexer;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.guillermomolina.protos.source.SourceSpan;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +38,7 @@ class ProtosLexerSourceSpanTest {
                 occurrence(TokenType.NUMBER, "0xFF", 8, 12),
                 occurrence(TokenType.EOF, "", 12, 12)
             ),
-            new ProtosLexer(source).tokenizeOccurrences()
+            ProtosTestFrontend.tokenOccurrences(source)
         );
     }
 
@@ -46,30 +46,30 @@ class ProtosLexerSourceSpanTest {
     void ordinaryTokenizationRemainsTheProjectionOfTokenOccurrences() {
         String source = "name /* hidden */\r\nvalue";
 
-        List<TokenOccurrence> occurrences = new ProtosLexer(source).tokenizeOccurrences();
+        List<TokenOccurrence> occurrences = ProtosTestFrontend.tokenOccurrences(source);
         List<Token> projected = occurrences.stream().map(TokenOccurrence::token).toList();
 
-        assertEquals(new ProtosLexer(source).tokenize(), projected);
+        assertEquals(ProtosTestFrontend.tokens(source), projected);
     }
 
     @Test
     void toolingTriviaObservationPreservesTokensAndPhysicalCommentNewlines() {
         String source = "a \t// note\r\nb /* one\n two */ c";
 
-        List<TokenOccurrence> ordinary = new ProtosLexer(source).tokenizeOccurrences();
-        List<ProtosLexer.TriviaOccurrence> trivia = new ArrayList<>();
-        List<TokenOccurrence> observed =
-                new ProtosLexer(source).tokenizeOccurrencesWithTrivia(trivia::add);
+        List<TokenOccurrence> ordinary = ProtosTestFrontend.tokenOccurrences(source);
+        var lexed = ProtosTestFrontend.lex(source);
+        List<TriviaOccurrence> trivia = lexed.trivia();
+        List<TokenOccurrence> observed = lexed.tokens();
 
         assertEquals(ordinary, observed);
         assertEquals(
                 List.of(
-                        ProtosLexer.TriviaKind.HORIZONTAL_WHITESPACE,
-                        ProtosLexer.TriviaKind.LINE_COMMENT,
-                        ProtosLexer.TriviaKind.HORIZONTAL_WHITESPACE,
-                        ProtosLexer.TriviaKind.BLOCK_COMMENT,
-                        ProtosLexer.TriviaKind.HORIZONTAL_WHITESPACE),
-                trivia.stream().map(ProtosLexer.TriviaOccurrence::kind).toList());
+                        TriviaKind.HORIZONTAL_WHITESPACE,
+                        TriviaKind.LINE_COMMENT,
+                        TriviaKind.HORIZONTAL_WHITESPACE,
+                        TriviaKind.BLOCK_COMMENT,
+                        TriviaKind.HORIZONTAL_WHITESPACE),
+                trivia.stream().map(TriviaOccurrence::kind).toList());
         assertEquals(
                 List.of(" \t", "// note", " ", "/* one\n two */", " "),
                 trivia.stream()

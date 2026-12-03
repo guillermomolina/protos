@@ -4,7 +4,7 @@
  */
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosTask;
@@ -102,10 +102,8 @@ public final class ProtosPerf006BytecodeTestSupport {
                 (CanonicalSequence)
                         new Canonicalizer()
                                 .canonicalize(
-                                        new ProtosParser(
-                                                        source.getCharacters()
-                                                                .toString())
-                                                .parseProgram());
+                                        ProtosTestFrontend.parse(source.getCharacters()
+                                                                .toString()));
         Object result =
                 new CanonicalToBytecodeLowerer(
                                 LANGUAGE_REF.get(null),

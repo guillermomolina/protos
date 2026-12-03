@@ -38,6 +38,19 @@ signalParse: (diagnosticCode, first, last) => {
     occurrence.signal()
 }
 
+// Signals a fresh ParseError for the scalar interval [first, last) that also
+// carries the private `hostMessage` describing it for compiler and tooling
+// consumers. Public parser operations never signal this form.
+signalHostParse: (diagnosticCode, first, last, message) => {
+    occurrence: ParseError {
+        code: diagnosticCode
+        start: first
+        end: last
+        hostMessage: message
+    }
+    occurrence.signal()
+}
+
 // Signals a fresh ParserLimitError naming the exceeded structural bound.
 signalLimit: (limitName, bound) => {
     occurrence: ParserLimitError {

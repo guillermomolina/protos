@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.lexer;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -162,12 +163,12 @@ class ProtosLexerTest {
 
     @Test
     void rejectsNonNfcIdentifierInsteadOfNormalizingIt() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("cafe\u0301"));
+        assertThrows(LexicalError.class, () -> lex("cafe\u0301"));
     }
 
     @Test
     void javaSpecificCurrencyIdentifierCharactersAreNotProtosIdentifierCharacters() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("$name"));
+        assertThrows(LexicalError.class, () -> lex("$name"));
     }
 
     @Test
@@ -176,10 +177,10 @@ class ProtosLexerTest {
             List.of(token(TokenType.IDENTIFIER, "a"), token(TokenType.IDENTIFIER, "b"), token(TokenType.EOF, "")),
             lex("a \t b")
         );
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("a\fb"));
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("a\u00A0b"));
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("a\u2028b"));
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("a\uFEFFb"));
+        assertThrows(LexicalError.class, () -> lex("a\fb"));
+        assertThrows(LexicalError.class, () -> lex("a\u00A0b"));
+        assertThrows(LexicalError.class, () -> lex("a\u2028b"));
+        assertThrows(LexicalError.class, () -> lex("a\uFEFFb"));
     }
 
     @Test
@@ -199,7 +200,7 @@ class ProtosLexerTest {
             "a\u3000b",
             "a\uFEFFb"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -291,8 +292,8 @@ class ProtosLexerTest {
 
     @Test
     void rejectsUnterminatedBlockCommentAndHashCommentSyntax() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("/* never closes"));
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("# not a comment"));
+        assertThrows(LexicalError.class, () -> lex("/* never closes"));
+        assertThrows(LexicalError.class, () -> lex("# not a comment"));
     }
 
     @Test
@@ -329,7 +330,7 @@ class ProtosLexerTest {
                 "!-",
                 "====",
                 "!===@")) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -397,7 +398,7 @@ class ProtosLexerTest {
     @Test
     void rejectsNonstandardSymbolicCharacterRuns() {
         assertThrows(
-                ProtosLexer.LexicalError.class,
+                LexicalError.class,
                 () -> lex("$?@\\~&|"));
     }
 
@@ -419,7 +420,7 @@ class ProtosLexerTest {
                 ">>>",
                 "~=",
                 "|>")) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -501,7 +502,7 @@ class ProtosLexerTest {
             "0x", "0xG", "0b2", "0o8", "0b10.5", "0o17.25",
             "2e", "2e+", "2e-", "1__2", "1_", "0x_FF", "123abc"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -515,7 +516,7 @@ class ProtosLexerTest {
             "0O",
             "0O8"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -529,7 +530,7 @@ class ProtosLexerTest {
             "1.5E+",
             "1.5E-"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -546,7 +547,7 @@ class ProtosLexerTest {
         for (String source : List.of(
             "1e_2", "1e2_", "1.2_e3", "0b1__0", "0o7_", "0xA__B"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -555,7 +556,7 @@ class ProtosLexerTest {
         for (String source : List.of(
             "1L", "1f", "1d", "1.0f", "2e3d", "0x1.8"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -634,7 +635,7 @@ class ProtosLexerTest {
             lex("1=>2 5&&6")
         );
 
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("3@@4"));
+        assertThrows(LexicalError.class, () -> lex("3@@4"));
     }
 
     @Test
@@ -661,7 +662,7 @@ class ProtosLexerTest {
             "0b10π",
             "0o7_name"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -726,7 +727,7 @@ class ProtosLexerTest {
             "\"\\u{41\"",
             "\"\\"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -766,14 +767,14 @@ class ProtosLexerTest {
             "\"\\v\"",
             "\"\\e\""
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
     @Test
     void rawLogicalNewlineIsRejectedInSingleLineStrings() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("'a\nb'"));
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("\"a\r\nb\""));
+        assertThrows(LexicalError.class, () -> lex("'a\nb'"));
+        assertThrows(LexicalError.class, () -> lex("\"a\r\nb\""));
     }
 
     @Test
@@ -781,20 +782,20 @@ class ProtosLexerTest {
         for (String newline : List.of("\n", "\r", "\r\n")) {
             String single = "'a" + newline + "b'";
             String doubleQuoted = "\"a" + newline + "b\"";
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(single), single);
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(doubleQuoted), doubleQuoted);
+            assertThrows(LexicalError.class, () -> lex(single), single);
+            assertThrows(LexicalError.class, () -> lex(doubleQuoted), doubleQuoted);
         }
     }
 
     @Test
     void tripleDoubleIndentationMatchesRawSourceBeforeEscapeProcessing() {
         String source = "\"\"\"\n\\talpha\n\t\"\"\"";
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex(source));
+        assertThrows(LexicalError.class, () -> lex(source));
     }
 
     @Test
     void interpolationLookingEscapeIsRejectedRatherThanIntroducedAsSyntax() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("\"\\${value}\""));
+        assertThrows(LexicalError.class, () -> lex("\"\\${value}\""));
     }
 
     @Test
@@ -804,7 +805,7 @@ class ProtosLexerTest {
             "\"text",
             "\"\"\"text"
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -872,7 +873,7 @@ class ProtosLexerTest {
             "\"\"\"\\x41\"\"\"",
             "\"\"\"\\u{}\"\"\""
         )) {
-            assertThrows(ProtosLexer.LexicalError.class, () -> lex(source), source);
+            assertThrows(LexicalError.class, () -> lex(source), source);
         }
     }
 
@@ -888,7 +889,7 @@ class ProtosLexerTest {
     @Test
     void tripleDoubleIndentationMismatchIsLexicalError() {
         String source = "\"\"\"\n  alpha\n beta\n  \"\"\"";
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex(source));
+        assertThrows(LexicalError.class, () -> lex(source));
     }
 
     @Test
@@ -930,7 +931,7 @@ class ProtosLexerTest {
     @Test
     void tripleDoubleStructuralPrefixDistinguishesSpaceFromTab() {
         String source = "\"\"\"\n  alpha\n\t \"\"\"";
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex(source));
+        assertThrows(LexicalError.class, () -> lex(source));
     }
 
     @Test
@@ -943,7 +944,7 @@ class ProtosLexerTest {
 
     @Test
     void firstThreeUnescapedQuotesCloseTripleStringWithoutGreedyRunConsumption() {
-        assertThrows(ProtosLexer.LexicalError.class, () -> lex("\"\"\"x\"\"\"\""));
+        assertThrows(LexicalError.class, () -> lex("\"\"\"x\"\"\"\""));
     }
 
     @Test
@@ -978,7 +979,7 @@ class ProtosLexerTest {
                 "\"" + nonScalar + "\"",
                 "\"\"\"" + nonScalar + "\"\"\""
             )) {
-                assertThrows(ProtosLexer.LexicalError.class, () -> lex(source));
+                assertThrows(LexicalError.class, () -> lex(source));
             }
         }
     }
@@ -1066,7 +1067,7 @@ class ProtosLexerTest {
     }
 
     private static List<Token> lex(String source) {
-        return new ProtosLexer(source).tokenize();
+        return ProtosTestFrontend.tokens(source);
     }
 
     private static Token token(TokenType type, String lexeme) {

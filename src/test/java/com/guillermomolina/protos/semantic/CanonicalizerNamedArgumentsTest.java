@@ -17,11 +17,11 @@
 
 package com.guillermomolina.protos.semantic;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.semantic.ast.CanonicalCall;
 import com.guillermomolina.protos.semantic.ast.CanonicalCreate;
@@ -149,7 +149,7 @@ class CanonicalizerNamedArgumentsTest {
 
     private Object canonicalizeOnly(String source) {
         SurfaceSequence surface =
-                new ProtosParser(source).parseProgram();
+                ProtosTestFrontend.parse(source);
 
         assertEquals(1, surface.expressions().size());
 

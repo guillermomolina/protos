@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +28,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class ProtosStaticReferencesTest {
-    private final ProtosStaticAnalysisCore core = new ProtosStaticAnalysisCore();
+    private final ProtosStaticAnalysisCore core = ProtosTestFrontend.analysis();
 
     @Test
     void exactReferenceAndDeclarationSeedsReturnSameParameterReferences() {
@@ -347,7 +348,7 @@ class ProtosStaticReferencesTest {
 
     @Test
     void sessionResultRetainsExactSnapshotFreshness() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("workspace");
         String source = "f: (value) => value";
         ProtosDocumentSnapshot snapshot =

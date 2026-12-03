@@ -16,13 +16,13 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.oracle.truffle.api.debug.DebuggerSession;
 import com.oracle.truffle.api.debug.Debugger;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -912,7 +912,7 @@ final class ProtosI095BooleanControlInlineTest {
         CanonicalSequence sequence =
                 (CanonicalSequence)
                         new Canonicalizer()
-                                .canonicalize(new ProtosParser(characters).parseProgram());
+                                .canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(
                         LANGUAGE_REF.get(null),
                         source)

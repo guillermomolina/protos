@@ -464,9 +464,13 @@ publicSurface: () => {
     for(specifier in ["std:source", "std:source/Lexer", "std:source/Parser",
             "std:source/internal", "std:source/internal/Scanner.protos",
             "std:source/internal/ParserEngine.protos", "std:source/tests",
+            "std:source/internal/Frontend.protos",
+            "std:source/internal/WrittenTreeComparison.protos",
             "std:source/parser/module.protos",
             "../../../lib/source/internal/Scanner.protos",
-            "../../../lib/source/internal/ParserEngine.protos"]) {
+            "../../../lib/source/internal/ParserEngine.protos",
+            "../../../lib/source/internal/Frontend.protos",
+            "../../../lib/source/internal/WrittenTreeComparison.protos"]) {
         reached: Error.handle(() => { import(specifier); true }, (error) => { false })
         if(reached) { valid = false }
     }
@@ -512,7 +516,8 @@ parseSmoke: () => {
     check("fresh results", Parser.parse("a").root !== Parser.parse("a").root)
     check("parser module identity", import("std:source/parser") === Parser)
     check("parser Standard Library public surface", publicSurface())
-    check("no parser private surface", !Parser.hasSlot("ParserEngine") && !Parser.hasSlot("Lexer"))
+    check("no parser private surface", !Parser.hasSlot("ParserEngine") && !Parser.hasSlot("Lexer") &&
+        !Parser.hasSlot("Frontend"))
     emit("SOURCE-PARSER-SMOKE PASS")
     0
 }

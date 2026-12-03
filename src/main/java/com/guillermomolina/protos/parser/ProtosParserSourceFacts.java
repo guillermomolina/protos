@@ -27,7 +27,6 @@ import com.guillermomolina.protos.parser.ast.SurfaceExpression;
 import com.guillermomolina.protos.parser.ast.SurfaceMapConstruction;
 import com.guillermomolina.protos.parser.ast.SurfaceObjectItem;
 import com.guillermomolina.protos.source.SourceSpan;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -229,100 +228,21 @@ public final class ProtosParserSourceFacts {
         return contextualUntilOrigins;
     }
 
-    public static final class Builder {
-        private final List<SequenceSeparatorFact> sequenceSeparators =
-                new ArrayList<>();
-        private final List<SingleParameterClosureSourceForm> singleParameterClosureForms =
-                new ArrayList<>();
-        private final List<TrailingClosureOrigin> trailingClosureOrigins =
-                new ArrayList<>();
-        private final List<ContextualElseOrigin> contextualElseOrigins =
-                new ArrayList<>();
-        private final List<ContextualUntilOrigin> contextualUntilOrigins =
-                new ArrayList<>();
-
-        void recordExpressionSeparator(
-                SequenceContext context,
-                SurfaceExpression preceding,
-                SequenceSeparatorKind kind,
-                SourceSpan separatorSpan,
-                SurfaceExpression following) {
-            sequenceSeparators.add(
-                    new SequenceSeparatorFact(
-                            context,
-                            new ExpressionElement(preceding),
-                            kind,
-                            separatorSpan,
-                            new ExpressionElement(following)));
-        }
-
-        void recordObjectItemSeparator(
-                SurfaceObjectItem preceding,
-                SequenceSeparatorKind kind,
-                SourceSpan separatorSpan,
-                SurfaceObjectItem following) {
-            sequenceSeparators.add(
-                    new SequenceSeparatorFact(
-                            SequenceContext.OBJECT_BODY,
-                            new ObjectItemElement(preceding),
-                            kind,
-                            separatorSpan,
-                            new ObjectItemElement(following)));
-        }
-
-        void recordMapEntrySeparator(
-                SurfaceMapConstruction.Entry preceding,
-                SequenceSeparatorKind kind,
-                SourceSpan separatorSpan,
-                SurfaceMapConstruction.Entry following) {
-            sequenceSeparators.add(
-                    new SequenceSeparatorFact(
-                            SequenceContext.MAP_CONSTRUCTION,
-                            new MapEntryElement(preceding),
-                            kind,
-                            separatorSpan,
-                            new MapEntryElement(following)));
-        }
-
-        void recordSingleParameterClosureForm(
-                SurfaceClosure closure,
-                SingleParameterClosureForm form) {
-            singleParameterClosureForms.add(
-                    new SingleParameterClosureSourceForm(closure, form));
-        }
-
-        void recordTrailingClosureOrigin(
-                SurfaceExpression owner,
-                SurfaceClosure closure) {
-            trailingClosureOrigins.add(new TrailingClosureOrigin(owner, closure));
-        }
-
-        void recordContextualElseOrigin(
-                SurfaceContextualIf owner,
-                SourceSpan elseSpan,
-                SurfaceClosure falseBranch) {
-            contextualElseOrigins.add(
-                    new ContextualElseOrigin(owner, elseSpan, falseBranch));
-        }
-
-        void recordContextualUntilOrigin(SurfaceContextualUntil owner) {
-            contextualUntilOrigins.add(
-                    new ContextualUntilOrigin(
-                            owner,
-                            owner.body(),
-                            owner.untilSpan(),
-                            new SourceSpan(
-                                    owner.untilSpan().startOffset(),
-                                    owner.span().endOffset())));
-        }
-
-        public ProtosParserSourceFacts build() {
-            return new ProtosParserSourceFacts(
-                    sequenceSeparators,
-                    singleParameterClosureForms,
-                    trailingClosureOrigins,
-                    contextualElseOrigins,
-                    contextualUntilOrigins);
-        }
+    /**
+     * Facts of one recognized written tree, in the order recognition completed them. Every fact
+     * must refer to the Surface instances of that very tree.
+     */
+    public static ProtosParserSourceFacts of(
+            List<SequenceSeparatorFact> sequenceSeparators,
+            List<SingleParameterClosureSourceForm> singleParameterClosureForms,
+            List<TrailingClosureOrigin> trailingClosureOrigins,
+            List<ContextualElseOrigin> contextualElseOrigins,
+            List<ContextualUntilOrigin> contextualUntilOrigins) {
+        return new ProtosParserSourceFacts(
+                sequenceSeparators,
+                singleParameterClosureForms,
+                trailingClosureOrigins,
+                contextualElseOrigins,
+                contextualUntilOrigins);
     }
 }

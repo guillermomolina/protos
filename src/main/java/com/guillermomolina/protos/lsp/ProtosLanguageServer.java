@@ -58,6 +58,7 @@ public final class ProtosLanguageServer implements LanguageServer, LanguageClien
     private final ProtosWorkspaceService workspaceService;
     private final IntConsumer exitHandler;
     private final AtomicBoolean shutdownRequested = new AtomicBoolean();
+    private final AtomicBoolean analysisClosed = new AtomicBoolean();
 
     ProtosLanguageServer(IntConsumer exitHandler) {
         this(exitHandler, new ProtosProjectFileBindingProvider());
@@ -73,15 +74,27 @@ public final class ProtosLanguageServer implements LanguageServer, LanguageClien
             IntConsumer exitHandler,
             ProtosProjectBindingProvider projectBindingProvider,
             ProtosLspDocumentFormatter documentFormatter) {
-        this.analysisSession = new ProtosStaticAnalysisSession();
-        this.textDocumentService =
-                new ProtosTextDocumentService(analysisSession, documentFormatter);
-        this.workspaceService = new ProtosWorkspaceService(
-                textDocumentService,
-                Objects.requireNonNull(projectBindingProvider, "projectBindingProvider"));
-        this.textDocumentService.setNavigationSourceAuthority(
-                workspaceService::ownsCanonicalSourceUri);
-        this.exitHandler = Objects.requireNonNull(exitHandler, "exitHandler");
+        Objects.requireNonNull(exitHandler, "exitHandler");
+        Objects.requireNonNull(projectBindingProvider, "projectBindingProvider");
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        try {
+            this.textDocumentService =
+                    new ProtosTextDocumentService(session, documentFormatter);
+            this.workspaceService = new ProtosWorkspaceService(
+                    textDocumentService,
+                    projectBindingProvider);
+            this.textDocumentService.setNavigationSourceAuthority(
+                    workspaceService::ownsCanonicalSourceUri);
+        } catch (RuntimeException | Error startupFailure) {
+            try {
+                session.close();
+            } catch (RuntimeException | Error closeFailure) {
+                startupFailure.addSuppressed(closeFailure);
+            }
+            throw startupFailure;
+        }
+        this.analysisSession = session;
+        this.exitHandler = exitHandler;
     }
 
     @Override
@@ -127,12 +140,24 @@ public final class ProtosLanguageServer implements LanguageServer, LanguageClien
     @Override
     public CompletableFuture<Object> shutdown() {
         shutdownRequested.set(true);
+        closeAnalysis();
         return CompletableFuture.completedFuture(null);
     }
 
     @Override
     public void exit() {
+        closeAnalysis();
         exitHandler.accept(shutdownRequested.get() ? 0 : 1);
+    }
+
+    /**
+     * Closes the shared analysis session and its Protos frontend once: at shutdown, exit or
+     * transport termination. Operations still recognizing complete first.
+     */
+    void closeAnalysis() {
+        if (analysisClosed.compareAndSet(false, true)) {
+            analysisSession.close();
+        }
     }
 
     @Override

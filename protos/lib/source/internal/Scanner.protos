@@ -49,12 +49,87 @@ newDiagnostic: (diagnosticCode, first, last) => {
     }
 }
 
+// Scalars of the uppercase hexadecimal digits, by value.
+HEX_DIGITS: [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70]
+
+// The String of the single scalar `scalar`.
+scalarText: (scalar) => {
+    bytes: Utf8.emptyBytes()
+    Utf8.appendScalar(bytes, scalar)
+    Utf8.decodeBuffer(bytes)
+}
+
+// `U+` and at least four uppercase hexadecimal digits of `scalar`.
+codePointName: (scalar) => {
+    digits: ""
+    rest: scalar
+    count: 0
+    while((rest > 0) || (count < 4)) {
+        digit: rest % 16
+        digits = scalarText(HEX_DIGITS[digit]) + digits
+        rest = rest.div(16)
+        count = count + 1
+    }
+    "U+" + digits
+}
+
+// Whether a diagnostic names `scalar` by code point only: control scalars and
+// whitespace, other than the no-break spaces.
+namedByCodePoint: (scalar) => {
+    (scalar <= 32) || ((scalar >= 127) && (scalar <= 159)) || (scalar == 5760) ||
+        ((scalar >= 8192) && (scalar <= 8202) && (scalar != 8199)) || (scalar == 8232) ||
+        (scalar == 8233) || (scalar == 8287) || (scalar == 12288)
+}
+
+// The private description of an unexpected source scalar.
+unexpectedScalarMessage: (scalar) => {
+    name: codePointName(scalar)
+    if(!namedByCodePoint(scalar)) {
+        name = "'" + scalarText(scalar) + "' (" + name + ")"
+    }
+    "Unexpected source character " + name
+}
+
+// Private lexical entry shared by `std:source/lexer` and the private frontend.
+// Checks the arguments and the scalar budget, then recognizes `source`. With
+// `hostDiagnostics: true` a strict failure also carries the private
+// `hostOffset` and `hostMessage` of its first diagnostic; recovery results
+// never carry them.
+lex: (source, recover, maxScalars, maxPieces, hostDiagnostics: false) => {
+    String.recognizes(source).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    ((recover === true) || (recover === false)).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    Integer.recognizes(maxScalars).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (maxScalars >= 0).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    Integer.recognizes(maxPieces).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (maxPieces >= 1).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    ((hostDiagnostics === true) || (hostDiagnostics === false)).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (source.size() <= maxScalars).ifFalse(() => {
+        Errors.signalLimit("maxScalars", maxScalars)
+    })
+
+    scan(source, recover, maxPieces, hostDiagnostics)
+}
+
 // Recognizes the complete `source`. Recognition decides each region first;
 // output for it is materialized only after its capacity check.
 // `maxPieces` already passed its domain
 // check; at most `maxPieces - 1` non-EOF pieces are admitted so that EOF
 // always fits.
-scan: (source, recover, maxPieces) => {
+scan: (source, recover, maxPieces, hostDiagnostics) => {
     cursor: Cursor.create(source)
     bytes: cursor.bytes()
     pieces: Builder.create()
@@ -95,11 +170,17 @@ scan: (source, recover, maxPieces) => {
     // Handles one malformed region ending at the cursor. Strict operation
     // signals the lexical failure before any capacity check; recovery checks
     // capacity before materializing the ERROR piece and its diagnostic.
-    // `known` is the already materialized region text, or null.
-    malformed: (diagnosticCode, startByte, startScalar, known) => {
+    // `known` is the already materialized region text, or null. `hostOffset`
+    // is the exact scalar position of the diagnostic and `describe` answers
+    // its description; both are used only by private strict recognition.
+    malformed: (diagnosticCode, startByte, startScalar, known, hostOffset, describe) => {
         endScalar: cursor.scalarOffset()
         recover.ifFalse(() => {
-            Errors.signalLexical(diagnosticCode, startScalar, endScalar)
+            if(hostDiagnostics) {
+                Errors.signalHostLexical(diagnosticCode, startScalar, endScalar, hostOffset, describe())
+            } else {
+                Errors.signalLexical(diagnosticCode, startScalar, endScalar)
+            }
         })
         reserve()
         raw: known
@@ -140,7 +221,9 @@ scan: (source, recover, maxPieces) => {
             }
             pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
         } else {
-            malformed(Errors.NON_NFC_IDENTIFIER, startByte, startScalar, null)
+            spelling: cursor.text(startByte, endByte)
+            malformed(Errors.NON_NFC_IDENTIFIER, startByte, startScalar, spelling, startScalar,
+                () => { "Identifier is not in Unicode NFC: '" + spelling + "'" })
         }
         null
     }
@@ -157,7 +240,8 @@ scan: (source, recover, maxPieces) => {
             raw: cursor.text(startByte, cursor.byteOffset())
             pieces.add(newPiece(Kinds.STRING, startScalar, cursor.scalarOffset(), raw, found.value, found.escapes))
         } else {
-            malformed(found.code, startByte, startScalar, null)
+            malformed(found.code, startByte, startScalar, null, found.hostOffset,
+                () => { found.hostMessage })
         }
         null
     }
@@ -170,7 +254,8 @@ scan: (source, recover, maxPieces) => {
         if(Kinds.symbolicTokens.containsKey(spelling)) {
             emitKnown(Kinds.symbolicTokens[spelling], startScalar, spelling)
         } else {
-            malformed(Errors.INVALID_SYMBOLIC_OPERATOR, startByte, startScalar, spelling)
+            malformed(Errors.INVALID_SYMBOLIC_OPERATOR, startByte, startScalar, spelling, startScalar,
+                () => { "Unsupported symbolic operator '" + spelling + "'" })
         }
         null
     }
@@ -189,7 +274,8 @@ scan: (source, recover, maxPieces) => {
         if(closed) {
             emitTrivia(Kinds.BLOCK_COMMENT, startByte, startScalar)
         } else {
-            malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null)
+            malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null, startScalar,
+                () => { "Unterminated block comment" })
         }
         null
     }
@@ -225,11 +311,12 @@ scan: (source, recover, maxPieces) => {
                             recognizeIdentifier(startByte, startScalar)
                         } else {
                             if((current >= 48) && (current <= 57)) {
-                                diagnosticCode: Numbers.scan(cursor)
-                                if(diagnosticCode === null) {
+                                found: Numbers.scan(cursor)
+                                if(found === null) {
                                     emitSpelled(Kinds.NUMBER, startByte, startScalar)
                                 } else {
-                                    malformed(diagnosticCode, startByte, startScalar, null)
+                                    malformed(found.code, startByte, startScalar, null, found.hostOffset,
+                                        () => { found.hostMessage })
                                 }
                             } else {
                                 if(current == 39) {
@@ -251,7 +338,8 @@ scan: (source, recover, maxPieces) => {
                                                     recognizeSymbolic(startByte, startScalar)
                                                 } else {
                                                     cursor.advance()
-                                                    malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null)
+                                                    malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null,
+                                                        startScalar, () => { unexpectedScalarMessage(current) })
                                                 }
                                             }
                                         }

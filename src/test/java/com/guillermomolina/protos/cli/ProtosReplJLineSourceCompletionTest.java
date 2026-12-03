@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ final class ProtosReplJLineSourceCompletionTest {
             String pending, String line, int cursor, String... names) {
         var result = new ArrayList<Candidate>();
         new ProtosReplJLineCompleter(
+                ProtosTestFrontend.analysis(),
                 () -> pending,
                 () -> List.of(names))
                 .complete(null, parsed(line, cursor), result);
@@ -122,6 +124,7 @@ final class ProtosReplJLineSourceCompletionTest {
     void neverInspectsRuntimeForMetacommands() {
         AtomicInteger observations = new AtomicInteger();
         var completer = new ProtosReplJLineCompleter(
+                ProtosTestFrontend.analysis(),
                 () -> "",
                 () -> {
                     observations.incrementAndGet();
@@ -165,6 +168,7 @@ final class ProtosReplJLineSourceCompletionTest {
             ProtosReplSourceCompletion.MemberName... names) {
         var result = new ArrayList<Candidate>();
         new ProtosReplJLineCompleter(
+                ProtosTestFrontend.analysis(),
                 () -> pending,
                 () -> List.of(),
                 site -> List.of(names))
@@ -249,6 +253,7 @@ final class ProtosReplJLineSourceCompletionTest {
         var narrow = new NarrowWordLine("dog.meth", 7, 6, 8);
         var results = new ArrayList<Candidate>();
         new ProtosReplJLineCompleter(
+                ProtosTestFrontend.analysis(),
                 () -> "",
                 () -> List.of(),
                 site -> List.of(own("method")))
@@ -315,6 +320,7 @@ final class ProtosReplJLineSourceCompletionTest {
         AtomicInteger lexical = new AtomicInteger();
         AtomicInteger selectors = new AtomicInteger();
         var completer = new ProtosReplJLineCompleter(
+                ProtosTestFrontend.analysis(),
                 () -> "",
                 () -> {
                     lexical.incrementAndGet();

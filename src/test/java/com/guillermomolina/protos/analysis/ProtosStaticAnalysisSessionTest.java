@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -37,7 +38,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void partitionsSameDocumentIdentityAcrossIndependentWorkspaces() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         assertTrue(session.openWorkspace("workspace-A"));
         assertTrue(session.openWorkspace("workspace-B"));
 
@@ -61,7 +62,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void replacementKeepsVersionOpaqueAndMarksOldResultStale() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("workspace");
 
         ProtosDocumentSnapshot first =
@@ -88,7 +89,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void equivalentReplacementDoesNotInventHostIdentityStaleness() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("workspace");
 
         ProtosDocumentSnapshot original =
@@ -106,7 +107,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void removingDocumentOrWorkspaceInvalidatesCapturedResultsLocally() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("kept");
         session.openWorkspace("removed");
 
@@ -140,7 +141,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void documentMutationRequiresAnOpenWorkspaceButQueriesAreEmptyWhenAbsent() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -156,7 +157,7 @@ class ProtosStaticAnalysisSessionTest {
 
     @Test
     void concurrentIndependentDocumentCustodyDoesNotShareMutableState() throws Exception {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("workspace");
 
         int tasks = 24;

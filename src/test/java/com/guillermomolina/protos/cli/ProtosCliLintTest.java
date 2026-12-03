@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -185,7 +186,7 @@ final class ProtosCliLintTest {
         // The first line alone would be a lint warning; an invalid document reports none.
         String invalid = "a === { x: 1 }\nfoo(";
         ProtosStaticParseResult.Failed expected =
-                (ProtosStaticParseResult.Failed) new ProtosStaticAnalysisCore()
+                (ProtosStaticParseResult.Failed) ProtosTestFrontend.analysis()
                         .parse(new ProtosDocumentSnapshot("<stdin>", 0L, invalid));
 
         R text = stdin(invalid, "lint");
@@ -417,7 +418,8 @@ final class ProtosCliLintTest {
         Path cli = Path.of("src", "main", "java", "com", "guillermomolina", "protos", "cli");
         String lint = Files.readString(cli.resolve("ProtosLintCommand.java"));
 
-        assertTrue(lint.contains("new ProtosStaticAnalysisCore().parse(snapshot)"));
+        assertTrue(lint.contains("try (ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore())"));
+        assertTrue(lint.contains("analysis.parse(snapshot)"));
         assertTrue(lint.contains("ProtosStaticLint.check(success)"));
         assertFalse(lint.contains(".lint("), "lint(snapshot) re-parses");
         for (String forbidden : new String[] {

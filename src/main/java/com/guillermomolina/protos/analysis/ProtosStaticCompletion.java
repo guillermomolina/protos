@@ -16,11 +16,12 @@
  */
 package com.guillermomolina.protos.analysis;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.LexicalProjection;
+import com.guillermomolina.protos.execution.ProtosPolyglotExecutionContext;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
-import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.parser.ast.SurfaceExpression;
 import com.guillermomolina.protos.parser.ast.SurfaceIntrinsic;
 import com.guillermomolina.protos.parser.ast.SurfaceLiteral;
@@ -34,7 +35,7 @@ import java.util.Optional;
 /**
  * LM010-B static completion over one exact document snapshot.
  *
- * <p>The cursor context is classified with the real lexer and parser only:</p>
+ * <p>The cursor context is classified with the Protos frontend of the analysis owner only:</p>
  *
  * <ul>
  *   <li>A cursor inside a comment or strictly inside any token (an
@@ -65,8 +66,10 @@ final class ProtosStaticCompletion {
     }
 
     static Optional<ProtosStaticCompletionResult> complete(
+            ProtosPolyglotExecutionContext frontend,
             ProtosDocumentSnapshot snapshot,
             int sourceOffset) {
+        Objects.requireNonNull(frontend, "frontend");
         Objects.requireNonNull(snapshot, "snapshot");
         String source = snapshot.characters();
         if (sourceOffset < 0
@@ -75,14 +78,14 @@ final class ProtosStaticCompletion {
             return Optional.empty();
         }
 
-        List<TokenOccurrence> tokens;
-        List<ProtosLexer.TriviaOccurrence> trivia = new ArrayList<>();
+        LexicalProjection lexed;
         try {
-            tokens = new ProtosLexer(source).tokenizeOccurrencesWithTrivia(trivia::add);
-        } catch (ProtosLexer.LexicalError invalid) {
+            lexed = frontend.recognizeLexical(source);
+        } catch (LexicalError invalid) {
             return Optional.empty();
         }
-        for (ProtosLexer.TriviaOccurrence occurrence : trivia) {
+        List<TokenOccurrence> tokens = lexed.tokens();
+        for (TriviaOccurrence occurrence : lexed.trivia()) {
             if (insideComment(occurrence, sourceOffset)) {
                 return Optional.empty();
             }
@@ -107,12 +110,13 @@ final class ProtosStaticCompletion {
         if (prefix != null) {
             replacement = prefix;
             readSite = prefix;
-            program = parse(source);
+            program = ProtosStaticAnalysisCore.parseOrNull(frontend, source);
         } else {
             String synthetic = syntheticName(source);
             replacement = new SourceSpan(sourceOffset, sourceOffset);
             readSite = new SourceSpan(sourceOffset, sourceOffset + synthetic.length());
-            program = parse(substitute(source, replacement, synthetic));
+            program = ProtosStaticAnalysisCore.parseOrNull(
+                    frontend, substitute(source, replacement, synthetic));
         }
         if (program == null) {
             return Optional.empty();
@@ -131,7 +135,7 @@ final class ProtosStaticCompletion {
                     ProtosStaticCompletionResult.Kind.PROVEN_BINDING));
         }
         for (String word : RESERVED_EXPRESSIONS) {
-            if (acceptsReservedExpression(source, replacement, word)) {
+            if (acceptsReservedExpression(frontend, source, replacement, word)) {
                 candidates.add(new ProtosStaticCompletionResult.Candidate(
                         word,
                         ProtosStaticCompletionResult.Kind.SYNTAX));
@@ -155,7 +159,7 @@ final class ProtosStaticCompletion {
      * cursor at its end is still inside it. A cursor at the end of a block
      * comment follows the closing delimiter.
      */
-    static boolean insideComment(ProtosLexer.TriviaOccurrence occurrence, int offset) {
+    static boolean insideComment(TriviaOccurrence occurrence, int offset) {
         SourceSpan span = occurrence.span();
         return switch (occurrence.kind()) {
             case HORIZONTAL_WHITESPACE -> false;
@@ -181,10 +185,12 @@ final class ProtosStaticCompletion {
     }
 
     private static boolean acceptsReservedExpression(
+            ProtosPolyglotExecutionContext frontend,
             String source,
             SourceSpan replacement,
             String word) {
-        SurfaceSequence program = parse(substitute(source, replacement, word));
+        SurfaceSequence program =
+                ProtosStaticAnalysisCore.parseOrNull(frontend, substitute(source, replacement, word));
         if (program == null) {
             return false;
         }
@@ -224,13 +230,5 @@ final class ProtosStaticCompletion {
             }
         }
         return false;
-    }
-
-    private static SurfaceSequence parse(String source) {
-        try {
-            return new ProtosParser(source).parseProgram();
-        } catch (ParseError | ProtosLexer.LexicalError rejected) {
-            return null;
-        }
     }
 }

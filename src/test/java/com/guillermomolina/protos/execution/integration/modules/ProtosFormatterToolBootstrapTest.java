@@ -143,7 +143,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "foo() /* tail */ { body() }";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-bridge",
@@ -442,7 +442,7 @@ final class ProtosFormatterToolBootstrapTest {
                 "f(third: 3, (local: 4), ...rest, first: 1)";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:bug033-bridge",
@@ -660,7 +660,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "super.move(x, y)";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-structural",
@@ -728,7 +728,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "}";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-structural-blocks",
@@ -787,7 +787,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "    .beta";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-soft-width",
@@ -880,7 +880,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + parameterLeft;
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-delimited-width",
@@ -969,7 +969,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + right;
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-operator-width",
@@ -1022,7 +1022,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + triple;
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-lexical-payload",
@@ -1097,6 +1097,7 @@ final class ProtosFormatterToolBootstrapTest {
                             TOOL_ROOT,
                             new ProtosStandardLibraryModuleResolver(
                                     STANDARD_LIBRARY),
+                            ProtosTestFrontend.analysis(),
                             new ProtosDocumentSnapshot(
                                     "memory:bug022-original",
                                     version++,
@@ -1115,6 +1116,7 @@ final class ProtosFormatterToolBootstrapTest {
                             TOOL_ROOT,
                             new ProtosStandardLibraryModuleResolver(
                                     STANDARD_LIBRARY),
+                            ProtosTestFrontend.analysis(),
                             new ProtosDocumentSnapshot(
                                     "memory:bug022-idempotence",
                                     version++,
@@ -1145,6 +1147,7 @@ final class ProtosFormatterToolBootstrapTest {
                         TOOL_ROOT,
                         new ProtosStandardLibraryModuleResolver(
                                 STANDARD_LIBRARY),
+                        ProtosTestFrontend.analysis(),
                         new ProtosDocumentSnapshot(
                                 "memory:bug022-slots",
                                 version++,
@@ -1163,6 +1166,7 @@ final class ProtosFormatterToolBootstrapTest {
                         TOOL_ROOT,
                         new ProtosStandardLibraryModuleResolver(
                                 STANDARD_LIBRARY),
+                        ProtosTestFrontend.analysis(),
                         new ProtosDocumentSnapshot(
                                 "memory:bug022-slots-idempotence",
                                 version++,
@@ -1231,7 +1235,7 @@ final class ProtosFormatterToolBootstrapTest {
         };
 
         ProtosStaticAnalysisCore analysis =
-                new ProtosStaticAnalysisCore();
+                ProtosTestFrontend.analysis();
         long version = 240L;
 
         for (String[] sample : cases) {
@@ -1244,6 +1248,7 @@ final class ProtosFormatterToolBootstrapTest {
                             TOOL_ROOT,
                             new ProtosStandardLibraryModuleResolver(
                                     STANDARD_LIBRARY),
+                            ProtosTestFrontend.analysis(),
                             new ProtosDocumentSnapshot(
                                     "memory:bug024-original",
                                     version++,
@@ -1321,6 +1326,7 @@ final class ProtosFormatterToolBootstrapTest {
                             TOOL_ROOT,
                             new ProtosStandardLibraryModuleResolver(
                                     STANDARD_LIBRARY),
+                            ProtosTestFrontend.analysis(),
                             new ProtosDocumentSnapshot(
                                     "memory:bug024-idempotence",
                                     version++,
@@ -1349,7 +1355,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "b: 2";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-sequence-comments",
@@ -1393,7 +1399,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "still  comment\t*/ { body() }";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-trailing-comment",
@@ -1547,7 +1553,7 @@ final class ProtosFormatterToolBootstrapTest {
 
         SurfaceContextualIf original = assertInstanceOf(
                 SurfaceContextualIf.class,
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i119-source",
@@ -1558,7 +1564,7 @@ final class ProtosFormatterToolBootstrapTest {
                         .get(0));
         SurfaceContextualIf reparsed = assertInstanceOf(
                 SurfaceContextualIf.class,
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i119-formatted",
@@ -1951,7 +1957,7 @@ final class ProtosFormatterToolBootstrapTest {
 
     private static void assertPreservationRejects(
             String original, String candidate, long version) {
-        ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore();
+        ProtosStaticAnalysisCore analysis = ProtosTestFrontend.analysis();
         ProtosDocumentSnapshot originalSnapshot =
                 new ProtosDocumentSnapshot("memory:i176-negative-original", version, original);
         ProtosDocumentSnapshot candidateSnapshot =
@@ -2067,7 +2073,7 @@ final class ProtosFormatterToolBootstrapTest {
             throws Exception {
         assertInstanceOf(
                 expectedKind,
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:i176-source", version, source))
@@ -2078,7 +2084,7 @@ final class ProtosFormatterToolBootstrapTest {
 
         String formatted = formatOnce(source, version + 1);
         ProtosSourceLayoutView formattedView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:i176-formatted", version + 2, formatted));
@@ -2089,7 +2095,7 @@ final class ProtosFormatterToolBootstrapTest {
                 canonicalOf(source, version + 3),
                 canonicalOf(formatted, version + 4),
                 "formatting must preserve canonical semantics:\n" + source + "\n" + formatted);
-        ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore();
+        ProtosStaticAnalysisCore analysis = ProtosTestFrontend.analysis();
         assertSourcePreservationInvariants(
                 analysis.sourceLayout(
                                 new ProtosDocumentSnapshot(
@@ -2164,7 +2170,7 @@ final class ProtosFormatterToolBootstrapTest {
         String source = "{ a }\nuntil(b)";
         String formatted = formatOnce(source, 36L);
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i121b-object",
@@ -2182,7 +2188,7 @@ final class ProtosFormatterToolBootstrapTest {
         String lineComment = "{ a } // note\nuntil(b)";
         String formattedLineComment = formatOnce(lineComment, 40L);
         ProtosSourceLayoutView lineCommentView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i121b-line-comment",
@@ -2234,7 +2240,7 @@ final class ProtosFormatterToolBootstrapTest {
         assertEquals(expected + "\n", first);
 
         ProtosSourceLayoutView formattedView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i117b-formatted",
@@ -2306,7 +2312,7 @@ final class ProtosFormatterToolBootstrapTest {
             String first = formatOnce(sample[0], version++);
             assertEquals(sample[1] + "\n", first, sample[0]);
             ProtosStaticParseResult reparsed =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .parse(new ProtosDocumentSnapshot(
                                     "memory:i137-bitwise-reparse",
                                     version++,
@@ -2318,7 +2324,7 @@ final class ProtosFormatterToolBootstrapTest {
 
         String continued = formatOnce("a ~\n    b", version++);
         ProtosSourceLayoutView continuedView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(new ProtosDocumentSnapshot(
                                 "memory:i137-bitwise-continuation",
                                 version++,
@@ -2405,7 +2411,7 @@ final class ProtosFormatterToolBootstrapTest {
                 "return\n42",
                 "return // separate expression\n42")) {
             ProtosSourceLayoutView view =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .sourceLayout(
                                     new ProtosDocumentSnapshot(
                                             "memory:bug032-return-newline",
@@ -2434,7 +2440,7 @@ final class ProtosFormatterToolBootstrapTest {
     private static String canonicalOf(String source, long version)
             throws ReflectiveOperationException {
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:i138-return-semantic",
@@ -2448,7 +2454,7 @@ final class ProtosFormatterToolBootstrapTest {
     private static String formatOnce(String source, long version)
             throws Exception {
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-i117b",
@@ -2514,7 +2520,7 @@ final class ProtosFormatterToolBootstrapTest {
                 "foo /* embedded  keep\ttext */ + bar";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-embedded-comment",
@@ -2563,7 +2569,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "c";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-blank-lines",
@@ -2612,7 +2618,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "d";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-comment-blank-lines",
@@ -2666,7 +2672,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "value: 2";
 
         ProtosSourceLayoutView view =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-document-contract",
@@ -2710,7 +2716,7 @@ final class ProtosFormatterToolBootstrapTest {
                         + "delta:(x)=>x+1";
 
         ProtosSourceLayoutView originalView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-correctness-original",
@@ -2741,7 +2747,7 @@ final class ProtosFormatterToolBootstrapTest {
         assertTrue(first.endsWith("\n"));
 
         ProtosSourceLayoutView formattedView =
-                new ProtosStaticAnalysisCore()
+                ProtosTestFrontend.analysis()
                         .sourceLayout(
                                 new ProtosDocumentSnapshot(
                                         "memory:tool010-correctness-formatted",
@@ -2795,7 +2801,7 @@ final class ProtosFormatterToolBootstrapTest {
 
         for (String source : sources) {
             ProtosSourceLayoutView originalView =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .sourceLayout(
                                     new ProtosDocumentSnapshot(
                                             "memory:tool010-preservation-original",
@@ -2816,7 +2822,7 @@ final class ProtosFormatterToolBootstrapTest {
                             runtimeHost);
 
             ProtosSourceLayoutView formattedView =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .sourceLayout(
                                     new ProtosDocumentSnapshot(
                                             "memory:tool010-preservation-formatted",
@@ -3002,7 +3008,7 @@ final class ProtosFormatterToolBootstrapTest {
         for (String source : List.of(
                 "(x /* unconsumed */) => x",
                 "(x /* unconsumed */) => \"/* unconsumed */\"")) {
-            var view = new ProtosStaticAnalysisCore().sourceLayout(
+            var view = ProtosTestFrontend.analysis().sourceLayout(
                     new ProtosDocumentSnapshot("memory:bug040-unconsumed", 4000L, source));
             assertEquals(1, view.preservationProjection().comments().size());
             var comment = view.preservationProjection().comments().get(0);
@@ -3020,7 +3026,7 @@ final class ProtosFormatterToolBootstrapTest {
 
     private void assertBoundaryPreservation(String source, String expected)
             throws Exception {
-        ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore();
+        ProtosStaticAnalysisCore analysis = ProtosTestFrontend.analysis();
         ProtosDocumentSnapshot original =
                 new ProtosDocumentSnapshot("memory:bug040-original", 4001L, source);
         assertInstanceOf(ProtosStaticParseResult.Parsed.class, analysis.parse(original));
@@ -3203,7 +3209,7 @@ final class ProtosFormatterToolBootstrapTest {
 
         for (String source : sources) {
             ProtosSourceLayoutView originalView =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .sourceLayout(
                                     new ProtosDocumentSnapshot(
                                             "memory:tool010-semantic-original",
@@ -3228,7 +3234,7 @@ final class ProtosFormatterToolBootstrapTest {
                             runtimeHost);
 
             ProtosSourceLayoutView formattedView =
-                    new ProtosStaticAnalysisCore()
+                    ProtosTestFrontend.analysis()
                             .sourceLayout(
                                     new ProtosDocumentSnapshot(
                                             "memory:tool010-semantic-formatted",
@@ -3364,6 +3370,7 @@ final class ProtosFormatterToolBootstrapTest {
                         TOOL_ROOT,
                         new ProtosStandardLibraryModuleResolver(
                                 STANDARD_LIBRARY),
+                        ProtosTestFrontend.analysis(),
                         new ProtosDocumentSnapshot(
                                 "memory:tool010-whole-document-valid",
                                 60L,
@@ -3399,6 +3406,7 @@ final class ProtosFormatterToolBootstrapTest {
                             TOOL_ROOT,
                             new ProtosStandardLibraryModuleResolver(
                                     STANDARD_LIBRARY),
+                            ProtosTestFrontend.analysis(),
                             new ProtosDocumentSnapshot(
                                     "memory:tool010-whole-document-invalid",
                                     version++,
@@ -3728,10 +3736,10 @@ final class ProtosFormatterToolBootstrapTest {
                             + "Assertions: import(\"std:test/assertions\")\n");
             for (int index = 0; index < cases.size(); index++) {
                 String[] policyCase = cases.get(index);
-                ProtosSourceLayoutView originalView = new ProtosStaticAnalysisCore().sourceLayout(
+                ProtosSourceLayoutView originalView = ProtosTestFrontend.analysis().sourceLayout(
                         new ProtosDocumentSnapshot(
                                 "memory:bug040-policy-original", 4200L, policyCase[0]));
-                ProtosSourceLayoutView candidateView = new ProtosStaticAnalysisCore().sourceLayout(
+                ProtosSourceLayoutView candidateView = ProtosTestFrontend.analysis().sourceLayout(
                         new ProtosDocumentSnapshot(
                                 "memory:bug040-policy-candidate", 4201L, policyCase[1]));
                 ProtosObjectValue before = ProtosSourceLayoutToolBridge.project(originalView, prelude);
@@ -3787,9 +3795,9 @@ final class ProtosFormatterToolBootstrapTest {
 
     private static ProtosExecutionOutcome guestPreservationOutcome(
             String original, String candidate, String operation) throws Exception {
-        ProtosSourceLayoutView originalView = new ProtosStaticAnalysisCore().sourceLayout(
+        ProtosSourceLayoutView originalView = ProtosTestFrontend.analysis().sourceLayout(
                 new ProtosDocumentSnapshot("memory:bug040-policy-original", 4200L, original));
-        ProtosSourceLayoutView candidateView = new ProtosStaticAnalysisCore().sourceLayout(
+        ProtosSourceLayoutView candidateView = ProtosTestFrontend.analysis().sourceLayout(
                 new ProtosDocumentSnapshot("memory:bug040-policy-candidate", 4201L, candidate));
         ProtosPrelude prelude = FormatterPrelude.INSTANCE;
         try (ProtosHostedExecutionTestFixture fixture = ProtosHostedExecutionTestFixture.open(prelude)) {
