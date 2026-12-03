@@ -228,11 +228,16 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             Fixture f = fixture();
             ProtosReturnHome home = new ProtosReturnHome();
             AtomicInteger reads = probe(f, "readProbe");
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-text-reader-return-read-outer.protos", home));
             f.source.createLocalSlot(
                     "read",
-                    homedSourceClosure(
-                            scope.language(), f.module, "(max) => { readProbe()\n^1 }",
-                            "plat070-text-reader-return-read.protos", home));
+                    sourceClosure(
+                            scope.language(), f.module, "(max) => { readProbe()\nreturnToOwner() }",
+                            "plat070-text-reader-return-read.protos"));
             f.module.context().createLocalSlot("reader", reader(f, false));
 
             ProtosFutureValue outer =
@@ -321,12 +326,17 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             f.module.context().createLocalSlot(
                     "readGate",
                     ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-text-reader-suspended-read-outer.protos", home));
             f.source.createLocalSlot(
                     "read",
-                    homedSourceClosure(
+                    sourceClosure(
                             scope.language(), f.module,
-                            "(max) => { readProbe()\nreadGate().value()\n^1 }",
-                            "plat070-text-reader-suspended-read.protos", home));
+                            "(max) => { readProbe()\nreadGate().value()\nreturnToOwner() }",
+                            "plat070-text-reader-suspended-read.protos"));
             f.module.context().createLocalSlot("reader", reader(f, false));
 
             ProtosFutureValue outer =

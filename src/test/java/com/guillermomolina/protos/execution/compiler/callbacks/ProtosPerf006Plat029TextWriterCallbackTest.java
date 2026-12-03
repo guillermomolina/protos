@@ -494,11 +494,16 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             Fixture f = fixture();
             ProtosReturnHome home = new ProtosReturnHome();
             AtomicInteger writes = probe(f, "writeProbe");
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-text-writer-return-write-outer.protos", home));
             f.target.createLocalSlot(
                     "write",
-                    homedSourceClosure(
-                            scope.language(), f.module, "(text) => { writeProbe()\n^1 }",
-                            "plat070-text-writer-return-write.protos", home));
+                    sourceClosure(
+                            scope.language(), f.module, "(text) => { writeProbe()\nreturnToOwner() }",
+                            "plat070-text-writer-return-write.protos"));
             ProtosObjectValue writer = writer(f, false);
             f.module.context().createLocalSlot("writer", writer);
 
@@ -599,12 +604,17 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             f.module.context().createLocalSlot(
                     "writeGate",
                     ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-text-writer-suspended-write-outer.protos", home));
             f.target.createLocalSlot(
                     "write",
-                    homedSourceClosure(
+                    sourceClosure(
                             scope.language(), f.module,
-                            "(text) => { writeProbe()\nwriteGate().value()\n^1 }",
-                            "plat070-text-writer-suspended-write.protos", home));
+                            "(text) => { writeProbe()\nwriteGate().value()\nreturnToOwner() }",
+                            "plat070-text-writer-suspended-write.protos"));
             ProtosObjectValue writer = writer(f, false);
             f.module.context().createLocalSlot("writer", writer);
 

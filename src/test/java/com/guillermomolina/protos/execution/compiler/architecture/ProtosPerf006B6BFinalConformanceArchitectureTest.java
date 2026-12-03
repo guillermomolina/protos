@@ -66,7 +66,13 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         // that exact target, and runtime parsing unwraps it back to the Bytecode root.
         String languageContext = readMain("execution/host/embedding/ProtosLanguageContext.java");
         assertTrue(language.replaceAll("\\s+", " ").contains(
-                "new ProtosHostEvalRootNode( this, sourceCompiler.compileBytecode(request.getSource(), this))"));
+                "new ProtosHostEvalRootNode( this, sourceCompiler.compileFor( ProtosLanguageContext.current(), request.getSource()))"));
+        String compiler = readMain("execution/host/embedding/ProtosSourceCompiler.java");
+        assertTrue(compiler.contains(
+                "return compileBytecode(source, context.languageForRuntime());"));
+        assertTrue(compiler.contains(
+                "return compileSurface(source, language, surface);"));
+        assertTrue(compiler.contains("new CanonicalToBytecodeLowerer("));
         assertTrue(languageContext.contains("return hostEntry.bytecodeTarget();"));
         assertTrue(
                 rootTask.contains(

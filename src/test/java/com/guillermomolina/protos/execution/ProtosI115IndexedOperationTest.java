@@ -1822,11 +1822,22 @@ final class ProtosI115IndexedOperationTest {
         assertTrue(signals("Box: Array { size: () => { Error().signal() } }\n"
                 + "b: Box(1)\nb.size()"));
         assertEquals(43L, evalLong("f: () => {\n"
-                + "    Box: Array { atPut: (index, value) => { ^43 } }\n"
+                + "    returnToOwner: () => { ^43 }\n"
+                + "    Box: Array { atPut: (index, value) => { returnToOwner() } }\n"
                 + "    b: Box(1)\n    b[0] = 1\n    0\n}\nf()"));
         assertEquals(44L, evalLong("f: () => {\n"
-                + "    Box: Array { size: () => { ^44 } }\n"
+                + "    returnToOwner: () => { ^44 }\n"
+                + "    Box: Array { size: () => { returnToOwner() } }\n"
                 + "    b: Box(1)\n    b.size()\n    0\n}\nf()"));
+        assertEquals(45L, evalLong("f: () => {\n"
+                + "    Box: Array { size: () => { ^44 } }\n"
+                + "    b: Box(1)\n    b.size() + 1\n}\nf()"));
+        assertEquals(44L, evalLong("f: () => {\n"
+                + "    Box: Array { atPut: (index, value) => { ^43 } }\n"
+                + "    b: Box(1)\n    b.atPut(0, 1) + 1\n}\nf()"));
+        assertEquals(11L, evalLong("f: () => {\n"
+                + "    Box: Array { atPut: (index, value) => { ^43 } }\n"
+                + "    b: Box(1)\n    (b[0] = 1) + 10\n}\nf()"));
     }
 
     @Test
@@ -2185,8 +2196,12 @@ final class ProtosI115IndexedOperationTest {
         assertTrue(signals("Box: Array { at: (index) => { Error().signal() } }\n"
                 + "b: Box(1)\nb[0]"));
         assertEquals(42L, evalLong("f: () => {\n"
-                + "    Box: Array { at: (index) => { ^42 } }\n"
+                + "    returnToOwner: () => { ^42 }\n"
+                + "    Box: Array { at: (index) => { returnToOwner() } }\n"
                 + "    b: Box(1)\n    b[0]\n    0\n}\nf()"));
+        assertEquals(43L, evalLong("f: () => {\n"
+                + "    Box: Array { at: (index) => { ^42 } }\n"
+                + "    b: Box(1)\n    b[0] + 1\n}\nf()"));
     }
 
     @Test
@@ -3027,7 +3042,8 @@ final class ProtosI115IndexedOperationTest {
                 lazy: Lazy(1, 2, 3)
                 suspended: (() => { read(lazy, 2) }).future().value()
                 home: () => {
-                    Box: Array { at: (index) => { ^42 } }
+                    returnToOwner: () => { ^42 }
+                    Box: Array { at: (index) => { returnToOwner() } }
                     read(Box(1), 0)
                     0
                 }

@@ -149,10 +149,17 @@ final class ProtosPerf038EResidualCallGraphTest {
                             parsed.executionPlan().orElse(null));
             Object[] unobservable = methodCall(parsed, module, ProtosReturnHome.unobservable());
             Object[] owned = methodCall(parsed, module, physical);
-            Object[] captured = methodCall(capturing, module, physical);
+            Object[] captured = ProtosFrameArguments.compactDirectClosureCall(
+                    capturing, module, null, new Object[] {integer(1)});
+            ProtosReturnHome methodHome = new ProtosReturnHome();
+            Object[] method = methodCall(capturing, module, methodHome);
             assertNull(ProtosFrameArguments.ownedReturnHomeOrNull(unobservable));
             assertSame(physical, ProtosFrameArguments.ownedReturnHomeOrNull(owned));
+            assertSame(physical, ProtosFrameArguments.compactReturnHome(captured));
             assertNull(ProtosFrameArguments.ownedReturnHomeOrNull(captured));
+            assertSame(methodHome, ProtosFrameArguments.ownedReturnHomeOrNull(method));
+            assertNotSame(physical, methodHome);
+            assertTrue(physical.isActive());
         });
         System.out.println("PERF038E_RETURN_HOME_LIFECYCLE=PASS");
     }

@@ -205,10 +205,11 @@ final class ProtosPerf045RangeEachInlineTest {
                 run: () => {
                     total: 5
                     state.read = () => total
+                    returnToOwner: () => { ^77 }
                     source: { apply: (other) => {
                         hook(state.read())
                         gate.value()
-                        ^77
+                        returnToOwner()
                     } }
                     selected: source.alias("apply", "+")
                     total = selected + 1

@@ -939,12 +939,17 @@ final class ProtosPerf006Plat031BufferedReaderCPrimeTest {
             f.module.context().createLocalSlot(
                     "readGate",
                     ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-buffered-reader-suspended-read-outer.protos", home));
             f.source.createLocalSlot(
                     "read",
-                    homedSourceClosure(
+                    sourceClosure(
                             scope.language(), f.module,
-                            "(max) => { readProbe()\nreadGate().value()\n^1 }",
-                            "plat070-buffered-reader-suspended-read.protos", home));
+                            "(max) => { readProbe()\nreadGate().value()\nreturnToOwner() }",
+                            "plat070-buffered-reader-suspended-read.protos"));
             f.module.context().createLocalSlot("reader", reader(f));
 
             ProtosFutureValue outer =

@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.269-SNAPSHOT
+
+- **BUG048.** Correct remaining internal fixtures that relied on method sends returning to the creator's home: indexed-operation, buffered and text reader/writer callback, Range inline, construct-protocol and residual call-graph tests now route non-local returns through an explicitly homed owner Closure.
+- Add indexed-operation regressions proving that a `^` inside an `at:`/`atPut:`/`size` method returns to the indexing site, and update the final-conformance architecture witness for context-selected source compilation.
+
 ## 0.4.268-SNAPSHOT
 
 - **BUG048.** Restore method return homes for factory-created Closure slots: an immediate method invocation always establishes its own effective return home (a fresh physical home, or the unobservable marker under a proven-unobservable root) instead of running under the home captured by the invocation that created the Closure; ordinary Closure invocation and method extraction keep the captured home.

@@ -484,12 +484,17 @@ final class ProtosPerf006Plat031BufferedWriterCPrimeTest {
                                 writes.incrementAndGet();
                                 return writeLower;
                             }));
+            f.module.context().createLocalSlot(
+                    "returnToOwner",
+                    homedSourceClosure(
+                            scope.language(), f.module, "() => { ^1 }",
+                            "plat070-buffered-writer-suspended-flush-outer.protos", home));
             f.target.createLocalSlot(
                     "flush",
-                    homedSourceClosure(
+                    sourceClosure(
                             scope.language(), f.module,
-                            "() => { flushProbe()\nflushGate().value()\n^1 }",
-                            "plat070-buffered-writer-suspended-flush.protos", home));
+                            "() => { flushProbe()\nflushGate().value()\nreturnToOwner() }",
+                            "plat070-buffered-writer-suspended-flush.protos"));
 
             ProtosObjectValue writer = writer(f);
             ProtosInvocation.invokeMessage(

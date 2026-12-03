@@ -65,9 +65,10 @@ class ProtosI145AConstructProtocolTest {
         ProtosActivation module = corePrelude().newModuleActivation();
         Object result = ProtosTestExecutionSupport.evaluate("""
                 owner: () => {
+                    returnToOwner: (value) => { ^value }
                     Thing: {
                         init: (value) => {
-                            this.escape: () => { ^value }
+                            this.escape: () => { returnToOwner(value) }
                         }
                     }
                     made: Thing(42)
