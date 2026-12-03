@@ -18,7 +18,11 @@
 // (tokens, exact scalar positions, logical piece limits, EOF reservation and
 // first-failure precedence), the trampolined ParserEngine at its exact depth
 // and record boundaries in both materializations, written source facts, the
-// private Object comparison and sequential ArrayBuilder appends. Every
+// private Object comparison and sequential ArrayBuilder appends; the
+// byte-run scanning of identifiers, whitespace, comments and symbolic
+// candidates, fixed punctuation spellings, complete Surface AST record shapes
+// and identities, and the parser cursor's newline, EOF and contextual header
+// lookahead. Every
 // expectation is derived either from the lossless materialization or from an
 // explicit literal; nothing is compared against a stored result.
 
@@ -290,6 +294,70 @@ requireSameBoundaries: (source) => {
     null
 }
 
+// Every lossless piece of a source that lexes strictly, as
+// `KIND start end [rawText]|`.
+piecesText: (source) => {
+    result: ""
+    for(piece in Scanner.lex(source, false, source.size(), source.size() + 1).pieces) {
+        result = result + piece.kind + " " + decimal(piece.start) + " " + decimal(piece.end) + " [" +
+            piece.rawText + "]|"
+    }
+    result
+}
+
+// The local slot names of `value`, in their deterministic order.
+namesOf: (value) => {
+    result: ""
+    for(name in value.slotNames()) {
+        if(result != "") {
+            result = result + ","
+        }
+        result = result + name
+    }
+    result
+}
+
+// The first expression of the Program recognized from `source`.
+firstExpression: (source) => {
+    recognize(source, LARGE, LARGE, true).expressions[0]
+}
+
+// `source` needs exactly `records` records and depth `depth`, in both
+// materializations, and fails one below each with that limit.
+requireExactBoundaries: (source, records, depth) => {
+    for(compact in [false, true]) {
+        require(recognizes(source, records, LARGE, compact))
+        require(recognizes(source, LARGE, depth, compact))
+        require(recognizeOutcome(source, records - 1, LARGE, compact) ==
+            "PARSE-LIMIT maxRecords " + decimal(records - 1))
+        require(recognizeOutcome(source, LARGE, depth - 1, compact) ==
+            "PARSE-LIMIT maxDepth " + decimal(depth - 1))
+    }
+    null
+}
+
+// Sources exercising the byte-run scanning paths.
+scanningCorpus: [
+    "_a1 b_2c this9 this x9_ null",
+    "a\u{E9}b𝑥c_1 𝑥1",
+    "x ae\u{301}b",
+    "a\u{301}",
+    "ab§",
+    "a// é😀\rb// ü\nc// 𝑥\r\nd",
+    "/*é*/𝑥/*😀*/é",
+    "/**/ /***/ /*/x*/",
+    "/*\r\n*/x\r",
+    "// /* */\nx",
+    "//\r\n",
+    "x /* é\r\n",
+    "/* a */ b */",
+    "( ) { } [ ] . , : ; ...",
+    ".... .. .é",
+    "\"\" \"\"é",
+    "a=>b +é -1 a -$ b"
+]
+scanningCorpus.freeze()
+
 tests: [
     Test("significant tokens equal the significant lossless pieces", () => {
         for(source in lexicalCorpus) {
@@ -437,6 +505,238 @@ tests: [
         require(familyOf(() => { Frontend.sameObjectSource(standard, broken) }) == "SYNTAX")
         require(familyOf(() => { Frontend.sameObjectSource("'open", standard) }) == "LEXICAL")
         Assertions.signals(Error, () => { Frontend.sameObjectSource(standard, 1) })
+    }),
+    Test("ASCII identifier runs stop at their exact boundary", () => {
+        expected: "OK\nIDENTIFIER 0 3 [_a1]\nIDENTIFIER 4 8 [b_2c]\nIDENTIFIER 9 14 [this9]\n" +
+            "THIS 15 19 [this]\nIDENTIFIER 20 23 [x9_]\nNULL 24 28 [null]\nEOF 28 28 []"
+        for(compact in [false, true]) {
+            require(lexOutcome("_a1 b_2c this9 this x9_ null", 29, compact) == expected)
+            require(lexOutcome("a+b", 4, compact) ==
+                "OK\nIDENTIFIER 0 1 [a]\nPLUS 1 2 [+]\nIDENTIFIER 2 3 [b]\nEOF 3 3 []")
+        }
+    }),
+    Test("identifier runs cross between ASCII and supplementary scalars", () => {
+        for(compact in [false, true]) {
+            require(lexOutcome("a\u{E9}b𝑥c_1 𝑥1", 11, compact) ==
+                "OK\nIDENTIFIER 0 7 [a\u{E9}b𝑥c_1]\nIDENTIFIER 8 10 [𝑥1]\nEOF 10 10 []")
+            require(lexOutcome("a𝑥b𝑦9 c", 8, compact) ==
+                "OK\nIDENTIFIER 0 5 [a𝑥b𝑦9]\nIDENTIFIER 6 7 [c]\nEOF 7 7 []")
+            require(lexOutcome("x ae\u{301}b", 7, compact) ==
+                "LEXICAL " + Errors.NON_NFC_IDENTIFIER + " 2 6")
+            require(lexOutcome("a\u{301}", 3, compact) == "LEXICAL " + Errors.NON_NFC_IDENTIFIER + " 0 2")
+            require(lexOutcome("ab§", 4, compact) == "LEXICAL " + Errors.UNEXPECTED_SCALAR + " 2 3")
+        }
+        recovered: Scanner.lex("x ae\u{301}b", true, 6, 7)
+        require((recovered.pieces[2].kind == Kinds.ERROR) && (recovered.pieces[2].rawText == "ae\u{301}b"))
+        require((recovered.pieces[2].start == 2) && (recovered.pieces[2].end == 6))
+        require(recovered.diagnostics[0].code == Errors.NON_NFC_IDENTIFIER)
+    }),
+    Test("line comments keep Unicode text and stop before CR, LF and CRLF", () => {
+        source: "a// é😀\rb// ü\nc// 𝑥\r\nd"
+        require(source.size() == 21)
+        require(piecesText(source) == "IDENTIFIER 0 1 [a]|LINE_COMMENT 1 6 [// é😀]|NEWLINE 6 7 [\r]|" +
+            "IDENTIFIER 7 8 [b]|LINE_COMMENT 8 12 [// ü]|NEWLINE 12 13 [\n]|IDENTIFIER 13 14 [c]|" +
+            "LINE_COMMENT 14 18 [// 𝑥]|NEWLINE 18 20 [\r\n]|IDENTIFIER 20 21 [d]|EOF 21 21 []|")
+        require(lexOutcome(source, 22, true) == "OK\nIDENTIFIER 0 1 [a]\nNEWLINE 6 7 [\n]\n" +
+            "IDENTIFIER 7 8 [b]\nNEWLINE 12 13 [\n]\nIDENTIFIER 13 14 [c]\nNEWLINE 18 20 [\n]\n" +
+            "IDENTIFIER 20 21 [d]\nEOF 21 21 []")
+        require(piecesText("//\r\n") == "LINE_COMMENT 0 2 [//]|NEWLINE 2 4 [\r\n]|EOF 4 4 []|")
+        require(piecesText("// /* */\nx") == "LINE_COMMENT 0 8 [// /* */]|NEWLINE 8 9 [\n]|" +
+            "IDENTIFIER 9 10 [x]|EOF 10 10 []|")
+        require(piecesText("x // é") == "IDENTIFIER 0 1 [x]|HORIZONTAL_WHITESPACE 1 2 [ ]|" +
+            "LINE_COMMENT 2 6 [// é]|EOF 6 6 []|")
+    }),
+    Test("block comments end at the first closing delimiter beside any scalar", () => {
+        require(piecesText("/*é*/𝑥/*😀*/é") == "BLOCK_COMMENT 0 5 [/*é*/]|IDENTIFIER 5 6 [𝑥]|" +
+            "BLOCK_COMMENT 6 11 [/*😀*/]|IDENTIFIER 11 12 [é]|EOF 12 12 []|")
+        require(piecesText("/**/ /***/ /*/x*/") == "BLOCK_COMMENT 0 4 [/**/]|HORIZONTAL_WHITESPACE 4 5 [ ]|" +
+            "BLOCK_COMMENT 5 10 [/***/]|HORIZONTAL_WHITESPACE 10 11 [ ]|BLOCK_COMMENT 11 17 [/*/x*/]|" +
+            "EOF 17 17 []|")
+        require(piecesText("/*\r\n*/x\r") == "BLOCK_COMMENT 0 6 [/*\r\n*/]|IDENTIFIER 6 7 [x]|" +
+            "NEWLINE 7 8 [\r]|EOF 8 8 []|")
+        for(compact in [false, true]) {
+            require(lexOutcome("/*é*/𝑥/*😀*/é", 13, compact) ==
+                "OK\nIDENTIFIER 5 6 [𝑥]\nIDENTIFIER 11 12 [é]\nEOF 12 12 []")
+            require(lexOutcome("/* a */ b */", 13, compact) ==
+                "LEXICAL " + Errors.INVALID_SYMBOLIC_OPERATOR + " 10 12")
+            unterminated: "LEXICAL " + Errors.UNTERMINATED_BLOCK_COMMENT
+            require(lexOutcome("x /* é\r\n", 9, compact) == unterminated + " 2 8")
+            require(lexOutcome("/*", 3, compact) == unterminated + " 0 2")
+            require(lexOutcome("/*/", 4, compact) == unterminated + " 0 3")
+            require(lexOutcome("/* *", 5, compact) == unterminated + " 0 4")
+            require(lexOutcome("/*😀*", 4, compact) == unterminated + " 0 4")
+        }
+        recovered: Scanner.lex("x /* é\r\n", true, 8, 9)
+        require(recovered.pieces.size() == 4)
+        require((recovered.pieces[2].kind == Kinds.ERROR) && (recovered.pieces[2].rawText == "/* é\r\n"))
+        require((recovered.pieces[2].start == 2) && (recovered.pieces[2].end == 8))
+        require((recovered.pieces[3].kind == Kinds.EOF) && (recovered.pieces[3].start == 8))
+        require(recovered.diagnostics[0].code == Errors.UNTERMINATED_BLOCK_COMMENT)
+    }),
+    Test("lossless raw text partitions the source and agrees with significant tokens", () => {
+        for(source in scanningCorpus) {
+            require(lexOutcome(source, source.size() + 1, false) == lexOutcome(source, source.size() + 1, true))
+            if(lexAccepted(source, source.size() + 1, false)) {
+                joined: ""
+                for(piece in Scanner.lex(source, false, source.size(), source.size() + 1).pieces) {
+                    joined = joined + piece.rawText
+                }
+                require(joined == source)
+            }
+        }
+    }),
+    Test("structural punctuation and ellipsis keep their fixed spellings", () => {
+        for(compact in [false, true]) {
+            require(lexOutcome("( ) { } [ ] . , : ; ...", 24, compact) == "OK\nLPAREN 0 1 [(]\n" +
+                "RPAREN 2 3 [)]\nLBRACE 4 5 [{]\nRBRACE 6 7 [}]\nLBRACKET 8 9 [[]\nRBRACKET 10 11 []]\n" +
+                "DOT 12 13 [.]\nCOMMA 14 15 [,]\nCOLON 16 17 [:]\nSEMICOLON 18 19 [;]\n" +
+                "ELLIPSIS 20 23 [...]\nEOF 23 23 []")
+            require(lexOutcome(".... .. .é", 11, compact) == "OK\nELLIPSIS 0 3 [...]\nDOT 3 4 [.]\n" +
+                "DOT 5 6 [.]\nDOT 6 7 [.]\nDOT 8 9 [.]\nIDENTIFIER 9 10 [é]\nEOF 10 10 []")
+            require(lexOutcome("\"\" \"\"é", 6, compact) ==
+                "OK\nSTRING 0 2 []\nSTRING 3 5 []\nIDENTIFIER 5 6 [é]\nEOF 6 6 []")
+        }
+    }),
+    Test("every maximal symbolic candidate is a complete spelling or one failure", () => {
+        valid: [["=>", "FAT_ARROW"], ["=", "EQUALS"], ["==", "DOUBLE_EQUALS"], ["===", "TRIPLE_EQUALS"],
+            ["!=", "NOT_EQUALS"], ["!==", "NOT_EQUALS_2"], ["<=", "LESS_EQUAL"], [">=", "GREATER_EQUAL"],
+            ["&&", "AND"], ["||", "OR"], ["+", "PLUS"], ["-", "MINUS"], ["*", "STAR"], ["/", "SLASH"],
+            ["%", "PERCENT"], ["<", "LESS"], [">", "GREATER"], ["!", "BANG"], ["^", "CARET"],
+            ["&", "AMPERSAND"], ["|", "PIPE"], ["~", "TILDE"], ["<<", "SHIFT_LEFT"], [">>", "SHIFT_RIGHT"]]
+        invalid: ["=>=", "<==", "!====", "+-", "-$", "/+", "<<<", "&&&", "=<", "?", "@", "\\", "$"]
+        for(compact in [false, true]) {
+            for(entry in valid) {
+                width: entry[0].size()
+                source: "a " + entry[0] + " b"
+                require(lexOutcome(source, source.size() + 1, compact) == "OK\nIDENTIFIER 0 1 [a]\n" +
+                    entry[1] + " 2 " + decimal(2 + width) + " [" + entry[0] + "]\nIDENTIFIER " +
+                    decimal(3 + width) + " " + decimal(4 + width) + " [b]\nEOF " + decimal(4 + width) + " " +
+                    decimal(4 + width) + " []")
+            }
+            for(spelling in invalid) {
+                source: "a " + spelling + " b"
+                require(lexOutcome(source, source.size() + 1, compact) ==
+                    "LEXICAL " + Errors.INVALID_SYMBOLIC_OPERATOR + " 2 " + decimal(2 + spelling.size()))
+            }
+            require(lexOutcome("a=>b +é -1", 11, compact) == "OK\nIDENTIFIER 0 1 [a]\nFAT_ARROW 1 3 [=>]\n" +
+                "IDENTIFIER 3 4 [b]\nPLUS 5 6 [+]\nIDENTIFIER 6 7 [é]\nMINUS 8 9 [-]\nNUMBER 9 10 [1]\n" +
+                "EOF 10 10 []")
+        }
+    }),
+    Test("piece admission counts trivia exactly and keeps first-failure precedence", () => {
+        for(compact in [false, true]) {
+            require(lexOutcome("a /* é */ b", 5, compact) == "LEX-LIMIT maxPieces 5")
+            require(lexAccepted("a /* é */ b", 6, compact))
+            require(lexOutcome("a /* é", 2, compact) == "LEX-LIMIT maxPieces 2")
+            require(lexOutcome("a /* é", 3, compact) == "LEXICAL " + Errors.UNTERMINATED_BLOCK_COMMENT + " 2 6")
+            require(lexOutcome("ab§", 1, compact) == "LEX-LIMIT maxPieces 1")
+            require(lexOutcome("ab§", 2, compact) == "LEXICAL " + Errors.UNEXPECTED_SCALAR + " 2 3")
+            require(lexOutcome("a  \t b", 3, compact) == "LEX-LIMIT maxPieces 3")
+            require(lexAccepted("a  \t b", 4, compact))
+        }
+    }),
+    Test("records hold exactly their written slots with optional slots present", () => {
+        program: recognize("f(1)", LARGE, LARGE, true)
+        require(namesOf(program) == "end,expressions,kind,start")
+        call: program.expressions[0]
+        require(namesOf(call) == "argumentSpan,arguments,end,kind,receiver,start,trailingBody")
+        require((call.kind == "Call") && (call.trailingBody === null))
+        require(namesOf(call.argumentSpan) == "end,start")
+        require((call.argumentSpan.start == 1) && (call.argumentSpan.end == 4))
+        require(namesOf(call.receiver) == "end,kind,name,start")
+        argument: call.arguments[0]
+        require(namesOf(argument) == "end,expression,form,kind,name,nameSpan,start")
+        require((argument.name === null) && (argument.nameSpan === null))
+        require(namesOf(argument.expression) == "end,kind,literalKind,start,value")
+        require((argument.expression.literalKind == "NUMBER") && (argument.expression.value == "1"))
+        absent: firstExpression("null")
+        require(namesOf(absent) == "end,kind,literalKind,start,value")
+        require((absent.literalKind == "NULL") && (absent.value === null))
+        conditional: firstExpression("if(a) { b }")
+        require(conditional.kind == "ContextualIf")
+        require(namesOf(conditional) == "condition,elseSpan,end,falseBody,headerSpan,kind,start,trueBody")
+        require((conditional.elseSpan === null) && (conditional.falseBody === null))
+        loop: firstExpression("for(i in xs) { i }")
+        require(loop.kind == "ContextualFor")
+        require(namesOf(loop) ==
+            "binder,binderSpan,body,end,form,headerSpan,initial,iterable,kind,start,step,terminal")
+        require((loop.initial === null) && (loop.terminal === null) && (loop.step === null))
+        creation: firstExpression("t: (p) => p")
+        require(namesOf(creation) == "end,kind,operatorSpan,start,target,value")
+        closure: creation.value
+        require(namesOf(closure) == "arrowSpan,body,end,kind,parameterForm,parameterSpan,parameters,start")
+        require(namesOf(closure.parameters[0]) == "defaultValue,end,form,kind,name,nameSpan,start")
+        require(closure.parameters[0].defaultValue === null)
+        object: firstExpression("{ a: 1 }")
+        require(namesOf(object) == "bodySpan,end,items,kind,parentExpression,start")
+        require(object.parentExpression === null)
+    }),
+    Test("records and spans are fresh and facts refer to them by identity", () => {
+        tree: recognize("x.y; x.y", LARGE, LARGE, true)
+        first: tree.expressions[0]
+        second: tree.expressions[1]
+        require((first !== second) && (first.receiver !== second.receiver))
+        require(first.nameSpan !== second.nameSpan)
+        require((first.nameSpan.start == 2) && (first.nameSpan.end == 3))
+        require((second.start == 5) && (second.nameSpan.start == 7) && (second.nameSpan.end == 8))
+        require(recognize("x.y; x.y", LARGE, LARGE, true).expressions[0] !== first)
+        source: "{ b } until(a)\nif(c) { d } else { e }\ng: x => x"
+        result: Frontend.parseTooling(source, source.size(), source.size() + 1, LARGE, LARGE)
+        expressions: result.root.expressions
+        untilFacts: result.facts.contextualUntilOrigins
+        require(untilFacts.size() == 1)
+        require((untilFacts[0].owner === expressions[0]) && (untilFacts[0].body === expressions[0].body))
+        require(untilFacts[0].untilSpan === expressions[0].keywordSpan)
+        elses: result.facts.contextualElseOrigins
+        require(elses.size() == 1)
+        require((elses[0].owner === expressions[1]) && (elses[0].elseSpan === expressions[1].elseSpan))
+        require(elses[0].falseBody === expressions[1].falseBody)
+        trailing: result.facts.trailingClosureOrigins
+        require(trailing.size() == 1)
+        require((trailing[0].owner === expressions[1]) && (trailing[0].body === expressions[1].trueBody))
+        forms: result.facts.singleParameterClosureForms
+        require((forms.size() == 1) && (forms[0].closure === expressions[2].value))
+    }),
+    Test("small programs need exactly their records and depth", () => {
+        requireExactBoundaries("a", 2, 2)
+        requireExactBoundaries("(a)", 3, 3)
+        requireExactBoundaries("-a", 3, 3)
+    }),
+    Test("the parser cursor crosses newlines and stops at EOF", () => {
+        for(compact in [false, true]) {
+            require(recognizeOutcome("a\n\n\nb", LARGE, LARGE, compact) == "OK 0 5 2")
+            require(recognizeOutcome("x\n\n", LARGE, LARGE, compact) == "OK 0 3 1")
+            require(recognizeOutcome("\n\n", LARGE, LARGE, compact) == "OK 0 2 0")
+            require(recognizeOutcome("a\n.b\n.c", LARGE, LARGE, compact) == "OK 0 7 1")
+            for(broken in ["a +", "f(", "(", "a\n.", "{"]) {
+                require(familyOf(() => { recognize(broken, LARGE, LARGE, compact) }) == "SYNTAX")
+                require(recognizeOutcome(broken, LARGE, LARGE, false) == recognizeOutcome(broken, LARGE, LARGE, true))
+            }
+        }
+        require(recognize("a\n\n\nb", LARGE, LARGE, true).expressions[1].start == 4)
+        require(firstExpression("a\n.b\n.c").kind == "Member")
+        call: firstExpression("f(a,\n  b)")
+        require((call.kind == "Call") && (call.arguments.size() == 2))
+    }),
+    Test("contextual headers need one plain element and a following brace", () => {
+        require(firstExpression("if(a) { b }").kind == "ContextualIf")
+        require(firstExpression("if((a)) { b }").condition.kind == "Group")
+        matched: firstExpression("while(f(a, b)) { c }")
+        require((matched.kind == "ContextualWhile") && (matched.condition.arguments.size() == 2))
+        require(firstExpression("match(a) { 1: b }").kind == "ContextualMatch")
+        several: firstExpression("if(a, b) { c }")
+        require((several.kind == "Call") && (several.receiver.name == "if"))
+        require((several.arguments.size() == 2) && (several.trailingBody !== null))
+        spread: firstExpression("if(...a) { b }")
+        require((spread.kind == "Call") && (spread.arguments.size() == 1))
+        empty: firstExpression("if() { b }")
+        require((empty.kind == "Call") && (empty.arguments.size() == 0))
+        unbraced: firstExpression("if(a) + b")
+        require((unbraced.kind == "Binary") && (unbraced.left.kind == "Call"))
+        for(source in ["if(a]) { b }", "while(a}) { b }", "if(a) { b ]"]) {
+            require(familyOf(() => { recognize(source, LARGE, LARGE, true) }) == "SYNTAX")
+            require(recognizeOutcome(source, LARGE, LARGE, false) == recognizeOutcome(source, LARGE, LARGE, true))
+        }
     }),
     Test("builder: sequential appends after indexed writes at chunk boundaries", () => {
         builder: Builder.create()
