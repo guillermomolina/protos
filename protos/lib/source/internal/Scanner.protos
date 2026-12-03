@@ -41,6 +41,17 @@ newPiece: (pieceKind, first, last, raw, spelling, spans) => {
     }
 }
 
+// A significant token as read by the parser: only its kind, exact scalar
+// interval and lexeme are materialized.
+newToken: (pieceKind, first, last, spelling) => {
+    {
+        kind: pieceKind
+        start: first
+        end: last
+        lexeme: spelling
+    }
+}
+
 newDiagnostic: (diagnosticCode, first, last) => {
     {
         code: diagnosticCode
@@ -95,7 +106,16 @@ unexpectedScalarMessage: (scalar) => {
 // `hostDiagnostics: true` a strict failure also carries the private
 // `hostOffset` and `hostMessage` of its first diagnostic; recovery results
 // never carry them.
-lex: (source, recover, maxScalars, maxPieces, hostDiagnostics: false) => {
+//
+// `significantOnly` selects the materialization, never the recognition: the
+// default `false` answers the complete lossless partition. `true` is
+// admitted only for strict recognition and answers in `pieces` the
+// significant tokens alone (NEWLINE, EOF and every grammar token), each a
+// `{ kind, start, end, lexeme }` record: trivia is recognized, validated and
+// counted against `maxPieces` exactly as before but never materialized, and
+// no raw text or escape span is built. Positions, lexemes, limits and the
+// first failure are identical in both modes.
+lex: (source, recover, maxScalars, maxPieces, hostDiagnostics: false, significantOnly: false) => {
     String.recognizes(source).ifFalse(() => {
         Errors.signalArgument()
     })
@@ -117,30 +137,53 @@ lex: (source, recover, maxScalars, maxPieces, hostDiagnostics: false) => {
     ((hostDiagnostics === true) || (hostDiagnostics === false)).ifFalse(() => {
         Errors.signalArgument()
     })
+    ((significantOnly === false) || ((significantOnly === true) && (recover === false))).ifFalse(() => {
+        Errors.signalArgument()
+    })
     (source.size() <= maxScalars).ifFalse(() => {
         Errors.signalLimit("maxScalars", maxScalars)
     })
 
-    scan(source, recover, maxPieces, hostDiagnostics)
+    scan(source, recover, maxPieces, hostDiagnostics, significantOnly)
 }
 
 // Recognizes the complete `source`. Recognition decides each region first;
 // output for it is materialized only after its capacity check.
 // `maxPieces` already passed its domain
 // check; at most `maxPieces - 1` non-EOF pieces are admitted so that EOF
-// always fits.
-scan: (source, recover, maxPieces, hostDiagnostics) => {
+// always fits. `pieceCount` counts every admitted logical piece, whether or
+// not it is materialized.
+scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
     cursor: Cursor.create(source)
     bytes: cursor.bytes()
     pieces: Builder.create()
     diagnostics: Builder.create()
+    pieceCount: 0
 
     // Capacity is checked before any output is materialized, so a refused
-    // piece never copies source text or allocates its record.
+    // piece never copies source text or allocates its record. Every admitted
+    // piece is counted here, including trivia that is not materialized.
     reserve: () => {
-        ((pieces.size() + 1) < maxPieces).ifFalse(() => {
+        ((pieceCount + 1) < maxPieces).ifFalse(() => {
             Errors.signalLimit("maxPieces", maxPieces)
         })
+        pieceCount = pieceCount + 1
+        null
+    }
+
+    // Records a reserved significant piece ending at the cursor. `raw` and
+    // `spans` are used only by the lossless materialization; a null `spans`
+    // stands for a fresh empty Array.
+    emit: (pieceKind, startScalar, raw, spelling, spans) => {
+        if(significantOnly) {
+            pieces.add(newToken(pieceKind, startScalar, cursor.scalarOffset(), spelling))
+        } else {
+            escapes: spans
+            if(escapes === null) {
+                escapes = Array()
+            }
+            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, spelling, escapes))
+        }
         null
     }
 
@@ -148,22 +191,23 @@ scan: (source, recover, maxPieces, hostDiagnostics) => {
     emitSpelled: (pieceKind, startByte, startScalar) => {
         reserve()
         spelling: cursor.text(startByte, cursor.byteOffset())
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
-        null
+        emit(pieceKind, startScalar, spelling, spelling, null)
     }
 
     // Emits a valid piece whose spelling was already materialized.
     emitKnown: (pieceKind, startScalar, spelling) => {
         reserve()
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
-        null
+        emit(pieceKind, startScalar, spelling, spelling, null)
     }
 
-    // Emits trivia, whose lexeme is null.
+    // Emits trivia, whose lexeme is null. Significant-token scanning only
+    // counts it.
     emitTrivia: (pieceKind, startByte, startScalar) => {
         reserve()
-        raw: cursor.text(startByte, cursor.byteOffset())
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, null, Array()))
+        if(!significantOnly) {
+            raw: cursor.text(startByte, cursor.byteOffset())
+            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, null, Array()))
+        }
         null
     }
 
@@ -219,7 +263,7 @@ scan: (source, recover, maxPieces, hostDiagnostics) => {
             if(Kinds.reservedWords.containsKey(spelling)) {
                 pieceKind = Kinds.reservedWords[spelling]
             }
-            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
+            emit(pieceKind, startScalar, spelling, spelling, null)
         } else {
             spelling: cursor.text(startByte, endByte)
             malformed(Errors.NON_NFC_IDENTIFIER, startByte, startScalar, spelling, startScalar,
@@ -230,15 +274,19 @@ scan: (source, recover, maxPieces, hostDiagnostics) => {
 
     recognizeString: (startByte, startScalar, triple) => {
         found: null
+        lossless: !significantOnly
         if(triple) {
-            found = Strings.scanTriple(cursor)
+            found = Strings.scanTriple(cursor, lossless)
         } else {
-            found = Strings.scanQuoted(cursor, cursor.peek())
+            found = Strings.scanQuoted(cursor, cursor.peek(), lossless)
         }
         if(found.code === null) {
             reserve()
-            raw: cursor.text(startByte, cursor.byteOffset())
-            pieces.add(newPiece(Kinds.STRING, startScalar, cursor.scalarOffset(), raw, found.value, found.escapes))
+            raw: null
+            if(lossless) {
+                raw = cursor.text(startByte, cursor.byteOffset())
+            }
+            emit(Kinds.STRING, startScalar, raw, found.value, found.escapes)
         } else {
             malformed(found.code, startByte, startScalar, null, found.hostOffset,
                 () => { found.hostMessage })
@@ -294,8 +342,11 @@ scan: (source, recover, maxPieces, hostDiagnostics) => {
             if((current == 10) || (current == 13)) {
                 cursor.advanceAscii(cursor.newlineLength())
                 reserve()
-                raw: cursor.text(startByte, cursor.byteOffset())
-                pieces.add(newPiece(Kinds.NEWLINE, startScalar, cursor.scalarOffset(), raw, "\n", Array()))
+                raw: null
+                if(!significantOnly) {
+                    raw = cursor.text(startByte, cursor.byteOffset())
+                }
+                emit(Kinds.NEWLINE, startScalar, raw, "\n", null)
             } else {
                 next: cursor.peekAt(1)
                 if((current == 47) && (next == 47)) {
@@ -358,7 +409,7 @@ scan: (source, recover, maxPieces, hostDiagnostics) => {
     }
 
     sourceEnd: cursor.scalarOffset()
-    pieces.add(newPiece(Kinds.EOF, sourceEnd, sourceEnd, "", "", Array()))
+    emit(Kinds.EOF, sourceEnd, "", "", null)
     pieceArray: pieces.toArray()
     diagnosticArray: diagnostics.toArray()
     {

@@ -44,7 +44,10 @@ import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
-import org.graalvm.polyglot.management.ExecutionListener;
+import com.oracle.truffle.api.debug.Debugger;
+import com.oracle.truffle.api.debug.DebuggerSession;
+import com.oracle.truffle.api.debug.SourceElement;
+import com.oracle.truffle.api.debug.SuspensionFilter;
 
 /**
  * Maintenance and acceptance probe of the production Protos compiler frontend, shared by JVM
@@ -65,7 +68,7 @@ import org.graalvm.polyglot.management.ExecutionListener;
  * by {@code parity}, as the temporary test-only differential oracle.
  *
  * <p>Overlap and cancellation witnesses stop an actual recognition at a selected guest root with
- * a Truffle {@link ExecutionListener} armed for one thread; every wait is bounded and every
+ * a Truffle {@link DebuggerSession} armed for one thread; every wait is bounded and every
  * synchronization aid lives in this test code.
  */
 public final class ProtosI190AFrontendProbe {
@@ -251,12 +254,10 @@ public final class ProtosI190AFrontendProbe {
         final CountDownLatch release = new CountDownLatch(1);
         final AtomicReference<Throwable> observed = new AtomicReference<>();
         volatile Thread armed;
-        private final ExecutionListener listener;
+        private final DebuggerSession session;
 
         Gate(Context context, String sourceSuffix, boolean cancellable) {
-            listener = ExecutionListener.newBuilder().roots(true)
-                    .sourceFilter(source -> source.getName().endsWith(sourceSuffix))
-                    .onEnter(event -> {
+            session = Debugger.find(context.getEngine()).startSession(event -> {
                         if (Thread.currentThread() != armed) {
                             return;
                         }
@@ -276,14 +277,23 @@ public final class ProtosI190AFrontendProbe {
                             observed.set(cancelled);
                             throw cancelled;
                         }
-                    })
-                    .attach(context.getEngine());
+                    }, SourceElement.ROOT);
+            session.setSteppingFilter(SuspensionFilter.newBuilder()
+                    .includeInternal(true)
+                    .ignoreLanguageContextInitialization(false)
+                    .sourceIs(source -> source.getName().endsWith(sourceSuffix))
+                    .build());
+        }
+
+        void arm(Thread thread) {
+            armed = thread;
+            session.suspend(thread);
         }
 
         @Override
         public void close() {
             release.countDown();
-            listener.close();
+            session.close();
         }
     }
 
@@ -336,7 +346,7 @@ public final class ProtosI190AFrontendProbe {
             AtomicReference<Object> queued = new AtomicReference<>();
             try (Gate gate = new Gate(first.context(), "ParserEngine.protos", false)) {
                 Thread holder = new Thread(() -> {
-                    gate.armed = Thread.currentThread();
+                    gate.arm(Thread.currentThread());
                     active.set(outcome(() -> first.recognize("p + 1")));
                 });
                 holder.start();
@@ -425,7 +435,7 @@ public final class ProtosI190AFrontendProbe {
         TruffleContext child = readyChild;
         try (Gate gate = new Gate(owner.context(), sourceSuffix, true)) {
             Thread recognizer = new Thread(() -> {
-                gate.armed = Thread.currentThread();
+                gate.arm(Thread.currentThread());
                 recognized.set(outcome(() -> owner.recognize(text)));
             });
             recognizer.start();

@@ -69,6 +69,10 @@ binaryLevels.freeze()
 // More pending operators than precedence levels can never be stacked.
 PENDING_OPERATORS: 12
 
+// Template of one empty operand or operator stack; each binary chain copies it.
+emptyStack: ArrayBuilder.sized(PENDING_OPERATORS)
+emptyStack.freeze()
+
 unaryKinds: Map()
 unaryKinds[Kinds.BANG] = true
 unaryKinds[Kinds.MINUS] = true
@@ -112,8 +116,11 @@ MAP_CONSTRUCTION: "MAP_CONSTRUCTION"
 // written forms reported by the node factory. With `hostDiagnostics: true`
 // every syntax failure also carries a private `hostMessage` built from the
 // tokens already recognized.
-parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: false) => {
-    cursor: ParserCursor.create(pieces)
+// `significantOnly: true` states that `pieces` holds only significant tokens
+// (no trivia), as answered by significant-token scanning.
+parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: false,
+        significantOnly: false) => {
+    cursor: ParserCursor.create(pieces, significantOnly)
     nodes: ParserNodes.create(maxRecords, maxDepth, facts)
     collecting: facts !== null
 
@@ -155,16 +162,32 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
     // Exactly one next step is pending. Its captured grammar-local state links
     // back to the enclosing production; neither parsing nor completion calls
     // the enclosing continuation recursively. No state escapes the invocation.
+    // The pending step is either a zero-argument action or a one-argument
+    // step delivered `pendingValue`; `delivering` tells them apart because
+    // null is itself a valid delivered value. Delivering a value therefore
+    // needs no Closure of its own.
     pending: null
-    later: (action) => { pending = action; null }
-    answer: (done, value) => { later(() => { done(value) }) }
+    pendingValue: null
+    delivering: false
+    later: (action) => {
+        pending = action
+        pendingValue = null
+        delivering = false
+        null
+    }
+    answer: (done, value) => {
+        pending = done
+        pendingValue = value
+        delivering = true
+        null
+    }
+    // Depth is admitted before the child production is scheduled; the next
+    // step starts it with the continuation that leaves the level again.
     child: (parser, done) => {
         nodes.descend(1)
-        later(() => {
-            parser((value) => {
-                nodes.ascend(1)
-                answer(done, value)
-            })
+        answer(parser, (value) => {
+            nodes.ascend(1)
+            answer(done, value)
         })
     }
     parseExpression: null
@@ -186,22 +209,24 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
         newlineFollowing: null
         newlineSpan: null
         more: null
+        // One continuation serves every element of the sequence.
+        received: (value) => {
+            if(separatorKind !== null) {
+                if(separatorKind == "LOGICAL_NEWLINE") {
+                    newlinePreceding = items.last()
+                    newlineFollowing = value
+                    newlineSpan = separatorSpan
+                } else {
+                    facts.separator(owner, items.last(), separatorKind, separatorSpan, value)
+                }
+                separatorKind = null
+                separatorSpan = null
+            }
+            items.add(value)
+            later(more)
+        }
         read: () => {
-            child(element, (value) => {
-                (separatorKind === null).ifFalse(() => {
-                    if(separatorKind == "LOGICAL_NEWLINE") {
-                        newlinePreceding = items.last()
-                        newlineFollowing = value
-                        newlineSpan = separatorSpan
-                    } else {
-                        facts.separator(owner, items.last(), separatorKind, separatorSpan, value)
-                    }
-                    separatorKind = null
-                    separatorSpan = null
-                })
-                items.add(value)
-                later(more)
-            })
+            child(element, received)
         }
         more = () => {
             if(cursor.at(Kinds.SEMICOLON)) {
@@ -331,18 +356,21 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
     parseArguments: (closeKind, labels, done) => {
         items: ArrayBuilder.create()
         read: null
+        // One production and one continuation serve every argument.
+        argument: (ready) => { parseArgument(labels, ready) }
+        received: (value) => {
+            items.add(value)
+            if(cursor.at(Kinds.COMMA)) {
+                cursor.advance()
+                cursor.skipNewlines()
+                later(read)
+            } else {
+                cursor.skipNewlines()
+                answer(done, items.toArray())
+            }
+        }
         read = () => {
-            child((ready) => { parseArgument(labels, ready) }, (value) => {
-                items.add(value)
-                if(cursor.at(Kinds.COMMA)) {
-                    cursor.advance()
-                    cursor.skipNewlines()
-                    later(read)
-                } else {
-                    cursor.skipNewlines()
-                    answer(done, items.toArray())
-                }
-            })
+            child(argument, received)
         }
         cursor.skipNewlines()
         if(cursor.at(closeKind)) {
@@ -410,17 +438,20 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
             })
         }
         read: null
+        // One production and one continuation serve every parameter.
+        parameterOf: (ready) => { parseParameter(names, ready) }
+        received: (parameter) => {
+            items.add(parameter)
+            if((parameter.form != "REST") && cursor.at(Kinds.COMMA)) {
+                cursor.advance()
+                cursor.skipNewlines()
+                later(read)
+            } else {
+                later(finish)
+            }
+        }
         read = () => {
-            child((ready) => { parseParameter(names, ready) }, (parameter) => {
-                items.add(parameter)
-                if((parameter.form != "REST") && cursor.at(Kinds.COMMA)) {
-                    cursor.advance()
-                    cursor.skipNewlines()
-                    later(read)
-                } else {
-                    later(finish)
-                }
-            })
+            child(parameterOf, received)
         }
         cursor.skipNewlines()
         if(cursor.at(Kinds.RPAREN)) { later(finish) } else { later(read) }
@@ -664,28 +695,39 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
         parsePrimary(more)
     }
     parseUnary = (done) => {
-        operators: ArrayBuilder.create()
-        while(unaryKinds.containsKey(cursor.current().kind)) {
-            operators.add(cursor.advance())
-            cursor.skipNewlines()
-        }
-        count: operators.size()
-        nodes.descend(count)
-        parsePostfix((value) => {
-            nodes.ascend(count)
-            operand: value
-            position: count - 1
-            while(position >= 0) {
-                operand = nodes.unary(operators.get(position), operand)
-                position = position - 1
+        if(unaryKinds.containsKey(cursor.current().kind)) {
+            operators: ArrayBuilder.create()
+            while(unaryKinds.containsKey(cursor.current().kind)) {
+                operators.add(cursor.advance())
+                cursor.skipNewlines()
             }
-            answer(done, operand)
-        })
+            count: operators.size()
+            nodes.descend(count)
+            parsePostfix((value) => {
+                nodes.ascend(count)
+                operand: value
+                position: count - 1
+                while(position >= 0) {
+                    operand = nodes.unary(operators.get(position), operand)
+                    position = position - 1
+                }
+                answer(done, operand)
+            })
+        } else {
+            // Without prefix operators the operand is delivered unchanged, so
+            // no operator list or forwarding continuation is needed; the
+            // zero-level admission is still checked first.
+            nodes.descend(0)
+            parsePostfix(done)
+        }
     }
     parseBinary = (done) => {
-        operands: ArrayBuilder.sized(PENDING_OPERATORS)
-        operators: ArrayBuilder.sized(PENDING_OPERATORS)
-        levels: ArrayBuilder.sized(PENDING_OPERATORS)
+        // The operand and operator stacks exist only once an operator was
+        // read; an operand without a following binary operator is delivered
+        // as is.
+        operands: null
+        operators: null
+        levels: null
         operandCount: 0
         operatorCount: 0
         reduce: () => {
@@ -697,9 +739,14 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
         }
         more: null
         more = (value) => {
-            operands[operandCount] = value
-            operandCount = operandCount + 1
             if(binaryLevels.containsKey(cursor.current().kind)) {
+                if(operands === null) {
+                    operands = Array(...emptyStack)
+                    operators = Array(...emptyStack)
+                    levels = Array(...emptyStack)
+                }
+                operands[operandCount] = value
+                operandCount = operandCount + 1
                 level: binaryLevels[cursor.current().kind]
                 while((operatorCount > 0) && (levels[operatorCount - 1] >= level)) { reduce() }
                 operators[operatorCount] = cursor.advance()
@@ -708,8 +755,14 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
                 cursor.skipNewlines()
                 child(parseUnary, more)
             } else {
-                while(operatorCount > 0) { reduce() }
-                answer(done, operands[0])
+                if(operands === null) {
+                    answer(done, value)
+                } else {
+                    operands[operandCount] = value
+                    operandCount = operandCount + 1
+                    while(operatorCount > 0) { reduce() }
+                    answer(done, operands[0])
+                }
             }
         }
         parseUnary(more)
@@ -782,10 +835,19 @@ parse: (pieces, sourceSize, maxRecords, maxDepth, facts: null, hostDiagnostics: 
         expect(Kinds.EOF)
         result = nodes.program(sourceSize, items)
     })
+    // Pending state is cleared before the step runs, so the step may schedule
+    // its successor.
     while(pending !== null) {
         step: pending
         pending = null
-        step()
+        if(delivering) {
+            value: pendingValue
+            pendingValue = null
+            delivering = false
+            step(value)
+        } else {
+            step()
+        }
     }
     result
 }

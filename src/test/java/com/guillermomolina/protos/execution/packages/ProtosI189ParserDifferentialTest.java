@@ -212,14 +212,14 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
         java.util.regex.Matcher counts = java.util.regex.Pattern.compile(
                 "SUMMARY suites=(\\d+) total=(\\d+) passed=(\\d+) failed=(\\d+)").matcher(summary);
         assertTrue(counts.matches(), "missing or truncated SUMMARY: " + summary);
-        assertEquals(1, Long.parseLong(counts.group(1)), "white-box suite count");
+        assertEquals(2, Long.parseLong(counts.group(1)), "white-box suite count");
         long passed = lines.stream().filter(line -> line.startsWith("PASS ")).count();
         assertTrue(passed > 0, "no contracts executed");
         assertEquals(passed, Long.parseLong(counts.group(2)), "total contract count");
         assertEquals(passed, Long.parseLong(counts.group(3)), "passed contract count");
         assertEquals(0, Long.parseLong(counts.group(4)), "failed contracts");
         assertTrue(lines.stream().noneMatch(line -> line.startsWith("FAIL ")), "contract failure");
-        for (String suite : List.of("UnicodeContract")) {
+        for (String suite : List.of("UnicodeContract", "FrontendMaterialization")) {
             assertTrue(lines.stream().anyMatch(line -> line.startsWith("PASS " + suite + ": ")),
                     "no executed tests for " + suite);
         }
