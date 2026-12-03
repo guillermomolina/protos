@@ -186,7 +186,7 @@ class ProtosParserSourceFactsTest {
                 program.expressions().get(0));
         assertEquals(new SourceSpan(0, source.length()), loop.span());
         List<ProtosParserSourceFacts.TrailingClosureOrigin> origins =
-                facts.build().trailingClosureOrigins();
+                facts.trailingClosureOrigins();
         assertEquals(1, origins.size());
         assertSame(loop, origins.get(0).owner());
         assertSame(loop.body(), origins.get(0).closure());
@@ -208,7 +208,7 @@ class ProtosParserSourceFactsTest {
                 program.expressions().get(0));
         assertEquals(1, call.arguments().size());
         assertInstanceOf(SurfaceObject.class, program.expressions().get(1));
-        assertEquals(List.of(), facts.build().trailingClosureOrigins());
+        assertEquals(List.of(), facts.trailingClosureOrigins());
     }
 
     @Test

@@ -130,7 +130,7 @@ public final class ProtosGuestSurfaceProjection {
             List<TrailingClosureOrigin> trailingClosureOrigins,
             List<ContextualElseOrigin> contextualElseOrigins,
             List<ContextualUntilOrigin> contextualUntilOrigins) {
-        ToolingProjection {
+        public ToolingProjection {
             Objects.requireNonNull(source, "source");
             Objects.requireNonNull(program, "program");
             tokens = List.copyOf(tokens);
@@ -155,7 +155,7 @@ public final class ProtosGuestSurfaceProjection {
 
     /** Inert typed projection of a strict lexical partition: grammar tokens and trivia. */
     public record LexicalProjection(List<TokenOccurrence> tokens, List<TriviaOccurrence> trivia) {
-        LexicalProjection {
+        public LexicalProjection {
             tokens = List.copyOf(tokens);
             trivia = List.copyOf(trivia);
         }
