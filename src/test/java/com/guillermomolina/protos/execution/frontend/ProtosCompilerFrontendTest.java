@@ -210,8 +210,17 @@ final class ProtosCompilerFrontendTest {
         Files.writeString(outside.resolve("Object.protos"), shared().trustedText(identity), StandardCharsets.UTF_8);
         Path linkedCore = root.resolve("lib").resolve("core");
         Files.createDirectories(linkedCore.getParent());
+        ProtosCompilerFrontend.SeedAdmission admitted =
+                ProtosCompilerFrontend.SeedAdmission.admit(root);
         Files.createSymbolicLink(linkedCore, outside);
-        ProtosCompilerFrontend.SeedAdmission admitted = ProtosCompilerFrontend.SeedAdmission.admit(root);
+
+        IllegalStateException admissionRefused =
+                assertThrows(IllegalStateException.class,
+                        () -> ProtosCompilerFrontend.SeedAdmission.admit(root));
+        assertTrue(admissionRefused.getMessage().contains(
+                "seed identity outside the trusted root " + identity),
+                admissionRefused.getMessage());
+
         IllegalStateException refused =
                 assertThrows(IllegalStateException.class, () -> admitted.exactBytes(identity));
         assertTrue(String.valueOf(refused.getCause()).contains("outside the trusted root"),

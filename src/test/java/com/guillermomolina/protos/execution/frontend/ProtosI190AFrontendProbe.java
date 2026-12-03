@@ -420,6 +420,8 @@ public final class ProtosI190AFrontendProbe {
             ProtosFrontendTestOwner owner, TruffleContext readyChild, String sourceSuffix, String text) {
         AtomicReference<Object> recognized = new AtomicReference<>();
         AtomicReference<Throwable> cancelFailure = new AtomicReference<>();
+        TruffleContext parent = owner.inOwner(
+                () -> owner.owner().env().getContext());
         TruffleContext child = readyChild;
         try (Gate gate = new Gate(owner.context(), sourceSuffix, true)) {
             Thread recognizer = new Thread(() -> {
@@ -448,12 +450,20 @@ public final class ProtosI190AFrontendProbe {
                     "the recognition ended by cancellation, not as a source diagnostic: " + result);
         }
         check(child != null && child.isClosed(), "the private compiler Context is closed");
-        check(outcome(() -> owner.context().eval(polyglotSource("1", "after.protos"))) instanceof IllegalStateException,
-                "the requesting Context is closed");
+        Object afterEval = outcome(
+                () -> owner.context().eval(polyglotSource("1", "after.protos")));
+        check(parent.isClosed() && rejectsClosedContext(afterEval),
+                "the requesting Context is closed: " + afterEval);
         check(owner.isTerminal() && !owner.retainsCompilerState(),
                 "compiler references are released: " + owner.state());
-        check(outcome(() -> owner.recognize("y")) instanceof IllegalStateException,
-                "a cancelled owner recognizes nothing more");
+        Object afterRecognition = outcome(() -> owner.recognize("y"));
+        check(parent.isClosed() && rejectsClosedContext(afterRecognition),
+                "a cancelled owner recognizes nothing more: " + afterRecognition);
+    }
+
+    private static boolean rejectsClosedContext(Object result) {
+        return result instanceof IllegalStateException
+                || (result instanceof PolyglotException failure && failure.isCancelled());
     }
 
     // Inventory maintenance ------------------------------------------------------------------
