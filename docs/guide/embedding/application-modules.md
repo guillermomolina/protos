@@ -216,4 +216,4 @@ Normative specification:
 
 The `app:` spelling itself is host resolver policy of this embedding API, not a
 Core language institution (see
-[chapter 6](../06-modules-and-imports.md#import-accepts-exactly-a-semantic-string)).
+[chapter 6](../06-modules-and-imports.md#import-accepts-semantic-strings-and-genuine-resolved-references)).

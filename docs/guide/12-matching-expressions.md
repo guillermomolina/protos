@@ -229,9 +229,7 @@ case succeeds, `caseOf` signals one fresh ordinary Error.
 Because the carrier is an ordinary normal Map, its normal unique-key,
 hash/equality, and insertion-order semantics are part of the model.
 
-<a id="contextual-match"></a>
-
-## Contextual `match(subject) { ... }`
+## Contextual match
 
 ### Constant selection
 

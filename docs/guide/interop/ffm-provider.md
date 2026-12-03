@@ -54,6 +54,8 @@ and
 [`sqlite-numeric-query-public.protos`](../../../protos/examples/ffi/sqlite-numeric-query-public.protos).
 
 
+## Architecture
+
 ```text
 Protos application -> std:ffi (ordinary descriptors, Closures, Arrays)
     |
