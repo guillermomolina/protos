@@ -382,6 +382,7 @@ final class ProtosFunctionCallDispatchers {
                     bound.callable(),
                     bound.receiver(),
                     bound.methodHome(),
+                    true,
                     packet,
                     caller);
         }
@@ -398,6 +399,7 @@ final class ProtosFunctionCallDispatchers {
                     (ProtosClosureValue) selected.value(),
                     closure,
                     selected.home(),
+                    true,
                     packet,
                     caller);
         }
@@ -411,6 +413,7 @@ final class ProtosFunctionCallDispatchers {
                 (ProtosClosureValue) selected.value(),
                 receiver,
                 selected.home(),
+                true,
                 packet,
                 caller);
     }
@@ -421,11 +424,19 @@ final class ProtosFunctionCallDispatchers {
      * Only the actual executable standard Object.call/construct bodies
      * forward names transparently. Other native implementations have
      * no declared Protos named signature and reject the packet.
+     *
+     * {@code methodInvocation} is the explicit invocation role: an
+     * already-selected method (including a selected custom {@code call})
+     * is an immediate method invocation that owns its effective home; the
+     * standard Object.call forwarding to a Closure's own body is an
+     * ordinary invocation, even when that Closure carries method-home
+     * metadata.
      */
     private static Object invokeSelectedNamed(
             ProtosClosureValue selected,
             Object receiver,
             ProtosObjectValue methodHome,
+            boolean methodInvocation,
             ProtosPreparedCalls.NamedArgumentPacket packet,
             ProtosActivation caller) {
         ProtosNamedArgumentAssociation.SelectedBinding binding =
@@ -449,6 +460,7 @@ final class ProtosFunctionCallDispatchers {
                         closure,
                         closure.capturedReceiver(),
                         closure.methodHome().orElse(null),
+                        false,
                         packet,
                         caller);
             }
@@ -508,7 +520,7 @@ final class ProtosFunctionCallDispatchers {
                 association.boundSuppliedArgumentsForRuntime();
 
         ProtosActivation activation;
-        if (methodHome == null) {
+        if (!methodInvocation) {
             activation = ProtosActivation.forClosureInvocation(
                     selected,
                     supplied,
@@ -628,6 +640,7 @@ final class ProtosFunctionCallDispatchers {
         @Specialization(
                 guards = {
                     "closure == cachedClosure",
+                    "methodInvocation == cachedMethodInvocation",
                     "enteredContext == cachedContext",
                     "cachedTarget != null"
                 },
@@ -646,8 +659,10 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosBytecodeRootNode root,
                 ProtosLanguageContext enteredContext,
+                @Bind("isMethodInvocation(arguments)") boolean methodInvocation,
                 @Cached(value = "closure", weak = true)
                         ProtosClosureValue cachedClosure,
+                @Cached("methodInvocation") boolean cachedMethodInvocation,
                 @Cached(value = "enteredContext", weak = true)
                         ProtosLanguageContext cachedContext,
                 @Cached("functionCallTarget(cachedClosure, enteredContext)")
@@ -655,7 +670,7 @@ final class ProtosFunctionCallDispatchers {
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
                 @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
                         ProtosBytecodeRootNode cachedCallee,
-                @Cached("classifyReturnHome(cachedClosure, cachedCallee)")
+                @Cached("classifyReturnHome(cachedClosure, cachedCallee, cachedMethodInvocation)")
                         ReturnHomeMode cachedHomeMode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke,
                 @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
@@ -666,8 +681,20 @@ final class ProtosFunctionCallDispatchers {
         }
 
         static ReturnHomeMode classifyReturnHome(
-                ProtosClosureValue closure, ProtosBytecodeRootNode effectiveRoot) {
-            return ProtosFunctionCallDispatchers.classifyReturnHome(closure, effectiveRoot);
+                ProtosClosureValue closure,
+                ProtosBytecodeRootNode effectiveRoot,
+                boolean methodInvocation) {
+            return ProtosFunctionCallDispatchers.classifyReturnHome(
+                    closure, effectiveRoot, methodInvocation);
+        }
+
+        /*
+         * The B5 invocation role is part of the identity cache key: the same
+         * Closure and CallTarget reached as an immediate method owns its home,
+         * while an ordinary invocation may run under the captured one.
+         */
+        static boolean isMethodInvocation(Object[] arguments) {
+            return !ProtosFrameArguments.isFunctionCall(arguments);
         }
 
         /*
@@ -679,9 +706,9 @@ final class ProtosFunctionCallDispatchers {
          * general resolver; a plan from another language/Context must not be
          * entered by this direct node. No rematerialization runs in a guard.
          *
-         * Closures sharing this target may capture different homes,
-         * so no ReturnHome mode is cached here; the general invocation
-         * selects the home per call.
+         * Closures sharing this target may capture different homes and
+         * arrive in either invocation role, so no ReturnHome mode is cached
+         * here; the general invocation selects the home per call.
          */
         @Specialization(
                 guards = {
@@ -972,10 +999,16 @@ final class ProtosFunctionCallDispatchers {
         return closure != null && closure.preludeOrNullForRuntime() == null;
     }
 
-    /** Select from the actual executable, never a cached Closure's plan. */
+    /**
+     * Select from the actual executable, never a cached Closure's plan, in
+     * the actual invocation role: an immediate method never runs under its
+     * Closure's captured home.
+     */
     private static ProtosReturnHome invocationHome(
-            ProtosClosureValue closure, ProtosBytecodeRootNode effectiveRoot) {
-        if (closure.capturedReturnHomeOrNullForRuntime() == null
+            ProtosClosureValue closure,
+            ProtosBytecodeRootNode effectiveRoot,
+            boolean methodInvocation) {
+        if ((methodInvocation || closure.capturedReturnHomeOrNullForRuntime() == null)
                 && closure.hasNativeBody()
                 && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
             return ProtosReturnHome.unobservable();
@@ -983,7 +1016,8 @@ final class ProtosFunctionCallDispatchers {
         return closure.invocationReturnHomeUnderTemplateProofForRuntime(
                 !closure.hasNativeBody()
                         && effectiveRoot != null
-                        && effectiveRoot.returnHomeProvenUnobservable());
+                        && effectiveRoot.returnHomeProvenUnobservable(),
+                methodInvocation);
     }
 
     /**
@@ -1011,12 +1045,28 @@ final class ProtosFunctionCallDispatchers {
      */
     static ReturnHomeMode classifyReturnHome(
             ProtosClosureValue closure, ProtosBytecodeRootNode effectiveRoot) {
-        ProtosReturnHome captured = closure.capturedReturnHomeOrNullForRuntime();
-        if (captured == ProtosReturnHome.unobservable()) {
-            return ReturnHomeMode.UNOBSERVABLE;
-        }
-        if (captured != null) {
-            return ReturnHomeMode.CAPTURED;
+        return classifyReturnHome(closure, effectiveRoot, false);
+    }
+
+    /**
+     * The same classification in an explicit invocation role. An immediate
+     * method invocation ignores the captured home, which belongs to the
+     * invocation that created the Closure: it is never CAPTURED, and its
+     * mode follows only the native canonical-arithmetic and effective-root
+     * proofs.
+     */
+    static ReturnHomeMode classifyReturnHome(
+            ProtosClosureValue closure,
+            ProtosBytecodeRootNode effectiveRoot,
+            boolean methodInvocation) {
+        if (!methodInvocation) {
+            ProtosReturnHome captured = closure.capturedReturnHomeOrNullForRuntime();
+            if (captured == ProtosReturnHome.unobservable()) {
+                return ReturnHomeMode.UNOBSERVABLE;
+            }
+            if (captured != null) {
+                return ReturnHomeMode.CAPTURED;
+            }
         }
         if (closure.hasNativeBody()
                 && ProtosStandardIntegerProtocol.isCanonicalArithmetic(closure)) {
@@ -1137,7 +1187,8 @@ final class ProtosFunctionCallDispatchers {
     }
 
     /**
-     * CAPTURED route: B5[4] carries the exact captured home. Its owner
+     * CAPTURED route (ordinary invocations only; an immediate method never
+     * runs under a captured home): B5[4] carries the exact captured home. Its owner
      * invocation binds its Task and closes it; a return targeting it is
      * consumed only by that owner, after PLAT070 unwinds intermediate ensure
      * regions, so this boundary neither binds, closes nor catches anything.
@@ -1169,9 +1220,10 @@ final class ProtosFunctionCallDispatchers {
     /**
      * Invocation through a cached executable shared by several Closures. The
      * ReturnHome route is selected from the current Closure on every call,
-     * because Closures sharing one target may capture different homes: a
-     * captured home travels with its exact identity, an uncaptured source
-     * Closure whose effective root proves its home unobservable uses the
+     * because Closures sharing one target may capture different homes: an
+     * ordinary invocation's captured home travels with its exact identity;
+     * an immediate method invocation never uses the captured home; a source
+     * invocation whose effective root proves its home unobservable uses the
      * shared marker, and every other case owns a fresh physical home.
      */
     static Object invokeSharedTarget(
@@ -1185,7 +1237,8 @@ final class ProtosFunctionCallDispatchers {
             ProtosClosureValue closure,
             Object[] arguments,
             Object explicitCaller) {
-        if (closure.capturedReturnHomeOrNullForRuntime() != null) {
+        if (ProtosFrameArguments.isFunctionCall(arguments)
+                && closure.capturedReturnHomeOrNullForRuntime() != null) {
             return invokeCapturedHome(
                     frame, inliningTarget, prepareTask, suspensionPresence,
                     callNode, callee, closure, arguments, explicitCaller);
@@ -1384,19 +1437,20 @@ final class ProtosFunctionCallDispatchers {
                 @Cached InlinedConditionProfile callerActivationPresence,
                 @Cached InlinedConditionProfile suspensionPresence) {
             Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
-            ProtosReturnHome home = invocationHome(closure, callee);
+            boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
+            ProtosReturnHome home = invocationHome(closure, callee, methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             ProtosTask task = prepareInvocationTask(
                     frame, arguments, explicitCaller, inliningTarget, taskPresence, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
-            ProtosFrameArguments.bindOwnedReturnHome(closure, home, task);
+            ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 
             Object outcome;
             try {
                 outcome = callNode.call(arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
-                        && closure.capturedReturnHomeOrNullForRuntime() == null) {
+                        && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
                     return completeOwnedTransfer(home, transfer);
                 }
                 throw transfer;
@@ -1442,19 +1496,20 @@ final class ProtosFunctionCallDispatchers {
                 @Cached InlinedConditionProfile callerActivationPresence,
                 @Cached InlinedConditionProfile suspensionPresence) {
             Object caller = prepareCallerForCallee(frame, callee, closure, explicitCaller);
-            ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target));
+            boolean methodInvocation = !ProtosFrameArguments.isFunctionCall(arguments);
+            ProtosReturnHome home = invocationHome(closure, calleeRootOrNull(target), methodInvocation);
             ProtosFrameArguments.completeDispatchedHeader(arguments, closure, caller, home);
             ProtosTask task = prepareInvocationTask(
                     frame, arguments, explicitCaller, inliningTarget, taskPresence, explicitTaskPresence,
                     publishedActivationPresence, closureHeaderPresence, callerActivationPresence);
-            ProtosFrameArguments.bindOwnedReturnHome(closure, home, task);
+            ProtosFrameArguments.bindOwnedReturnHome(closure, home, task, methodInvocation);
 
             Object outcome;
             try {
                 outcome = callNode.call(target, arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
-                        && closure.capturedReturnHomeOrNullForRuntime() == null) {
+                        && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
                     return completeOwnedTransfer(home, transfer);
                 }
                 throw transfer;

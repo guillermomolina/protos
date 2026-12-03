@@ -529,6 +529,53 @@ class ProtosNonLocalReturnTest {
         assertEquals(6L, integer(completed(outerOwner)));
     }
 
+    /**
+     * CALLABLES §13: an immediate send of a factory-created method owns its
+     * own home, although the stored Closure captured the completed factory
+     * invocation's home; its ensure cleanup runs once before it consumes its
+     * return. A transfer aimed at another owner crosses the method invocation
+     * unchanged, and the same send in a child Task owns its home there.
+     */
+    @Test
+    void factoryCreatedMethodOwnsItsHomeAndLetsUnrelatedTransfersPass() throws IOException {
+        ProtosExecutionOutcome outcome =
+                ProtosTestExecutionSupport.execute(
+                        "factory-method-home.protos",
+                        """
+                        cleaned: 0
+                        make: () => {
+                            {
+                                value: () => {
+                                    (() => { ^7 }).ensure(() => { cleaned = cleaned + 1 })
+                                    0
+                                }
+                                run: (f) => {
+                                    (() => { f() }).ensure(() => { cleaned = cleaned + 10 })
+                                    0
+                                }
+                            }
+                        }
+                        outer: (obj) => {
+                            escape: () => { ^5 }
+                            obj.run(escape)
+                            1
+                        }
+                        obj: make()
+                        child: (() => { obj.value() }).future()
+                        a: obj.value()
+                        b: make().value()
+                        c: outer(obj)
+                        d: child.value()
+                        a * 1000 + b * 100 + c * 10 + d + cleaned * 100000
+                        """,
+                        corePrelude().newModuleActivation());
+
+        // a = 7, b = 7, c = 5 (the unrelated transfer reaches outer), d = 7;
+        // cleanups: three value sends (1 each) and one run send (10).
+        assertEquals(1307757L, integer(completed(outcome)));
+        System.out.println("FACTORY_METHOD_OWNS_ITS_HOME=PASS");
+    }
+
     /** A fresh module activation sharing {@code module}'s context, domain and module state. */
     private static ProtosActivation sibling(ProtosActivation module) {
         return module.prelude().orElseThrow().newModuleActivation(

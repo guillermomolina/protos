@@ -288,8 +288,8 @@ public final class ProtosActivation {
         if (prelude == null) {
             throw new IllegalStateException("Closure invocation requires an owning Core prelude");
         }
-        boolean ownsReturnHome = closure.returnHome().isEmpty();
-        ProtosReturnHome invocationHome = richInvocationReturnHome(closure);
+        boolean ownsReturnHome = closure.ownsInvocationReturnHomeForRuntime(false);
+        ProtosReturnHome invocationHome = richInvocationReturnHome(closure, false);
 
         return withCapturedCells(
                 new ProtosActivation(
@@ -308,19 +308,28 @@ public final class ProtosActivation {
                 closure);
     }
 
-    /** Deferred preparation belongs to rich entry, before publication. */
+    /**
+     * Deferred preparation belongs to rich entry, before publication. An
+     * ordinary invocation with a captured home runs under it; an immediate
+     * method invocation always selects its own home under the effective
+     * plan's proof.
+     */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private static ProtosReturnHome richInvocationReturnHome(ProtosClosureValue closure) {
-        if (closure.returnHome().isPresent() || closure.hasNativeBody()
+    private static ProtosReturnHome richInvocationReturnHome(
+            ProtosClosureValue closure, boolean methodInvocation) {
+        if ((!methodInvocation && closure.returnHome().isPresent())
+                || closure.hasNativeBody()
                 || closure.definition() == null) {
-            return closure.invocationReturnHomeUnderTemplateProofForRuntime(false);
+            return closure.invocationReturnHomeUnderTemplateProofForRuntime(
+                    false, methodInvocation);
         }
         var plan = closure.preparedExecutionPlanOrNullForRuntime();
         if (plan == null && closure.executionPlanRematerializerForParallelRuntime().isPresent()) {
             plan = closure.executionPlanForRuntimeInvocation();
         }
         return closure.invocationReturnHomeUnderTemplateProofForRuntime(
-                plan != null && plan.returnHomeProvenUnobservableForRuntime());
+                plan != null && plan.returnHomeProvenUnobservableForRuntime(),
+                methodInvocation);
     }
 
     public static ProtosActivation forImmediateMethodInvocation(
@@ -342,8 +351,8 @@ public final class ProtosActivation {
         if (prelude == null) {
             throw new IllegalStateException("Closure invocation requires an owning Core prelude");
         }
-        boolean ownsReturnHome = closure.returnHome().isEmpty();
-        ProtosReturnHome invocationHome = richInvocationReturnHome(closure);
+        boolean ownsReturnHome = closure.ownsInvocationReturnHomeForRuntime(true);
+        ProtosReturnHome invocationHome = richInvocationReturnHome(closure, true);
 
         return withCapturedCells(
                 new ProtosActivation(
@@ -393,7 +402,8 @@ public final class ProtosActivation {
                 actorModuleState,
                 currentModuleKey,
                 executionDomain,
-                invocationHome);
+                invocationHome,
+                true);
     }
 
     /**
@@ -424,9 +434,16 @@ public final class ProtosActivation {
                 actorModuleState,
                 currentModuleKey,
                 executionDomain,
-                invocationHome);
+                invocationHome,
+                false);
     }
 
+    /**
+     * An ordinary invocation runs under the Closure's captured home when one
+     * exists, and the supplied home must be exactly that capture. An
+     * immediate method invocation owns the supplied home, which need not be
+     * (and normally is not) the captured one.
+     */
     private static ProtosActivation deferredInvocation(
             ProtosClosureValue closure,
             java.util.List<?> supplied,
@@ -436,7 +453,8 @@ public final class ProtosActivation {
             ProtosActorModuleState actorModuleState,
             ProtosModuleKey currentModuleKey,
             ProtosActorExecutionDomain executionDomain,
-            ProtosReturnHome invocationHome) {
+            ProtosReturnHome invocationHome,
+            boolean methodInvocation) {
         Objects.requireNonNull(supplied, "supplied");
         Objects.requireNonNull(actorModuleState, "actorModuleState");
         Objects.requireNonNull(invocationHome, "invocationHome");
@@ -446,8 +464,8 @@ public final class ProtosActivation {
             throw new IllegalStateException("Closure invocation requires an owning Core prelude");
         }
 
-        ProtosReturnHome capturedHome = closure.returnHome().orElse(null);
-        boolean ownsReturnHome = capturedHome == null;
+        ProtosReturnHome capturedHome = closure.capturedReturnHomeOrNullForRuntime();
+        boolean ownsReturnHome = closure.ownsInvocationReturnHomeForRuntime(methodInvocation);
         if (!ownsReturnHome && capturedHome != invocationHome) {
             throw new IllegalArgumentException(
                     "compact invocation return home does not match the Closure capture");

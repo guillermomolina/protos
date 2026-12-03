@@ -79,14 +79,29 @@ final class ProtosClosureCallPreparation {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     static com.guillermomolina.protos.runtime.control.ProtosReturnHome invocationHomeForColdEntry(
             ProtosClosureValue closure) {
-        if (closure.capturedReturnHomeOrNullForRuntime() != null || closure.hasNativeBody()) {
-            return closure.invocationReturnHomeUnderTemplateProofForRuntime(false);
+        return invocationHomeForColdEntry(closure, false);
+    }
+
+    /**
+     * The cold entry home in an explicit invocation role. An immediate method
+     * invocation never selects the captured home; it resolves its effective
+     * root and uses that root's observability proof.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static com.guillermomolina.protos.runtime.control.ProtosReturnHome invocationHomeForColdEntry(
+            ProtosClosureValue closure,
+            boolean methodInvocation) {
+        if ((!methodInvocation && closure.capturedReturnHomeOrNullForRuntime() != null)
+                || closure.hasNativeBody()) {
+            return closure.invocationReturnHomeUnderTemplateProofForRuntime(
+                    false, methodInvocation);
         }
         RootCallTarget target = functionCallTarget(
                 closure, ProtosLanguageContext.currentIfEnteredForRuntime());
         ProtosBytecodeRootNode root = ProtosFunctionCallDispatchers.calleeRootOrNull(target);
         return closure.invocationReturnHomeUnderTemplateProofForRuntime(
-                root != null && root.returnHomeProvenUnobservable());
+                root != null && root.returnHomeProvenUnobservable(),
+                methodInvocation);
     }
 
     static DirectCallNode createDirectCallNodeOrNull(RootCallTarget target) {

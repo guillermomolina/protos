@@ -660,7 +660,11 @@ tests: Array(
             0
         }
         Assertions.require(make(keeper) == 0)
-        Assertions.signals(InvalidReturn, () => { store.block(3) })
+        // An ordinary invocation of the extracted callback still targets the
+        // completed creator home; an immediate method send owns its own home.
+        escapedBlock: store.block
+        Assertions.signals(InvalidReturn, () => { escapedBlock(3) })
+        Assertions.require(store.block(3) == 4)
         pairs: () => {
             total: 0
             Range(0, 2).each((i) => {

@@ -39,13 +39,205 @@ testI115FailingOwner: (trace, failure) => {
     failure.signal()
 }
 
+// Factory-created methods. Every Closure literal below captures the return
+// home of the factory invocation that created it; an immediate method send
+// of the stored Closure nevertheless establishes its own return home, while
+// an ordinary invocation of the extracted Closure keeps the captured home.
+makeValue: () => {
+    {
+        value: () => { ^42 }
+    }
+}
+
+makeContextualValue: () => {
+    {
+        value: () => {
+            return 42
+            0
+        }
+    }
+}
+
+makeMethods: () => {
+    {
+        pick: (flag) => {
+            flag.ifTrue() { ^42 }
+            0
+        }
+        find: (items) => {
+            items.each((item) => {
+                (item > 2).ifTrue() { ^item }
+            })
+            null
+        }
+        escape: () => {
+            () => { ^7 }
+        }
+        guarded: (log) => {
+            (() => { ^42 }).ensure(() => {
+                log.cleaned = log.cleaned + 1
+            })
+            0
+        }
+        withDefault: (x: ^42) => {
+            0
+        }
+        combine: (a, b) => {
+            ^(a * 10 + b)
+        }
+        fact: (n) => {
+            (n <= 1).ifTrue() { ^1 }
+            ^(n * this.fact(n - 1))
+        }
+        receiver: () => { ^this }
+    }
+}
+
+makeCounter: () => {
+    count: 0
+    {
+        next: () => {
+            count = count + 1
+            ^count
+        }
+        peek: () => { count }
+    }
+}
+
+makeChild: (base) => {
+    base {
+        value: () => { ^(super.value() + 1) }
+    }
+}
+
+// The creator is still active while the method runs: the method returns to
+// its caller and the creator continues after the send.
+activeCreatorSend: (trace) => {
+    obj: {
+        value: () => { ^42 }
+    }
+    trace.sent = obj.value()
+    trace.afterSend = true
+    trace.sent + 1
+}
+
+// The same stored Closure in both roles while its creator is active: the
+// send returns to this body, the extracted ordinary call returns from it.
+bothRolesWhileActive: (trace) => {
+    obj: {
+        value: () => { ^42 }
+    }
+    trace.sent = obj.value()
+    extracted: obj.value
+    extracted()
+    trace.afterExtractedCall = true
+    0
+}
+
 tests: [
     Test("Error departure closes the captured owner home", () => {
         trace: { escape: null }
         failure: Error()
         caught: Assertions.signals(Error, () => { testI115FailingOwner(trace, failure) })
         Assertions.require(caught === failure)
-        Assertions.signals(InvalidReturn, () => { trace.escape() })
+        // The extracted Closure still targets the closed creator home; an
+        // immediate send of the stored Closure owns a fresh home.
+        escape: trace.escape
+        Assertions.signals(InvalidReturn, () => { escape() })
+        Assertions.require(trace.escape() == 42)
+    }),
+    Test("factory-created method returns through its own invocation home", () => {
+        obj: makeValue()
+        Assertions.require(obj.value() == 42)
+        Assertions.require(makeContextualValue().value() == 42)
+    }),
+    Test("factory-created conditional method returns on each branch", () => {
+        obj: makeMethods()
+        Assertions.require(obj.pick(true) == 42)
+        Assertions.require(obj.pick(false) == 0)
+    }),
+    Test("method send while its creator is active returns to the send", () => {
+        trace: { sent: null; afterSend: false }
+        Assertions.require(activeCreatorSend(trace) == 43)
+        Assertions.require(trace.sent == 42)
+        Assertions.require(trace.afterSend == true)
+    }),
+    Test("factory-created methods share and mutate captured cells", () => {
+        first: makeCounter()
+        second: makeCounter()
+        Assertions.require(first.next() == 1)
+        Assertions.require(first.next() == 2)
+        Assertions.require(first.next() == 3)
+        Assertions.require(first.peek() == 3)
+        Assertions.require(second.next() == 1)
+        Assertions.require(second.peek() == 1)
+        Assertions.require(first.peek() == 3)
+    }),
+    Test("recursive factory-created method invocations own independent homes", () => {
+        obj: makeMethods()
+        Assertions.require(obj.fact(1) == 1)
+        Assertions.require(obj.fact(5) == 120)
+        Assertions.require(obj.receiver() === obj)
+    }),
+    Test("nested callbacks return to the method home and escape after it", () => {
+        obj: makeMethods()
+        Assertions.require(obj.find([1, 3, 5]) == 3)
+        Assertions.require(obj.find([1, 2]) === null)
+        escaped: obj.escape()
+        first: Assertions.signals(InvalidReturn, () => { escaped() })
+        second: Assertions.signals(InvalidReturn, () => { escaped() })
+        Assertions.require(first !== second)
+    }),
+    Test("method ensure cleanup runs once when its return is consumed", () => {
+        obj: makeMethods()
+        log: { cleaned: 0 }
+        Assertions.require(obj.guarded(log) == 42)
+        Assertions.require(log.cleaned == 1)
+        Assertions.require(obj.guarded(log) == 42)
+        Assertions.require(log.cleaned == 2)
+    }),
+    Test("method default expression returns from the actual method invocation", () => {
+        obj: makeMethods()
+        Assertions.require(obj.withDefault() == 42)
+        Assertions.require(obj.withDefault(1) == 0)
+    }),
+    Test("named and spread method sends own their return homes", () => {
+        obj: makeMethods()
+        Assertions.require(obj.combine(b: 2, a: 1) == 12)
+        Assertions.require(obj.combine(...[1, 2]) == 12)
+        Assertions.require(obj.combine(1, b: 3) == 13)
+    }),
+    Test("inherited factory-created method keeps receiver and home semantics", () => {
+        base: makeMethods()
+        child: base { tag: 1 }
+        Assertions.require(child.receiver() === child)
+        Assertions.require(child.fact(4) == 24)
+        Assertions.require(child.pick(true) == 42)
+        derived: makeChild(makeValue())
+        Assertions.require(derived.value() == 43)
+        Assertions.require(derived.value() == 43)
+    }),
+    Test("extraction keeps the captured home while sends own a fresh one", () => {
+        obj: makeValue()
+        extracted: obj.value
+        Assertions.require(obj.value() == 42)
+        Assertions.signals(InvalidReturn, () => { extracted() })
+        Assertions.require(obj.value() == 42)
+        Assertions.signals(InvalidReturn, () => { extracted() })
+        trace: { sent: null; afterExtractedCall: false }
+        Assertions.require(bothRolesWhileActive(trace) == 42)
+        Assertions.require(trace.sent == 42)
+        Assertions.require(trace.afterExtractedCall == false)
+    }),
+    Test("factory-created method sent in another Task owns its home there", () => {
+        obj: makeValue()
+        future: (() => { obj.value() + 1 }).future()
+        Assertions.require(future.value() == 43)
+        methods: makeMethods()
+        log: { cleaned: 0 }
+        guarded: (() => { methods.guarded(log) }).future()
+        Assertions.require(guarded.value() == 42)
+        Assertions.require(log.cleaned == 1)
     }),
     Test("non-local return escaping to a different Task signals InvalidReturn", () => {
         Assertions.signals(InvalidReturn, () => {

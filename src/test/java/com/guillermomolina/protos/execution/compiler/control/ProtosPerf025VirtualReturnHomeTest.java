@@ -184,7 +184,13 @@ final class ProtosPerf025VirtualReturnHomeTest {
                     callParsed(
                             module,
                             "() => {\n    holder: Object {\n        escape: () => { ^42 }\n    }\n"
-                                    + "    holder.escape()\n    0\n}"));
+                                    + "    escape: holder.escape\n    escape()\n    0\n}"));
+            assertInteger(
+                    43,
+                    callParsed(
+                            module,
+                            "() => {\n    holder: Object {\n        escape: () => { ^42 }\n    }\n"
+                                    + "    sent: holder.escape()\n    sent + 1\n}"));
 
             ProtosClosureValue escaped =
                     assertInstanceOf(
@@ -200,7 +206,88 @@ final class ProtosPerf025VirtualReturnHomeTest {
         });
         System.out.println("SAME_TASK_NLR=PRESERVED");
         System.out.println("OBJECT_BODY_DESCENDANT_RETURN_RETAINS_OWNER_HOME=YES");
+        System.out.println("OBJECT_BODY_METHOD_SEND_OWNS_ITS_HOME=YES");
         System.out.println("ESCAPED_NLR_INVALID_RETURN=PRESERVED");
+    }
+
+    @Test
+    void immediateMethodInvocationOwnsItsHomeDespiteACapturedHome() throws Exception {
+        withCore(module -> {
+            ProtosPrelude prelude = module.prelude().orElseThrow();
+            ProtosObjectValue receiver =
+                    assertInstanceOf(ProtosObjectValue.class, evaluate("Object {}\n", module));
+            ProtosReturnHome captured = new ProtosReturnHome();
+
+            ProtosClosureValue returning =
+                    withHome(parsedClosure("() => ^42", module), captured, prelude);
+            assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.CAPTURED,
+                    classify(returning, false));
+            assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.OWNED_PHYSICAL,
+                    classify(returning, true));
+
+            Object[] arguments = ProtosFrameArguments.compactImmediateMethodCall(
+                    returning, receiver, receiver, module, new Object[0]);
+            ProtosReturnHome home = ProtosFrameArguments.compactReturnHome(arguments);
+            assertTrue(home.isMaterialized());
+            assertTrue(home.isActive());
+            assertNotSame(captured, home, "a method never runs under the captured home");
+            assertTrue(ProtosFrameArguments.compactOwnsReturnHome(arguments));
+            assertSame(home, ProtosFrameArguments.ownedReturnHomeOrNull(arguments));
+
+            ProtosActivation materialized = ProtosFrameArguments.activation(arguments);
+            assertSame(home, materialized.returnHomeOrNullForRuntime());
+            assertTrue(materialized.ownsReturnHome());
+            assertSame(home, ProtosFrameArguments.ownedReturnHomeOrNull(arguments));
+            assertSame(materialized, ProtosFrameArguments.activation(arguments));
+            home.closeOwned();
+
+            ProtosClosureValue quiet =
+                    withHome(parsedClosure("() => 42", module), captured, prelude);
+            assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.UNOBSERVABLE,
+                    classify(quiet, true));
+            Object[] quietArguments = ProtosFrameArguments.compactImmediateMethodCall(
+                    quiet, receiver, receiver, module, new Object[0]);
+            assertSame(ProtosReturnHome.unobservable(),
+                    ProtosFrameArguments.compactReturnHome(quietArguments),
+                    "a proven-unobservable method allocates no physical home");
+            assertSame(null, ProtosFrameArguments.ownedReturnHomeOrNull(quietArguments));
+
+            ProtosClosureValue markerReturning =
+                    withHome(returning, ProtosReturnHome.unobservable(), prelude);
+            Object[] markerArguments = ProtosFrameArguments.compactImmediateMethodCall(
+                    markerReturning, receiver, receiver, module, new Object[0]);
+            ProtosReturnHome markerHome =
+                    ProtosFrameArguments.compactReturnHome(markerArguments);
+            assertTrue(markerHome.isMaterialized(),
+                    "a captured marker cannot override an observable method home");
+            assertTrue(markerHome.isActive());
+            assertTrue(ProtosFrameArguments.compactOwnsReturnHome(markerArguments));
+            assertSame(ProtosReturnHome.unobservable(),
+                    markerReturning.capturedReturnHomeOrNullForRuntime());
+            markerHome.closeOwned();
+
+            ProtosActivation rich = ProtosActivation.forImmediateMethodInvocation(
+                    returning, List.of(), receiver, receiver, prelude,
+                    module.actorModuleState(), module.currentModuleKey().orElse(null),
+                    module.executionDomain());
+            assertTrue(rich.ownsReturnHome());
+            assertNotSame(captured, rich.returnHomeOrNullForRuntime());
+            assertTrue(rich.returnHomeOrNullForRuntime().isMaterialized());
+            rich.returnHomeOrNullForRuntime().closeOwned();
+
+            ProtosActivation ordinary = ProtosActivation.forClosureInvocation(
+                    returning, List.of(), prelude,
+                    module.actorModuleState(), module.currentModuleKey().orElse(null),
+                    module.executionDomain());
+            assertFalse(ordinary.ownsReturnHome());
+            assertSame(captured, ordinary.returnHomeOrNullForRuntime());
+
+            assertTrue(captured.isActive(), "a method invocation never closes the captured home");
+            assertSame(null, captured.ownerTaskForRuntime());
+            assertSame(captured, returning.returnHome().orElseThrow());
+            captured.closeOwned();
+        });
+        System.out.println("METHOD_INVOCATION_OWNS_EFFECTIVE_HOME=YES");
     }
 
     @Test
@@ -674,6 +761,13 @@ final class ProtosPerf025VirtualReturnHomeTest {
         ProtosBytecodeRootNode root = ProtosFunctionCallDispatchers.calleeRootOrNull(
                 planOf(closure).bytecodeActivationTargetForComposition());
         assertSame(expected, ProtosFunctionCallDispatchers.classifyReturnHome(closure, root));
+    }
+
+    private static ProtosFunctionCallDispatchers.ReturnHomeMode classify(
+            ProtosClosureValue closure, boolean methodInvocation) {
+        ProtosBytecodeRootNode root = ProtosFunctionCallDispatchers.calleeRootOrNull(
+                planOf(closure).bytecodeActivationTargetForComposition());
+        return ProtosFunctionCallDispatchers.classifyReturnHome(closure, root, methodInvocation);
     }
 
     private static ProtosBytecodeRootNode rootOf(ProtosClosureValue closure) {

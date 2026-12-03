@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.268-SNAPSHOT
+
+- **BUG048.** Restore method return homes for factory-created Closure slots: an immediate method invocation always establishes its own effective return home (a fresh physical home, or the unobservable marker under a proven-unobservable root) instead of running under the home captured by the invocation that created the Closure; ordinary Closure invocation and method extraction keep the captured home.
+- Make home selection, ownership, Task binding and non-local-return consumption role-aware across cold preparation, compact and published activations, the identity, shared-target, megamorphic and uncached dispatcher tiers, the raw method SEND specialization, named invocation and Task-owned entry, keying the identity cache on the B5 invocation role.
+- Add Protos conformance regressions for factory-created methods and correct escaped-callback fixtures that relied on method sends returning to the creator's home; extend internal return-home, dispatcher-tier and lifecycle tests.
+
 ## 0.4.267-SNAPSHOT
 
 - **I190-A.** Add an experimental, test-scoped Protos-native compiler frontend bootstrap: a private lazy compiler Context per owner bootstraps Core from a deterministic generated Java Surface AST seed, admitted only for exact trusted source identities with matching SHA-256, then recognizes sources with `std:source/parser` and projects guest records directly to inert Surface AST records for the existing canonicalization, lowering and Bytecode backend.

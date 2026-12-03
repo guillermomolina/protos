@@ -19,8 +19,11 @@
 // `return` stays an ordinary identifier everywhere else.
 //
 // Every Closure literal captures the return home of the activation that
-// creates it; only a module-level Closure invoked as a function owns a fresh
-// home. The return homes under test are therefore the module-level helpers
+// creates it. A module-level Closure invoked as a function owns a fresh home,
+// and so does every immediate method invocation (`receiver.selector(...)`),
+// whatever home its stored Closure captured. An ordinary invocation of a
+// Closure created inside another invocation runs under that captured home.
+// The return homes under test are therefore the module-level helpers
 // below, never the Test Tool's own test Closures: a return created inside a
 // test Closure would leave that test body and skip its assertions. Each test
 // ends with a `reached` assertion that runs only when control came back to

@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import java.util.List;
 import java.util.Objects;
 
@@ -149,8 +150,13 @@ final class ProtosCallRequest {
             }
             method = new ProtosBoundMethod(closure, callable, selected.home());
         }
+        /*
+         * Provenance-only carrier: it is not the execution of the selected
+         * method, so it owns no physical home. The actual method invocation
+         * obtains its own effective home through the dispatcher.
+         */
         ProtosActivation taskCaller =
-                ProtosActivation.forImmediateMethodInvocation(
+                ProtosActivation.forImmediateMethodInvocationWithReturnHomeForRuntime(
                         method.callable(),
                         List.of(),
                         method.receiver(),
@@ -158,7 +164,8 @@ final class ProtosCallRequest {
                         creator.prelude().orElse(null),
                         creator.actorModuleState(),
                         creator.currentModuleKey().orElse(null),
-                        creator.executionDomain());
+                        creator.executionDomain(),
+                        ProtosReturnHome.unobservable());
         taskCaller.attachTask(task);
         return new ProtosCallRequest(
                 method.callable(),

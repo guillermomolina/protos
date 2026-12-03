@@ -84,7 +84,7 @@ final class ProtosFrameArguments {
                 receiver,
                 methodHome,
                 caller,
-                ProtosClosureCallPreparation.invocationHomeForColdEntry(closure),
+                ProtosClosureCallPreparation.invocationHomeForColdEntry(closure, true),
                 supplied);
     }
 
@@ -108,7 +108,7 @@ final class ProtosFrameArguments {
             ProtosActivation caller,
             ProtosReturnHome returnHome,
             Object[] supplied) {
-        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime());
+        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
         if (supplied.length == 0) {
             return new Object[] {closure, receiver, methodHome, caller, returnHome};
         }
@@ -127,7 +127,7 @@ final class ProtosFrameArguments {
             ProtosObjectValue methodHome,
             ProtosActivation caller,
             ProtosReturnHome returnHome) {
-        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime());
+        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
         return new Object[] {closure, receiver, methodHome, caller, returnHome};
     }
 
@@ -142,7 +142,7 @@ final class ProtosFrameArguments {
             ProtosActivation caller,
             ProtosReturnHome returnHome,
             Object supplied0) {
-        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime());
+        bindOwnedReturnHome(closure, returnHome, caller.taskForRuntime(), true);
         return new Object[] {
             closure, receiver, methodHome, caller, returnHome, supplied0
         };
@@ -237,8 +237,21 @@ final class ProtosFrameArguments {
      */
     static void bindOwnedReturnHome(
             ProtosClosureValue closure, ProtosReturnHome returnHome, ProtosTask task) {
+        bindOwnedReturnHome(closure, returnHome, task, false);
+    }
+
+    /*
+     * The same ownership rule in an explicit invocation role: an immediate method invocation
+     * owns the effective home in its header even when its Closure captured another one, which
+     * belongs to the creating invocation and is never bound here.
+     */
+    static void bindOwnedReturnHome(
+            ProtosClosureValue closure,
+            ProtosReturnHome returnHome,
+            ProtosTask task,
+            boolean methodInvocation) {
         if (task != null && returnHome.isMaterialized()
-                && closure.ownsInvocationReturnHomeForRuntime()) {
+                && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
             returnHome.bindOwnerTaskForRuntime(task);
         }
     }
@@ -261,7 +274,7 @@ final class ProtosFrameArguments {
             if (!isFunctionCall(arguments) && task != null && entryTask != task) {
                 throw new IllegalArgumentException("method Task entry requires its exact Task-owning caller");
             }
-            bindOwnedReturnHome(closure, home, entryTask);
+            bindOwnedReturnHome(closure, home, entryTask, !isFunctionCall(arguments));
         }
     }
 
@@ -528,9 +541,11 @@ final class ProtosFrameArguments {
     /**
      * The materialized ReturnHome this
      * activation owns, or {@code null} when its home is captured from an
-     * outer activation, is the unobservable marker, or the arguments are not
-     * a B5 Closure header. Read from the header, so the identity is exactly
-     * the one the dispatcher wrote.
+     * outer activation by an ordinary invocation, is the unobservable marker,
+     * or the arguments are not a B5 Closure header. An immediate method
+     * invocation owns the home in its header even when its Closure captured
+     * another one. Read from the header, so the identity is exactly the one
+     * the dispatcher wrote.
      */
     static ProtosReturnHome ownedReturnHomeOrNull(Object[] arguments) {
         if (arguments.length < HEADER_LENGTH) {
@@ -545,7 +560,7 @@ final class ProtosFrameArguments {
             home = activation.returnHomeOrNullForRuntime();
         } else if (owner instanceof ProtosClosureValue closure
                 && arguments[RETURN_HOME_INDEX] instanceof ProtosReturnHome slot) {
-            if (closure.capturedReturnHomeOrNullForRuntime() != null) {
+            if (!closure.ownsInvocationReturnHomeForRuntime(!isFunctionCall(arguments))) {
                 return null;
             }
             home = slot;
@@ -1564,8 +1579,7 @@ final class ProtosFrameArguments {
     static boolean compactOwnsReturnHome(Object[] arguments) {
         requireCompactCall(arguments);
         return ((ProtosClosureValue) arguments[CLOSURE_INDEX])
-                .returnHome()
-                .isEmpty();
+                .ownsInvocationReturnHomeForRuntime(!isFunctionCall(arguments));
     }
 
     /**

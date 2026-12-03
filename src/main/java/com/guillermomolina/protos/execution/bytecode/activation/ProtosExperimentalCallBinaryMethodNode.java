@@ -107,7 +107,7 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     value = "calleeRootOrNull(callNode)",
                     adopt = false)
                     ProtosBytecodeRootNode cachedCallee,
-            @Cached("classifyReturnHome(cachedCallable, cachedCallee)")
+            @Cached("classifyMethodReturnHome(cachedCallable, cachedCallee)")
                     ProtosFunctionCallDispatchers.ReturnHomeMode cachedHomeMode,
             @Exclusive @Cached ProtosFunctionCallDispatchers.FunctionDirectInvokeNode invoke,
             @Exclusive @Cached ProtosFunctionCallDispatchers.PrepareInvocationTaskNode prepareTask,
@@ -130,6 +130,15 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
     static ProtosFunctionCallDispatchers.ReturnHomeMode classifyReturnHome(
             ProtosClosureValue closure, ProtosBytecodeRootNode callee) {
         return ProtosFunctionCallDispatchers.classifyReturnHome(closure, callee);
+    }
+
+    /*
+     * A raw source-method SEND is statically an immediate method invocation:
+     * it owns its effective home and never runs under the captured one.
+     */
+    static ProtosFunctionCallDispatchers.ReturnHomeMode classifyMethodReturnHome(
+            ProtosClosureValue closure, ProtosBytecodeRootNode callee) {
+        return ProtosFunctionCallDispatchers.classifyReturnHome(closure, callee, true);
     }
 
     /*

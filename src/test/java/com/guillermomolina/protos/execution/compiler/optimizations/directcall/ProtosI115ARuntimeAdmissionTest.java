@@ -266,6 +266,21 @@ final class ProtosI115ARuntimeAdmissionTest {
             assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.CAPTURED,
                     ProtosFunctionCallDispatchers.classifyReturnHome(primitiveMarker, plainRoot),
                     "only the canonical marker selects the virtual route");
+
+            // An immediate method invocation never runs under a captured home:
+            // only the effective root's proof decides between the marker and a
+            // fresh physical home.
+            for (ProtosClosureValue selected : List.of(captured, marker, primitiveMarker)) {
+                assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.UNOBSERVABLE,
+                        ProtosFunctionCallDispatchers.classifyReturnHome(selected, plainRoot, true));
+                assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.OWNED_PHYSICAL,
+                        ProtosFunctionCallDispatchers.classifyReturnHome(
+                                selected, returningRoot, true));
+                assertSame(ProtosFunctionCallDispatchers.ReturnHomeMode.OWNED_PHYSICAL,
+                        ProtosFunctionCallDispatchers.classifyReturnHome(selected, null, true));
+            }
+            assertSame(physical, captured.capturedReturnHomeOrNullForRuntime(),
+                    "classification never replaces the captured home");
         });
     }
 
@@ -524,6 +539,160 @@ final class ProtosI115ARuntimeAdmissionTest {
             assertFalse(outer.isActive(), "the owner closes its home after the scenario");
             assertNull(outer.ownerTaskForRuntime());
         });
+    }
+
+    /**
+     * One Closure (and one CallTarget) reached alternately as an immediate
+     * method and as an ordinary Closure, through the identity, shared-target
+     * and megamorphic tiers, Task-owned and Task-free, then uncached. The
+     * ordinary role keeps the captured home by identity; the method role owns
+     * a fresh physical home (active and bound to the invoking Task while it
+     * runs, closed on completion) or, under a proven-unobservable root, the
+     * shared marker. The captured home is never consumed, closed or rebound.
+     */
+    @Test
+    void methodAndOrdinaryRolesOfOneClosureSelectIndependentHomes() throws Exception {
+        for (boolean taskOwned : new boolean[] {false, true}) {
+            withCore(module -> {
+                var task = taskOwned
+                        ? module.executionDomain().createTask(null, current -> {}) : null;
+                ProtosReturnHome outer = new ProtosReturnHome();
+                if (task != null) {
+                    outer.bindOwnerTaskForRuntime(task);
+                }
+                ProtosReturnHome[] observed = new ProtosReturnHome[1];
+                Object[] observedOwner = new Object[1];
+                Object invokingTask = taskOwned ? task : module.taskForRuntime();
+                module.context().createLocalSlot("probeMethodHome", ProtosClosureValue.nativeClosure(
+                        (activation, supplied) -> {
+                            ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
+                                    .capturedReturnHomeOrNullForRuntime();
+                            assertTrue(home.isMaterialized());
+                            assertTrue(home.isActive(), "the effective home is active while it runs");
+                            observed[0] = home;
+                            observedOwner[0] = home.ownerTaskForRuntime();
+                            return Long.valueOf(0);
+                        }));
+                ProtosObjectValue receiver = assertInstanceOf(ProtosObjectValue.class,
+                        evaluate("Object {}\n", "i115-method-receiver.protos", module));
+                ProtosClosureValue parent = closure("() => 42", module);
+                ProtosClosureValue returningTemplate =
+                        closure("() => {\n    probeMethodHome(() => { ^0 })\n    ^7\n}", module);
+                ProtosClosureValue quietTemplate = closure("() => 7", module);
+                ProtosClosureValue returning = withCapturedHome(returningTemplate, outer, module);
+                ProtosClosureValue quiet = withCapturedHome(quietTemplate, outer, module);
+                ProtosActivation explicitCaller = ProtosActivation.forClosureInvocation(
+                        parent, List.of(), module.prelude().orElseThrow(),
+                        module.actorModuleState(), module.currentModuleKey().orElse(null),
+                        module.executionDomain());
+                if (task != null) {
+                    explicitCaller.attachTask(task);
+                }
+                ProtosLanguage language =
+                        ProtosLanguageContext.current().languageForRuntime();
+                CallTarget observableDispatch =
+                        new HeaderDispatchRoot(language, explicitCaller).getCallTarget();
+                CallTarget quietDispatch =
+                        new HeaderDispatchRoot(language, explicitCaller).getCallTarget();
+                ProtosReturnHome previous = null;
+                try {
+                    for (int tier = 0; tier < 4; tier++) {
+                        for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                            boolean method = i % 2 == 0;
+                            boolean observable = (i / 2) % 2 == 0;
+                            CallTarget dispatch = observable
+                                    ? observableDispatch : quietDispatch;
+                            ProtosClosureValue selected = switch (tier) {
+                                case 0, 3 -> observable ? returning : quiet;
+                                case 1 -> withCapturedHome(
+                                        observable ? returningTemplate : quietTemplate, outer, module);
+                                default -> withCapturedHome(closure(observable
+                                        ? "() => {\n    probeMethodHome(() => { ^0 })\n    ^"
+                                                + (100 + i) + "\n}"
+                                        : "() => " + (100 + i), module), outer, module);
+                            };
+                            long expected = tier == 2 ? 100 + i : 7;
+                            int tierIndex = tier;
+                            Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
+                            if (method) {
+                                ProtosFrameArguments.bindMethod(header, receiver, receiver);
+                            }
+                            observed[0] = null;
+                            if (!method && observable) {
+                                // The ordinary role runs under, and returns to, the captured home.
+                                var transfer = assertThrows(
+                                        com.guillermomolina.protos.runtime.control.ProtosNonLocalReturnException.class,
+                                        () -> dispatchInTier(tierIndex, dispatch, parent, module,
+                                                task, selected, header));
+                                assertSame(outer, transfer.target());
+                                assertInteger(expected, transfer.value());
+                                assertSame(outer, header[4]);
+                                assertSame(outer, observed[0]);
+                                assertSame(task, observedOwner[0]);
+                            } else {
+                                assertInteger(expected, dispatchInTier(
+                                        tierIndex, dispatch, parent, module, task, selected, header));
+                                ProtosReturnHome home =
+                                        assertInstanceOf(ProtosReturnHome.class, header[4]);
+                                if (!method) {
+                                    assertSame(outer, home, "an ordinary call keeps the capture");
+                                } else if (observable) {
+                                    assertTrue(home.isMaterialized());
+                                    assertNotSame(outer, home);
+                                    assertNotSame(previous, home, "each method call owns its home");
+                                    assertSame(home, observed[0]);
+                                    assertSame(invokingTask, observedOwner[0],
+                                            "the method home belongs to the invoking Task");
+                                    assertFalse(home.isActive(), "the method closed its home");
+                                    assertNull(home.ownerTaskForRuntime());
+                                    previous = home;
+                                } else {
+                                    assertSame(ProtosReturnHome.unobservable(), home,
+                                            "a proven-unobservable method allocates no home");
+                                }
+                            }
+                            assertTrue(outer.isActive(), "the captured home is never closed");
+                            assertSame(task, outer.ownerTaskForRuntime(),
+                                    "the captured home is never rebound");
+                            assertSame(outer, selected.capturedReturnHomeOrNullForRuntime());
+                        }
+                    }
+                } finally {
+                    outer.closeOwned();
+                }
+            });
+        }
+    }
+
+    /**
+     * Tiers 0-2 enter the adopted cached site from a compact caller frame;
+     * tier 3 is the uncached dispatcher with an explicit caller Activation
+     * carrying the same Task.
+     */
+    private static Object dispatchInTier(
+            int tier,
+            CallTarget dispatch,
+            ProtosClosureValue parent,
+            ProtosActivation module,
+            com.guillermomolina.protos.runtime.ProtosTask task,
+            ProtosClosureValue selected,
+            Object[] header) {
+        if (tier < 3) {
+            Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
+                    parent, module, task, new Object[] {selected, header});
+            return dispatch.call(caller);
+        }
+        ProtosActivation caller = ProtosActivation.forClosureInvocation(
+                parent, List.of(), module.prelude().orElseThrow(),
+                module.actorModuleState(), module.currentModuleKey().orElse(null),
+                module.executionDomain());
+        com.guillermomolina.protos.runtime.ProtosTask callerTask =
+                task != null ? task : module.taskForRuntime();
+        if (callerTask != null) {
+            caller.attachTask(callerTask);
+        }
+        return ProtosFunctionCallDispatchersFactory.CallNodeGen.getUncached()
+                .execute(null, false, selected, header, caller, null);
     }
 
     private static ProtosBytecodeRootNode effectiveRoot(ProtosClosureValue closure) {

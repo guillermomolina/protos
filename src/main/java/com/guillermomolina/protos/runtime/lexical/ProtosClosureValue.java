@@ -414,13 +414,27 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      */
     public ProtosReturnHome invocationReturnHomeUnderTemplateProofForRuntime(
             boolean templateProvenUnobservable) {
-        if (returnHome != null) {
+        return invocationReturnHomeUnderTemplateProofForRuntime(
+                templateProvenUnobservable, false);
+    }
+
+    /**
+     * Selects the effective home of one invocation in an explicit invocation
+     * role. An ordinary invocation runs under the captured home when one is
+     * captured. An immediate method invocation always establishes its own home
+     * (CALLABLES §§9–14): a captured home, which belongs to the invocation that
+     * created this Closure, never overrides it, and it is neither inspected
+     * nor replaced here.
+     */
+    public ProtosReturnHome invocationReturnHomeUnderTemplateProofForRuntime(
+            boolean templateProvenUnobservable,
+            boolean methodInvocation) {
+        if (!methodInvocation && returnHome != null) {
             return returnHome;
         }
         if (nativeBody == null
                 && definition != null
-                && hasUnobservableReturnHomeUnderTemplateProofForRuntime(
-                        templateProvenUnobservable)) {
+                && templateProvenUnobservable) {
             return ProtosReturnHome.unobservable();
         }
         return new ProtosReturnHome();
@@ -432,6 +446,15 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      */
     public boolean ownsInvocationReturnHomeForRuntime() {
         return returnHome == null;
+    }
+
+    /**
+     * Whether an invocation of this Closure in the given role owns its
+     * effective home: an immediate method invocation always does; an ordinary
+     * invocation does only when the Closure captured none.
+     */
+    public boolean ownsInvocationReturnHomeForRuntime(boolean methodInvocation) {
+        return methodInvocation || returnHome == null;
     }
 
     /**
