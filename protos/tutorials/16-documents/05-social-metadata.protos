@@ -1,0 +1,66 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Safe social metadata with std:html.
+//
+// A meta element has exactly one form: charset alone, name + content, or
+// property + content. Open Graph uses `property`; Twitter Cards use `name`.
+// The vocabulary is closed, values are Strings matched exactly, and URLs pass
+// URI admission. Every URL below is inert example data and is never fetched.
+
+Html: import("std:html")
+
+property: (selector, content) => { Html.meta(%{"property": selector; "content": content}) }
+named: (selector, content) => { Html.meta(%{"name": selector; "content": content}) }
+
+head: Html.head(
+    Html.meta(%{"charset": "utf-8"}),
+    Html.title("Prototype gardens"),
+    named("description", "Notes on growing objects from prototypes."),
+    property("og:type", "article"),
+    property("og:title", "Prototype gardens"),
+    property("og:description", "Notes on growing objects from prototypes."),
+    property("og:url", "https://www.example.com/articles/gardens"),
+    property("og:image", "https://www.example.com/images/gardens.png"),
+    property("og:image:width", "1200"),
+    property("og:image:height", "630"),
+    named("twitter:card", "summary_large_image"),
+    named("twitter:title", "Prototype gardens"),
+    named("twitter:image", "https://www.example.com/images/gardens.png")
+)
+print(Html.render(head))
+
+// Content is escaped like any attribute value.
+print(Html.render(property("og:title", "Fish & \"Chips\"")))
+// <meta content="Fish &amp; &quot;Chips&quot;" property="og:title">
+
+rejected: (label, action) => {
+    print(Error.handle(() => { action(); label + ": accepted" }, (error) => { label + ": rejected" }))
+}
+
+// Image dimensions are canonical positive decimal Strings.
+rejected("leading zero width", () => { property("og:image:width", "0630") })
+// og:type admits only "website" or "article".
+rejected("unknown og:type", () => { property("og:type", "video") })
+// og:url must be an absolute http or https URL.
+rejected("relative og:url", () => { property("og:url", "/articles/gardens") })
+// twitter:image must be an absolute https URL.
+rejected("http twitter:image", () => { named("twitter:image", "http://www.example.com/a.png") })
+// Names outside the closed vocabulary are rejected.
+rejected("og:video", () => { property("og:video", "https://www.example.com/v.mp4") })
+// The three forms are exclusive.
+rejected("charset with property", () => {
+    Html.meta(%{"charset": "utf-8"; "property": "og:title"; "content": "x"})
+})

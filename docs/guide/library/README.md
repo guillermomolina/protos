@@ -57,22 +57,29 @@ is not a module; import `std:datetime/date`, `std:datetime/instant`, and so on.
 |---|---|---|
 | [Numeric arithmetic and roots](../05-values-identity-equality-and-collections.md#working-with-integer-float-fraction-and-complex) | `std:math/math`, `std:math/integer` | `Math.sqrt(value)` over Numbers, and exact Integer algorithms (`gcd`, `lcm`, `factorial`, `pow`, `powMod`) |
 | [Vectors and matrices](linear-algebra.md) | `std:math/linear_algebra` | Dense numeric `Vector` and `Matrix` values with exact shapes and a fixed contraction order |
+| [Sets and identity sets](../05-values-identity-equality-and-collections.md#working-with-set-and-identityset) | `std:collections/set`, `std:collections/identity_set` | Equality-based and identity-based membership, mutation, set algebra and predicates over Map and IdentityMap |
+| [JSON](json.md) | `std:json/json` | Exact-decimal JSON node trees, whole-document parse/encode, incremental events and borrowed text adapters |
+| [TOML](toml.md) | `std:toml/toml` | TOML 1.1 (default) and 1.0 semantic parsing, temporal nodes and canonical encoding |
+| [CSV](csv.md) | `std:csv/csv` | String-field rows, quoting, incremental row parsing and borrowed text adapters |
+| [URI references](uri.md) | `std:uri` | RFC 3986 parsing, formatting and reference resolution without network access |
+| [I/O helpers](io.md) | `std:io/files`, `std:io/process_streams`, `std:io/buffered_reader`, `std:io/buffered_writer` | Whole-file helpers over a granted Filesystem, borrowing Process text streams, and buffered byte wrappers |
+| [Tests and assertions](../tools/test-tool.md#writing-tests-with-stdtesttest-and-stdtestassertions) | `std:test/test`, `std:test/assertions` | `Test(name, body)` values, `Assertions.require`, `Assertions.signals` and `AssertionFailure` |
 | [Array algorithms](../05-values-identity-equality-and-collections.md#core-collections-and-standard-library-algorithms-are-different-layers) | `std:collections/array` | Copy/edit operations `append`, `concat`, `slice`, `insertAt`, `removeAt`, `reverse` that answer new Arrays, and `sort` with a default `<` comparator |
 | [Directed Integer ranges](../05-values-identity-equality-and-collections.md#directed-integer-ranges) | `std:collections/range` | Compatibility module re-exporting the Core Prelude `Range` and `InvertedRange` prototypes, with `each`, `eachStep`, `invert`, and `reverse` over unbounded Integers |
 | [Regular expressions](regex.md) | `std:regex/regex` | Portable, linear-time pattern matching, captures, replacement, and splitting |
-| [Dates, times, and durations](datetime.md) | `std:datetime/*` | Civil dates and times, instants, fixed offsets, durations, periods, ISO 8601 and RFC 3339 text |
-| [Structured logging](logging.md) | `std:logging/*` | Explicit loggers, levels, structured fields, text/JSON/colored formatting, and sinks |
-| [Text styling and encodings](text.md) | `std:text/*` | Styled text, ANSI rendering, color-mode policy, and UTF-8/UTF-16/Latin-1 helpers |
+| [Dates, times, and durations](datetime.md) | `std:datetime/date`, `std:datetime/time`, `std:datetime/local_date_time`, `std:datetime/offset`, `std:datetime/offset_date_time`, `std:datetime/instant`, `std:datetime/duration`, `std:datetime/period`, `std:datetime/iso8601`, `std:datetime/rfc3339` | Civil dates and times, instants, fixed offsets, durations, periods, ISO 8601 and RFC 3339 text |
+| [Structured logging](logging.md) | `std:logging/level`, `std:logging/log_event`, `std:logging/logger`, `std:logging/memory_sink`, `std:logging/text_sink`, `std:logging/text_formatter`, `std:logging/json_formatter`, `std:logging/colored_formatter` | Explicit loggers, levels, structured fields, text/JSON/colored formatting, and sinks |
+| [Text styling and encodings](text.md) | `std:text/style`, `std:text/styled_text`, `std:text/color_mode`, `std:text/ansi`, `std:text/utf8`, `std:text/utf16le`, `std:text/utf16be`, `std:text/latin1` | Styled text, ANSI rendering, color-mode policy, and UTF-8/UTF-16/Latin-1 helpers |
 | [Strict JWT authentication](jwt.md) | `std:auth/jwt` | Explicit-policy, explicit-time HS256 compact JWT issue/verify with authenticated JSON claims |
 | [Binary Base64url](text.md#binary-base64url-codec) | `std:text/base64url` | Canonical, unpadded RFC 4648 binary-to-ASCII conversion of genuine Bytes |
-| [Cryptography: SHA-256 and HMAC-SHA256](crypto.md) | `std:crypto/sha256`, `std:crypto/hmac_sha256` | Distinguish unkeyed digests from complete 32-octet keyed authentication, with exact Bytes and explicit key custody |
+| [Cryptography: SHA-256, HMAC-SHA256 and passwords](crypto.md) | `std:crypto/sha256`, `std:crypto/hmac_sha256`, `std:crypto/password` | Distinguish unkeyed digests from complete 32-octet keyed authentication and from Argon2id password hashing, with exact Bytes and explicit key and entropy custody |
 | [Markdown semantic parsing](markdown.md) | `std:markdown` | CommonMark 0.31.2 and selected published GFM parsing into mutable semantic trees |
 | [XML processing](xml.md) | `std:xml/xml` | DTD-free namespace-aware XML trees, queries, incremental events, serialization, and borrowed text adapters |
 | [Source analysis](source.md) | `std:source/lexer`, `std:source/highlight`, `std:source/parser` | Lossless pieces, presentation runs and written Surface ASTs |
 | [Structured HTML](html.md) | `std:html` | Composing frozen HTML node data with tag constructors and rendering it to compact, escaped HTML within deterministic limits |
 | [Semantic versions](semver.md) | `std:semver/sem_ver` | Strict Semantic Versioning 2.0.0 parsing, formatting, equality, and precedence |
 | [HTTP/1.1](http.md) | `std:http/server`, `std:http/host`, `std:http/client`, `std:http/router`, `std:http/url_client` | One request on a supplied duplex, continuous hosting on an owned `TcpListener`, one client exchange on a supplied duplex, authority-free route dispatch, and one URL request from explicit capabilities |
-| [Explicit networking and name resolution](networking.md) | `std:network/resolvers` | Host-granted `resolver` lookups, choosing an `IpAddress`, and connecting to a numeric `IpEndpoint` |
+| [Explicit networking and name resolution](networking.md) | `std:network/ip_addresses`, `std:network/ip_endpoints`, `std:network/resolvers` | Host-granted `resolver` lookups, choosing an `IpAddress`, and connecting to a numeric `IpEndpoint` |
 | [Command-line specifications](cli.md) | `std:cli/command_line` | Named-parameter options and positionals, command trees, argument parsing, and help text |
 | [TLS client](tls.md) | `std:tls/client` | Authenticating a connected duplex with explicit trust and the original hostname |
 | [SQLite](sqlite.md) | `std:sqlite` | Memory/file connections, manual transactions, native lock waits, prepared parameters and copied rows over the authorized FFM provider; examples: [durable transactions](../../../protos/examples/ffi/sqlite-durable.protos), [numeric queries](../../../protos/examples/ffi/sqlite-prepared-numeric.protos), [copied TEXT/BLOB values](../../../protos/examples/ffi/sqlite-copied-values.protos) |
@@ -102,9 +109,17 @@ This is a diagnostic API, not a portable representation or JIT-status
 API. See the [inspection guide](inspect.md) and the
 [`inspect.protos` example](../../../protos/examples/runtime-introspection/inspect.protos).
 
-The math entries above describe the **current `main` source**, not the
-feature set of the previously published Protos 0.3.312 artifacts. The next
-distribution will establish its own release-specific module availability.
+## Availability
+
+The guides describe the **current `main` source**. The most recent published
+distribution is 0.4.252. Everything listed above is in that distribution
+except the following, which were added on `main` afterwards and will first ship
+in the next distribution: `std:xml/xml`, `std:html` (including its social
+metadata vocabulary), and the `std:source/lexer`, `std:source/highlight` and
+`std:source/parser` modules. Source analysis initially existed in later
+main revisions as the former first-party `protos-source` package before
+moving into the Standard Library. The core Timing
+capability (`--allow-timing`) is likewise newer than 0.4.252.
 
 ## Native and portable JVM distributions
 
@@ -146,11 +161,14 @@ these modules grants no native authority. See
 See [Try Protos](../00-try-protos.md) for downloading and running either
 distribution.
 
-## Other `std:` modules
+## Public modules and private components
 
-Further modules exist under [`protos/lib/`](../../../protos/lib/) (for example
-`std:json`, `std:toml`, `std:csv`, `std:collections`, `std:io`,
-`std:uri`, and `std:test`). Their doc comments are the current
-reference; they have no dedicated guide yet. Collection behavior is covered in
-[chapter 05](../05-values-identity-equality-and-collections.md) and Process
-streams in [chapter 11](../11-process-io-filesystems-and-authority.md).
+Every importable module is listed by its exact path in the table above, plus
+`std:collections/array`, `std:collections/range`, `std:math/*`,
+`std:runtime`, `std:inspect`, `std:interop`, `std:ffi` and `std:sqlite`. Files
+under an `internal/` directory (for example
+`protos/lib/json/json/internal/`) are private SOURCE components of their
+owning module: they are not public modules and may change without notice.
+Process streams and Path behavior are also covered in
+[chapter 11](../11-process-io-filesystems-and-authority.md), and collections in
+[chapter 05](../05-values-identity-equality-and-collections.md).

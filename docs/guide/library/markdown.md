@@ -73,4 +73,11 @@ URI destinations remain untrusted data, including dangerous-looking schemes.
 Safe HTML rendering requires separate escaping, sanitization and URL policy.
 No production HTML renderer is provided by this module or its example.
 
-See [semantic-tree.protos](../../../protos/examples/markdown/semantic-tree.protos).
+See [semantic-tree.protos](../../../protos/examples/markdown/semantic-tree.protos)
+and the progressive lesson
+[`16-documents/02-markdown-tree.protos`](../../../protos/tutorials/16-documents/02-markdown-tree.protos)
+(headings, paragraphs, lists, task items, spans and tree walking).
+[`article-preview.protos`](../../../protos/examples/markdown/article-preview.protos)
+shows an application that selects a small, explicit subset of the tree and
+builds an escaped HTML preview with [`std:html`](html.md); it is deliberately
+not a general Markdown renderer.

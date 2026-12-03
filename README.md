@@ -106,7 +106,7 @@ programmer must learn, not merely the number of keywords.
     silently modify an ancestor prototype.
 
 For the broader rationale behind these choices, see
-[`docs/design/PROTOS_DESIGN_PHILOSOPHY.md`](docs/design/PROTOS_DESIGN_PHILOSOPHY.md).
+[`docs/design/PROTOS_DESIGN_PHILOSOPHY.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md).
 
 ## Design goals
 
@@ -583,7 +583,13 @@ provider JAR; see the
 -   [Standard Library guides](docs/guide/library/README.md) — using `std:`
     modules, including [HTTP](docs/guide/library/http.md),
     [explicit networking](docs/guide/library/networking.md),
-    [TLS](docs/guide/library/tls.md), and
+    [TLS](docs/guide/library/tls.md),
+    [JSON](docs/guide/library/json.md), [TOML](docs/guide/library/toml.md),
+    [CSV](docs/guide/library/csv.md), [URI](docs/guide/library/uri.md),
+    [I/O helpers](docs/guide/library/io.md),
+    [Markdown](docs/guide/library/markdown.md), [XML](docs/guide/library/xml.md),
+    [HTML](docs/guide/library/html.md),
+    [source analysis](docs/guide/library/source.md), and
     [linear algebra](docs/guide/library/linear-algebra.md).
 -   [Test Tool](docs/guide/tools/test-tool.md) — running and registering
     Protos test corpora.
@@ -595,7 +601,7 @@ provider JAR; see the
     `.protos` programs that are exercised by CLI regression coverage where
     applicable.
 -   [Examples](protos/examples/README.md) — task-oriented cookbook programs.
--   [Design philosophy](docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
+-   [Design philosophy](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
     non-normative principles behind language and architecture choices.
 -   [Protos Development Project](https://github.com/users/guillermomolina/projects/1) —
     derived live status/scheduling dashboard; priority and roadmap are advisory planning metadata.

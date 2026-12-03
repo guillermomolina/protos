@@ -390,6 +390,37 @@ lexical parent relation     determines bare lexical lookup
 ordinary delegation         determines ordinary member lookup
 ```
 
+## Runtime-computed names use `createSlot` and `updateSlot`
+
+`name: value` and `name = value` need the slot name written in the source.
+When the name is only known at run time, send the ordinary inherited `Object`
+messages instead:
+
+```protos
+record: {}
+key: "ti" + "tle"
+record.createSlot(key, "Protos")      // answers "Protos"; like record.title: "Protos"
+record.updateSlot(key, "Protos 0.4")  // answers "Protos 0.4"; like record.title = ...
+```
+
+- `createSlot(name, value)` requires an **open** receiver with no local slot of
+  that name; it never overwrites. A duplicate local name, or a closed or frozen
+  receiver, signals an `Error`.
+- `updateSlot(name, value)` requires an existing **local** slot on a receiver
+  that is not frozen; it never creates a slot and never writes to a delegation
+  parent. A missing local slot signals an `Error`.
+- Neither falls back to the other, and both answer the exact supplied value.
+  Any String is a valid name, including Strings that are not identifiers.
+
+Execution contexts are ordinary objects here too: `context.createSlot(name,
+value)` adds a binding that later bare lookups in that context observe, and
+`context.updateSlot(name, value)` changes an existing binding, as specified in
+[`EXECUTION_AND_CONTROL.md`](../../spec/semantics/EXECUTION_AND_CONTROL.md).
+Prefer written bindings whenever the name is known; reflection is for data
+whose shape is decided at run time. See
+[`02-objects/03-reflective-slots.protos`](../../protos/tutorials/02-objects/03-reflective-slots.protos)
+and the [object chapter](02-objects-delegation-and-composition.md#reflection-separates-local-structure-from-delegated-lookup).
+
 ## Practical rules to remember
 
 When writing ordinary Protos code:

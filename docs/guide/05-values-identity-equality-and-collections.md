@@ -1311,6 +1311,45 @@ This is a good example of the Protos design principle "mechanisms over
 institutions": higher-level collection abstractions can be written in ordinary
 Protos when Core already supplies the necessary semantic foundation.
 
+## Working with Set and IdentitySet
+
+Both modules are imported explicitly and called with module-level functions.
+Calling the module constructs a fresh set: `Set(...)` answers an ordinary Map
+whose keys are the members, and `IdentitySet(...)` answers an IdentityMap.
+
+```protos
+Set: import("std:collections/set")
+IdentitySet: import("std:collections/identity_set")
+
+tags: Set("red", "green")
+Set.contains(tags, "red")         // true
+Set.size(Set(1, 1.0, 2))          // 2: 1 == 1.0, one member
+IdentitySet.size(IdentitySet(1, 1.0, 2))   // 3: 1 !== 1.0
+```
+
+| Function | Effect |
+|---|---|
+| `contains(set, element)` | Membership test |
+| `size(set)` | Number of members |
+| `add(set, element)` | Mutates `set` in place and answers it |
+| `remove(set, element)` | Mutates `set` in place and answers it; an absent member signals an Error |
+| `each(set, block)` | Calls `block(member)` in insertion order and answers `set` |
+| `union(left, right)`, `intersection(left, right)`, `difference(left, right)` | Answer a **fresh** set; the operands are unchanged |
+| `sameMembers(left, right)`, `isSubset(left, right)`, `isSuperset(left, right)`, `isDisjoint(left, right)` | Boolean predicates |
+
+The `Set` functions use the equality key semantics of Map (`hash` plus `==`);
+the `IdentitySet` functions use the identity semantics of IdentityMap (`===`).
+Two separately created objects with the same slots are therefore one member of
+a `Set` only when their `==` and `hash` say so, but always two members of an
+`IdentitySet`. Choose identity sets for tracking specific objects (visited
+nodes, registered listeners) and equality sets for values (tags, keys).
+
+Because a set *is* its underlying Map, Map messages such as `at` also work on
+it, but the module functions are the supported set vocabulary.
+
+The executable lesson is
+[`05-collections/06-sets-and-identity-sets.protos`](../../protos/tutorials/05-collections/06-sets-and-identity-sets.protos).
+
 ## Directed Integer ranges
 
 `Range` (ascending) and `InvertedRange` (descending) are two ordinary, frozen
@@ -1442,7 +1481,15 @@ operations through the standard CLI without extra host authority.
 
 For arithmetic, [`exact-and-complex.protos`](../../protos/examples/numbers/exact-and-complex.protos)
 demonstrates exact division, mixed Float arithmetic, Complex components, and
-`std:math/math`.
+`std:math/math`; [`bit-flags-and-masks.protos`](../../protos/examples/numbers/bit-flags-and-masks.protos)
+applies the bitwise operators to flag fields; and
+[`vector-matrix.protos`](../../protos/examples/numbers/vector-matrix.protos)
+together with the [`14-linear-algebra/`](../../protos/tutorials/14-linear-algebra/)
+lessons covers `std:math/linear_algebra`.
+
+For sets, [`06-sets-and-identity-sets.protos`](../../protos/tutorials/05-collections/06-sets-and-identity-sets.protos)
+demonstrates equality versus identity membership, mutation, algebra and
+predicates.
 
 The current tutorial material includes direct examples for keyed collections:
 

@@ -1,0 +1,71 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Written Surface AST with std:source/parser.
+//
+// Parser.parse answers { root, source, pieces }. root is a Program record
+// covering the whole input. Records keep the syntax exactly as written:
+// groups stay groups, number literals keep their spelling, and contextual
+// forms such as if or match are not lowered into message sends. This is not
+// the canonicalized executable AST, and parsing never executes the source.
+
+Parser: import("std:source/parser")
+
+source: "total: (price + 0.50) * 2\nif(total > 3) { print(total) }\n"
+parsed: Parser.parse(source)
+
+program: parsed.root
+print(program.kind)                                     // Program
+print(program.expressions.size())                       // 2
+
+creation: program.expressions[0]
+print(creation.kind)                                    // SlotCreation
+print(creation.target.name)                             // total
+
+product: creation.value
+print(product.kind)                                     // Binary
+print(product.operator)                                 // *
+print(product.left.kind)                                // Group
+print(product.left.expression.right.literalKind)        // NUMBER
+print(product.left.expression.right.value)              // 0.50
+
+// Contextual syntax stays written syntax.
+conditional: program.expressions[1]
+print(conditional.kind)                                 // ContextualIf
+print(conditional.falseBody === null)                   // true
+print(conditional.trueBody.kind)                        // BracedBody
+
+// Every record has a half-open scalar span.
+print(creation.start)                                   // 0
+print(creation.end)                                     // 25
+
+// Without retention, the result holds no source and no pieces.
+print(parsed.source === null && parsed.pieces === null) // true
+
+// retainSource: true keeps the original String and lexer pieces; the tree is
+// the same.
+kept: Parser.parse(source, retainSource: true)
+print(kept.source == source)                            // true
+print(kept.pieces[0].kind)                              // IDENTIFIER
+
+// Syntax failures signal ParseError with a code and a span; no partial tree.
+print(Parser.ParseError.handle(
+    () => { Parser.parse("x: (1 + "); "accepted" },
+    (error) => { error.code }
+))                                                      // UNEXPECTED_EOF
+print(Parser.ParseError.handle(
+    () => { Parser.parse("f: (a, a) => a"); "accepted" },
+    (error) => { error.code }
+))                                                      // DUPLICATE_PARAMETER

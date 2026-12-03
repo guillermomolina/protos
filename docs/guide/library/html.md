@@ -211,3 +211,20 @@ bytes, so it is deterministic across runs and runtimes. Exceeding a limit
 signals a fresh `Html.HtmlLimitError` (whose parent is `Error`); an invalid
 structure, vocabulary, URI or limits Map signals an ordinary `Error`. A failed
 render returns nothing at all, never partial HTML.
+
+## Learn more
+
+`std:html` is available on `main` after the 0.4.252 distribution; the social
+metadata vocabulary was added after that as well.
+
+- Tutorials: [`16-documents/01-structured-html.protos`](../../../protos/tutorials/16-documents/01-structured-html.protos)
+  (text versus markup, attributes, escaping, URI rejection and limits) and
+  [`16-documents/05-social-metadata.protos`](../../../protos/tutorials/16-documents/05-social-metadata.protos)
+  (Open Graph and Twitter Card metadata and its rejections).
+- Cookbook: [`examples/html/document.protos`](../../../protos/examples/html/document.protos)
+  (component composition), [`examples/html/social-card.protos`](../../../protos/examples/html/social-card.protos)
+  (a reusable page with social metadata),
+  [`examples/markdown/article-preview.protos`](../../../protos/examples/markdown/article-preview.protos)
+  (Markdown, URI and HTML composition) and
+  [`examples/source/highlighted-html.protos`](../../../protos/examples/source/highlighted-html.protos)
+  (highlighted code).

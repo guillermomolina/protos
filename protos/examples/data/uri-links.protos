@@ -1,0 +1,54 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Resolve the links of a document against its base URI.
+//
+// This is purely syntactic RFC 3986 work: no link is fetched, and a resolved
+// URI is still untrusted data. HTML and HTTP apply their own admission rules.
+
+Uri: import("std:uri")
+Arrays: import("std:collections/array")
+
+base: Uri.parse("https://shop.example.com/catalog/pens/index.html?page=2")
+
+links: Array(
+    "blue.html",
+    "./red.html#price",
+    "../paper/",
+    "/help/returns",
+    "?page=3",
+    "//cdn.example.com/logo.png",
+    "mailto:orders@example.com"
+)
+
+resolved: Arrays.map(links, (link) => {
+    Uri.format(Uri.resolve(base, Uri.parse(link)))
+})
+for(target in resolved) {
+    print(target)
+}
+// https://shop.example.com/catalog/pens/blue.html
+// https://shop.example.com/catalog/pens/red.html#price
+// https://shop.example.com/catalog/paper/
+// https://shop.example.com/help/returns
+// https://shop.example.com/catalog/pens/index.html?page=3
+// https://cdn.example.com/logo.png
+// mailto:orders@example.com
+
+// Classify the results by their parsed components rather than by text.
+sameHost: Arrays.filter(resolved, (target) => {
+    Uri.parse(target).host == base.host
+})
+print(sameHost.size())                  // 5

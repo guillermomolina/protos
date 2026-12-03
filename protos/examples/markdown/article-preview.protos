@@ -1,0 +1,87 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Article preview: compose std:markdown, std:html and std:uri.
+//
+// This is an article-preview application, not a Markdown renderer. It parses
+// an embedded Markdown article, selects a small explicitly supported subset of
+// the semantic tree (the first heading, the first paragraph's plain text and
+// the article's links) and builds a structured HTML preview. Every piece of
+// untrusted text reaches HTML through std:html, which escapes it; links are
+// resolved with std:uri and must then pass std:html URI admission.
+
+Markdown: import("std:markdown")
+Html: import("std:html")
+Uri: import("std:uri")
+Arrays: import("std:collections/array")
+
+source: "# Delegation & prototypes\n\nObjects *borrow* behavior from their parents & stay small.\n\nSee [the guide](guide/delegation.html) and [the API](javascript:alert(1)).\n"
+base: Uri.parse("https://www.example.com/articles/")
+
+document: Markdown.parse(source)
+
+// Plain text of a subtree: text and code spans only; everything else is
+// reduced to its children.
+plainText: null
+plainText = (node) => {
+    result: ""
+    if((node.kind == "text") || (node.kind == "codeSpan")) {
+        result = node.value
+    }
+    if(node.hasSlot("children")) {
+        for(child in node.children) {
+            result = result + plainText(child)
+        }
+    }
+    result
+}
+
+// Every link in document order.
+linksOf: null
+linksOf = (node) => {
+    found: Array()
+    if(node.kind == "link") {
+        found = Array(node)
+    }
+    if(node.hasSlot("children")) {
+        for(child in node.children) {
+            found = Arrays.concat(found, linksOf(child))
+        }
+    }
+    found
+}
+
+title: plainText(Arrays.find(document.children, (node) => { node.kind == "heading" }))
+summary: plainText(Arrays.find(document.children, (node) => { node.kind == "paragraph" }))
+
+// Resolve each destination; keep the link only when std:html admits it.
+linkItem: (link) => {
+    target: Uri.format(Uri.resolve(base, Uri.parse(link.destination)))
+    Error.handle(
+        () => { Html.li(Html.a(%{"href": target}, plainText(link))) },
+        (error) => { Html.li(plainText(link), " (link removed)") }
+    )
+}
+
+preview: Html.article(%{"class": "preview"},
+    Html.h2(title),
+    Html.p(summary),
+    Html.ul(...Arrays.map(linksOf(document), (link) => { linkItem(link) }))
+)
+
+print(Html.render(preview))
+// <article class="preview"><h2>Delegation &amp; prototypes</h2><p>Objects borrow behavior
+// from their parents &amp; stay small.</p><ul><li><a href="https://www.example.com/articles/guide/delegation.html">the
+// guide</a></li><li>the API (link removed)</li></ul></article>

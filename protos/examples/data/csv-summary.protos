@@ -1,0 +1,67 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Summarize embedded tabular data and write a new CSV table.
+//
+// CSV fields are Strings. Turning a quantity column into numbers is done here,
+// explicitly, by the application; the CSV library never guesses types.
+
+CSV: import("std:csv/csv")
+Arrays: import("std:collections/array")
+
+input: "product,category,quantity\r\nPen,office,12\r\n\"Paper, A4\",office,5\r\nMug,kitchen,3\r\nKettle,kitchen,1\r\n"
+
+rows: CSV.parse(input)
+header: rows[0]
+records: Arrays.drop(rows, 1)
+print(header[2])                         // quantity
+print(records.size())                    // 4
+
+// Application-level interpretation of the quantity column: a small explicit
+// conversion of an ASCII decimal String into an Integer.
+digits: %{"0": 0; "1": 1; "2": 2; "3": 3; "4": 4; "5": 5; "6": 6; "7": 7; "8": 8; "9": 9}
+toInteger: (text) => {
+    result: 0
+    for(character in text) {
+        result = result * 10 + digits[character]
+    }
+    result
+}
+
+totals: Map()
+order: Array()
+for(record in records) {
+    category: record[1]
+    if(!totals.containsKey(category)) {
+        totals[category] = 0
+        order = Arrays.append(order, category)
+    }
+    totals[category] = totals[category] + toInteger(record[2])
+}
+print(totals["office"])                  // 17
+print(totals["kitchen"])                 // 4
+
+joinNames: (selected) => {
+    Arrays.reduce(Arrays.map(selected, (record) => { record[0] }),
+        (names, name) => { names + ";" + name })
+}
+summaryRows: Arrays.map(order, (category) => {
+    Array(category, joinNames(Arrays.filter(records, (record) => { record[1] == category })))
+})
+summary: CSV.encode(Array(Array("category", "products"), ...summaryRows))
+print(summary)
+// The field "Pen;Paper, A4" contains a comma, so the encoder quotes it:
+// category,products / office,"Pen;Paper, A4" / kitchen,Mug;Kettle
+print(summary == "category,products\r\noffice,\"Pen;Paper, A4\"\r\nkitchen,Mug;Kettle\r\n")  // true

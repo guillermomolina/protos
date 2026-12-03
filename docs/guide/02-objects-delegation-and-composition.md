@@ -496,6 +496,24 @@ This distinction makes it possible to ask two different questions explicitly:
 root and has no parent, `Object.parent()` signals an Error rather than returning
 `null` as a fabricated sentinel.
 
+The two reflective **mutators** follow the same local-only rule.
+`object.createSlot(name, value)` creates a local slot (a local override when
+only a parent has the name) and fails when the object already has that local
+slot or is closed or frozen. `object.updateSlot(name, value)` replaces an
+existing local slot and fails when the name exists only through delegation, is
+absent, or the object is frozen; it never writes to the parent:
+
+```protos
+base: { color: "red" }
+child: base {}
+child.updateSlot("color", "blue")     // Error: no local slot
+child.createSlot("color", "blue")     // local override; base.color stays "red"
+```
+
+They are ordinary messages of `Object`, so an object may override them. See
+[`OBJECT_MODEL.md`](../../spec/semantics/OBJECT_MODEL.md) (D262-A) and the
+[bindings chapter](01-bindings-contexts-and-state.md#runtime-computed-names-use-createslot-and-updateslot).
+
 ## A useful mental model
 
 When looking at an ordinary Protos object, keep three ideas separate:
@@ -541,6 +559,8 @@ The corresponding executable tutorial material is:
 
 - [`../../protos/tutorials/02-objects/01-object-literals.protos`](../../protos/tutorials/02-objects/01-object-literals.protos)
 - [`../../protos/tutorials/02-objects/02-delegation.protos`](../../protos/tutorials/02-objects/02-delegation.protos)
+- [`../../protos/tutorials/02-objects/03-reflective-slots.protos`](../../protos/tutorials/02-objects/03-reflective-slots.protos)
+  (runtime-computed slot names with `createSlot`, `updateSlot` and `slotValue`)
 
 The tutorial sources intentionally stay small. This chapter supplies the mental
 model around them; the tutorials remain executable examples of the basic object

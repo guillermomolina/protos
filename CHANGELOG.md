@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.271-SNAPSHOT
+
+- **DOC030.** Complete learning material for published features: add JSON, TOML, CSV, URI and I/O helper library guides; add tutorial chapters 15–18 (structured data, documents, source analysis, application libraries) and lessons for reflective slots, Set/IdentitySet, resolved imports, Timing deadline observation and command-line options; extend the return-home lesson with BUG048 method-send and extraction cases.
+- Add cookbook examples for JSON, TOML, CSV and URI data, HTML social cards, Markdown previews, source highlighting and summaries, a resolved-import Actor and TCP abort; update guide chapters, library/tool guides, availability notes and tutorial/example indexes.
+
 ## 0.4.270-SNAPSHOT
 
 - **I192.** Implement D273-C2-R1 safe social metadata admission in `std:html`: `meta` admits exactly `charset` alone, `name` with `content`, or `property` with `content`, adding the closed Open Graph vocabulary through `property` and the closed Twitter Card vocabulary through `name`, with exact `og:type`/`twitter:card` enumerations and canonical positive decimal String image dimensions validated without numeric conversion.

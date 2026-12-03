@@ -77,7 +77,7 @@ package.toml: valid schema v1
 
 Unknown top-level tables or fields (`tool`, `build`, `scripts`, and so on) are
 rejected. The full structural schema, including the exact dependency forms, is
-[`PACKAGE_MANIFEST_SCHEMA_V1.md`](../../design/PACKAGE_MANIFEST_SCHEMA_V1.md).
+[`ManifestSchemaV1.protos`](../../../protos/tools/package/ManifestSchemaV1.protos).
 Declaring a dependency is accepted by the validator; acquiring it is not a
 public operation yet.
 

@@ -67,6 +67,16 @@ instead.
 | Set, clear, test and toggle Integer flags with an explicit 32-bit mask | `numbers/bit-flags-and-masks.protos` |
 | Apply and verify a linear transformation with Vectors and Matrices (`std:math/linear_algebra`) | `numbers/vector-matrix.protos` |
 | Parse Markdown into a mutable semantic tree | `markdown/semantic-tree.protos` |
+| Build and serialize a monthly report with exact decimal amounts (`std:json/json`) | [data/json-report.protos](data/json-report.protos) |
+| Parse, adjust and re-encode application settings (`std:toml/toml`) | [data/toml-settings.protos](data/toml-settings.protos) |
+| Summarize embedded CSV rows and encode a new table (`std:csv/csv`) | [data/csv-summary.protos](data/csv-summary.protos) |
+| Resolve a document's relative links against its base URI (`std:uri`) | [data/uri-links.protos](data/uri-links.protos) |
+| Build an escaped HTML article preview from Markdown (not a full renderer; `std:markdown`, `std:html`, `std:uri`) | [markdown/article-preview.protos](markdown/article-preview.protos) |
+| Build a reusable page with Open Graph and Twitter Card metadata (`std:html`) | [html/social-card.protos](html/social-card.protos) |
+| Render highlighted source code as classed HTML spans (`std:source/highlight`, `std:html`) | [source/highlighted-html.protos](source/highlighted-html.protos) |
+| Outline the written top-level structure of a source without executing it (`std:source/parser`) | [source/source-summary.protos](source/source-summary.protos) |
+| Bootstrap a worker Actor from a resolved SOURCE reference | [modules/resolved-actor/main.protos](modules/resolved-actor/main.protos) |
+| Abort a loopback TCP connection and observe retirement (`--allow-network`) | [io/tcp-abort.protos](io/tcp-abort.protos) |
 | Render a complete HTML document from structured data with components and spread (`std:html`) | `html/document.protos` |
 | Show portable runtime metadata (`std:runtime`) | `runtime-introspection/info.protos` |
 | Inspect the runtime (`std:inspect`, requires `--inspect`) | `runtime-introspection/inspect.protos` |
@@ -230,3 +240,25 @@ same facilities lives in controlled-fixture Java integration tests:
 exact Integer and constructs a normal Instant. The example is opt-in: it has
 no `print(...)` and is not automatically executed by the normal ungranted
 print-example sweep. It provides wall time, not monotonic timing or HTTP deadlines.
+
+## Running the newer examples
+
+Run from the product root with `bin/protos <file>` unless noted. The
+authority-free examples print deterministic results; expected lines are
+written as comments next to their `print` calls, and the standalone-CLI
+learning-material regression executes them. `html/social-card.protos`,
+`markdown/article-preview.protos` and the `source/` examples need a build of
+current `main` (newer than the 0.4.252 distribution).
+
+- `modules/resolved-actor/main.protos` runs with `bin/protos`; its
+  `worker.protos` is a bootstrap SOURCE, not an entry.
+- `io/tcp-abort.protos` needs the Network grant and reports through an explicit
+  Process writer instead of `print`, so the print-based regression does not
+  launch it:
+
+  ```sh
+  bin/protos --allow-network protos/examples/io/tcp-abort.protos
+  ```
+
+  It prints three confirmation lines and a final "peer and listener closed",
+  exiting with status 0.

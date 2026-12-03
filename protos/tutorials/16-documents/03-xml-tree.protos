@@ -1,0 +1,58 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Namespace-aware XML trees with std:xml/xml.
+//
+// XML.parse answers a frozen Document record. Queries use expanded names: an
+// exact namespace URI plus a local name. Prefixes are kept as lexical data but
+// are not part of identity. DTDs and entity declarations are never processed.
+
+XML: import("std:xml/xml")
+
+books: "urn:example:books"
+source: "<catalog xmlns='urn:example:books' xmlns:x='urn:example:extra'><book id='b1'><title>Prototypes &amp; Delegation</title><x:rating>5</x:rating></book><book id='b2'><title>Messages</title></book></catalog>"
+
+document: XML.parse(source)
+print(document.kind)                                        // document
+print(document.root.name.localName)                         // catalog
+print(document.root.name.namespaceURI == books)             // true
+
+// Direct-child queries by expanded name.
+entries: XML.elements(document.root, books, "book")
+print(entries.size())                                       // 2
+print(XML.attribute(entries[0], null, "id"))                // b1
+print(XML.textContent(XML.firstElement(entries[0], books, "title")))  // Prototypes & Delegation
+
+// The rating lives in another namespace; its prefix is irrelevant to lookup.
+rating: XML.firstElement(entries[0], "urn:example:extra", "rating")
+print(rating.name.prefix)                                   // x
+print(XML.textContent(rating))                              // 5
+print(XML.firstElement(entries[1], "urn:example:extra", "rating") === null)  // true
+
+// Serialization writes double-quoted attributes and explicit end tags.
+print(XML.encode(XML.parse("<note xmlns='urn:n' lang='en'>a &lt; b</note>")))
+// <note xmlns="urn:n" lang="en">a &lt; b</note>
+
+// DTDs, and therefore external entities, are outside the supported profile.
+print(XML.XmlError.handle(
+    () => { XML.parse("<!DOCTYPE r SYSTEM 'http://example.com/r.dtd'><r/>"); "accepted" },
+    (error) => { "DOCTYPE rejected" }
+))
+
+// Malformed input reports a syntax kind and a scalar offset.
+print(XML.XmlError.handle(
+    () => { XML.parse("<r><a></r>"); "accepted" },
+    (error) => { error.kind }
+))                                                          // syntax

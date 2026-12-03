@@ -119,6 +119,15 @@ receive no destructive authority, owning cleanup does not automatically abort,
 and `host.shutdown("abort")` retains its cooperative service-cancellation
 contract. See [`NETWORK.md` §9.1](../../../spec/io/NETWORK.md#91-explicit-transport-abort-d270-d-d270-d1-b).
 
+The runnable cookbook [`examples/io/tcp-abort.protos`](../../../protos/examples/io/tcp-abort.protos)
+connects over loopback with an OS-selected port, aborts, observes the fresh
+retirement Futures and the `IOLifecycleError` of later reads and writes, and
+closes its peer and listener in `ensure`:
+
+```sh
+bin/protos --allow-network protos/examples/io/tcp-abort.protos
+```
+
 ## Name restrictions and failures
 
 `lookupAddresses` accepts a String of ASCII NR-LDH labels or strict IDNA2008

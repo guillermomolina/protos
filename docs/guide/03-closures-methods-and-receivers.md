@@ -870,6 +870,54 @@ Protos does not reinterpret `^42` as a local return from `f`. It signals
 This keeps the meaning of `^` stable instead of changing it depending on whether
 a Closure escaped.
 
+## Which invocation owns the return home
+
+Four separate facts are easy to conflate: **receiver binding** (`this`),
+`methodHome` (where `super` lookup starts), **lexical capture** (which
+contexts a Closure reads and writes) and **return-home ownership** (where `^`
+and `return` go). They are decided independently. For return homes:
+
+- **Final expression.** A Closure that ends normally answers its final
+  expression. No return home is involved.
+- **Function invocation.** Calling a Closure that was created at module level,
+  or as a top-level function, establishes a fresh return home for that call.
+- **Immediate method invocation.** A message send such as `obj.value()` always
+  establishes the method's *own* return home, even when the stored Closure was
+  created inside some other, possibly finished, invocation:
+
+  ```protos
+  makeAnswer: () => {
+      {
+          value: () => { ^42 }
+      }
+  }
+  answer: makeAnswer()
+  answer.value()       // 42: the send owns the home that ^42 targets
+  ```
+
+- **Ordinary Closure invocation.** Calling a Closure as an ordinary value —
+  a callback passed to `each`, or a Closure stored in a binding — keeps the
+  return home it captured. A nested callback created inside an active method
+  therefore returns from that method invocation, exactly as with a function.
+- **Extraction.** Reading a Closure-valued member without sending it (
+  `extracted: answer.value`) preserves the receiver binding and the captured
+  home of the invocation that created it. Calling `extracted()` later is an
+  ordinary invocation, so `^42` targets that captured home; if it has
+  completed, the call signals `InvalidReturn`. Sending `answer.value()` again
+  still works.
+- **Escaped callbacks.** A callback created inside a method and returned from
+  it (`escape: () => { () => { ^7 } }`) keeps that method invocation's home,
+  which ends when the method returns. Calling it afterwards signals
+  `InvalidReturn` every time.
+
+So a stored Closure does not "return to its creator" when it is sent as a
+method: the send owns the home. The creator's home matters only for ordinary
+invocation of the Closure value itself. The normative rules are in
+[`CALLABLES.md`](../../spec/semantics/CALLABLES.md) (return homes and
+`InvalidReturn`), and
+[`03-return-home.protos`](../../protos/tutorials/03-closures/03-return-home.protos)
+executes each case.
+
 ## Practical rules to remember
 
 1. Treat every executable language value as a Closure; "method" describes an

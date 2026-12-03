@@ -1,0 +1,72 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Markdown as a semantic tree with std:markdown.
+//
+// Markdown.parse answers ordinary Protos objects: every node has a `kind`, and
+// containers have a `children` Array. The module parses; it does not render
+// HTML. Rendering, escaping and link policy belong to the caller.
+
+Markdown: import("std:markdown")
+
+source: "# Shopping\n\nBuy *fresh* bread.\n\n- milk\n- [x] eggs\n"
+
+// The default profile is exactly CommonMark 0.31.2.
+document: Markdown.parse(source)
+print(document.kind)                                // document
+print(document.children.size())                     // 3
+
+heading: document.children[0]
+print(heading.kind)                                 // heading
+print(heading.level)                                // 1
+print(heading.children[0].value)                    // Shopping
+
+paragraph: document.children[1]
+print(paragraph.children[1].kind)                   // emphasis
+print(paragraph.children[1].children[0].value)      // fresh
+
+list: document.children[2]
+print(list.ordered)                                 // false
+print(list.children.size())                         // 2
+
+// Under plain CommonMark the task marker is literal text and `task` is null.
+print(list.children[1].task === null)               // true
+
+// The selected GFM extensions recognize the task item.
+gfm: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+print(gfm.children[2].children[1].task)             // true
+
+// With positions, every node has a half-open span of Unicode scalar offsets.
+print(gfm.children[0].span.start)                   // 0
+print(gfm.span.end == source.size())                // true
+
+// Without positions, no node owns a span slot.
+print(document.hasSlot("span"))                     // false
+
+// Walk the tree with ordinary recursion to collect plain text.
+textOf: null
+textOf = (node) => {
+    result: ""
+    if(node.kind == "text") {
+        result = node.value
+    }
+    if(node.hasSlot("children")) {
+        for(child in node.children) {
+            result = result + textOf(child)
+        }
+    }
+    result
+}
+print(textOf(paragraph))                            // Buy fresh bread.

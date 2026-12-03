@@ -17,6 +17,36 @@ Highlight: import("std:source/highlight")
 Parser: import("std:source/parser")
 ```
 
+## Learning path
+
+1. **No package needed.** Import the three modules above; they ship with the
+   Standard Library on `main` after the 0.4.252 distribution. Earlier
+   `protos-source` package installation, `dep:` imports and workspace
+   membership are obsolete.
+2. **Nothing executes.** Lexing, highlighting and parsing only read the String.
+   They resolve no imports or names.
+3. **Coordinates** are zero-based, half-open Unicode scalar offsets: a
+   supplementary character counts once.
+4. **Lexing is lossless.** Concatenating every piece's `rawText` reproduces the
+   source. Strict lexing signals the first `LexicalError`; `recover: true`
+   turns malformed regions into `ERROR` pieces plus diagnostics.
+   Lesson: [`17-source-analysis/01-lossless-lexer.protos`](../../../protos/tutorials/17-source-analysis/01-lossless-lexer.protos).
+5. **Highlighting answers roles**, not colors or HTML; run text rebuilds the
+   source. Lesson: [`17-source-analysis/02-highlighting.protos`](../../../protos/tutorials/17-source-analysis/02-highlighting.protos);
+   cookbook: [`examples/source/highlighted-html.protos`](../../../protos/examples/source/highlighted-html.protos)
+   maps roles to CSS classes through [`std:html`](html.md).
+6. **The parser preserves written syntax** (groups, literal spellings,
+   contextual forms); it is not the canonicalized executable AST. Source and
+   pieces are retained only with `retainSource: true`. Syntax failures are
+   strict `ParseError`s. Lesson: [`17-source-analysis/03-surface-ast.protos`](../../../protos/tutorials/17-source-analysis/03-surface-ast.protos);
+   cookbook: [`examples/source/source-summary.protos`](../../../protos/examples/source/source-summary.protos).
+7. **Limits are deterministic and inclusive** and fail with `LexerLimitError`
+   or `ParserLimitError`, distinct from lexical and syntactic failures.
+   Lesson: [`17-source-analysis/04-analysis-limits.protos`](../../../protos/tutorials/17-source-analysis/04-analysis-limits.protos).
+
+The experimental compiler-bootstrap work is separate from this public
+programming surface and is not covered by these lessons.
+
 ## Lexer
 
 ```protos

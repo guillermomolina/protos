@@ -1,0 +1,65 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// CSV rows with std:csv/csv.
+//
+// A CSV document is an Array of rows; each row is an Array of Strings. The
+// library handles quoting, embedded separators and line breaks. It never
+// interprets numbers or dates: that is an application decision.
+
+CSV: import("std:csv/csv")
+
+text: "name,quantity,note\r\n\"Pens, blue\",12,\r\nInk,3,\"say \"\"refill\"\"\"\r\n"
+rows: CSV.parse(text)
+print(rows.size())                  // 3
+print(rows[1][0])                   // Pens, blue
+print(rows[1][2] == "")             // true: an empty field stays an empty String
+print(rows[2][2])                   // say "refill"
+
+// Fields are Strings. Converting "12" into an Integer is application logic.
+quantity: rows[1][1]
+print(quantity == "12")             // true
+
+// Incremental parsing: rows are emitted only when complete, and the chunk
+// boundaries (here inside a quoted field and inside a CRLF) do not matter.
+seen: Map()
+seenCount: 0
+parser: CSV.rowParser((row) => {
+    seen[seenCount] = row
+    seenCount = seenCount + 1
+})
+parser.feed("id,comment\r\n7,\"multi")
+parser.feed("\nline\"\r")
+parser.feed("\n8,plain\r\n")
+parser.finish()
+print(seenCount)                    // 3
+print(seen[1][1] == "multi\nline")  // true
+
+// Malformed input fails, and the parser stays terminal.
+broken: CSV.rowParser((row) => { null })
+print(Error.handle(
+    () => { broken.feed("\"unterminated"); broken.finish(); "accepted" },
+    (error) => { "unterminated quote rejected" }
+))
+
+// Encoding quotes only the fields that need it and ends each row with CRLF.
+encoded: CSV.encode([["item", "count"], ["Pens, blue", "12"], ["Ink", ""]])
+print(encoded == "item,count\r\n\"Pens, blue\",12\r\nInk,\r\n")  // true
+
+// A row with no fields cannot be represented and is rejected.
+print(Error.handle(
+    () => { CSV.encode([[]]); "accepted" },
+    (error) => { "empty row rejected" }
+))

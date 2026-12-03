@@ -369,6 +369,11 @@ factoryRef: import.resolve("self:Handler")
 host: Host.owningWithFactory(listener, factoryRef, "make", initialization, workers: 4)
 ```
 
+The [resolved-imports lesson](../../../protos/tutorials/08-language-interactions/10-resolved-imports.protos)
+and the [resolved-reference Actor cookbook](../../../protos/examples/modules/resolved-actor/main.protos)
+show the same resolve-then-use pattern without HTTP; Host Workers are spawned
+under the same same-Process bootstrap rule.
+
 Each Worker initializes its own module instance and calls its factory once.
 Existing String arguments remain valid and are resolved in the Worker's existing
 module environment. References preserve the application's exact selection,

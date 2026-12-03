@@ -1,0 +1,65 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Deterministic analysis limits.
+//
+// Lexer and parser limits are inclusive Integers. Exceeding one signals a
+// limit Error and answers no partial result. Limit failures are distinct from
+// lexical failures (malformed tokens) and syntactic failures (valid tokens in
+// an invalid arrangement).
+
+Lexer: import("std:source/lexer")
+Parser: import("std:source/parser")
+
+// maxScalars bounds the input length; maxPieces bounds the partition and
+// always reserves room for EOF.
+print(Lexer.lex("abc", maxScalars: 3).pieces.size())          // 2: IDENTIFIER and EOF
+print(Lexer.LexerLimitError.handle(
+    () => { Lexer.lex("abcd", maxScalars: 3) },
+    (error) => { error.limit }
+))                                                            // maxScalars
+print(Lexer.lex("", maxScalars: 0, maxPieces: 1).pieces[0].kind)   // EOF
+print(Lexer.LexerLimitError.handle(
+    () => { Lexer.lex("a", maxPieces: 1) },
+    (error) => { error.limit }
+))                                                            // maxPieces
+
+// Parser limits count labeled records and record nesting. The Program counts
+// as one record at depth one: "x" needs (2, 2) and "(x)" needs (3, 3).
+print(Parser.parse("(x)", maxRecords: 3, maxDepth: 3).root.kind)   // Program
+print(Parser.ParserLimitError.handle(
+    () => { Parser.parse("(x)", maxRecords: 2, maxDepth: 3) },
+    (error) => { error.limit }
+))                                                            // maxRecords
+print(Parser.ParserLimitError.handle(
+    () => { Parser.parse("(x)", maxRecords: 3, maxDepth: 2) },
+    (error) => { error.limit }
+))                                                            // maxDepth
+
+// The three failure families are separate Error prototypes.
+classify: (source) => {
+    Lexer.LexicalError.handle(() => {
+        Parser.ParseError.handle(() => {
+            Parser.ParserLimitError.handle(() => {
+                Parser.parse(source, maxDepth: 4)
+                "parsed"
+            }, (error) => { "resource limit" })
+        }, (error) => { "syntax" })
+    }, (error) => { "lexical" })
+}
+print(classify("x + y"))                                      // parsed
+print(classify("x: \"open"))                                  // lexical
+print(classify("x: )"))                                       // syntax
+print(classify("((((x))))"))                                  // resource limit

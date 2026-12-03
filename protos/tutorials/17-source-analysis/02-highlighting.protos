@@ -1,0 +1,73 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Presentation runs with std:source/highlight.
+//
+// Highlight.runs lexes once in recovering mode and answers runs of
+// { role, start, end, text }. Roles name presentation categories such as
+// comment, string, escape, number, operator and punctuation. They are not
+// colors or markup: choosing a presentation is the caller's decision.
+
+Highlight: import("std:source/highlight")
+
+source: "greet: (name) => \"Hi\\n\" + name // say hi\n"
+result: Highlight.runs(source)
+
+for(run in result.runs) {
+    print(run.role + " [" + run.text + "]")
+}
+// plain [greet]
+// operator [:]
+// plain [ ]
+// punctuation [(]
+// plain [name]
+// punctuation [)]
+// plain [ ]
+// operator [=>]
+// plain [ ]
+// string ["Hi]
+// escape [\n]
+// string ["]
+// plain [ ]
+// operator [+]
+// plain [ name ]
+// comment [// say hi]
+// plain [
+// ]
+
+// Run text reconstructs the original source exactly.
+rebuilt: ""
+for(run in result.runs) {
+    rebuilt = rebuilt + run.text
+}
+print(rebuilt == source)                                // true
+print(result.diagnostics.size())                        // 0
+
+// Adjacent runs never share a role.
+previous: null
+merged: true
+for(run in result.runs) {
+    if(run.role == previous) {
+        merged = false
+    }
+    previous = run.role
+}
+print(merged)                                           // true
+
+// Malformed regions become `invalid` runs with diagnostics.
+// Invalid arguments and resource-limit failures still signal Errors.
+broken: Highlight.runs("x: \u{A0}")    // U+00A0 is not Protos whitespace
+print(broken.diagnostics[0].code)                       // UNEXPECTED_SCALAR
+print(broken.runs[broken.runs.size() - 1].role)         // invalid

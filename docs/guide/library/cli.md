@@ -109,3 +109,10 @@ CommandLine.option(key: "jobs", long: "jobs", short: null, minValues: 1, maxValu
 ```
 
 Descriptor objects nested inside `CommandLine.command({ ... })` are unchanged.
+
+## Learn more
+
+The lesson [`12-system-resources/08-command-line-options.protos`](../../../protos/tutorials/12-system-resources/08-command-line-options.protos)
+builds a specification with named options and positionals, parses a fixed
+argument Array (never the real process arguments), inspects the result, renders
+help and handles missing and unknown options.

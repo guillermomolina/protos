@@ -1116,6 +1116,24 @@ Actors:
 3. [`10-actors/03-send-and-lifecycle.protos`](../../protos/tutorials/10-actors/03-send-and-lifecycle.protos)
    — send ordering plus stop/termination observation.
 
+Resolved references and explicit authority:
+
+- [`examples/modules/resolved-actor/main.protos`](../../protos/examples/modules/resolved-actor/main.protos)
+  — `Actor.spawn(reference, "start", ...)` with a reference resolved by the
+  creating Actor. References are admitted only as same-Process bootstrap and
+  initialization arguments; `send`, `request`, replies, GroupRef messages and
+  isolated P reject them, including inside nested graphs
+  ([module guide](06-modules-and-imports.md#resolve-explicitly-before-loading-or-delegating)).
+- [`examples/timing/deadline.protos`](../../protos/examples/timing/deadline.protos)
+  with [`deadline-worker.protos`](../../protos/examples/timing/deadline-worker.protos)
+  — explicit Timing provisioning. A RootActor granted `--allow-timing` may pass
+  `timing` in `Actor.spawn` initialization arguments to a same-Process child,
+  which receives its own Actor-local representation sharing the same monotonic
+  domain. Timing is never inherited and cannot travel in ordinary messages,
+  replies or isolated P. Terminating an Actor cancels its own pending timers and
+  observations; it never revokes another Actor's representation
+  ([TIMING.md §§7–8](../../spec/io/TIMING.md)).
+
 Actor Groups:
 
 1. [`11-actor-groups/01-create-group.protos`](../../protos/tutorials/11-actor-groups/01-create-group.protos)

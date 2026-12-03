@@ -60,6 +60,18 @@ specific task. These are useful next steps after the first program:
 - [Organize a small module project](../../protos/examples/modules/public-module-pricing/package.toml).
 - [Query SQLite with prepared parameters](library/sqlite.md).
 - [Make or serve an HTTP request](library/http.md).
+- [Build and serialize a JSON report](../../protos/examples/data/json-report.protos),
+  [adjust TOML settings](../../protos/examples/data/toml-settings.protos),
+  [summarize CSV](../../protos/examples/data/csv-summary.protos) and
+  [resolve links](../../protos/examples/data/uri-links.protos).
+- [Build a page with social metadata](../../protos/examples/html/social-card.protos)
+  or an [article preview from Markdown](../../protos/examples/markdown/article-preview.protos).
+- [Render highlighted source as HTML](../../protos/examples/source/highlighted-html.protos).
+
+Later tutorial directories cover application topics: structured data
+(`15-structured-data/`), documents (`16-documents/`), source analysis
+(`17-source-analysis/`) and application libraries
+(`18-application-libraries/`); see the [tutorial overview](../../protos/tutorials/README.md).
 
 ## Toolchain guides
 
@@ -80,11 +92,19 @@ specific task. These are useful next steps after the first program:
 
 - [Standard Library overview](library/README.md) — importing `std:` modules
   and Native/JVM behavior.
+- [JSON](library/json.md) — `std:json/json`, exact-decimal node trees and events.
+- [TOML](library/toml.md) — `std:toml/toml`, TOML 1.1 and 1.0 semantic parsing.
+- [CSV](library/csv.md) — `std:csv/csv`, String-field rows and incremental parsing.
+- [URI references](library/uri.md) — `std:uri`, RFC 3986 parse, format and resolve.
+- [I/O helpers](library/io.md) — `std:io/files`, `std:io/process_streams`,
+  `std:io/buffered_reader`, `std:io/buffered_writer`.
+- [Markdown](library/markdown.md), [XML](library/xml.md),
+  [structured HTML](library/html.md) and [source analysis](library/source.md).
 - [Regular expressions](library/regex.md) — `std:regex/regex`.
 - [Dates, times, and durations](library/datetime.md) — `std:datetime/*`.
 - [Structured logging](library/logging.md) — `std:logging/*`.
 - [Text styling and encodings](library/text.md) — `std:text/*`.
-- [Cryptography: SHA-256 and HMAC-SHA256](library/crypto.md) — exact Bytes,
+- [Cryptography: SHA-256, HMAC-SHA256 and passwords](library/crypto.md) — exact Bytes,
   keyed full-tag verification, limits, and key handling.
 - [Semantic versions](library/semver.md) — `std:semver/sem_ver`.
 - [HTTP/1.1](library/http.md) — `std:http/server`, `std:http/host`,

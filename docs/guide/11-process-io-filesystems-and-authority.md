@@ -1845,7 +1845,10 @@ Futures observing one retirement. Abort preserves endpoint snapshots, ordinary
 object state and Actor/P restrictions; it grants no new authority. It provides no
 automatic timeout, TCP RST guarantee or real-time deadline. HTTP Host shutdown
 remains cooperative. The [networking guide](library/networking.md#ending-a-tcp-connection)
-compares all five operations and explains failure handling.
+compares all five operations and explains failure handling. The executable
+cookbook [`examples/io/tcp-abort.protos`](../../protos/examples/io/tcp-abort.protos)
+runs with `bin/protos --allow-network protos/examples/io/tcp-abort.protos`
+over loopback.
 
 A listener takes three required arguments, `ipVersion`, `address`, and `port`;
 `address: null` and `port: null` are supplied values, and `port: null` selects a
@@ -2195,5 +2198,32 @@ retired authority, registration capacity and provider failure report
 `InvalidIOArgument`, `IOLifecycleError`, `IOCapacityExhausted` and `IOError`
 (failed Futures for the asynchronous operations, synchronous signals for
 `monotonicNanoseconds`). See [`TIMING.md`](../../spec/io/TIMING.md).
+
+Clock and Timing answer different questions: `--allow-clock` provides civil
+wall-clock instants ([`examples/clock/current-time.protos`](../../protos/examples/clock/current-time.protos)),
+while `--allow-timing` provides a monotonic, non-civil domain for timers and
+deadlines that never maps to a calendar time. The executable lessons are
+[`09-futures/04-deadline-observation.protos`](../../protos/tutorials/09-futures/04-deadline-observation.protos)
+(`bin/protos --allow-timing ...`) and the cookbook
+[`examples/timing/deadline.protos`](../../protos/examples/timing/deadline.protos).
+
+## Resource-oriented learning map
+
+| Topic | Executable material | Grant |
+|---|---|---|
+| Arguments and standard output | [`12-system-resources/01-process-stream-output.protos`](../../protos/tutorials/12-system-resources/01-process-stream-output.protos) | none (`process` is bound) |
+| Command-line specifications | [`12-system-resources/08-command-line-options.protos`](../../protos/tutorials/12-system-resources/08-command-line-options.protos) | none |
+| Filesystem, File ownership, TextReader/TextWriter | [`12-system-resources/02-filesystem-text-roundtrip.protos`](../../protos/tutorials/12-system-resources/02-filesystem-text-roundtrip.protos), [`examples/filesystem/cli-confined-data.protos`](../../protos/examples/filesystem/cli-confined-data.protos) | `--allow-filesystem=<dir>` |
+| Buffered byte I/O and whole-file helpers | [I/O helpers guide](library/io.md) | as for the underlying capability |
+| Clock | [`examples/clock/current-time.protos`](../../protos/examples/clock/current-time.protos) | `--allow-clock` |
+| Timing | [`09-futures/04-deadline-observation.protos`](../../protos/tutorials/09-futures/04-deadline-observation.protos), [`examples/timing/deadline.protos`](../../protos/examples/timing/deadline.protos) | `--allow-timing` |
+| Entropy | [`examples/entropy/secure-bytes.protos`](../../protos/examples/entropy/secure-bytes.protos), [`examples/entropy/actor-broker.protos`](../../protos/examples/entropy/actor-broker.protos) | `--allow-entropy` |
+| External processes | [`examples/io/external-execution.protos`](../../protos/examples/io/external-execution.protos) | `--allow-execution` |
+| Name resolution | [`examples/io/resolver-only.protos`](../../protos/examples/io/resolver-only.protos), [`examples/io/hostname-resolution.protos`](../../protos/examples/io/hostname-resolution.protos) | `--allow-resolver` (plus `--allow-network` to connect) |
+| TCP, abort, HTTP and TLS | [`examples/io/tcp-abort.protos`](../../protos/examples/io/tcp-abort.protos), [`examples/io/tls-client-over-tcp.protos`](../../protos/examples/io/tls-client-over-tcp.protos), [`13-http/`](../../protos/tutorials/13-http/) | `--allow-network` |
+| FFI and SQLite | [`12-system-resources/04-ffi-ownership-and-borrows.protos`](../../protos/tutorials/12-system-resources/04-ffi-ownership-and-borrows.protos) through [`07-sqlite-durable-transactions.protos`](../../protos/tutorials/12-system-resources/07-sqlite-durable-transactions.protos) | `--allow-library alias=target` |
+| Runtime facts versus inspection | [`examples/runtime-introspection/info.protos`](../../protos/examples/runtime-introspection/info.protos), [`inspect.protos`](../../protos/examples/runtime-introspection/inspect.protos) | none / `--inspect` |
+
+Each example states its exact launch command in its header comment.
 
 [Back to the guide](README.md)

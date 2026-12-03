@@ -95,6 +95,58 @@ Current progression:
 12. `12-system-resources/`
 13. `13-http/`
 14. `14-linear-algebra/`
+15. `15-structured-data/`
+16. `16-documents/`
+17. `17-source-analysis/`
+18. `18-application-libraries/`
+
+## Lessons added for the current Standard Library and Core
+
+Unless a grant is listed, run each lesson from the product root with
+`bin/protos <file>`; it needs no host authority, prints deterministic results
+(the expected lines are written as comments next to each `print`), and is
+executed by the standalone-CLI learning-material regression.
+Availability: `16-documents/01`, `03`–`05` (HTML and XML), all of
+`17-source-analysis/` and `09-futures/04` (Timing) need a build of current
+`main`; they are newer than the 0.4.252 distribution.
+
+| Lesson | Purpose | Grant | Guide |
+|---|---|---|---|
+| [`02-objects/03-reflective-slots.protos`](02-objects/03-reflective-slots.protos) | `createSlot`/`updateSlot` with runtime-computed names, failures, delegation, frozen objects | none | [bindings](../../docs/guide/01-bindings-contexts-and-state.md#runtime-computed-names-use-createslot-and-updateslot) |
+| [`03-closures/03-return-home.protos`](03-closures/03-return-home.protos) (extended) | Method sends own their return home; nested callbacks; extraction keeps the captured home (`InvalidReturn`) | none | [closures](../../docs/guide/03-closures-methods-and-receivers.md#which-invocation-owns-the-return-home) |
+| [`05-collections/06-sets-and-identity-sets.protos`](05-collections/06-sets-and-identity-sets.protos) | Equality versus identity membership, mutation, algebra, predicates | none | [collections](../../docs/guide/05-values-identity-equality-and-collections.md#working-with-set-and-identityset) |
+| [`08-language-interactions/10-resolved-imports.protos`](08-language-interactions/10-resolved-imports.protos) | `import.resolve`, `import.isReference`, `import(reference)` and shared instance identity; its `10-resolved-imports/worker.protos` fixture is not an entry | none | [modules](../../docs/guide/06-modules-and-imports.md) |
+| [`09-futures/04-deadline-observation.protos`](09-futures/04-deadline-observation.protos) | Monotonic samples, one-shot timer, observation before a deadline, deterministic `DeadlineExceeded`, independent source | `--allow-timing`; reports through a Process writer, so the print-based regression does not launch it | [futures](../../docs/guide/08-futures-and-structured-concurrency.md#deadlines-need-the-explicit-timing-capability) |
+| [`12-system-resources/08-command-line-options.protos`](12-system-resources/08-command-line-options.protos) | `std:cli/command_line` options, positionals, parse results, help, invalid input | none | [CLI library](../../docs/guide/library/cli.md) |
+| [`15-structured-data/01-json-tree.protos`](15-structured-data/01-json-tree.protos) | JSON nodes, exact decimals, construction, encoding, duplicate names | none | [JSON](../../docs/guide/library/json.md) |
+| [`15-structured-data/02-json-events.protos`](15-structured-data/02-json-events.protos) | Chunked event parsing, terminal failures, event writer | none | [JSON](../../docs/guide/library/json.md) |
+| [`15-structured-data/03-toml-configuration.protos`](15-structured-data/03-toml-configuration.protos) | Nested tables, temporal nodes, TOML 1.0 versus 1.1, encoding | none | [TOML](../../docs/guide/library/toml.md) |
+| [`15-structured-data/04-csv-rows.protos`](15-structured-data/04-csv-rows.protos) | Quoting, empty fields, chunk boundaries, encoding | none | [CSV](../../docs/guide/library/csv.md) |
+| [`15-structured-data/05-uri-references.protos`](15-structured-data/05-uri-references.protos) | Seven components, absent versus empty, formatting, resolution | none | [URI](../../docs/guide/library/uri.md) |
+| [`16-documents/01-structured-html.protos`](16-documents/01-structured-html.protos) | Text versus markup, attributes, escaping, URI rejection, limits | none | [HTML](../../docs/guide/library/html.md) |
+| [`16-documents/02-markdown-tree.protos`](16-documents/02-markdown-tree.protos) | CommonMark tree, GFM task items, positions, tree walking | none | [Markdown](../../docs/guide/library/markdown.md) |
+| [`16-documents/03-xml-tree.protos`](16-documents/03-xml-tree.protos) | Namespace-aware queries, serialization, DTD rejection | none | [XML](../../docs/guide/library/xml.md) |
+| [`16-documents/04-xml-events.protos`](16-documents/04-xml-events.protos) | Chunked events, terminal reuse, depth budget, event writer | none | [XML](../../docs/guide/library/xml.md) |
+| [`16-documents/05-social-metadata.protos`](16-documents/05-social-metadata.protos) | Open Graph and Twitter Card metadata and its rejections | none | [HTML](../../docs/guide/library/html.md#social-metadata) |
+| [`17-source-analysis/01-lossless-lexer.protos`](17-source-analysis/01-lossless-lexer.protos) | Pieces, trivia, EOF, rawText reconstruction, strict and recovering modes | none | [source analysis](../../docs/guide/library/source.md) |
+| [`17-source-analysis/02-highlighting.protos`](17-source-analysis/02-highlighting.protos) | Presentation runs, reconstruction, invalid runs | none | [source analysis](../../docs/guide/library/source.md#highlight) |
+| [`17-source-analysis/03-surface-ast.protos`](17-source-analysis/03-surface-ast.protos) | Program records, groups, literal spelling, contextual syntax, retention, ParseError | none | [source analysis](../../docs/guide/library/source.md#parser) |
+| [`17-source-analysis/04-analysis-limits.protos`](17-source-analysis/04-analysis-limits.protos) | Lexer and parser limits; lexical versus syntactic versus limit failures | none | [source analysis](../../docs/guide/library/source.md) |
+| [`18-application-libraries/01-dates-and-durations.protos`](18-application-libraries/01-dates-and-durations.protos) | Civil dates, periods, durations, instants, offsets, ISO 8601/RFC 3339 | none | [date and time](../../docs/guide/library/datetime.md) |
+| [`18-application-libraries/02-regular-expressions.protos`](18-application-libraries/02-regular-expressions.protos) | Search, named captures, findAll, replacement, split, flags, invalid patterns | none | [regex](../../docs/guide/library/regex.md) |
+| [`18-application-libraries/03-structured-logging.protos`](18-application-libraries/03-structured-logging.protos) | Levels, context fields, memory sink, explicit formatters | none | [logging](../../docs/guide/library/logging.md) |
+| [`18-application-libraries/04-semantic-versions.protos`](18-application-libraries/04-semantic-versions.protos) | Parsing, formatting, precedence, prerelease and build metadata | none | [semver](../../docs/guide/library/semver.md) |
+| [`18-application-libraries/05-text-encoding-and-style.protos`](18-application-libraries/05-text-encoding-and-style.protos) | UTF-8, UTF-16LE, Base64url, styled text, color mode | none | [text](../../docs/guide/library/text.md) |
+| [`18-application-libraries/06-tests-and-assertions.protos`](18-application-libraries/06-tests-and-assertions.protos) | `Test` values, `require`, `signals`, `AssertionFailure`; a standalone lesson, not a registered corpus | none | [Test Tool](../../docs/guide/tools/test-tool.md#writing-tests-with-stdtesttest-and-stdtestassertions) |
+
+The Timing lesson runs with:
+
+```sh
+bin/protos --allow-timing protos/tutorials/09-futures/04-deadline-observation.protos
+```
+
+It writes five confirmation lines through `std:io/process_streams` and exits
+with status 0; any failed self-check signals `AssertionFailure`.
 
 The system/resource progression deliberately uses two execution hosts:
 `01-process-stream-output.protos` is a normal standalone-CLI lesson, while

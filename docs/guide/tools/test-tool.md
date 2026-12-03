@@ -40,6 +40,45 @@ is the primary language/runtime/library conformance corpus rooted at
 This routing is a **current implementation boundary**, not a design
 recommendation for future corpus composition.
 
+## Writing tests with `std:test/test` and `std:test/assertions`
+
+Tests are ordinary Protos values built from two Standard Library modules:
+
+```protos
+Test: import("std:test/test")
+Assertions: import("std:test/assertions")
+
+tests: [
+    Test("exact division", () => {
+        Assertions.require(1 / 3 + 2 / 3 == 1)
+    }),
+    Test("missing slot is an Error", () => {
+        Assertions.signals(Error, () => { {}.missing() })
+    })
+]
+tests.freeze()
+```
+
+- `Test(name, body)` answers a fresh frozen, callable test value with a
+  non-empty `name`. Calling it runs `body()`; a test **passes** when its body
+  completes without an Error.
+- `Assertions.require(condition)` answers `null` for `true` and signals an
+  `Assertions.AssertionFailure` for `false`. Any non-Boolean signals an Error.
+- `Assertions.signals(errorPrototype, body)` runs `body` and answers the Error
+  it signalled when `errorPrototype` handles it. If no such Error occurs it
+  signals `AssertionFailure`.
+- An **expected** Error is one you capture with `signals`. Any other Error
+  escaping a body is an **unexpected failure**; it is reported as a failed
+  test, but it is not an `AssertionFailure`.
+
+A source becomes part of a repository suite only through its registered corpus
+and manifest (see the next section). A standalone file that constructs `Test`
+values — such as the lesson
+[`18-application-libraries/06-tests-and-assertions.protos`](../../../protos/tutorials/18-application-libraries/06-tests-and-assertions.protos),
+which invokes its tests directly — is an ordinary program, not an automatically
+registered corpus. Likewise, tutorials and cookbook examples are executable
+learning material, not Test Tool corpora.
+
 ## The corpus is manifest-driven
 
 Manifest-backed plans, such as `main`, have a `manifest.tsv`. For the ordinary
@@ -74,30 +113,39 @@ These manifest formats are the current repository corpus contract. They should
 not be read as a promise that all future third-party/project tests will be
 registered through exactly this file format.
 
-## A real minimal retained case
+## A real minimal suite-native case
 
-The repository contains this exact source at
-[`integer/add-small.protos`](../../../protos/tests/conformance/integer/add-small.protos):
+The current Integer conformance source
+[`integer/arithmetic-and-unary.protos`](../../../protos/tests/conformance/integer/arithmetic-and-unary.protos)
+contains the logical Test named `add small`. Its body verifies that adding
+`1 + 1` answers the Integer `2`.
 
-```protos
-1 + 1
-```
-
-Its manifest row is:
+The source is registered in the conformance manifest:
 
 ```text
-integer/add-small.protos	integer	2
+integer/arithmetic-and-unary.protos	suite-native	-
 ```
 
-Read that row as:
+The following simplified example illustrates the same assertion:
 
-1. execute exactly `integer/add-small.protos` in the case's isolated execution;
-2. interpret the resulting observation using the `integer` expectation policy;
-3. pass only if the completed value is the integer `2`.
+```protos
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
 
-A test case is therefore not required to call a special assertion function. For
-this retained corpus model, the **program result plus the manifest expectation**
-define success or failure.
+tests: [
+    Test("add small", () => {
+        Assertions.require((1 + 1) == 2)
+    })
+]
+tests.freeze()
+```
+
+The manifest registers the source, while the declared Test values establish
+its logical Cases. Each selected Case executes independently.
+
+Retained manifest expectations are also supported where used by an existing
+corpus. In that model, the program result and its registered expectation
+determine success or failure without requiring a suite-native assertion.
 
 ## Expectation model
 
@@ -454,6 +502,16 @@ The repository Makefile provides separate development gates:
 | `make test-java-core` | Complete ordinary Core Java/JUnit coverage |
 | `make test-java-libs` | Complete ordinary Standard Library Java/JUnit coverage |
 | `make test-java` | Complete ordinary Java/JUnit coverage |
+
+Choose the gate by purpose:
+
+| Purpose | Gate |
+| --- | --- |
+| Exhaustive validation of what a change affects | The complete focal corpora (`make test-protos-lib LIB=...`, `make test-protos`, specific Java tests) plus `make test` or `make test-protos-libs` as the affected scope requires |
+| Local integrated check gate | `make check-all`, which is `make check` followed by `make test-smoke`; it is **not** an alias for `make test-all` and does not replace affected regressions |
+| Exhaustive local validation | `make test-all` |
+| Exhaustive CI validation | Weekly and default manual CI dispatch over all libraries |
+| Release validation | The release-aware exhaustive functional validation of the exact candidate (see `AGENTS.work/RELEASE.md`) |
 
 Local scoped-target contracts:
 

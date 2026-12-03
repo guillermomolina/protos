@@ -742,7 +742,7 @@ These are different inputs and should not be conflated.
 The executable [package lesson](../../protos/tutorials/08-language-interactions/06-package-exports/package.toml),
 [billing cookbook](../../protos/examples/modules/package-invoice/package.toml),
 [Package Tool guide](tools/package-tool.md) and
-[manifest schema v1](../design/PACKAGE_MANIFEST_SCHEMA_V1.md) cover the
+[manifest schema v1 implementation](../../protos/tools/package/ManifestSchemaV1.protos) cover the
 concrete host mode, lock prerequisites and structural fields; there is no
 package registry CLI today. The newest source-tree behavior should not be
 assumed to be available in older published distributions.
@@ -807,6 +807,16 @@ available today.
   directory** using the current source-HEAD build. Do not invoke their
   `module.protos` entry as a standalone file: that would select SOURCE semantics
   and would not provide the package resolver.
+- The [resolved-imports lesson](../../protos/tutorials/08-language-interactions/10-resolved-imports.protos)
+  demonstrates `import.resolve`, `import.isReference` and `import(reference)`
+  for a Standard Library MODULE and a local SOURCE, including shared Actor-local
+  instance identity between the String and reference forms. Its fixture
+  [`10-resolved-imports/worker.protos`](../../protos/tutorials/08-language-interactions/10-resolved-imports/worker.protos)
+  is not a standalone entry.
+- The [resolved-reference Actor cookbook](../../protos/examples/modules/resolved-actor/main.protos)
+  resolves a SOURCE in the creating Actor and uses the reference to bootstrap and
+  initialize a same-Process worker Actor, which initializes its own instance;
+  it also shows that an ordinary request rejects the reference.
 - The [Package Tool source](../../protos/tools/package/WorkspacePlan.protos) uses
   direct internal SOURCE imports for planning; this is not a public package
   install/lock command.

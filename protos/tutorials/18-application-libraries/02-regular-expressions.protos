@@ -1,0 +1,61 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Regular expressions with std:regex/regex.
+//
+// Regex.compile answers a frozen Pattern. Matching works on Unicode scalars,
+// selects the leftmost-first match and never backtracks exponentially.
+
+Regex: import("std:regex/regex")
+
+// Named captures extract structured parts of a match.
+datePattern: Regex.compile("(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})")
+print(datePattern.captureCount)                         // 3
+
+found: datePattern.search("Released on 2026-12-03 after review.")
+print(found.group(0))                                   // 2026-12-03
+print(found.group("month"))                             // 12
+print(found.start(0))                                   // 12
+
+// fullMatch requires the whole subject to match.
+print(datePattern.fullMatch("2026-12-03") !== null)     // true
+print(datePattern.fullMatch("2026-12-03!") === null)    // true
+
+// findAll answers every non-overlapping match.
+words: Regex.compile("[a-z]+")
+for(match in words.findAll("one, two; three")) {
+    print(match.group(0))
+}
+// one
+// two
+// three
+
+// Replacement uses ${name} or ${N}; the rest of the text is literal.
+print(datePattern.replaceAll("2026-12-03 and 2027-01-15", "${day}/${month}/${year}"))
+// 03/12/2026 and 15/01/2027
+
+// split keeps empty fields between adjacent separators.
+fields: Regex.compile("\\s*,\\s*").split("a , b,,c")
+print(fields.size())                                    // 4
+print(fields[2] == "")                                  // true
+
+// Flags: i makes matching case-insensitive.
+print(Regex.compileWithFlags("protos", "i").search("PROTOS rocks") !== null)  // true
+
+// A pattern outside the accepted dialect is rejected at compile time.
+print(Error.handle(
+    () => { Regex.compile("(unclosed"); "accepted" },
+    (error) => { "invalid pattern rejected" }
+))

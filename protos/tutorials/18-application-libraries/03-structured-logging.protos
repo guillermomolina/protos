@@ -1,0 +1,53 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Structured logging with std:logging/*.
+//
+// A logger filters by level and emits frozen events to a sink. This lesson
+// uses an in-memory sink and no time source, so it needs no Clock, Process
+// output, environment or filesystem authority. Formatting is explicit.
+
+Level: import("std:logging/level")
+Logger: import("std:logging/logger")
+MemorySink: import("std:logging/memory_sink")
+TextFormatter: import("std:logging/text_formatter")
+JsonFormatter: import("std:logging/json_formatter")
+
+sink: MemorySink()
+logger: Logger(Level.INFO, sink, null)
+
+print(logger.isEnabled(Level.DEBUG))            // false
+print(logger.isEnabled(Level.WARN))             // true
+
+// Context fields are added once and merged into every event.
+requests: logger.with(%{"component": "orders"})
+requests.debug("cache probe", %{"key": "A-17"})         // below INFO: dropped
+requests.info("order accepted", %{"order": "A-17"; "items": 2})
+requests.warn("stock low", %{"sku": "pen-blue"; "remaining": 3})
+
+events: sink.events()
+print(events.size())                            // 2
+print(events[0].level)                          // INFO
+print(events[0].message)                        // order accepted
+print(events[0].fields["component"])            // orders
+print(events[1].fields["remaining"])            // 3
+print(events[0].timestamp === null)             // true: no time source
+
+// Levels are ordered.
+print(Level.compare(Level.WARN, Level.INFO))    // 1
+
+// Formatting is a separate, explicit step.
+print(TextFormatter.format(events[1]))
+print(JsonFormatter.format(events[1]))

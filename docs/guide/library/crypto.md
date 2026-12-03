@@ -1,4 +1,14 @@
-# Hashing and HMAC-SHA256 in Protos
+# Hashing, HMAC-SHA256 and password storage in Protos
+
+Three modules solve three **different** problems:
+
+| Need | Module | Section |
+|---|---|---|
+| Detect changes to bytes (unkeyed digest) | `std:crypto/sha256` | [Unkeyed digest versus authentication](#unkeyed-digest-versus-authentication) |
+| Prove bytes came from a holder of a secret key | `std:crypto/hmac_sha256` | [Unkeyed digest versus authentication](#unkeyed-digest-versus-authentication) |
+| Store and check user passwords | `std:crypto/password` | [Password storage with Argon2id](#password-storage-with-argon2id) |
+
+Never use a SHA-256 digest or an HMAC tag as a password hash.
 
 `std:crypto/sha256` and `std:crypto/hmac_sha256` solve **different** problems.
 Both work with explicit raw Bytes, and neither implicitly encodes a String.
@@ -123,4 +133,13 @@ application, apply rate limits and avoid logging the password or record.
 For the normative API, error, capacity and representation contract see
 [`spec/semantics/PASSWORD.md`](../../../spec/semantics/PASSWORD.md).
 
-Try the runnable [Argon2id password example](../../../protos/examples/crypto/password-argon2id.protos).
+Try the runnable [Argon2id password example](../../../protos/examples/crypto/password-argon2id.protos)
+(`bin/protos --allow-entropy protos/examples/crypto/password-argon2id.protos`).
+
+## Runnable material
+
+- SHA-256 and HMAC: [`12-system-resources/03-hmac-sha256.protos`](../../../protos/tutorials/12-system-resources/03-hmac-sha256.protos)
+  and [`examples/crypto/hmac-sha256.protos`](../../../protos/examples/crypto/hmac-sha256.protos)
+  (no authority needed).
+- Passwords: [`examples/crypto/password-argon2id.protos`](../../../protos/examples/crypto/password-argon2id.protos)
+  (requires `--allow-entropy`).

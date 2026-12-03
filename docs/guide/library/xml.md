@@ -149,6 +149,12 @@ URI values and processing instructions remain inert data.
 See the original synthetic [Atom query](../../../protos/examples/xml/atom-query.protos),
 [incremental parser](../../../protos/examples/xml/incremental-parser.protos), and
 [sitemap encoder](../../../protos/examples/xml/sitemap-encoding.protos) examples.
+The progressive lessons are
+[`16-documents/03-xml-tree.protos`](../../../protos/tutorials/16-documents/03-xml-tree.protos)
+(namespace-aware queries, serialization and DTD rejection) and
+[`16-documents/04-xml-events.protos`](../../../protos/tutorials/16-documents/04-xml-events.protos)
+(chunked events, terminal reuse, depth budgets and the event writer).
+`std:xml/xml` is available on `main` after the 0.4.252 distribution.
 
 ## External profile acceptance
 

@@ -1,0 +1,65 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Build a monthly sales report as a JSON node tree and serialize it.
+//
+// Amounts are exact decimals in cents (coefficient, exponent -2), so totals are
+// computed with Integer arithmetic and never pass through binary Floats.
+
+JSON: import("std:json/json")
+Arrays: import("std:collections/array")
+
+sales: Array(
+    { region: "north"; cents: 125050; orders: 41 },
+    { region: "south"; cents: 98000; orders: 33 },
+    { region: "west"; cents: 30999; orders: 12 }
+)
+
+money: (cents) => { JSON.number(cents, -2) }
+
+regionNode: (sale) => {
+    JSON.object(
+        "region", JSON.string(sale.region),
+        "orders", JSON.number(sale.orders, 0),
+        "revenue", money(sale.cents)
+    )
+}
+
+totalCents: Arrays.reduce(sales, (sum, sale) => { sum + sale.cents }, 0)
+totalOrders: Arrays.reduce(sales, (sum, sale) => { sum + sale.orders }, 0)
+
+report: JSON.object(
+    "period", JSON.object(
+        "year", JSON.number(2026, 0),
+        "month", JSON.number(11, 0)
+    ),
+    "currency", JSON.string("EUR"),
+    "regions", JSON.array(...Arrays.map(sales, (sale) => { regionNode(sale) })),
+    "totals", JSON.object(
+        "orders", JSON.number(totalOrders, 0),
+        "revenue", money(totalCents)
+    ),
+    "audited", JSON.boolean(false),
+    "comment", JSON.nullValue()
+)
+
+text: JSON.encode(report)
+print(text)
+
+// The encoded text parses back to an equal semantic tree.
+parsed: JSON.parse(text)
+revenue: parsed.value["totals"].value["revenue"].value
+print(revenue.coefficient == 254049 && revenue.exponent == -2)   // true
+print(parsed.value["regions"].value.size())                      // 3

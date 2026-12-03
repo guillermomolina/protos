@@ -59,3 +59,35 @@ print(returnTrace.visited)
 print(caretTrace.finished)
 print(returnTrace.finished)
 print(findWithReturn([1, 2], { visited: 0; finished: false }) === null)
+
+// A method invocation establishes its own return home. Here the stored
+// Closure was created by a factory invocation that has already returned, yet
+// sending `value()` works: the send owns a fresh home, and `^42` returns from it.
+makeAnswer: () => {
+    {
+        value: () => { ^42 }
+    }
+}
+answer: makeAnswer()
+print(answer.value())                           // 42
+
+// A nested callback created inside a method returns to that active method
+// invocation, exactly as for a function.
+finder: {
+    firstAbove: (items, limit) => {
+        items.each((item) => {
+            if(item > limit) {
+                ^item
+            }
+        })
+        null
+    }
+}
+print(finder.firstAbove([1, 4, 9], 3))          // 4
+
+// Extraction is different from an immediate send: the extracted Closure keeps
+// the home captured by the factory invocation, which has completed, so its
+// `^` signals InvalidReturn. Sending `value()` again still works.
+extracted: answer.value
+print(InvalidReturn.handle(() => { extracted() }, (error) => { "InvalidReturn" }))
+print(answer.value())                           // 42

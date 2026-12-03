@@ -812,6 +812,41 @@ child.value()
 Structured ownership keeps the child within the task lifetime, while `value()`
 makes its result or failure relevant to the caller's control flow.
 
+## Deadlines need the explicit Timing capability
+
+Core Futures have no built-in timeout. A program that must stop *waiting*
+at a monotonic deadline uses the independently granted Timing capability
+(`--allow-timing`; [TIMING.md](../../spec/io/TIMING.md)), which is separate
+from Clock and every other authority:
+
+```protos
+millisecond: 1000000
+work: (() => { 6 * 7 }).future()
+deadline: timing.monotonicNanoseconds() + 250 * millisecond
+timing.atNanoseconds(deadline).value()           // one-shot timer, resolves null
+DeadlineExceeded.handle(
+    () => { timing.observeUntil(work, deadline).value() },
+    (error) => { "gave up waiting" }
+)
+```
+
+- Coordinates are exact Integer nanoseconds of a monotonic, non-civil domain;
+  deadlines are absolute coordinates, never wall-clock times.
+- `timing.atNanoseconds(deadline)` is a one-shot timer Future that resolves to
+  `null` no earlier than the deadline. There are no periodic timers.
+- `timing.observeUntil(source, deadline)` answers a fresh Future that mirrors
+  `source` when it becomes terminal before the deadline and otherwise fails
+  with `DeadlineExceeded`. Admission at or after the deadline, or a terminal
+  transition exactly at the deadline, selects `DeadlineExceeded`.
+- Observation does not own the source: expiry never cancels the observed
+  work, and cancelling the observation Future never cancels `source`.
+  Cancel owned work separately with `work.cancel()`.
+- Publication may be later than the deadline; Timing is not a real-time
+  scheduling guarantee.
+
+The [authority chapter](11-process-io-filesystems-and-authority.md#monotonic-timing-timers-and-deadlines-are-explicit-rootactor-authority)
+covers the grant, lifetime, revocation and Actor provisioning.
+
 ## Current executable lessons
 
 The repository contains a focused Future tutorial:
@@ -821,7 +856,17 @@ The repository contains a focused Future tutorial:
 - [`../../protos/tutorials/09-futures/02-compose-with-then.protos`](../../protos/tutorials/09-futures/02-compose-with-then.protos)
   demonstrates `then()` plus automatic adoption/flattening;
 - [`../../protos/tutorials/09-futures/03-wait-for-many.protos`](../../protos/tutorials/09-futures/03-wait-for-many.protos)
-  demonstrates deterministic `Future.all(...)` result ordering.
+  demonstrates deterministic `Future.all(...)` result ordering;
+- [`../../protos/tutorials/09-futures/04-deadline-observation.protos`](../../protos/tutorials/09-futures/04-deadline-observation.protos)
+  samples the monotonic coordinate, awaits a one-shot timer, observes completed
+  work before a deadline, selects `DeadlineExceeded` deterministically and shows
+  that the source stays independent. It needs
+  `bin/protos --allow-timing protos/tutorials/09-futures/04-deadline-observation.protos`
+  and reports through an explicit Process writer rather than `print`.
+
+The fuller cookbook is
+[`examples/timing/deadline.protos`](../../protos/examples/timing/deadline.protos),
+which also provisions a worker Actor.
 
 ## Practical rules to remember
 
