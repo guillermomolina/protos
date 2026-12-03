@@ -28,6 +28,7 @@ import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosTask;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.RootCallTarget;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,15 +38,9 @@ import java.util.Objects;
 /** Core module semantics layered over the host-defined resolver boundary. */
 public final class ProtosModuleRuntime {
     private final ProtosModuleResolver resolver;
-    private final ProtosSourceCompiler compiler;
 
     public ProtosModuleRuntime(ProtosModuleResolver resolver) {
-        this(resolver, new ProtosSourceCompiler());
-    }
-
-    ProtosModuleRuntime(ProtosModuleResolver resolver, ProtosSourceCompiler compiler) {
         this.resolver = Objects.requireNonNull(resolver, "resolver");
-        this.compiler = Objects.requireNonNull(compiler, "compiler");
     }
 
     /**
@@ -247,10 +242,17 @@ public final class ProtosModuleRuntime {
                 Objects.requireNonNull(resolver.loadSource(key), "module source")
                         .requireKey(key);
         ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-        // The Context's Protos compiler frontend recognizes the body for the one
-        // compile-from-Surface tail.
-        return compiler.compileFor(
-                languageContext, languageContext.materializeModuleSource(source));
+        /*
+         * The body is admitted through the ordinary Truffle parse of the entered Context, which
+         * reaches the Context's Protos compiler frontend and the one compile-from-Surface tail;
+         * the canonical Bytecode root, never the host eval entry, initializes the module.
+         */
+        CallTarget parsed =
+                languageContext.parsePublic(languageContext.materializeModuleSource(source));
+        if (!(parsed instanceof RootCallTarget bodyTarget)) {
+            throw new IllegalStateException("module body parse answered no root CallTarget");
+        }
+        return bodyTarget;
     }
 
     private PreparedModuleInitialization prepareBytecodeCanonicalModule(

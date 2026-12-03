@@ -40,9 +40,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.management.ExecutionListener;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -96,6 +99,52 @@ final class ProtosCompilerFrontendTest {
         assertEquals(3L, shared().context().eval(source(
                 "Arrays: import(\"std:collections/array\")\nArrays.reverse([1, 2, 3])[0]",
                 "imports.protos")).asLong());
+    }
+
+    @Test
+    void repeatedImportsThroughTheParseAdmissionKeepOneModuleInstance() {
+        assertTrue(shared().context().eval(source(
+                "first: import(\"std:collections/array\")\n"
+                        + "second: import(\"std:collections/array\")\n"
+                        + "(first === second) && (first.reverse([1, 2])[0] == 2)",
+                "import-identity.protos")).asBoolean());
+    }
+
+    /**
+     * The private compiler's implementation sources are internal: an application observer filtered
+     * to them sees nothing while the private frontend recognizes a fresh application source,
+     * whereas an observer filtered to that application source sees its roots.
+     */
+    @Test
+    void privateCompilerRootsDoNotReachApplicationInstrumentation() {
+        ProtosFrontendTestOwner owner = shared();
+        List<String> privateSources = Collections.synchronizedList(new ArrayList<>());
+        List<String> applicationRoots = Collections.synchronizedList(new ArrayList<>());
+        try (ExecutionListener privateListener = ExecutionListener.newBuilder()
+                        .roots(true)
+                        .sourceFilter(candidate -> isPrivateFrontendSource(candidate.getName()))
+                        .onEnter(event -> privateSources.add(String.valueOf(event.getLocation())))
+                        .attach(owner.context().getEngine());
+                ExecutionListener applicationListener = ExecutionListener.newBuilder()
+                        .roots(true)
+                        .sourceFilter(candidate -> candidate.getName().equals("instrumented.protos"))
+                        .onEnter(event -> applicationRoots.add(String.valueOf(event.getRootName())))
+                        .attach(owner.context().getEngine())) {
+            assertEquals(14L, owner.context().eval(source(
+                    "twice: (value) => { value * 2 }\n/* fresh text for recognition */ twice(7)",
+                    "instrumented.protos")).asLong());
+            assertTrue(owner.isReady(), owner.failure());
+        }
+        assertTrue(privateSources.isEmpty(),
+                () -> "private compiler roots reached application instrumentation: " + privateSources);
+        assertFalse(applicationRoots.isEmpty(), "the application observer must be live");
+    }
+
+    private static boolean isPrivateFrontendSource(String name) {
+        String normalized = name.replace('\\', '/');
+        return normalized.endsWith("/source/internal/Frontend.protos")
+                || normalized.endsWith("/source/internal/ParserEngine.protos")
+                || normalized.endsWith("/source/internal/Scanner.protos");
     }
 
     @Test

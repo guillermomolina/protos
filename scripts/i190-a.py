@@ -71,6 +71,8 @@ TEST_CLASSES = ("ProtosCompilerFrontendTest", "ProtosPrivateFrontendTest")
 FOCUSED_TESTS = {
     "ProtosCompilerFrontendTest": (
         "ordinaryParseAndEvalUseTheContextFrontend", "importedSourcesCompileThroughTheFrontend",
+        "repeatedImportsThroughTheParseAdmissionKeepOneModuleInstance",
+        "privateCompilerRootsDoNotReachApplicationInstrumentation",
         "syntaxFailuresKeepTheirFamilyAndPosition", "incompleteSourceKeepsTheUnexpectedEndFlag",
         "unsupportedOperatorSpellingIsALexicalFailureAtItsOffset",
         "malformedHostUtf16IsRejectedNotSubstituted",
@@ -103,13 +105,14 @@ FOCUSED_TESTS = {
         "sourceFailuresYieldNoToolingResultAndKeepTheOwnerUsable",
         "identicalAndRelaidObjectTreesAreCompatible", "changedObjectTreesAreIncompatible",
         "malformedObjectSourceFailsBeforeComparison", "privateSyntaxDiagnosticsNameTheActualToken",
-        "publicDiagnosticsKeepTheirExactShape", "generatedManifestDigestMatchesThePackagedInventory"),
+        "publicDiagnosticsKeepTheirExactShape", "generatedManifestDigestMatchesThePackagedInventory",
+        "hostUtf16AdmissionDiffersFromTheFormerRecognizerOnlyAsCharacterized"),
 }
 # Parameterized focused cases: (class, method) -> exact invocation count; their report names are
 # every case of the class that is not one of its listed plain tests.
 FOCUSED_PARAMETERIZED = {("ProtosPrivateFrontendTest", "privateLexicalDiagnosticsMatchTheOracle"): 60}
 # The private frontend battery stays exactly accounted for.
-FOCUSED_TOTALS = {"ProtosPrivateFrontendTest": 90}
+FOCUSED_TOTALS = {"ProtosPrivateFrontendTest": 91}
 SUREFIRE_REPORTS = ROOT / "target" / "surefire-reports"
 NATIVE_PROBE = WORK / "native" / "protos-i190-a-probe"
 MVN = os.environ.get("MVN", "mvn")

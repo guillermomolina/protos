@@ -1070,6 +1070,11 @@ final class ProtosPrivateFrontendTest {
         assertTrue(compareWritten(CORE_FIXTURE, variant("this\n", "this +\n    }\n")).startsWith("SYNTAX "));
         assertTrue(compareWritten(variant("limit: 1_000", "limit: 1__000"), CORE_FIXTURE)
                 .startsWith("FAILED "));
+        // Identical characters never bypass strict recognition of the standard source.
+        String malformed = variant("this\n", "this +\n    }\n");
+        assertTrue(compareWritten(malformed, malformed).startsWith("SYNTAX "));
+        String lexical = variant("limit: 1_000", "limit: 1__000");
+        assertTrue(compareWritten(lexical, lexical).startsWith("FAILED "));
     }
 
     // Private host diagnostics ------------------------------------------------------------------
@@ -1133,6 +1138,44 @@ final class ProtosPrivateFrontendTest {
             }
             return null;
         });
+    }
+
+    /**
+     * Characterizes, against the temporary former recognizer, how host admission of malformed
+     * UTF-16 differs from it: host admission rejects the first unpaired surrogate before any guest
+     * recognition, wherever it occurs, while the former recognizer accepted one inside a comment,
+     * reported its own message inside a literal or at top level, and reported an earlier lexical
+     * failure first. No case substitutes a replacement character.
+     */
+    @Test
+    void hostUtf16AdmissionDiffersFromTheFormerRecognizerOnlyAsCharacterized() {
+        String admission = "Source contains an unpaired UTF-16 surrogate at UTF-16 source offset ";
+        // Comments: accepted by the former recognizer, rejected by host admission.
+        for (String text : List.of("x // \uD800", "x /* \uDC00 */", "/* \uD800\uD800 */ y")) {
+            new HandwrittenLexerOracle(text).tokenize();
+            int unpaired = 0;
+            while (!Character.isSurrogate(text.charAt(unpaired))) {
+                unpaired++;
+            }
+            int offset = unpaired;
+            LexicalError host = assertThrows(LexicalError.class, () -> frontend().recognize(text), text);
+            assertEquals(offset, host.offset().orElse(-1), text);
+            assertEquals(admission + offset, host.getMessage(), text);
+        }
+        // Literals and top level: both reject at the same offset with different descriptions.
+        for (String text : List.of("'\uDC00'", "\"a\uD800\"", "\"\"\"\n  \uD800\n  \"\"\"", "a + \uD800")) {
+            LexicalError former = oracleLexical(text);
+            LexicalError host = assertThrows(LexicalError.class, () -> frontend().recognize(text), text);
+            assertEquals(former.offset(), host.offset(), text);
+            assertEquals(admission + host.offset().orElseThrow(), host.getMessage(), text);
+            assertFalse(former.getMessage().startsWith(admission), text);
+        }
+        // Precedence: an earlier lexical failure is reported first only by the former recognizer.
+        String earlier = "12__34 \uD800";
+        assertEquals(2, oracleLexical(earlier).offset().orElse(-1));
+        LexicalError host = assertThrows(LexicalError.class, () -> frontend().recognize(earlier));
+        assertEquals(7, host.offset().orElse(-1));
+        assertTrue(frontend().isReady(), frontend().failure());
     }
 
     @ParameterizedTest

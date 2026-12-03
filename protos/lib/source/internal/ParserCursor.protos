@@ -65,14 +65,20 @@ isMemberName: (kind) => {
     memberNameKinds.containsKey(kind)
 }
 
-create: (pieces) => {
-    collected: ArrayBuilder.create()
-    for(piece in pieces) {
-        isTrivia(piece.kind).ifFalse(() => {
-            collected.add(piece)
-        })
+// `significantOnly: true` states that `pieces` already holds only the
+// significant tokens, as answered by significant-token scanning; that Array
+// is then used directly instead of being filtered into another one.
+create: (pieces, significantOnly: false) => {
+    tokens: pieces
+    if(!significantOnly) {
+        collected: ArrayBuilder.create()
+        for(piece in pieces) {
+            isTrivia(piece.kind).ifFalse(() => {
+                collected.add(piece)
+            })
+        }
+        tokens = collected.toArray()
     }
-    tokens: collected.toArray()
     count: tokens.size()
     last: count - 1
 
