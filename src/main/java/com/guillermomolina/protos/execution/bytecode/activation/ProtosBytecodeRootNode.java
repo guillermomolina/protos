@@ -4166,8 +4166,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * index held by a local, both provably PRESENT, read inside the operation
      * instead of by a separate {@link LoadCell} and {@code load.local}. The
      * receiver is read first, exactly as {@link LoadCell} reads it, then the
-     * index, as the local's current value: primitive {@code long} while the
-     * local holds one, otherwise its exact guest value. The indexed
+     * index as the local's current value, preserving its exact guest value.
+     * The DSL specializes the indexed access on that value. The indexed
      * selection, access, outcome store and continuation answer are those of
      * {@link BinarySubscript}, through {@link CellLocalSubscriptNode}.
      */
@@ -4176,13 +4176,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalAccessor.class, name = "receiverCell")
     @ConstantOperand(type = LocalAccessor.class, name = "index")
     public static final class BinarySubscriptCellLocal {
-        /*
-         * The typed index read is attempted first. Its failure is caught
-         * here, never declared as rewriteOn: under rewriteOn the DSL would
-         * answer the exception's value (the index) as this operation's
-         * boolean result. The exception carries the local's exact value,
-         * which takes the generic selection unchanged.
-         */
         @Specialization
         public static boolean perform(
                 LocalAccessor outcome,
@@ -4193,14 +4186,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind ProtosBytecodeRootNode root,
                 @Cached CellLocalSubscriptNode subscript) {
             Object receiver = LoadCell.perform(receiverCell, frame, bytecode);
-            long indexValue;
-            try {
-                indexValue = index.getLong(bytecode, frame);
-            } catch (UnexpectedResultException notLong) {
-                return subscript.execute(
-                        frame, outcome, receiver, notLong.getResult(), root, bytecode);
-            }
-            return subscript.executeLong(frame, outcome, receiver, indexValue, root, bytecode);
+            return subscript.execute(
+                    frame, outcome, receiver, index.getObject(bytecode, frame), root, bytecode);
         }
     }
 
@@ -4219,9 +4206,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         abstract boolean execute(VirtualFrame frame, LocalAccessor outcome, Object receiver,
                 Object index, ProtosBytecodeRootNode root, BytecodeNode bytecode);
-
-        abstract boolean executeLong(VirtualFrame frame, LocalAccessor outcome, Object receiver,
-                long index, ProtosBytecodeRootNode root, BytecodeNode bytecode);
 
         @Specialization(guards = "stringSelection.execute(frame, SELECTOR, string)", limit = "1")
         static boolean doString(VirtualFrame frame, LocalAccessor outcome, ProtosStringValue string, long index,
