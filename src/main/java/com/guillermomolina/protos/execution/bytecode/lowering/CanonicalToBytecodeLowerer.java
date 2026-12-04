@@ -147,6 +147,11 @@ final class CanonicalToBytecodeLowerer {
     private final java.util.IdentityHashMap<CanonicalClosure, ProtosClosureExecutionPlanCell>
             bytecodeClosurePlans = new java.util.IdentityHashMap<>();
 
+    // Standalone plans are shared by the compilers of this compilation unit.
+    // Their identity survives builder replay.
+    private final java.util.Map<CanonicalClosure, ProtosSelectedCallbackPlan>
+            selectedCallbackPlans;
+
     /**
      * PERF013 Slice A: Closure roots nested (via {@link #lowerNestedClosureRoot})
      * in the group currently being built by the top-level {@link #lowerRoot}
@@ -477,9 +482,21 @@ final class CanonicalToBytecodeLowerer {
             ProtosLanguage language,
             Source source,
             CanonicalBindingAnalysis inheritedBindingAnalysis) {
+        this(language, source, inheritedBindingAnalysis,
+                new java.util.IdentityHashMap<>());
+    }
+
+    private CanonicalToBytecodeLowerer(
+            ProtosLanguage language,
+            Source source,
+            CanonicalBindingAnalysis inheritedBindingAnalysis,
+            java.util.Map<CanonicalClosure, ProtosSelectedCallbackPlan>
+                    selectedCallbackPlans) {
         this.language = Objects.requireNonNull(language, "language");
         this.source = Objects.requireNonNull(source, "source");
         this.inheritedBindingAnalysis = inheritedBindingAnalysis;
+        this.selectedCallbackPlans = Objects.requireNonNull(
+                selectedCallbackPlans, "selectedCallbackPlans");
         this.standardObjectPublished = ProtosObjectValue.rootObject().isFrozen();
     }
 
@@ -719,6 +736,25 @@ final class CanonicalToBytecodeLowerer {
                 bodies,
                 java.util.EnumSet.of(
                         CanonicalNonSuspensionAnalysis.Precondition.STANDARD_OBJECT_PUBLISHED));
+    }
+
+    private ProtosSelectedCallbackPlan selectedCallbackPlan(CanonicalClosure definition) {
+        ProtosSelectedCallbackPlan existing = selectedCallbackPlans.get(definition);
+        if (existing != null) {
+            return existing;
+        }
+        CanonicalBindingAnalysis analysis =
+                CanonicalBindingAnalyzer.analyzeClosure(definition);
+        ProtosBytecodeRootNode root =
+                new CanonicalToBytecodeLowerer(
+                        language, source, analysis, selectedCallbackPlans)
+                        .lowerClosureActivationRoot(definition);
+        ProtosSelectedCallbackPlan prepared =
+                new ProtosSelectedCallbackPlan(
+                        ProtosClosureExecutionPlan.bytecode(
+                                definition, language, source, analysis, root));
+        selectedCallbackPlans.put(definition, prepared);
+        return prepared;
     }
 
     /**
@@ -7712,7 +7748,7 @@ final class CanonicalToBytecodeLowerer {
             builder.emitResetInlineCallbackLocal(cache);
             currentInlineContextCache = cache;
             currentInlineContextLayout = inlineRegionLayout(locals);
-            currentInlineContextCallback = new ProtosSelectedCallbackPlan(closure, language, source);
+            currentInlineContextCallback = selectedCallbackPlan(closure);
         } else {
             currentInlineContextCache = null;
             currentInlineContextLayout = null;
@@ -8244,7 +8280,7 @@ final class CanonicalToBytecodeLowerer {
                 builder.beginStoreLocal(value);
                 builder.beginMaterializeSelectedCallback();
                 emitCurrentActivation(builder);
-                builder.emitLoadConstant(new ProtosSelectedCallbackPlan(closure, language, source));
+                builder.emitLoadConstant(selectedCallbackPlan(closure));
                 builder.endMaterializeSelectedCallback();
                 builder.endStoreLocal();
             } else {
@@ -12360,7 +12396,7 @@ final class CanonicalToBytecodeLowerer {
             builder.beginStoreLocal(target);
             builder.beginMaterializeSelectedCallback();
             emitCurrentActivation(builder);
-            builder.emitLoadConstant(new ProtosSelectedCallbackPlan(callback, language, source));
+            builder.emitLoadConstant(selectedCallbackPlan(callback));
             builder.endMaterializeSelectedCallback();
             builder.endStoreLocal();
             return;

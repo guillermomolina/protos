@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.284-SNAPSHOT
+
+- **PERF058.** Prepare standalone selected callback execution plans during compilation and retain them in a compiler-instance identity map across Bytecode DSL replay, removing semantic compilation and first-use synchronization from ordinary callback materialization.
+- Keep Closure creation deferred with fresh semantic identity and capture by reference; preserve existing specialized operations, lexical root grouping, Closure ABI and Context ownership policy.
+- Add focused regressions for preparation before execution, code reuse and escaping mutable captures, observable contexts, replay identity, nested preparation counts, specialized iteration and indexing, non-local returns, signaling, defaults and suspension. No measured performance result is established; AST retention through Truffle replay and reconstruction between Contexts remain unchanged.
+
 ## 0.4.283-SNAPSHOT
 
 - **PERF056.** Compose nonterminal ordinary unary calls with indexed and numeric arguments through the existing specialized Bytecode DSL operations, preserving receiver-before-argument evaluation, effective method selection after argument completion, and continuation composition.
