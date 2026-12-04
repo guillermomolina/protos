@@ -245,12 +245,18 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Check repository
+      - name: Check repository (static and JVM-side compilerability)
         env:
           MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
-          make check 2>&1 | tee target/ci-logs/compilerability.log
+          make check-static 2>&1 | tee target/ci-logs/compilerability.log
+      - name: Run Native TLS JUnit tests (quick-build test image)
+        env:
+          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
+        run: |
+          mkdir -p target/ci-logs
+          make test-native-tls-quick 2>&1 | tee target/ci-logs/native-tls.log
       - name: Record lane wall time
         if: always()
         run: |
@@ -266,7 +272,8 @@ jobs:
           if-no-files-found: warn
           path: |
             target/ci-logs/compilerability.log
-            target/native-analysis/
+            target/ci-logs/native-tls.log
+            target/native-test-reports/
             target/*report.json
   java-parallel:
     timeout-minutes: 120
@@ -751,12 +758,12 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Run Native Image tests
+      - name: Build Native Image with compilation inventory and run regressions
         env:
           MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
-          make test-native 2>&1 | tee target/ci-logs/native-image.log
+          make test-native-ci 2>&1 | tee target/ci-logs/native-image.log
       - name: Record lane wall time
         if: always()
         run: |
@@ -772,7 +779,7 @@ jobs:
           if-no-files-found: warn
           path: |
             target/ci-logs/native-image.log
-            target/native-test-reports/
+            target/native-analysis/
             target/native/*.log
             target/native/*.json
   aggregate:

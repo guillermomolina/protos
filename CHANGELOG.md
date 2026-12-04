@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.275-SNAPSHOT
+
+- **GITHUB027.** Consolidate Native Image runtime-compilation inventory validation into the production O2 build, eliminating the separate reachability-only build from successful mandatory CI.
+- Run the complete Native TLS JUnit selection using quick-build optimization in the existing compilerability runner, concurrently with the production Native Image build.
+- Preserve all native regression tests, TLS coverage, strict compilation policies, failure diagnostics, offline Maven preparation and complete local validation targets.
+- Extend the compilation detector, CI contract verifier and architecture regression tests to enforce the new validation topology.
+
 ## 0.4.274-SNAPSHOT
 
 - **PERF053.** Run contextual control callbacks that own indexed-read-initialized bindings and contain further contextual controls inline in their method root: callback-owned initializers admit the non-contextual one-argument `at` read, the mixed-callback mutation proof admits literal callbacks of recognized contextual controls that the shared inline policy executes in the same root, descendant accesses to a callback's own bindings are admitted when the whole-tree analysis proves the same owner with direct access, and conditionals whose receiver is proven to produce the canonical Boolean treat their callbacks as inline positions. Escaping Closures, unproven bindings and context-observing shapes keep their genuine callbacks and cells.

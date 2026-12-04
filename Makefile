@@ -240,7 +240,7 @@ TRUFFLE_ROOT_SELECTOR ?=
 TRUFFLE_ROOT_EXPANSION ?= method
 TRUFFLE_ROOT_DUMP_LEVEL ?= 1
 
-.PHONY: prepare-java-test-shards prepare-java-test-dependencies prepare-native-maven-dependencies prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-java-core test-java-libs test-java-smoke test-smoke test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native clean-native build-posix-process-library
+.PHONY: prepare-java-test-shards prepare-java-test-dependencies prepare-native-maven-dependencies prepare-protos-tests help toolchain compile build test test-java java-test-phase test-java-parallel test-java-serial test-java-confirm test-java-stress test-java-core test-java-libs test-java-smoke test-smoke test-local-range-pe-guard check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-static check-truffle-compilation diagnose-truffle-compilation truffle-root-catalog diagnose-truffle-root test-protos test-protos-libs test-protos-lib test-protos-integrated test-selective test-all check-all test-protos-suite test-protos-foreign check verify clean artifacts artifacts-verify artifacts-publish-d064 dist dist-validate build-native test-native test-native-tls test-native-tls-quick test-native-ci clean-native build-posix-process-library
 
 help:
 	@printf '%s\n' \
@@ -258,6 +258,11 @@ help:
 		'  make build-posix-process-library  Build the Linux host process bridge only' \
 		'  make build-native   Build the Native Image executable (explicit)' \
 		'  make test-native    Rebuild Native and run CLI regression + Native TLS JUnit' \
+		'  make test-native-tls  Build and run the O2 Native TLS JUnit test image' \
+		'  make test-native-tls-quick  Same Native TLS JUnit tests, quick-build (-Ob)' \
+		'                      test image (CI); production image unaffected' \
+		'  make test-native-ci  CI Native lane: production O2 build gated by its own' \
+		'                      runtime compilation inventory, then CLI regressions' \
 		'  make clean-native   Remove Native-specific build and test artifacts' \
 		'  make test           Run Java, core Protos and foreign-provider tests' \
 		'  make test-smoke       Run Java smoke tests and complete Protos Core tests' \
@@ -314,6 +319,8 @@ help:
 		'                      static PE guards, generated-dispatch BCI and the global' \
 		'                      Native Image analysis up to reachability (long-running);' \
 		'                      never runs make test or check-truffle-compilation' \
+		'  make check-static   make check without the standalone Native Image analysis' \
+		'                      (CI compilerability lane)' \
 		'  make verify         Run a clean Maven verify lifecycle' \
 		'  make clean          Remove Maven build output' \
 		'  make artifacts      Build the canonical exact-revision artifact set' \
@@ -349,10 +356,21 @@ $(POSIX_PROCESS_LIBRARY): src/main/native/process/protos_posix_process.c
 build-native:
 	$(MVN) $(MVN_FLAGS) -Pnative -DskipTests package
 
+# Local full Native validation: production O2 build, native executable
+# regressions, then (sequentially, also under make -j) the O2 Native TLS JUnit image.
 test-native: build-native
 	$(BASH) $(NATIVE_TEST)
+	$(MAKE) test-native-tls
+
+# Native TLS JUnit test-only image (never target/native/protos). One shared
+# recipe; only the test image optimization level differs: O2 for
+# test-native-tls, quick-build -Ob for test-native-tls-quick (CI).
+test-native-tls: NATIVE_TLS_OPTIMIZATION := -O2
+test-native-tls-quick: NATIVE_TLS_OPTIMIZATION := -Ob
+test-native-tls test-native-tls-quick:
 	rm -rf $(NATIVE_TLS_TESTS_BIN) $(NATIVE_TLS_TEST_REPORTS) $(NATIVE_TLS_TEST_IDS)
 	$(MVN) $(MVN_FLAGS) -Pnative-tls-tests \
+		-Dprotos.native.tls.optimization=$(NATIVE_TLS_OPTIMIZATION) \
 		-Dtest=ProtosTlsClientIntegrationTest,ProtosTlsTrustTest test
 	@test -x $(NATIVE_TLS_TESTS_BIN) || \
 		{ echo 'NATIVE_TLS_JUNIT_EXECUTABLE=MISSING' >&2; exit 1; }
@@ -366,6 +384,24 @@ test-native: build-native
 	fi
 	@echo 'NATIVE_TLS_PEER_INTEGRATION=PASS'
 	@echo 'NATIVE_TLS_TRUST_PROVENANCE=PASS'
+
+# CI Native lane: one production O2 build that also emits the official runtime
+# compilation inventory (-Pnative,native-ci-inventory, both Truffle policy checks
+# enabled), gated by the detector in full-image mode (complete inventories, zero
+# violations and a freshly generated executable), then the native executable
+# regressions. The standalone analysis and graph commands run only to collect
+# failure diagnostics. Builds the executable itself: no build-native prerequisite.
+test-native-ci:
+	$(PYTHON) tools/tests/test_native_runtime_compilation_gate.py
+	$(PYTHON) tools/native_runtime_compilation_gate.py check \
+		--timeout $(NATIVE_RUNTIME_COMPILATION_TIMEOUT) \
+		--log $(NATIVE_RUNTIME_COMPILATION_LOG) \
+		--report $(NATIVE_RUNTIME_COMPILATION_REPORT) \
+		--full-image $(NATIVE_BIN) \
+		--strict-command '$(MVN) $(MVN_FLAGS) -Pnative,native-ci-inventory -DskipTests package' \
+		--collection-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis -DskipTests package' \
+		--graph-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis,native-analysis-graph -DskipTests package'
+	$(BASH) $(NATIVE_TEST)
 
 clean-native:
 	rm -rf target/native
@@ -716,6 +752,11 @@ test-protos-foreign:
 # audit target (`make check-truffle-compilation`)
 # and is never a prerequisite of `make check`; neither is `make test`.
 check: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-directory-file-limit
+
+# Every prerequisite of `make check` except the standalone Native Image
+# reachability analysis (CI compilerability lane; the CI native-image lane
+# owns the runtime compilation inventory of the production build).
+check-static: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-directory-file-limit
 
 verify:
 	$(MVN) $(MVN_FLAGS) clean verify

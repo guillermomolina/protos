@@ -90,20 +90,38 @@ final class ProtosTestToolJClosureReconciliationTest {
             assertEquals(1, occurrences(workflow, "\n  " + lane + ":\n"),
                     "each distributed validation lane must occur exactly once: " + lane);
         }
-        String[] targets = {
-            "prepare-java-test-shards", "check", "test-java-parallel", "test-java-serial",
-            "test-protos-suite", "test-protos-foreign", "test-native"
+        // GITHUB027: compilerability owns the static/JVM checks and the quick-build
+        // Native TLS test image; native-image owns the single production build with
+        // its runtime compilation inventory and the native regressions.
+        String[][] laneTargets = {
+            {"prepare-java-test-shards"},
+            {"check-static", "test-native-tls-quick"},
+            {"test-java-parallel"},
+            {"test-java-serial"},
+            {"test-protos-suite"},
+            {"test-protos-foreign"},
+            {"test-native-ci"}
         };
-        for (int index = 0; index < targets.length; index++) {
-            String target = targets[index];
+        for (int index = 0; index < laneTargets.length; index++) {
             String laneHeader = "\n  " + requiredLanes[index] + ":\n";
             String laneBody = workflow.substring(workflow.indexOf(laneHeader) + laneHeader.length())
                     .split("\n  [A-Za-z0-9_-]+:\n", 2)[0];
-            assertTrue(laneBody.contains("make " + target),
-                    "validation target must remain in its dedicated lane: " + target);
-            assertEquals(1, occurrences(workflow, "make " + target + " ")
-                            + occurrences(workflow, "make " + target + "\n"),
-                    "each validation target must execute exactly once: " + target);
+            int previous = -1;
+            for (String target : laneTargets[index]) {
+                assertEquals(1, makeInvocations(laneBody, target),
+                        "validation target must remain in its dedicated lane: " + target);
+                assertEquals(1, makeInvocations(workflow, target),
+                        "each validation target must execute exactly once: " + target);
+                int position = makeInvocationIndex(laneBody, target);
+                assertTrue(position > previous,
+                        "lane validation targets must keep their order: " + target);
+                previous = position;
+            }
+        }
+        for (String target : new String[] {"check", "test-native", "build-native", "test-native-tls",
+                "check-native-runtime-compilation"}) {
+            assertEquals(0, makeInvocations(workflow, target),
+                    "CI must not duplicate Native Image work: " + target);
         }
         for (String target : new String[] {"test", "test-java", "test-protos"}) {
             assertEquals(0, occurrences(workflow, "make " + target + "\n")
@@ -204,6 +222,16 @@ final class ProtosTestToolJClosureReconciliationTest {
     }
 
     /** Locate a recipe even when several targets share its declaration. */
+    /** Invocations of exactly this Make target: complete command tokens, never prefixes. */
+    private static int makeInvocations(String text, String target) {
+        return occurrences(text, "make " + target + " ") + occurrences(text, "make " + target + "\n");
+    }
+
+    private static int makeInvocationIndex(String text, String target) {
+        int spaced = text.indexOf("make " + target + " ");
+        return spaced >= 0 ? spaced : text.indexOf("make " + target + "\n");
+    }
+
     private static String targetRecipe(String makefile, String target) {
         boolean collecting = false;
         StringBuilder recipe = new StringBuilder();

@@ -5,7 +5,7 @@
 
     <groupId>com.guillermomolina</groupId>
     <artifactId>protos</artifactId>
-    <version>0.4.274-SNAPSHOT</version>
+    <version>0.4.275-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>Protos</name>
@@ -552,12 +552,50 @@
             </build>
         </profile>
         <!--
+            CI runtime-compilation inventory of the production image. Activate
+            only together with the native profile (-Pnative,native-ci-inventory):
+            it builds the complete production executable of that profile
+            (same image name, entry point, output and classes directories,
+            optimization level and initialization policy) and only appends
+            the Truffle policy checks and the official runtime compilation
+            inventory options. Both policy checks stay enabled, so any
+            blocklist or neverPartOfCompilation violation rejects the build;
+            tools/native_runtime_compilation_gate.py consumes the printed
+            inventory of this same build. The native-analysis and
+            native-analysis-graph profiles remain the standalone diagnostics.
+        -->
+        <profile>
+            <id>native-ci-inventory</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <configuration>
+                            <buildArgs combine.children="append">
+                                <buildArg>-H:+TruffleCheckBlockListMethods</buildArg>
+                                <buildArg>-H:+TruffleCheckNeverPartOfCompilation</buildArg>
+                                <buildArg>-H:+PrintRuntimeCompileMethods</buildArg>
+                                <buildArg>-H:+PrintRuntimeCompilationCallTree</buildArg>
+                            </buildArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!--
             I130-C2: compile the selected JUnit classes (-Dtest=...) into a
             separate Native Image test executable and run it. Never part of
             target/native/protos; test-only resources stay in the test image.
         -->
         <profile>
             <id>native-tls-tests</id>
+            <properties>
+                <!-- Optimization level of the test-only TLS JUnit image. O2 by
+                     default; `make test-native-tls-quick` overrides it with -Ob.
+                     Never applies to the production executable. -->
+                <protos.native.tls.optimization>-O2</protos.native.tls.optimization>
+            </properties>
             <build>
                 <plugins>
                     <plugin>
@@ -623,6 +661,7 @@
                                      run in the image builder (it would retain the builder's
                                      thread through Engine.ENGINES). Production policy unchanged. -->
                                 <buildArg>--initialize-at-run-time=com.guillermomolina.protos.execution.ProtosTestExecutionSupport</buildArg>
+                                <buildArg>${protos.native.tls.optimization}</buildArg>
                             </buildArgs>
                         </configuration>
                     </plugin>

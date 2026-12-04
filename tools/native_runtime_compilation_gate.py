@@ -33,6 +33,18 @@ while keeping complete copies in the main log and a per-phase log:
       it never replaces Phase A's violation results, and its blocklist
       inventory is compared with Phase A's as diagnostic evidence only.
 
+Full-image mode (`check --full-image PATH`) evaluates the same official
+inventory printed by a complete production build instead of a standalone
+analysis (-Pnative,native-ci-inventory keeps both Truffle policy checks
+enabled and appends only the inventory options). The full build is the
+strict phase and the only authority for the verdict: it passes only with a
+successful Maven run, complete inventories with Protos roots, zero
+violations and a newly generated, nonempty, executable regular file at PATH.
+A rejected executable is removed. After a genuine blocklist rejection the
+standalone strict analysis (--collection-command, then the graph phase when
+required) is run as failure-diagnostic evidence only; it never changes the
+verdict and never prints a top-level PASS marker.
+
 GraalVM computes reachability and virtual-call targets; this tool never
 reconstructs them. It reports four independent properties separately:
 
@@ -118,6 +130,8 @@ QUOTED_HEAD_PREFIX = "> "
 PARSING_CONTEXT_PATH_RE = re.compile(r"parsing method (.+?) reachable via the parsing context")
 POINTS_TO_PACKAGE = "com.oracle.graal.pointsto."
 BLOCKLIST_ABORT_MARKER = "Blocklisted methods are reachable for runtime compilation"
+HOSTED_ERROR_PREFIX = "com.oracle.svm.shared.util.VMError$HostedError: "
+NPOC_ABORT_MARKER = "CompilerAsserts.neverPartOfCompilation reachable for runtime compilation"
 POINTS_TO_RE = re.compile(
     r"Unsupported features in \d+ methods?|com\.oracle\.graal\.pointsto\.\S*(?:Error|Exception)\b")
 FAILURE_SEALED = "sealed-problem"
@@ -480,7 +494,12 @@ def _classify_failures(phase, lines, output, exit_code, timed_out, start_error,
         exception = lines[head].strip()
         if exception.startswith(QUOTED_HEAD_PREFIX):
             exception = exception[len(QUOTED_HEAD_PREFIX):].strip()
-        if PARSING_FAILURE_MARKER in exception:
+        if exception == HOSTED_ERROR_PREFIX + BLOCKLIST_ABORT_MARKER:
+            kind, extra = KIND_BLOCKLIST_ABORT, {}
+        elif (exception == HOSTED_ERROR_PREFIX + NPOC_ABORT_MARKER
+                and npoc_header_index is not None):
+            kind, extra = KIND_NPOC_ABORT, {}
+        elif PARSING_FAILURE_MARKER in exception:
             kind = KIND_PARSING
             extra = {"subject": _subject_after(lines, head, PARSING_FAILURE_MARKER),
                      "subject_is_proven_cause": False,
@@ -496,7 +515,8 @@ def _classify_failures(phase, lines, output, exit_code, timed_out, start_error,
                 and not inside(index)):
             add(KIND_BLOCKLIST_ABORT, index)
     if (npoc_header_index is not None and start_error is None and not timed_out
-            and exit_code not in (None, 0)):
+            and exit_code not in (None, 0)
+            and not any(f["kind"] == KIND_NPOC_ABORT for f in failures)):
         add(KIND_NPOC_ABORT, npoc_header_index, keep_block=False)
     for index, line in enumerate(lines):
         stripped = line.strip()
@@ -1452,39 +1472,174 @@ def default_report_dirs(artifact_root):
     return [Path.cwd(), root / "image", root / "graph-image"]
 
 
+def _collect_failure_diagnostics(collection_command, graph_command, main_log, collection_log,
+                                 collection_graph_log, timeout, terminal, popen, report_dirs,
+                                 errors_dir):
+    """Run the standalone strict analysis (and graph phase if required) for diagnosis."""
+    collection = collection_graph = None
+    collection_run = collection_graph_run = None
+    skipped = None
+    if not collection_command:
+        skipped = "blocklist rejection: no collection command was provided"
+        evaluation = None
+    else:
+        output, collection_run = _run_phase("collection", list(collection_command), main_log,
+                                            collection_log, timeout, terminal, popen,
+                                            report_dirs, errors_dir)
+        collection = _analyze_run("collection", output, collection_run)
+        graph_skipped = None
+        if graph_phase_required(collection):
+            if graph_command:
+                output, collection_graph_run = _run_phase(
+                    "collection-graph", list(graph_command), main_log, collection_graph_log,
+                    timeout, terminal, popen, report_dirs, errors_dir)
+                collection_graph = _analyze_run("collection-graph", output,
+                                                collection_graph_run)
+            else:
+                graph_skipped = "graph phase required but no graph command was provided"
+        evaluation = evaluate_phases(collection, collection_graph, graph_skipped)
+    document = _failure_diagnostics(evaluation, collection_command,
+                                    graph_command if collection_graph_run else None, skipped)
+    document["logs"] = {"collection": collection_log if collection_run else None,
+                        "graph": collection_graph_log if collection_graph_run else None}
+    document["_collection_run"] = collection_run
+    document["_graph_run"] = collection_graph_run
+    return document
+
+
+def full_build_blocklist_rejection(facts):
+    """A full build rejected by the enabled blocklist check (and by nothing else)."""
+    if facts["start_error"] is not None or facts["timed_out"] or facts["exit_code"] in (None, 0):
+        return False
+    if not facts["native_image_started"] or not facts["analysis_ran"]:
+        return False
+    if not any(count > 0 for count in facts["blocklist_headers"]):
+        return False
+    failures = facts["native_image_failures"]
+    blocking = _blocking(failures)
+    return (any(f["kind"] == KIND_BLOCKLIST_ABORT for f in failures) and bool(blocking)
+            and all(f["kind"] == KIND_BLOCKLIST_ABORT for f in blocking))
+
+
+def verify_full_image(path, started):
+    """Facts of the production executable a full build must have generated."""
+    path = Path(path)
+    facts = {"path": str(path), "exists": False, "regular_file": False, "nonempty": False,
+             "executable": False, "fresh": False, "size_bytes": None, "valid": False,
+             "removed_after_rejection": False}
+    try:
+        stat = os.stat(str(path))
+    except OSError:
+        return facts
+    facts["exists"] = True
+    facts["regular_file"] = path.is_file() and not path.is_symlink()
+    facts["size_bytes"] = stat.st_size
+    facts["nonempty"] = stat.st_size > 0
+    facts["executable"] = facts["regular_file"] and os.access(str(path), os.X_OK)
+    facts["fresh"] = stat.st_mtime >= started - 1.0
+    facts["valid"] = (facts["regular_file"] and facts["nonempty"] and facts["executable"]
+                      and facts["fresh"])
+    return facts
+
+
+def _full_image_verdict(result, image):
+    """The analysis verdict additionally requires the production executable."""
+    result = dict(result)
+    checks = dict(result.get("checks") or {})
+    checks["FULL_IMAGE_EXECUTABLE"] = bool(image["valid"])
+    checks["POLICY_PASS"] = (
+        bool(checks.get("POLICY_PASS"))
+        and result["status"] == "PASS"
+        and image["valid"]
+    )
+    result["checks"] = checks
+    if not image["valid"]:
+        if not image["exists"]:
+            reason = "full image: production executable %s was not generated" % image["path"]
+        else:
+            missing = [name for name in ("regular_file", "nonempty", "executable", "fresh")
+                       if not image[name]]
+            reason = ("full image: production executable %s rejected (not %s)"
+                      % (image["path"], ", not ".join(missing)))
+        result["errors"] = list(result.get("errors") or []) + [reason]
+        result["failures"] = list(result.get("failures") or []) + [reason]
+        result["failure_reasons"] = list(result.get("failure_reasons") or []) + [reason]
+        result["status"] = result["result"] = "FAIL"
+    return result
+
+
+def _failure_diagnostics(evaluation, command, graph_command, skipped_reason):
+    """Standalone analysis evidence after a rejected full build; never a verdict."""
+    document = {"authoritative": False, "role": "FAILURE_DIAGNOSTIC_ONLY",
+                "trigger": KIND_BLOCKLIST_ABORT, "overrides_rejection": False,
+                "collection_command": list(command) if command else None,
+                "graph_command": list(graph_command) if graph_command else None,
+                "skipped_reason": skipped_reason, "evaluation": None}
+    if evaluation is not None:
+        evaluation = dict(evaluation)
+        evaluation["diagnostic_status"] = evaluation.pop("status", None)
+        evaluation.pop("result", None)
+        evaluation["diagnostic_checks"] = evaluation.pop("checks", None)
+        document["evaluation"] = evaluation
+    return document
+
+
 def check(report, log, timeout, command, graph_command=None,
           artifact_root=DEFAULT_ARTIFACT_ROOT, strict_log=None, graph_log=None,
-          terminal=None, popen=subprocess.Popen, report_dirs=None):
+          terminal=None, popen=subprocess.Popen, report_dirs=None, full_image=None,
+          collection_command=None):
     terminal = terminal if terminal is not None else sys.stdout
     if not command:
         raise SystemExit("check: missing strict-phase Maven command")
     if _is_diagnostic_command(command):
         raise SystemExit("check: the strict-phase command must not use the diagnostic "
                          "configuration (%s / %s)" % (DIAGNOSTIC_PROFILE, NPOC_DISABLE_OPTION))
+    if collection_command and full_image is None:
+        raise SystemExit("check: --collection-command requires --full-image")
+    if collection_command and _is_diagnostic_command(collection_command):
+        raise SystemExit("check: the collection command must not use the diagnostic "
+                         "configuration (%s / %s)" % (DIAGNOSTIC_PROFILE, NPOC_DISABLE_OPTION))
     strict_log = strict_log or str(Path(log).parent / "strict-analysis.log")
     graph_log = graph_log or str(Path(log).parent / "graph-analysis.log")
+    collection_log = str(Path(log).parent / "collection-analysis.log")
+    collection_graph_log = str(Path(log).parent / "collection-graph-analysis.log")
     errors_dir = Path(artifact_root) / "errors"
     for path in (report, log, strict_log, graph_log):
         if not _inside(path, artifact_root):
             raise SystemExit("check: %s must be inside %s" % (path, artifact_root))
+    if full_image is not None and os.path.isdir(str(full_image)):
+        raise SystemExit("check: --full-image %s is a directory" % full_image)
     Path(artifact_root).mkdir(parents=True, exist_ok=True)
     # Never let a previous diagnostic of either phase survive a new run.
-    for stale in (report, log, strict_log, graph_log):
+    for stale in (report, log, strict_log, graph_log, collection_log, collection_graph_log):
         if Path(stale).exists():
             Path(stale).unlink()
     if errors_dir.exists():
         shutil.rmtree(str(errors_dir))
+    # A previous executable must never establish the success of this build.
+    if full_image is not None and os.path.lexists(str(full_image)):
+        os.unlink(str(full_image))
     report_dirs = default_report_dirs(artifact_root) if report_dirs is None else report_dirs
 
     graph = None
     skipped = None
-    strict_run = graph_run = None
+    strict_run = graph_run = collection_run = collection_graph_run = None
+    image = None
+    diagnostics = None
     try:
         with open(log, "w", encoding="utf-8") as main_log:
+            build_started = time.time()
             output, strict_run = _run_phase("strict", list(command), main_log, strict_log,
                                             timeout, terminal, popen, report_dirs, errors_dir)
             strict = _analyze_run("strict", output, strict_run)
-            if graph_phase_required(strict):
+            blocklist_rejected = (
+                full_image is not None
+                and full_build_blocklist_rejection(strict)
+            )
+            if (graph_phase_required(strict)
+                    and not blocklist_rejected
+                    and (full_image is None
+                         or not _blocking(strict["native_image_failures"]))):
                 if graph_command:
                     output, graph_run = _run_phase("graph", list(graph_command), main_log,
                                                    graph_log, timeout, terminal, popen,
@@ -1492,9 +1647,26 @@ def check(report, log, timeout, command, graph_command=None,
                     graph = _analyze_run("graph", output, graph_run)
                 else:
                     skipped = "graph phase required but no graph command was provided"
+            if full_image is not None:
+                image = verify_full_image(full_image, build_started)
+                if blocklist_rejected:
+                    diagnostics = _collect_failure_diagnostics(
+                        collection_command, graph_command, main_log, collection_log,
+                        collection_graph_log, timeout, terminal, popen, report_dirs,
+                        errors_dir)
+                    collection_run = diagnostics.pop("_collection_run")
+                    collection_graph_run = diagnostics.pop("_graph_run")
         result = evaluate_phases(strict, graph, skipped)
     except Exception:  # noqa: BLE001 - a detector defect must never become PASS
         result = detector_failure_result(traceback.format_exc(), strict_run, graph_run)
+    if full_image is not None:
+        if image is None:
+            image = verify_full_image(full_image, time.time())
+        result = _full_image_verdict(result, image)
+        if result["status"] != "PASS" and os.path.lexists(str(full_image)) \
+                and not os.path.isdir(str(full_image)):
+            os.unlink(str(full_image))
+            image = dict(image, removed_after_rejection=True)
 
     document = dict(result)
     document["schema"] = SCHEMA
@@ -1506,13 +1678,22 @@ def check(report, log, timeout, command, graph_command=None,
                             "graph": list(graph_command) if graph_command else None}
     document["timeout_seconds"] = timeout
     document["timeout_scope"] = "per phase"
+    runs = (strict_run, graph_run, collection_run, collection_graph_run)
+    document["mode"] = "full-image" if full_image is not None else "analysis"
+    if full_image is not None:
+        document["logs"]["collection"] = collection_log if collection_run else None
+        document["logs"]["collection_graph"] = (collection_graph_log if collection_graph_run
+                                                else None)
+        document["commands"]["collection"] = (list(collection_command) if collection_command
+                                              else None)
+        document["full_image"] = image
+        document["failure_diagnostics"] = diagnostics
     document["diagnostic_artifacts"] = {
         "logs": document["logs"],
         "errors_dir": str(errors_dir),
         "searched_report_dirs": [str(d) for d in report_dirs],
-        "error_reports": [r for run in (strict_run, graph_run) if run
-                          for r in run["error_reports"]],
-        "rejected_error_reports": [r for run in (strict_run, graph_run) if run
+        "error_reports": [r for run in runs if run for r in run["error_reports"]],
+        "rejected_error_reports": [r for run in runs if run
                                    for r in run["rejected_error_reports"]],
     }
     with open(report, "w", encoding="utf-8") as handle:
@@ -1529,10 +1710,28 @@ def check(report, log, timeout, command, graph_command=None,
     for failure in result.get("native_image_failures") or []:
         terminal.write("native image failure [%s] %s: %s\n"
                        % (failure["phase"], failure["kind"], failure["message"]))
+    evaluation = (diagnostics or {}).get("evaluation")
+    if diagnostics is not None:
+        terminal.write("failure diagnostic (does not change the verdict): %s\n"
+                       % (diagnostics["skipped_reason"]
+                          or "standalone strict analysis after the blocklist rejection"))
+    for failure in (evaluation or {}).get("failures") or []:
+        terminal.write("failure diagnostic: %s\n" % failure)
+    for entry in (evaluation or {}).get("blocklist_entries") or []:
+        terminal.write("failure diagnostic: blocklisted: %s\n" % entry["method"])
+    for entry in (evaluation or {}).get("never_part_of_compilation_entries") or []:
+        terminal.write("failure diagnostic: neverPartOfCompilation called from: %s\n"
+                       % entry["called_from"])
+    if image is not None:
+        terminal.write("full image: %s valid=%s removed_after_rejection=%s\n"
+                       % (image["path"], _bool(image["valid"]),
+                          _bool(image["removed_after_rejection"])))
     for preserved in document["diagnostic_artifacts"]["error_reports"]:
         terminal.write("native image error report [%s]: %s\n"
                        % (preserved["phase"], preserved["preserved_path"]))
     terminal.write("full diagnostic: %s\nreport: %s\n" % (log, report))
+    if image is not None:
+        terminal.write("NATIVE_RUNTIME_FULL_IMAGE=%s\n" % result["status"])
     for line in summary_lines(result):
         terminal.write(line + "\n")
     terminal.flush()
@@ -1555,6 +1754,12 @@ def main(argv=None):
                      help="Phase A Maven command (split without a shell)")
     run.add_argument("--graph-command", required=False,
                      help="Phase B Maven command (split without a shell)")
+    run.add_argument("--full-image", required=False,
+                     help="full-image mode: the production executable the strict command "
+                          "must generate; the strict command is the complete build")
+    run.add_argument("--collection-command", required=False,
+                     help="full-image mode: standalone strict analysis command run only "
+                          "to recover diagnostics after a blocklist rejection")
     args = parser.parse_args(argv)
     if args.mode != "check":
         parser.print_help()
@@ -1563,7 +1768,9 @@ def main(argv=None):
                  shlex.split(args.strict_command or ""),
                  graph_command=shlex.split(args.graph_command) if args.graph_command else None,
                  artifact_root=args.artifact_root, strict_log=args.strict_log,
-                 graph_log=args.graph_log)
+                 graph_log=args.graph_log, full_image=args.full_image,
+                 collection_command=(shlex.split(args.collection_command)
+                                     if args.collection_command else None))
 
 
 if __name__ == "__main__":

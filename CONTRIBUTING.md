@@ -117,8 +117,24 @@ GitHub Actions runs independent `prepare`, `compilerability`, `java-parallel`,
 jobs followed by `aggregate`. Preparation compiles test classes without running them and publishes
 a revision-bound Java selection plan. Four initial parallel Java partitions use
 two JUnit class workers per runner. The six Makefile-owned serial classes run in
-the separate serial lane. Compilerability retains all of `make check`; Native
-Image retains all of `make test-native`. Each Protos lane packages its own CLI:
+the separate serial lane. Native Image work is divided between two mandatory
+jobs that both start after `prepare` and run independently:
+
+- `compilerability` runs `make check-static` (every static and JVM-side
+  compilerability control of `make check` except the standalone Native Image
+  reachability analysis) and then `make test-native-tls-quick`, the complete
+  Native TLS JUnit selection compiled into a test-only quick-build (`-Ob`)
+  image.
+- `native-image` runs `make test-native-ci`: one production O2 Native Image
+  build that also prints GraalVM's official runtime compilation inventory,
+  gated by the global blocklist/neverPartOfCompilation detector against that
+  same build, followed by the complete native executable regression script.
+  The standalone analysis runs only to collect diagnostics after a rejected
+  build and never turns a failure into a pass.
+
+Locally, `make check` and `make test-native` keep their full validation
+contracts (including the standalone reachability analysis and the O2 Native
+TLS JUnit image). Each Protos lane packages its own CLI:
 
 ```sh
 make prepare-protos-tests

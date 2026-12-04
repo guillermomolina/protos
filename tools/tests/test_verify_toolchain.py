@@ -234,13 +234,13 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
 def ci_workflow(test_image, test_command, cache_action="actions/cache/save@v6", workers="2"):
     commands = {
         "prepare": "make prepare-java-test-shards\nmake prepare-protos-tests",
-        "compilerability": "make check",
+        "compilerability": "make check-static\nmake test-native-tls-quick",
         "java-parallel": test_command,
         "java-serial": "make test-java-serial",
         "protos-plan": "make prepare-protos-tests",
         "protos-suite": "make prepare-protos-tests",
         "protos-foreign": "make prepare-protos-tests\nmake test-protos-foreign",
-        "native-image": "make test-native",
+        "native-image": "make test-native-ci",
     }
     text = """name: CI
 on:
@@ -799,12 +799,12 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                               ("  pull_request:\n", "  disabled-pr:\n"),
                               ("native-image]", "protos-suite]"),
                               ("protos-plan, protos-suite", "protos-suite"),
-                              ("run: make check", "continue-on-error: true\n        run: make check")):
+                              ("run: make check-static", "continue-on-error: true\n        run: make check-static")):
             write(workflow, good_ci.replace(before, after, 1))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "unsafe workflow accepted: " + before)
         for duplicate in ("test", "test-java", "test-protos"):
-            write(workflow, good_ci.replace("run: make check", "run: make check\n      - run: make " + duplicate))
+            write(workflow, good_ci.replace("run: make check-static", "run: make check-static\n      - run: make " + duplicate))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "duplicate aggregate accepted: " + duplicate)
         for before, after in (('JAVA_TEST_SHARD_COUNT: "4"', 'JAVA_TEST_SHARD_COUNT: "3"'),
@@ -929,15 +929,15 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                  '"-o -Dmaven.repo.local=', '"-Dmaven.repo.local='), 1)),
             ("Native missing prepared flags", "native-image",
              good_ci.replace(
-                 PREPARED_ENV + "        run: make test-native\n",
-                 "        run: make test-native\n", 1)),
+                 PREPARED_ENV + "        run: make test-native-ci\n",
+                 "        run: make test-native-ci\n", 1)),
             ("Native missing prepare dependency", "native-image",
              good_ci.replace("  native-image:\n    needs: prepare\n",
                              "  native-image:\n", 1)),
             ("compilerability missing prepared flags", "compilerability",
              good_ci.replace(
-                 PREPARED_ENV + "        run: make check\n",
-                 "        run: make check\n", 1)),
+                 PREPARED_ENV + "        run: make check-static\n",
+                 "        run: make check-static\n", 1)),
             ("compilerability missing prepare dependency", "compilerability",
              good_ci.replace("  compilerability:\n    needs: prepare\n",
                              "  compilerability:\n", 1)),
@@ -955,15 +955,15 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                              % (CI_IMAGE, RESTORE_STEP),
                              "  native-image:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n" % CI_IMAGE, 1)),
             ("save from unexpected job", "compilerability",
-             good_ci.replace("        run: make check\n", "        run: make check\n" + SAVE_STEP, 1)),
+             good_ci.replace("        run: make check-static\n", "        run: make check-static\n" + SAVE_STEP, 1)),
             ("restore after validation", "compilerability",
              good_ci.replace(
                  "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n%s"
                  % (CI_IMAGE, RESTORE_STEP)
-                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check\n",
+                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check-static\n",
                  "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n"
                  % CI_IMAGE
-                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check\n"
+                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check-static\n"
                  + RESTORE_STEP, 1)),
         )
         for label, lane, text in lifecycle_drift:
@@ -979,7 +979,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 + "        run: make prepare-protos-tests\n", "", 1)),
                 ("hashFiles expression", good_ci.replace(SAVE_KEY, hashed_key, 1)),
                 ("tolerant validation step",
-                 good_ci.replace("run: make check", "continue-on-error: true\n        run: make check", 1)),
+                 good_ci.replace("run: make check-static", "continue-on-error: true\n        run: make check-static", 1)),
                 ("tolerant aggregation step",
                  good_ci.replace("        run: python3 tools/ci_validation_aggregate.py",
                                  "        continue-on-error: true\n        run: python3 tools/ci_validation_aggregate.py", 1)),
@@ -992,6 +992,99 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             write(workflow, text)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "failure suppression accepted: " + label)
+
+        # Native Image ownership: compilerability runs the static/JVM checks and
+        # the quick-build TLS test image; native-image runs the single production
+        # build with its compilation inventory. Nothing may duplicate either image
+        # or reintroduce the standalone reachability analysis.
+        def step(target):
+            return "      - name: Execute target\n" + PREPARED_ENV + "        run: make %s\n" % target
+
+        def tolerant(block):
+            return block.replace("        run:", "        continue-on-error: true\n        run:")
+
+        def conditional(block, condition):
+            return block.replace("        env:", "        if: %s\n        env:" % condition)
+
+        static_step, tls_step, native_step = (step("check-static"), step("test-native-tls-quick"),
+                                              step("test-native-ci"))
+        for fixture in (static_step, tls_step, native_step):
+            require(good_ci.count(fixture) == 1, "Native ownership fixture missing: " + fixture)
+        raw_analysis = ("      - name: Analyze\n        run: mvn -Pnative,native-analysis "
+                        "-DskipTests package\n")
+        raw_gate = ("      - name: Analyze\n        run: python3 tools/native_runtime_compilation_gate.py "
+                    "check\n")
+        native_ownership_drift = (
+            ("missing static compilerability checks", good_ci.replace(static_step, "", 1)),
+            ("missing Native TLS quick validation", good_ci.replace(tls_step, "", 1)),
+            ("missing full-image inventory validation", good_ci.replace(native_step, "", 1)),
+            ("old full compilerability target", good_ci.replace(static_step, step("check"), 1)),
+            ("old full Native target", good_ci.replace(native_step, step("test-native"), 1)),
+            ("duplicate TLS quick image", good_ci.replace(tls_step, tls_step + tls_step, 1)),
+            ("duplicate O2 TLS image",
+             good_ci.replace(tls_step, tls_step + step("test-native-tls"), 1)),
+            ("duplicate full-image build",
+             good_ci.replace(native_step, native_step + native_step, 1)),
+            ("duplicate production build",
+             good_ci.replace(native_step, step("build-native") + native_step, 1)),
+            ("TLS image in native-image", good_ci.replace(native_step, native_step + tls_step, 1)),
+            ("standalone reachability target",
+             good_ci.replace(static_step, static_step + step("check-native-runtime-compilation"), 1)),
+            ("standalone reachability in native-image",
+             good_ci.replace(native_step, step("check-native-runtime-compilation") + native_step, 1)),
+            ("raw standalone reachability Maven",
+             good_ci.replace(native_step, native_step + raw_analysis, 1)),
+            ("raw standalone reachability detector",
+             good_ci.replace(static_step, static_step + raw_gate, 1)),
+            ("incorrect compilerability order",
+             good_ci.replace(static_step + tls_step, tls_step + static_step, 1)),
+            ("TLS quick continue-on-error", good_ci.replace(tls_step, tolerant(tls_step), 1)),
+            ("full-image continue-on-error", good_ci.replace(native_step, tolerant(native_step), 1)),
+            ("compilerability aggregate dependency",
+             good_ci.replace("needs: [prepare, compilerability, ", "needs: [prepare, ", 1)),
+            ("native-image aggregate dependency",
+             good_ci.replace(", protos-foreign, native-image]", ", protos-foreign]", 1)),
+        )
+        for label, text in native_ownership_drift:
+            require(text != good_ci, "Native ownership fixture did not apply: " + label)
+            write(workflow, text)
+            require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                    "Native ownership drift accepted: " + label)
+        native_cache_drift = (
+            ("TLS quick missing prepared flags", "compilerability",
+             good_ci.replace(tls_step, tls_step.replace(PREPARED_ENV, ""), 1)),
+            ("static checks missing prepared flags", "compilerability",
+             good_ci.replace(static_step, static_step.replace(PREPARED_ENV, ""), 1)),
+            ("full-image missing prepared flags", "native-image",
+             good_ci.replace(native_step, native_step.replace(PREPARED_ENV, ""), 1)),
+            ("incorrect compilerability order", "compilerability",
+             good_ci.replace(static_step + tls_step, tls_step + static_step, 1)),
+            ("conditional TLS quick", "compilerability",
+             good_ci.replace(tls_step, conditional(tls_step, "success()"), 1)),
+            ("conditional static checks", "compilerability",
+             good_ci.replace(static_step, conditional(static_step, "false"), 1)),
+            ("conditional full-image", "native-image",
+             good_ci.replace(native_step, conditional(native_step, "success()"), 1)),
+            ("duplicate TLS quick image", "compilerability",
+             good_ci.replace(tls_step, tls_step + tls_step, 1)),
+            ("duplicate full-image build", "native-image",
+             good_ci.replace(native_step, native_step + native_step, 1)),
+            ("compilerability missing prepare dependency", "compilerability",
+             good_ci.replace("  compilerability:\n    needs: prepare\n", "  compilerability:\n", 1)),
+            ("native-image missing prepare dependency", "native-image",
+             good_ci.replace("  native-image:\n    needs: prepare\n", "  native-image:\n", 1)),
+        )
+        for label, lane, text in native_cache_drift:
+            require(text != good_ci, "Native prepared-flags fixture did not apply: " + label)
+            write(workflow, text)
+            require(workflow_cache(workflow, lane) != expected_cache,
+                    "Native prepared-flags drift accepted: " + label)
+        write(workflow, good_ci)
+        for lane in ("compilerability", "native-image"):
+            require(workflow_cache(workflow, lane) == expected_cache,
+                    "good Native ownership rejected: " + lane)
+        require(workflow_command(workflow, "aggregate") == "distributed validation gates",
+                "good Native ownership workflow rejected")
 
         action_contract = module["maven_cache_action_contract"]
         action_root = tmp / "cache-action"

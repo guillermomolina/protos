@@ -162,6 +162,43 @@ final class ProtosPerf006C1OptimizingRuntimeClosureTest {
         System.out.println("I130_C3_NATIVE_TLS_TESTS_STALE_IDS=CLEANED");
     }
 
+    /**
+     * The test-only TLS JUnit image selects its optimization level through a profile-local
+     * property (O2 by default, quick-build only on explicit override); the production executable
+     * keeps its own optimization level and never sees that property.
+     */
+    @Test
+    void nativeTlsTestOptimizationIsIsolatedFromTheProductionImage() throws Exception {
+        String pom = Files.readString(Path.of("pom.xml"));
+        String nativeTlsTestsProfile = profile(pom, NATIVE_TLS_TESTS_PROFILE);
+        String nativeProfile = profile(pom, NATIVE_PROFILE);
+        String property = "protos.native.tls.optimization";
+
+        assertEquals(
+                1,
+                occurrences(
+                        nativeTlsTestsProfile,
+                        "<" + property + ">-O2</" + property + ">"));
+        assertEquals(
+                1,
+                occurrences(nativeTlsTestsProfile, "<buildArg>${" + property + "}</buildArg>"));
+        assertFalse(nativeTlsTestsProfile.contains("<buildArg>-Ob</buildArg>"));
+        assertFalse(nativeTlsTestsProfile.contains("<buildArg>-O2</buildArg>"));
+
+        String outside = pom.replace(nativeTlsTestsProfile, "");
+        assertFalse(outside.contains(property), "the optimization property is TLS-profile local");
+        assertFalse(nativeProfile.contains(property));
+        assertFalse(nativeProfile.contains("<buildArg>-O"), "production keeps its optimization level");
+        assertFalse(pom.contains("<buildArg>-Ob</buildArg>"), "no image is quick-built by default");
+
+        String makefile = Files.readString(Path.of("Makefile"));
+        assertTrue(makefile.contains("test-native-tls: NATIVE_TLS_OPTIMIZATION := -O2\n"));
+        assertTrue(makefile.contains("test-native-tls-quick: NATIVE_TLS_OPTIMIZATION := -Ob\n"));
+        assertEquals(1, occurrences(makefile, "-D" + property + "=$(NATIVE_TLS_OPTIMIZATION)"));
+
+        System.out.println("GITHUB027_NATIVE_TLS_TEST_OPTIMIZATION=PROFILE_LOCAL_O2_DEFAULT");
+    }
+
     /** Native admission requires guest Tier-2 JIT for both root families (supersedes PLAT045). */
     @Test
     void nativeAdmissionRequiresGuestTier2Jit() throws Exception {

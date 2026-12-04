@@ -1511,6 +1511,423 @@ class PomProfileTest(unittest.TestCase):
         self.assertLess(ids.index("native"), ids.index("native-analysis"))
         self.assertLess(ids.index("native-analysis"), ids.index("native-analysis-graph"))
 
+    def ci_inventory_config(self):
+        plugin = self.profile_plugin("native-ci-inventory")
+        return plugin, plugin.find("m:configuration", self.NS)
+
+    def test_ci_inventory_profile_appends_exactly_the_four_options(self):
+        plugin, config = self.ci_inventory_config()
+        args = config.find("m:buildArgs", self.NS)
+        self.assertEqual(args.get("combine.children"), "append")
+        values = [a.text for a in args.findall("m:buildArg", self.NS)]
+        self.assertEqual(values, [
+            "-H:+TruffleCheckBlockListMethods", "-H:+TruffleCheckNeverPartOfCompilation",
+            "-H:+PrintRuntimeCompileMethods", "-H:+PrintRuntimeCompilationCallTree"])
+        self.assertFalse(any("ReturnAfterAnalysis" in a for a in values))
+        self.assertFalse(any(a.startswith("-H:-") for a in values))
+        self.assertFalse(any(a.startswith("-O") for a in values))
+
+    def test_ci_inventory_profile_keeps_the_production_artifact_identity(self):
+        plugin, config = self.ci_inventory_config()
+        for element in ("imageName", "outputDirectory", "classesDirectory", "mainClass"):
+            self.assertIsNone(config.find("m:" + element, self.NS), element)
+        self.assertIsNone(plugin.find("m:executions", self.NS))
+        self.assertIsNone(plugin.find("m:dependencies", self.NS))
+        self.assertEqual([c.tag.split("}")[1] for c in config], ["buildArgs"])
+        tree = ET.parse(str(ROOT / "pom.xml"))
+        for profile in tree.getroot().findall("m:profiles/m:profile", self.NS):
+            if profile.findtext("m:id", namespaces=self.NS) == "native-ci-inventory":
+                self.assertIsNone(profile.find("m:properties", self.NS))
+                self.assertEqual(len(profile.findall("m:build/m:plugins/m:plugin", self.NS)), 1)
+        ids = [p.findtext("m:id", namespaces=self.NS)
+               for p in tree.getroot().findall("m:profiles/m:profile", self.NS)]
+        self.assertLess(ids.index("native"), ids.index("native-ci-inventory"))
+
+    def test_native_profile_keeps_production_optimization_level(self):
+        plugin = self.profile_plugin("native")
+        config = plugin.find("m:configuration", self.NS)
+        args = [a.text for a in config.findall("m:buildArgs/m:buildArg", self.NS)]
+        self.assertFalse(any((a or "").startswith("-O") for a in args))
+        self.assertFalse(any("protos.native.tls.optimization" in (a or "") for a in args))
+        self.assertEqual(config.findtext("m:mainClass", namespaces=self.NS),
+                         "com.guillermomolina.protos.cli.ProtosCli")
+        self.assertEqual(config.findtext("m:classesDirectory", namespaces=self.NS),
+                         "${protos.native.classes}")
+
+    def test_tls_optimization_property_is_isolated_to_the_tls_profile(self):
+        tree = ET.parse(str(ROOT / "pom.xml"))
+        root = tree.getroot()
+        prop = "{%s}protos.native.tls.optimization" % self.NS["m"]
+        self.assertIsNone(root.find("m:properties/m:protos.native.tls.optimization", self.NS))
+        owners = []
+        for profile in root.findall("m:profiles/m:profile", self.NS):
+            profile_id = profile.findtext("m:id", namespaces=self.NS)
+            values = [e.text for e in profile.iter(prop)]
+            if values:
+                owners.append((profile_id, values))
+            args = [a.text or "" for a in profile.iter("{%s}buildArg" % self.NS["m"])]
+            uses = [a for a in args if "protos.native.tls.optimization" in a]
+            if profile_id == "native-tls-tests":
+                self.assertEqual(uses, ["${protos.native.tls.optimization}"])
+                self.assertFalse(any(a.startswith("-O") for a in args))
+            else:
+                self.assertEqual(uses, [], profile_id)
+        self.assertEqual(owners, [("native-tls-tests", ["-O2"])])
+
+
+
+FULL_COMMAND = ["mvn", "-Pnative,native-ci-inventory", "-DskipTests", "package"]
+FULL_PRELUDE = [
+    "[INFO] --- native:1.1.14:compile-no-fork (build-stage1-native) @ protos ---",
+    "GraalVM Native Image: Generating 'protos' (executable)...",
+    "[1/8] Initializing...",
+    "[2/8] Performing analysis...  [******]",
+]
+FULL_LATER_STAGES = ["[3/8] Building universe...", "[8/8] Creating image..."]
+FULL_BUILD_REQUEST = ["Error: Image build request for 'protos' (pid: 42) failed "
+                      "with exit status 1"]
+FULL_OK = text(FULL_PRELUDE, METHODS, TREE, FULL_LATER_STAGES, SUCCESS)
+
+
+class FullImageTest(InventoryCase):
+    """Full production build as the strict phase: inventory plus a fresh executable."""
+
+    def setUp(self):
+        InventoryCase.setUp(self)
+        self.image = Path(self._dir.name) / "target" / "native" / "protos"
+        self.image.parent.mkdir(parents=True)
+
+    def produce(self, content=b"\x7fELF-protos", mode=0o755):
+        def hook():
+            self.image.write_bytes(content)
+            os.chmod(str(self.image), mode)
+        return hook
+
+    def runner(self, phases, produce=True, **kwargs):
+        return ReportRunner(phases, [self.produce(**kwargs) if produce else None])
+
+    def run_full(self, runner, collection=True):
+        code = gate.check(str(self.report), str(self.log), 60, FULL_COMMAND,
+                          graph_command=GRAPH_COMMAND, artifact_root=str(self.root),
+                          terminal=runner.terminal, popen=runner.popen,
+                          full_image=str(self.image),
+                          collection_command=STRICT_COMMAND if collection else None)
+        report = json.loads(self.report.read_text(encoding="utf-8"))
+        return code, report
+
+    def blocklist_rejected(self, blocklist=2, never=0):
+        body = violations(blocklist) + (npoc(never) if never else [])
+        return (text(FULL_PRELUDE, body, ABORT, FULL_BUILD_REQUEST, FAILURE), 1, False)
+
+    def assertRejected(self, code, report, runner, launches):
+        self.assertEqual(code, 1)
+        self.assertEqual(report["result"], "FAIL")
+        self.assertEqual(report["status"], "FAIL")
+        self.assertTrue(report["failures"])
+        self.assertEqual(len(runner.calls), launches)
+        self.assertFalse(self.image.exists())
+        self.assertEqual(self.summary(runner)["NATIVE_RUNTIME_COMPILATION_CHECK"], "FAIL")
+        self.assertNotIn("NATIVE_RUNTIME_COMPILATION_CHECK=PASS", runner.terminal.getvalue())
+        self.assertNotIn("NATIVE_RUNTIME_FULL_IMAGE=PASS", runner.terminal.getvalue())
+        self.assertIn("NATIVE_RUNTIME_FULL_IMAGE=FAIL", runner.terminal.getvalue())
+        self.assertFalse(report["checks"]["POLICY_PASS"])
+
+    def test_f01_full_build_complete_inventories_and_fresh_executable_pass(self):
+        runner = self.runner([(FULL_OK, 0, False)])
+        code, report = self.run_full(runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["result"], "PASS")
+        self.assertEqual(report["mode"], "full-image")
+        self.assertTrue(report["full_image"]["valid"])
+        self.assertFalse(report["full_image"]["removed_after_rejection"])
+        self.assertTrue(report["checks"]["FULL_IMAGE_EXECUTABLE"])
+        self.assertTrue(report["checks"]["POLICY_PASS"])
+        self.assertIsNone(report["failure_diagnostics"])
+        self.assertTrue(self.image.is_file())
+        self.assertIn("NATIVE_RUNTIME_FULL_IMAGE=PASS", runner.terminal.getvalue())
+        self.assertSummary(runner, "true", "0", "PASS", never="0", tree="COMPLETE")
+
+    def test_f02_no_additional_analysis_on_the_successful_path(self):
+        runner = self.runner([(FULL_OK, 0, False)])
+        self.run_full(runner)
+        self.assertEqual([call[0] for call in runner.calls], [FULL_COMMAND])
+        self.assertFalse((self.root / "collection-analysis.log").exists())
+        self.assertFalse(self.graph_log.exists())
+
+    def test_f03_missing_executable_despite_maven_success(self):
+        runner = self.runner([(FULL_OK, 0, False)], produce=False)
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertFalse(report["full_image"]["exists"])
+        self.assertFalse(report["checks"]["FULL_IMAGE_EXECUTABLE"])
+        self.assertTrue(any("was not generated" in f for f in report["failures"]))
+        self.assertIn("NATIVE_RUNTIME_FULL_IMAGE=FAIL", runner.terminal.getvalue())
+
+    def test_f04_empty_executable(self):
+        runner = self.runner([(FULL_OK, 0, False)], content=b"")
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertFalse(report["full_image"]["nonempty"])
+        self.assertTrue(report["full_image"]["removed_after_rejection"])
+
+    def test_f05_non_executable_file(self):
+        runner = self.runner([(FULL_OK, 0, False)], mode=0o644)
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertFalse(report["full_image"]["executable"])
+
+    def test_f06_previous_executable_never_establishes_success(self):
+        self.image.write_bytes(b"\x7fELF-previous")
+        os.chmod(str(self.image), 0o755)
+        old = os.stat(str(self.image)).st_mtime - 3600
+        os.utime(str(self.image), (old, old))
+        runner = self.runner([(FULL_OK, 0, False)], produce=False)
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertFalse(report["full_image"]["exists"])
+
+    def test_f07_complete_analysis_followed_by_full_build_failure(self):
+        output = text(FULL_PRELUDE, METHODS, TREE, FULL_LATER_STAGES, FULL_BUILD_REQUEST,
+                      FAILURE)
+        runner = self.runner([(output, 1, False)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertIsNone(report["failure_diagnostics"])
+        self.assertTrue(report["full_image"]["removed_after_rejection"])
+        self.assertFalse(report["checks"]["POLICY_PASS"])
+
+    def test_f08_missing_or_truncated_method_inventory(self):
+        for methods in ([], METHODS[:-1]):
+            with self.subTest(methods=len(methods)):
+                runner = self.runner([(text(FULL_PRELUDE, methods, TREE, SUCCESS), 0, False)])
+                code, report = self.run_full(runner)
+                self.assertRejected(code, report, runner, 1)
+                self.assertFalse(report["runtime_compile_methods_complete"])
+
+    def test_f09_missing_or_truncated_call_tree(self):
+        for tree in ([], TREE[:-1]):
+            with self.subTest(tree=len(tree)):
+                runner = self.runner([(text(FULL_PRELUDE, METHODS, tree, SUCCESS), 0, False)])
+                code, report = self.run_full(runner)
+                self.assertRejected(code, report, runner, 1)
+                self.assertFalse(report["call_tree_complete"])
+
+    def test_f10_missing_protos_roots(self):
+        methods = [METHODS[0], "com.example.Other.execute()", METHODS[-1]]
+        tree = [TREE[0], "com.example.Other.execute", TREE[-1]]
+        runner = self.runner([(text(FULL_PRELUDE, methods, tree, SUCCESS), 0, False)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertFalse(report["protos_roots_detected"])
+
+    def test_f11_blocklist_rejection_collects_failure_diagnostics(self):
+        runner = self.runner([self.blocklist_rejected(2), self.graph_ok(2)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 2)
+        self.assertEqual([call[0] for call in runner.calls], [FULL_COMMAND, STRICT_COMMAND])
+        self.assertIn(gate.KIND_BLOCKLIST_ABORT, kinds(report, "strict"))
+        diagnostics = report["failure_diagnostics"]
+        self.assertFalse(diagnostics["authoritative"])
+        self.assertFalse(diagnostics["overrides_rejection"])
+        self.assertEqual(diagnostics["role"], "FAILURE_DIAGNOSTIC_ONLY")
+        self.assertEqual(diagnostics["evaluation"]["blocklist_violations"], 2)
+        self.assertNotIn("status", diagnostics["evaluation"])
+        self.assertNotIn("checks", diagnostics["evaluation"])
+        self.assertEqual(report["logs"]["collection"],
+                         str(self.root / "collection-analysis.log"))
+        self.assertIn("failure diagnostic: blocklisted: com.example.Blocked.m0()",
+                      runner.terminal.getvalue())
+
+    def test_f12_never_part_of_compilation_rejection_uses_the_graph_phase(self):
+        output = text(FULL_PRELUDE, npoc(3), FULL_BUILD_REQUEST, FAILURE)
+        runner = self.runner([(output, 1, False), self.graph_ok(0)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 2)
+        self.assertEqual([call[0] for call in runner.calls], [FULL_COMMAND, GRAPH_COMMAND])
+        self.assertEqual(report["never_part_of_compilation_violations"], 3)
+        self.assertTrue(report["graph_phase_ran"])
+        self.assertIsNone(report["failure_diagnostics"])
+
+    def test_f13_both_categories_recover_obscured_never_part_of_compilation(self):
+        collection = self.strict_rejected(blocklist=2, never=4)
+        runner = self.runner([self.blocklist_rejected(2, never=4), collection,
+                              self.graph_ok(2)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 3)
+        self.assertIn(gate.KIND_BLOCKLIST_ABORT, kinds(report, "strict"))
+        self.assertIn(gate.KIND_NPOC_ABORT, kinds(report, "strict"))
+        self.assertEqual([call[0] for call in runner.calls],
+                         [FULL_COMMAND, STRICT_COMMAND, GRAPH_COMMAND])
+        evaluation = report["failure_diagnostics"]["evaluation"]
+        self.assertEqual(evaluation["never_part_of_compilation_violations"], 4)
+        self.assertEqual(evaluation["blocklist_violations"], 2)
+        self.assertEqual(report["logs"]["collection_graph"],
+                         str(self.root / "collection-graph-analysis.log"))
+
+    def test_f14_failure_only_collection_without_collection_command(self):
+        runner = self.runner([self.blocklist_rejected(2)])
+        code, report = self.run_full(runner, collection=False)
+        self.assertRejected(code, report, runner, 1)
+        diagnostics = report["failure_diagnostics"]
+        self.assertIsNone(diagnostics["evaluation"])
+        self.assertIn("no collection command", diagnostics["skipped_reason"])
+
+    def test_f15_successful_diagnostic_collection_never_overrides_rejection(self):
+        runner = self.runner([self.blocklist_rejected(2), (CLEAN, 0, False)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 2)
+        self.assertEqual(report["failure_diagnostics"]["evaluation"]["diagnostic_status"],
+                         "PASS")
+        self.assertFalse(report["checks"]["POLICY_PASS"])
+
+    def test_f16_diagnostic_graph_failure(self):
+        collection = self.strict_rejected(blocklist=2, never=1)
+        graph = (text(PRELUDE, sealed(), BUILD_REQUEST, FAILURE), 1, False)
+        runner = self.runner([self.blocklist_rejected(2), collection, graph])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 3)
+        evaluation = report["failure_diagnostics"]["evaluation"]
+        self.assertEqual(evaluation["diagnostic_status"], "FAIL")
+        self.assertTrue(evaluation["graph_sealed_failure"])
+
+    def test_f17_timeout_is_not_retried(self):
+        runner = self.runner([(text(FULL_PRELUDE), 0, True)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertIn(gate.KIND_TIMEOUT, kinds(report))
+        self.assertIsNone(report["failure_diagnostics"])
+
+    def test_f18_failed_builder_startup_is_not_retried(self):
+        runner = Runner(start_error=OSError("no such file"))
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertIn(gate.KIND_START, kinds(report))
+        self.assertIsNone(report["failure_diagnostics"])
+
+    def test_f19_full_diagnostic_output_is_preserved(self):
+        runner = self.runner([self.blocklist_rejected(2), self.graph_ok(2)])
+        self.run_full(runner)
+        full = self.strict_log.read_text(encoding="utf-8")
+        collection = (self.root / "collection-analysis.log").read_text(encoding="utf-8")
+        main = self.log.read_text(encoding="utf-8")
+        self.assertEqual(full, self.blocklist_rejected(2)[0])
+        self.assertEqual(collection, self.graph_ok(2)[0])
+        self.assertIn(full, main)
+        self.assertIn(collection, main)
+        self.assertLess(main.index(full), main.index(collection))
+
+    def test_f20_rejected_executable_is_removed(self):
+        runner = self.runner([self.blocklist_rejected(1), self.graph_ok(1)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 2)
+        self.assertTrue(report["full_image"]["exists"])
+        self.assertTrue(report["full_image"]["removed_after_rejection"])
+        self.assertIn("removed_after_rejection=true", runner.terminal.getvalue())
+
+    def test_f21_collection_command_requires_full_image_mode(self):
+        with self.assertRaises(SystemExit):
+            gate.check(str(self.report), str(self.log), 60, STRICT_COMMAND,
+                       artifact_root=str(self.root), terminal=io.StringIO(),
+                       popen=Runner(CLEAN).popen, collection_command=STRICT_COMMAND)
+        with self.assertRaises(SystemExit):
+            gate.check(str(self.report), str(self.log), 60, FULL_COMMAND,
+                       artifact_root=str(self.root), terminal=io.StringIO(),
+                       popen=Runner(CLEAN).popen, full_image=str(self.image),
+                       collection_command=GRAPH_COMMAND)
+
+    def test_f22_standalone_mode_report_is_unchanged(self):
+        runner = Runner(CLEAN, 0)
+        code, report = self.run_check(runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(report["mode"], "analysis")
+        self.assertNotIn("full_image", report)
+        self.assertNotIn("failure_diagnostics", report)
+        self.assertNotIn("FULL_IMAGE_EXECUTABLE", report["checks"])
+        self.assertNotIn("NATIVE_RUNTIME_FULL_IMAGE", runner.terminal.getvalue())
+
+    def test_f23_cli_accepts_full_image_options(self):
+        with mock.patch.object(gate, "check", return_value=0) as check:
+            gate.main(["check", "--strict-command", " ".join(FULL_COMMAND),
+                       "--collection-command", " ".join(STRICT_COMMAND),
+                       "--graph-command", " ".join(GRAPH_COMMAND),
+                       "--full-image", str(self.image)])
+        kwargs = check.call_args[1]
+        self.assertEqual(check.call_args[0][3], FULL_COMMAND)
+        self.assertEqual(kwargs["full_image"], str(self.image))
+        self.assertEqual(kwargs["collection_command"], STRICT_COMMAND)
+        self.assertEqual(kwargs["graph_command"], GRAPH_COMMAND)
+
+
+    def test_f24_hosted_blocklist_exception_collects_diagnostics(self):
+        for prefix in ("> ", ""):
+            with self.subTest(prefix=prefix):
+                output = text(
+                    FULL_PRELUDE,
+                    violations(2),
+                    ["The build process encountered an unexpected error:",
+                     prefix + gate.HOSTED_ERROR_PREFIX + gate.BLOCKLIST_ABORT_MARKER],
+                    FULL_BUILD_REQUEST,
+                    FAILURE,
+                )
+                runner = self.runner([
+                    (output, 1, False),
+                    self.graph_ok(2),
+                ])
+                code, report = self.run_full(runner)
+                self.assertRejected(code, report, runner, 2)
+                self.assertIn(gate.KIND_BLOCKLIST_ABORT, kinds(report, "strict"))
+                self.assertNotIn(gate.KIND_UNEXPECTED, kinds(report, "strict"))
+                self.assertIsNotNone(report["failure_diagnostics"])
+                self.assertEqual(
+                    [call[0] for call in runner.calls],
+                    [FULL_COMMAND, STRICT_COMMAND],
+                )
+
+    def test_f25_hosted_never_part_exception_is_not_unexpected(self):
+        output = text(
+            FULL_PRELUDE,
+            npoc(3),
+            ["The build process encountered an unexpected error:",
+             "> " + gate.HOSTED_ERROR_PREFIX + gate.NPOC_ABORT_MARKER],
+            FULL_BUILD_REQUEST,
+            FAILURE,
+        )
+        runner = self.runner([
+            (output, 1, False),
+            self.graph_ok(0),
+        ])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 2)
+        self.assertEqual(kinds(report, "strict").count(gate.KIND_NPOC_ABORT), 1)
+        self.assertNotIn(gate.KIND_UNEXPECTED, kinds(report, "strict"))
+        self.assertTrue(report["graph_phase_ran"])
+        self.assertIsNone(report["failure_diagnostics"])
+
+    def test_f26_unrelated_hosted_exception_is_not_retried(self):
+        output = text(
+            FULL_PRELUDE,
+            violations(2),
+            ["The build process encountered an unexpected error:",
+             "> java.lang.IllegalStateException: unrelated failure"],
+            FULL_BUILD_REQUEST,
+            FAILURE,
+        )
+        runner = self.runner([(output, 1, False)])
+        code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertIn(gate.KIND_UNEXPECTED, kinds(report, "strict"))
+        self.assertIsNone(report["failure_diagnostics"])
+
+    def test_f27_detector_failure_rejects_generated_executable(self):
+        runner = self.runner([(FULL_OK, 0, False)])
+        with mock.patch.object(
+                gate, "evaluate_phases", side_effect=RuntimeError("boom")):
+            code, report = self.run_full(runner)
+        self.assertRejected(code, report, runner, 1)
+        self.assertTrue(report["full_image"]["removed_after_rejection"])
+        self.assertIn("FULL_IMAGE_EXECUTABLE", report["checks"])
+        self.assertFalse(report["checks"]["PARSER_SUCCESS"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

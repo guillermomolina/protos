@@ -495,13 +495,17 @@ CI_COMMANDS = {
     "prepare": ["prepare-java-test-shards", "prepare-protos-tests",
                 "prepare-java-test-dependencies", "prepare-java-test-dependencies",
                 "prepare-native-maven-dependencies", "prepare-native-maven-dependencies"],
-    "compilerability": ["check"],
+    # Static/JVM compilerability plus the quick-build test-only TLS image; the
+    # production O2 image, its compilation inventory and the native regressions
+    # belong to native-image. `make check`/`make test-native` would duplicate
+    # Native Image work and are rejected in these lanes.
+    "compilerability": ["check-static", "test-native-tls-quick"],
     "java-parallel": ["test-java-parallel"],
     "java-serial": ["test-java-serial"],
     "protos-plan": ["prepare-protos-tests"],
     "protos-suite": ["prepare-protos-tests", "test-protos-suite"],
     "protos-foreign": ["prepare-protos-tests", "test-protos-foreign"],
-    "native-image": ["test-native"],
+    "native-image": ["test-native-ci"],
 }
 
 
@@ -684,6 +688,10 @@ def workflow_job_test_command(path, job_id):
     valid = valid and not re.search(r"(?m)^\s*set \+", text)
     # bash's default Actions invocation retains -e and pipefail; reject
     # explicit suppression in validation command lines.
+    # Native Image work runs only through the exact Make targets above: no raw
+    # Native profile build or standalone reachability analysis in this workflow.
+    valid = valid and not re.search(
+        r"-P\s*[\w,-]*native|native_runtime_compilation_gate\.py|ReturnAfterAnalysis", text)
     for name, targets in CI_COMMANDS.items():
         body = workflow_job_text(path, name)
         commands = re.findall(r"(?m)^\s*(?:-\s+)?(?:run:\s*)?make\s+([a-zA-Z0-9_-]+)([^\n]*)$", body)
@@ -838,9 +846,9 @@ def prepared_maven_contract(blocks, job_id):
         "java-serial": ("test-java-serial",),
         "protos-plan": ("prepare-protos-tests",),
         "protos-suite": ("prepare-protos-tests",),
-        "compilerability": ("check",),
+        "compilerability": ("check-static", "test-native-tls-quick"),
         "protos-foreign": ("prepare-protos-tests", "test-protos-foreign"),
-        "native-image": ("test-native",),
+        "native-image": ("test-native-ci",),
     }
 
     def steps_for(target):
@@ -869,7 +877,7 @@ def prepared_maven_contract(blocks, job_id):
         indices.append(index)
 
     if job_id != "prepare":
-        return True
+        return indices == sorted(indices)
 
     if not indices[0] < indices[1]:
         return False
