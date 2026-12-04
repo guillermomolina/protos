@@ -283,6 +283,116 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
         System.out.println("PERF006_B2D2_DEFAULT_ARGUMENT_SUSPENSION_NO_REPLAY=PASS");
     }
 
+    @Test
+    void composedUnarySendSelectsAfterIndexedArgumentAndResumesWithoutReplay()
+            throws Exception {
+        for (boolean inherited : List.of(false, true)) {
+            for (boolean suspendOuter : List.of(false, true)) {
+                try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+                    context.initialize(ProtosLanguage.ID);
+                    context.enter();
+                    try {
+                        ProtosLanguage language = LANGUAGE_REF.get(null);
+                        ProtosActivation module = moduleActivation();
+                        ProtosObjectValue marker = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosObjectValue owner = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosObjectValue receiver = inherited ? new ProtosObjectValue(owner) : owner;
+                        ProtosObjectValue decoy = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosObjectValue holder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosObjectValue values = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosObjectValue recorder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        List<String> order = new ArrayList<>();
+                        owner.createLocalSlot("consume", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                            throw new AssertionError("Selected the outer behavior before its argument completed");
+                        }));
+                        decoy.createLocalSlot("consume", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                            throw new AssertionError("Re-evaluated the completed receiver");
+                        }));
+                        holder.createLocalSlot("target", receiver);
+                        module.context().createLocalSlot("holder", holder);
+                        module.context().createLocalSlot("values", values);
+                        module.context().createLocalSlot("recorder", recorder);
+                        module.context().createLocalSlot("pause", yieldingClosure(
+                                language, module, marker, "composed-indexed-pause.protos"));
+                        module.context().createLocalSlot("finish", yieldingClosure(
+                                language, module, marker, "composed-outer-pause.protos"));
+                        ProtosClosureValue selected = sourceClosure(language, module,
+                                suspendOuter
+                                        ? "(value) => { recorder.outer(value); finish() }"
+                                        : "(value) => { recorder.outer(value); value }",
+                                "composed-selected-consumer.protos");
+                        recorder.createLocalSlot("index", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                            order.add("index");
+                            return ProtosNullValue.INSTANCE;
+                        }));
+                        recorder.createLocalSlot("argument", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                            order.add("argument");
+                            owner.assignLocalSlot("consume", selected);
+                            holder.assignLocalSlot("target", decoy);
+                            return ProtosNullValue.INSTANCE;
+                        }));
+                        recorder.createLocalSlot("outer", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                            order.add("outer");
+                            assertSame(marker, supplied.get(0));
+                            return marker;
+                        }));
+                        values.createLocalSlot("at", sourceClosure(language, module,
+                                "(index) => { recorder.argument(); pause() }", "composed-selected-at.protos"));
+                        Object first = execute(language, module, """
+                                run: (holder, values) => {
+                                    result: holder.target.consume(values[recorder.index()])
+                                    result
+                                }
+                                run(holder, values)
+                                """, "composed-indexed-send.protos");
+                        assertTrue(ProtosTailCallContinuation.isSuspended(first));
+                        assertEquals(List.of("index", "argument"), order);
+                        Object completed = ProtosTailCallContinuation.resume(
+                                first, ProtosNullValue.INSTANCE);
+                        assertEquals(List.of("index", "argument", "outer"), order);
+                        if (suspendOuter) {
+                            assertTrue(ProtosTailCallContinuation.isSuspended(completed));
+                            completed = ProtosTailCallContinuation.resume(
+                                    completed, ProtosNullValue.INSTANCE);
+                        }
+                        assertSame(marker, completed);
+                        assertEquals(List.of("index", "argument", "outer"), order);
+                    } finally {
+                        context.leave();
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void composedDiscardKeepsEffectsErrorsAndNonNumericResults() {
+        String core = java.nio.file.Path.of("protos", "lib", "core").toAbsolutePath().toString();
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build()) {
+            assertTrue(context.eval(ProtosLanguage.ID, """
+                    marker: {}
+                    state: { reads: 0; calls: 0 }
+                    receiver: { consume: (value) => {
+                        state.calls = state.calls + 1
+                        value
+                    } }
+                    values: { at: (index) => { state.reads = state.reads + 1; marker } }
+                    run: () => { receiver.consume(values[0]); null }
+                    run()
+                    ok: (state.reads == 1) && (state.calls == 1)
+                    result: receiver.consume(values[0])
+                    ok = ok && (result === marker) && (state.reads == 2) && (state.calls == 2)
+                    values.at = (index) => { state.reads = state.reads + 1; Error().signal() }
+                    failed: Error.handle(() => { run(); false }, (caught) => true)
+                    ok = ok && failed && (state.reads == 3) && (state.calls == 2)
+                    values.at = (index) => { state.reads = state.reads + 1; marker }
+                    receiver.consume = (value) => { state.calls = state.calls + 1; Error().signal() }
+                    failed = Error.handle(() => { run(); false }, (caught) => true)
+                    ok && failed && (state.reads == 4) && (state.calls == 3)
+                    """).asBoolean());
+        }
+    }
+
     private static Object execute(
             ProtosLanguage language,
             ProtosActivation module,

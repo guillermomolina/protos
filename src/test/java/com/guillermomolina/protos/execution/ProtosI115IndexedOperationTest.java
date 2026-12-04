@@ -44,6 +44,135 @@ final class ProtosI115IndexedOperationTest {
             + "}\n";
 
     @Test
+    void indexedArgumentsComposeIntoOrdinaryUnaryCalls() throws Exception {
+        List<String> arguments = List.of("values[index]", "values[index + 1]",
+                "values.size()", "values[index] + 1",
+                "values[index] + values[index + 1]");
+        List<List<String>> producers = List.of(
+                List.of("c.BinarySubscript"),
+                List.of("c.NumberAdd", "c.BinarySubscript"),
+                List.of("c.GetLen"),
+                List.of("c.BinarySubscript", "c.NumberAdd"),
+                List.of("c.BinarySubscript", "c.NumberAdd", "c.BinarySubscript", "c.NumberAdd"));
+        for (int fixture = 0; fixture < arguments.size(); fixture++) {
+            String argument = arguments.get(fixture);
+            String source = """
+                    values: [7, 11]
+                    index: 0
+                    receiver: { consume: (value) => { value } }
+                    consume: (value) => { value }
+                    nested: () => { result: receiver.consume(%s); result }
+                    staged: () => { value: %s; result: receiver.consume(value); result }
+                    closure: () => { result: consume(%s); result }
+                    discarded: () => { receiver.consume(%s); 0 }
+                    indexedDiscarded: () => { values[index]; 0 }
+                    """.formatted(argument, argument, argument, argument);
+            try (ProtosStandaloneHostedSession session = open(source)) {
+                long expected = call(session, "staged");
+                assertEquals(expected, call(session, "nested"));
+                assertEquals(expected, call(session, "closure"));
+                assertEquals(0L, call(session, "discarded"));
+                assertEquals(0L, call(session, "indexedDiscarded"));
+                for (String function : List.of("nested", "closure", "discarded")) {
+                    ProtosBytecodeRootNode root = root(session, function);
+                    root.getRootNodes().ensureSourceInformation();
+                    IndexedCensus census = IndexedCensus.of(root);
+                    String call = function.equals("closure") ? "c.CallUnaryMethod" : "c.CallBinaryMethod";
+                    List<String> expectedProducers = new java.util.ArrayList<>(producers.get(fixture));
+                    expectedProducers.add(call);
+                    assertProducers(census, expectedProducers);
+                    int consumer = onlyOperation(census, call);
+                    int value = census.positions(ProtosI115IndexedOperationTest::isProducer)
+                            .get(expectedProducers.size() - 2);
+                    assertConsumerCovers(census, expectedProducers.size() - 1,
+                            expectedProducers.size() - 2, expectedProducers.size() - 2);
+                    if (isIndexedOperation(census.names.get(value))) {
+                        census.assertDirectlyConsumed(value, consumer, function);
+                    }
+                    assertEquals(function.equals("closure") ? 0L : 1L,
+                            census.count(name -> name.startsWith("c.GetMethod")), census.names.toString());
+                    assertEquals(0L, census.count(name -> name.startsWith("c.CallSelectedClosureBody")
+                            || name.startsWith("c.CallRequest")), census.names.toString());
+                    java.util.Set<Integer> compositions = new java.util.HashSet<>();
+                    for (int producer : census.positions(ProtosI115IndexedOperationTest::isProducer)) {
+                        List<Integer> owned = census.ownedCompositions(producer);
+                        assertTrue(owned.size() <= 1, census.names.toString());
+                        for (int composition : owned) {
+                            assertTrue(compositions.add(composition), census.names.toString());
+                        }
+                        census.assertResultLocalReleased(producer, function);
+                    }
+                    if (function.equals("discarded")) {
+                        assertTrue(census.names.subList(consumer + 1, census.names.size()).stream()
+                                .noneMatch(name -> name.startsWith("c.MaterializePrimitiveNumericCarrier")),
+                                census.names.toString());
+                    }
+                }
+                IndexedCensus discarded = IndexedCensus.of(root(session, "indexedDiscarded"));
+                int producer = onlyOperation(discarded, "c.BinarySubscript");
+                discarded.assertResultLocalReleased(producer, "indexedDiscarded");
+                boolean[] composition = discarded.compositionMask();
+                LocalRef outcome = discarded.resultLocalRef(producer);
+                for (int position = producer + 2; position < discarded.names.size(); position++) {
+                    if (!composition[position] && discarded.matching(position, outcome) != null) {
+                        assertTrue(!discarded.names.get(position).startsWith("c.LoadAndClearTempLocal"),
+                                "discarded indexed outcome is read: " + discarded.names);
+                    }
+                }
+                assertEquals(0L, discarded.count(name -> name.startsWith("c.MaterializePrimitiveNumericCarrier")
+                        || name.startsWith("c.DiscardValue")), discarded.names.toString());
+            }
+        }
+    }
+
+    @Test
+    void explicitIndexedWriteRemainsDirectlyComposedWithNumericConsumer()
+            throws Exception {
+        String source = """
+                Box: { atPut: (index, value) => { value * 2 } }
+                run: () => {
+                    result: Box.atPut(0, 4) + 1
+                    result
+                }
+                """;
+        try (ProtosStandaloneHostedSession session = open(source)) {
+            assertEquals(9L, call(session, "run"));
+            IndexedCensus census = IndexedCensus.of(root(session, "run"));
+            assertProducers(census, List.of("c.SetItem", "c.NumberAdd"));
+            assertDirectIndexedOperands(census, "explicit atPut operand",
+                    List.of(0), 1);
+        }
+    }
+
+    @Test
+    void sharedComposedCallSitesPreserveMixedIndexedValues() {
+        assertTrue(evalBoolean("""
+                marker: {}
+                receiver: { consume: (value) => { value } }
+                read: (values) => { result: receiver.consume(values[0]); result }
+                throughClosure: (values) => {
+                    consume: (value) => { value }
+                    result: consume(values[0])
+                    result
+                }
+                bytes: Encoding.UTF8.encode("x")
+                ordinary: { at: (index) => { marker } }
+                ok: true
+                i: 0
+                while(i < 12) {
+                    ok = ok && (read([7]) === 7) && (read([2.5]) === 2.5)
+                    ok = ok && (read([true]) === true) && (read([marker]) === marker)
+                    ok = ok && (read(bytes) === 120) && (read(ordinary) === marker)
+                    ok = ok && (throughClosure([7]) === 7) && (throughClosure([2.5]) === 2.5)
+                    ok = ok && (throughClosure([true]) === true) && (throughClosure([marker]) === marker)
+                    ok = ok && (throughClosure(bytes) === 120) && (throughClosure(ordinary) === marker)
+                    i = i + 1
+                }
+                ok
+                """));
+    }
+
+    @Test
     void failingIndexedOperandDoesNotCommitItsNumericConsumer() {
         assertTrue(evalBoolean("""
                 state: { order: 0 }
@@ -1014,13 +1143,49 @@ final class ProtosI115IndexedOperationTest {
             if (ownsResult(producer)) {
                 return localRefs(producer).get(0);
             }
-            if (producer + 1 < names.size()
-                    && (names.get(producer + 1).startsWith("store.local")
-                            || names.get(producer + 1).startsWith("c.StoreAndTestContinuation"))) {
-                List<LocalRef> stored = localRefs(producer + 1);
+            int store = resultStoreAfterProducer(producer);
+            if (store < names.size()
+                    && (names.get(store).startsWith("store.local")
+                            || names.get(store).startsWith("c.StoreAndTestContinuation"))) {
+                List<LocalRef> stored = localRefs(store);
                 return stored.isEmpty() ? null : stored.get(0);
             }
             return null;
+        }
+
+        /*
+         * A stack-valued block may move its result over its bound
+         * operands before storing the completed result into a local.
+         * These generated stack cleanup instructions do not change
+         * the producer of that result.
+         */
+        private int resultStoreAfterProducer(int producer) {
+            int position = producer + 1;
+            if (position < names.size()
+                    && names.get(position).startsWith("store.stackvalue")) {
+                position++;
+                while (position < names.size()
+                        && names.get(position).startsWith("pop")) {
+                    position++;
+                }
+            }
+            return position;
+        }
+
+        private int producerBeforeResultStore(int store) {
+            int producer = store - 1;
+            while (producer >= 0
+                    && names.get(producer).startsWith("pop")) {
+                producer--;
+            }
+            if (producer >= 0
+                    && names.get(producer).startsWith("store.stackvalue")) {
+                producer--;
+            }
+            return producer >= 0
+                    && isProducer(names.get(producer))
+                    && resultStoreAfterProducer(producer) == store
+                    ? producer : -1;
         }
 
         /*
@@ -1104,12 +1269,16 @@ final class ProtosI115IndexedOperationTest {
                     }
                     continue;
                 }
-                if (k < 1 || !isResultWrite(k) || !isProducer(names.get(k - 1))) {
+                if (k < 1 || !isResultWrite(k)) {
                     continue;
                 }
-                LocalRef written = resultLocalRef(k - 1);
+                int producer = producerBeforeResultStore(k);
+                if (producer < 0) {
+                    continue;
+                }
+                LocalRef written = resultLocalRef(producer);
                 if (written != null && written.sameAs(read.get(0))) {
-                    return k - 1;
+                    return producer;
                 }
             }
             return -1;

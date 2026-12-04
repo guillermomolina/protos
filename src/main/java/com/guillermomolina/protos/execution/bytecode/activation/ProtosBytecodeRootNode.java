@@ -3698,10 +3698,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind Node inliningTarget,
                 @Shared("indexError") @Cached InlinedBranchProfile errorProfile,
                 @Bind BytecodeNode bytecode) {
-            return StoreAndTestContinuation.storeResult(
-                    outcome, bytes.indexedAt(
-                    existingBytesIndex(bytes, index, frame,
-                            inliningTarget, errorProfile)), frame, bytecode);
+            outcome.setLong(
+                    bytecode,
+                    frame,
+                    bytes.indexedLongAt(
+                            existingBytesIndex(
+                                    bytes,
+                                    index,
+                                    frame,
+                                    inliningTarget,
+                                    errorProfile)));
+            return false;
         }
 
         @Fallback

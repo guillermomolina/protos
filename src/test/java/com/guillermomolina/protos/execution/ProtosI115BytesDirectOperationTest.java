@@ -32,6 +32,85 @@ final class ProtosI115BytesDirectOperationTest {
     private static final String SOURCE = "source: Encoding.UTF8.encode(\"jobs\")\n";
 
     @Test
+    void unsignedOctetCarriersComposeAcrossLocalAndCapturedConsumers() {
+        String setup = """
+                source: Encoding.UTF8.encode("abcde")
+                source[0] = 0
+                source[1] = 127
+                source[2] = 128
+                source[3] = 254
+                source[4] = 255
+                receiver: { consume: (value) => { value } }
+                consume: (value) => { value }
+                read: (bytes, index) => {
+                    result: receiver.consume(bytes[index])
+                    result
+                }
+                captured: (index) => { result: consume(source[index]); result }
+                """;
+        assertEquals(764L, evalLong(setup + """
+                total: 0
+                for(i, 0, 5) { total = total + source[i] }
+                total
+                """));
+        assertTrue(evalBoolean(setup + """
+                expected: [0, 127, 128, 254, 255]
+                ok: true
+                rounds: 0
+                while(rounds < 12) {
+                    for(i, 0, 5) {
+                        source[i]
+                        ok = ok && (read(source, i) === expected[i])
+                        ok = ok && (captured(i) === expected[i])
+                        ok = ok && (source[i] + 1 == expected[i] + 1)
+                        if((source[i] >= 128) && (source[i] <= 255)) {
+                            ok = ok && (i >= 2)
+                        } else {
+                            ok = ok && (i < 2)
+                        }
+                    }
+                    rounds = rounds + 1
+                }
+                marker: {}
+                source.at: (index) => { marker }
+                ok = ok && (read(source, 0) === marker) && (captured(0) === marker)
+                source.removeSlot("at")
+                ok && (read(source, 0) === 0) && (captured(4) === 255)
+                """));
+        for (String index : List.of("0 - 1", "5", "2147483648", "4294967296",
+                "9223372036854775807")) {
+            assertTrue(signals(setup + "read(source, " + index + ")"), index);
+            assertTrue(signals(setup + "captured(" + index + ")"), index);
+        }
+    }
+
+    @Test
+    void nestedAndStagedByteCopyLoopsAgree() {
+        assertTrue(evalBoolean("""
+                source: Encoding.UTF8.encode("abcde")
+                source[0] = 0
+                source[1] = 127
+                source[2] = 128
+                source[3] = 254
+                source[4] = 255
+                factory: Encoding.UTF8.encode("").parent()
+                nested: factory()
+                staged: factory()
+                for(i, 0, source.size()) { nested.add(source[i]) }
+                for(i, 0, source.size()) {
+                    octet: source[i]
+                    staged.add(octet)
+                }
+                ok: (nested.size() == source.size()) && (staged.size() == source.size())
+                for(i, 0, source.size()) {
+                    ok = ok && (nested[i] === staged[i]) && (nested[i] === source[i])
+                }
+                nested[0] = 1
+                ok && (source[0] === 0) && (staged[0] === 0)
+                """));
+    }
+
+    @Test
     void bytesSizeIsDirectLength() {
         assertEquals(4L, evalLong(SOURCE + "source.size()"));
         assertTrue(evalBoolean(SOURCE + "source.size() == 4"));
@@ -570,7 +649,7 @@ final class ProtosI115BytesDirectOperationTest {
                 var selection = (ProtosValueLookup.StructuralSelection) selectionField.get(entry);
                 assertTrue(selection.isValid(), function);
 
-                boolean binary = function.equals("send");
+                boolean binary = !function.equals("composed");
                 String operation = binary
                         ? "c.CallBinaryMethod"
                         : "c.CallUnaryMethod";

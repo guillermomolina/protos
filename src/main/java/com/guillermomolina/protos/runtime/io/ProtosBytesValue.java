@@ -43,7 +43,10 @@ public final class ProtosBytesValue extends ProtosObjectValue{
  public int indexedSize(){return length;}
 
  /** The unsigned semantic Integer octet at {@code i}. */
- public Object indexedAt(int i){return ProtosNumericValueSupport.octet(values[index(i)]&0xff);}
+ public Object indexedAt(int i){return ProtosNumericValueSupport.octet((int)indexedLongAt(i));}
+
+ /** The unsigned octet carrier at {@code i}, after validating the existing index. */
+ public long indexedLongAt(int i){return values[index(i)]&0xffL;}
 
  /**
   * Replaces one octet, validating frozen state, then the index, then octet admission, before

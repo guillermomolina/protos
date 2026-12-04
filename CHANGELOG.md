@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.283-SNAPSHOT
+
+- **PERF056.** Compose nonterminal ordinary unary calls with indexed and numeric arguments through the existing specialized Bytecode DSL operations, preserving receiver-before-argument evaluation, effective method selection after argument completion, and continuation composition.
+- Reuse completed indexed outcomes directly as expression and numeric operands; clear discarded indexed outcomes without loading them and retain primitive results when an ordinary unary call's result is discarded.
+- Read standard Bytes octets directly as unsigned long carriers into the existing typed indexed outcome, retaining index validation, effective-selection guards and the observable octet cache.
+- Add architecture and semantic regressions for nested/staged equivalence, mixed indexed representations, unsigned octets, Bytes copy loops, method redefinition, suspension without replay, and discarded effects and errors. No measured performance result is established by these source changes.
+
 ## 0.4.282-SNAPSHOT
 
 - Add independent own-slot and inherited method-selection caches for Shape-backed Bytes receivers, reusing ordinary selection and binding while guarding exact parent identity and mutable owners.

@@ -537,6 +537,19 @@
     },
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
+      "class": "ProtosBytecodeRootNode.BinarySubscript",
+      "method": "doBytes(LocalAccessor,ProtosBytesValue,long,VirtualFrame,StandardIndexedSelectionNode,Node,InlinedBranchProfile,BytecodeNode)",
+      "family": "LocalAccessor",
+      "operation": "setLong",
+      "receiver": "outcome",
+      "bytecode_node": "bytecode",
+      "occurrence": 0,
+      "receiver_class": "CONSTANT_OPERAND_RECEIVER",
+      "bytecode_node_class": "BOUND_BYTECODE_NODE",
+      "pe_reachability": "PE_REACHABLE_PROVEN"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.BinarySubscriptCellLocal",
       "method": "perform(LocalAccessor,LocalAccessor,LocalAccessor,VirtualFrame,BytecodeNode,ProtosBytecodeRootNode,CellLocalSubscriptNode)",
       "family": "LocalAccessor",

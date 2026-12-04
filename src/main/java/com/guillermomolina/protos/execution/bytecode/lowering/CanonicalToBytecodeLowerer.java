@@ -3690,8 +3690,16 @@ final class CanonicalToBytecodeLowerer {
             CanonicalExpression receiver,
             String selector,
             java.util.List<CanonicalExpression> arguments) {
-        if (arguments.size() != 1 || hasVectorArgument(arguments)
-                || !isDirectUnaryOperand(arguments.get(0))) {
+        return admitsUnaryInvocationShape(shape, receiver, selector, arguments)
+                && isDirectUnaryOperand(arguments.get(0));
+    }
+
+    private boolean admitsUnaryInvocationShape(
+            InvocationShape shape,
+            CanonicalExpression receiver,
+            String selector,
+            java.util.List<CanonicalExpression> arguments) {
+        if (arguments.size() != 1 || hasVectorArgument(arguments)) {
             return false;
         }
 
@@ -3710,6 +3718,45 @@ final class CanonicalToBytecodeLowerer {
                     && isDirectUnaryOperand(receiver);
         }
         return false;
+    }
+
+    /** Nonterminal composition requires the existing continuation scratch locals. */
+    private boolean isComposedUnaryCall(
+            CanonicalExpression expression,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue) {
+        if (scratch == null || childResult == null || resumeValue == null) {
+            return false;
+        }
+        CanonicalExpression argument;
+        if (expression instanceof CanonicalSend send) {
+            if (send.contextual() || "match".equals(send.message())
+                    || NormalBooleanControl.of(send.message()) != null
+                    || !admitsUnaryInvocationShape(
+                            InvocationShape.SEND, send.receiver(), send.message(), send.arguments())) {
+                return false;
+            }
+            argument = send.arguments().get(0);
+        } else if (expression instanceof CanonicalCall call) {
+            if (isArrayConstructionCall(call.receiver(), call.arguments())
+                    || isRangeConstructionCall(call.receiver(), call.arguments())
+                    || !admitsUnaryInvocationShape(
+                            InvocationShape.CALL, call.receiver(), null, call.arguments())) {
+                return false;
+            }
+            argument = call.arguments().get(0);
+        } else {
+            return false;
+        }
+        return argument instanceof CanonicalSend send
+                && !send.contextual()
+                && (isIndexedReadValue(send) || primitiveNumericSendCandidate(send));
+    }
+
+    private static boolean isIndexedReadValue(CanonicalSend send) {
+        return (indexedProtocolSend(send) && "at".equals(send.message()))
+                || isIndexedSizeSend(send);
     }
 
     /** Direct indexed operations are admitted only after evaluating all operands. */
@@ -4125,6 +4172,24 @@ final class CanonicalToBytecodeLowerer {
             CanonicalExpression argument,
             boolean primitiveCarrierResult,
             boolean terminal) {
+        emitDirectUnaryOperation(builder, shape, receiver, selector,
+                () -> {
+                    if (terminal && shape == InvocationShape.SEND) {
+                        emitTerminalCallOneArgument(builder, argument);
+                    } else {
+                        emitDirectUnaryOperand(builder, argument, true);
+                    }
+                }, primitiveCarrierResult, terminal);
+    }
+
+    private void emitDirectUnaryOperation(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            InvocationShape shape,
+            CanonicalExpression receiver,
+            String selector,
+            Runnable emitArgument,
+            boolean primitiveCarrierResult,
+            boolean terminal) {
         noteDynamicInvocation();
         if (!primitiveCarrierResult) {
             builder.beginMaterializePrimitiveNumericCarrier(true);
@@ -4135,7 +4200,7 @@ final class CanonicalToBytecodeLowerer {
         if (shape == InvocationShape.CALL) {
             builder.beginCallUnaryMethod(terminal);
             emitDirectUnaryOperand(builder, receiver, false);
-            emitDirectUnaryOperand(builder, argument, true);
+            emitArgument.run();
             builder.endCallUnaryMethod();
         } else if (shape == InvocationShape.SEND) {
             builder.beginBlock();
@@ -4149,11 +4214,7 @@ final class CanonicalToBytecodeLowerer {
             StackValue receiverValue = builder.endBindStackValue();
 
             builder.beginBindStackValue();
-            if (terminal) {
-                emitTerminalCallOneArgument(builder, argument);
-            } else {
-                emitDirectUnaryOperand(builder, argument, true);
-            }
+            emitArgument.run();
             StackValue argumentValue = builder.endBindStackValue();
 
             // D237: receiver, then argument, then selection and the call.
@@ -4281,10 +4342,35 @@ final class CanonicalToBytecodeLowerer {
     private void emitComposedDirectUnaryExpression(
             ProtosBytecodeRootNodeGen.Builder builder,
             CanonicalExpression expression,
+            BytecodeLocal scratch,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
-        if (expression instanceof CanonicalSend send) {
+        if (isComposedUnaryCall(expression, scratch, childResult, resumeValue)) {
+            CanonicalExpression receiver;
+            CanonicalExpression argument;
+            InvocationShape shape;
+            String selector;
+            if (expression instanceof CanonicalSend send) {
+                receiver = send.receiver();
+                argument = send.arguments().get(0);
+                shape = InvocationShape.SEND;
+                selector = send.message();
+            } else {
+                CanonicalCall call = (CanonicalCall) expression;
+                receiver = call.receiver();
+                argument = call.arguments().get(0);
+                shape = InvocationShape.CALL;
+                selector = null;
+            }
+            builder.beginSourceSection(expression.span().startOffset(), expression.span().length());
+            emitComposedDirectUnaryValue(builder,
+                    () -> emitDirectUnaryOperation(builder, shape, receiver, selector,
+                            () -> emitExpressionValue(builder, argument, scratch,
+                                    childResult, resumeValue, true), true, false),
+                    childResult, resumeValue, primitiveCarrierResult);
+            builder.endSourceSection();
+        } else if (expression instanceof CanonicalSend send) {
             emitComposedDirectUnaryOperands(builder, InvocationShape.SEND, send.receiver(),
                     send.message(), send.arguments().get(0), childResult, resumeValue,
                     primitiveCarrierResult);
@@ -4678,10 +4764,11 @@ final class CanonicalToBytecodeLowerer {
             builder.endStoreLocal();
             return;
         }
-        if (isDirectUnaryCall(expression)) {
+        if (isDirectUnaryCall(expression)
+                || isComposedUnaryCall(expression, preparedCall, childResult, resumeValue)) {
             builder.beginStoreLocal(target);
             emitComposedDirectUnaryExpression(
-                    builder, expression,
+                    builder, expression, preparedCall,
                     childResult, resumeValue, false);
             builder.endStoreLocal();
             return;
@@ -7295,9 +7382,10 @@ final class CanonicalToBytecodeLowerer {
             builder.emitLoadConstant(ProtosNullValue.INSTANCE);
             return;
         }
-        if (isDirectUnaryCall(expression)) {
+        if (isDirectUnaryCall(expression)
+                || isComposedUnaryCall(expression, scratch, childResult, resumeValue)) {
             emitComposedDirectUnaryExpression(
-                    builder, expression,
+                    builder, expression, scratch,
                     childResult, resumeValue, primitiveCarrierResult);
             return;
         }
@@ -7307,6 +7395,12 @@ final class CanonicalToBytecodeLowerer {
             emitDirectNumericSendValue(
                     builder, send, scratch, childResult, resumeValue, primitiveCarrierResult);
             builder.endSourceSection();
+            return;
+        }
+        if (expression instanceof CanonicalSend indexed
+                && isIndexedReadValue(indexed)
+                && emitIndexedExpressionValue(builder, expression, scratch,
+                        childResult, resumeValue, primitiveCarrierResult)) {
             return;
         }
         if (expression instanceof CanonicalLookup lookup && isScalarLocalRead(lookup)) {
@@ -7322,6 +7416,24 @@ final class CanonicalToBytecodeLowerer {
         emitBodyExpressionToLocal(builder, expression, value, scratch, childResult, resumeValue);
         builder.emitLoadLocal(value);
         builder.endBlock();
+    }
+
+    private boolean emitIndexedExpressionValue(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalExpression expression,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            boolean primitiveCarrierResult) {
+        if (!(expression instanceof CanonicalSend send)
+                || !(indexedProtocolSend(send) || isIndexedSizeSend(send))
+                || isEliminableControl(send)
+                || scratch == null || childResult == null || resumeValue == null) {
+            return false;
+        }
+        emitIndexedSend(builder, send, null, scratch, childResult, resumeValue,
+                this::emitBodyExpressionToLocal, primitiveCarrierResult, true);
+        return true;
     }
 
     /**
@@ -7357,12 +7469,20 @@ final class CanonicalToBytecodeLowerer {
             }
             return;
         }
-        if (isDirectUnaryCall(expression)) {
+        if (isDirectUnaryCall(expression)
+                || isComposedUnaryCall(expression, scratch, childResult, resumeValue)) {
             builder.beginDiscardValue();
             emitComposedDirectUnaryExpression(
-                    builder, expression,
+                    builder, expression, scratch,
                     childResult, resumeValue, true);
             builder.endDiscardValue();
+            return;
+        }
+        if (expression instanceof CanonicalSend send
+                && (indexedProtocolSend(send) || isIndexedSizeSend(send))
+                && scratch != null && childResult != null && resumeValue != null) {
+            emitIndexedSend(builder, send, null, scratch, childResult, resumeValue,
+                    this::emitBodyExpressionToLocal, true, false);
             return;
         }
         if (expression instanceof CanonicalSend send
@@ -10099,9 +10219,10 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal preparedCall,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        if (isDirectUnaryCall(expression)) {
+        if (isDirectUnaryCall(expression)
+                || isComposedUnaryCall(expression, preparedCall, childResult, resumeValue)) {
             emitComposedDirectUnaryExpression(
-                    builder, expression,
+                    builder, expression, preparedCall,
                     childResult, resumeValue, true);
             return;
         }
@@ -10142,21 +10263,10 @@ final class CanonicalToBytecodeLowerer {
             builder.endSourceSection();
             return;
         }
-        if (expression instanceof CanonicalSend indexed
-                && (indexedProtocolSend(indexed) || isIndexedSizeSend(indexed))
-                && !isEliminableControl(indexed)
-                && preparedCall != null && childResult != null && resumeValue != null) {
-            /*
-             * The indexed operation owns its completion and continuation
-             * composition; its completed outcome is this operand, with the
-             * same representation the staged form would have stored.
-             */
-            builder.beginSourceSection(
-                    indexed.span().startOffset(), indexed.span().length());
-            emitIndexedSend(
-                    builder, indexed, null, preparedCall, childResult, resumeValue,
-                    this::emitBodyExpressionToLocal, primitiveResultSend(indexed), true);
-            builder.endSourceSection();
+        if (emitIndexedExpressionValue(builder, expression, preparedCall,
+                childResult, resumeValue,
+                expression instanceof CanonicalSend indexed
+                        && primitiveResultSend(indexed))) {
             return;
         }
         BytecodeLocal operand = builder.createLocal("numericOperand", null);
@@ -10175,10 +10285,11 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal preparedCall,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        if (isDirectUnaryCall(expression)) {
+        if (isDirectUnaryCall(expression)
+                || isComposedUnaryCall(expression, preparedCall, childResult, resumeValue)) {
             builder.beginStoreLocal(target);
             emitComposedDirectUnaryExpression(
-                    builder, expression,
+                    builder, expression, preparedCall,
                     childResult, resumeValue, true);
             builder.endStoreLocal();
             return;
@@ -11125,6 +11236,21 @@ final class CanonicalToBytecodeLowerer {
                 && childResult != null && resumeValue != null) {
             emitCaseOfSend(builder, send, result, scratch, childResult, resumeValue,
                     primitiveCarrierResult);
+            return;
+        }
+        if (isComposedUnaryCall(send, scratch, childResult, resumeValue)) {
+            if (result == null) {
+                builder.beginDiscardValue();
+            } else {
+                builder.beginStoreLocal(result);
+            }
+            emitComposedDirectUnaryExpression(builder, send, scratch,
+                    childResult, resumeValue, result == null || primitiveCarrierResult);
+            if (result == null) {
+                builder.endDiscardValue();
+            } else {
+                builder.endStoreLocal();
+            }
             return;
         }
         emitDispatchedInvocation(
@@ -12392,6 +12518,21 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal childResult,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
+        if (isComposedUnaryCall(call, scratch, childResult, resumeValue)) {
+            if (result == null) {
+                builder.beginDiscardValue();
+            } else {
+                builder.beginStoreLocal(result);
+            }
+            emitComposedDirectUnaryExpression(builder, call, scratch,
+                    childResult, resumeValue, result == null || primitiveCarrierResult);
+            if (result == null) {
+                builder.endDiscardValue();
+            } else {
+                builder.endStoreLocal();
+            }
+            return;
+        }
         emitDispatchedInvocation(
                 builder, InvocationShape.CALL, call.receiver(), null, call.arguments(),
                 result, scratch, childResult, resumeValue,
