@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFl
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFileValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -381,7 +382,10 @@ public final class ProtosStandardFilesystemProtocol {
         OPEN_EXISTING(2),
         CREATE_DIRECTORY(2),
         OPEN_NEW(2),
-        REMOVE(2);
+        REMOVE(2),
+        IS_ENTROPY(1),
+        IS_FILE_CAPABILITY(1),
+        SET_TIMES(5);
 
         private final int arity;
 
@@ -395,10 +399,10 @@ public final class ProtosStandardFilesystemProtocol {
      *
      * <p>Like {@link #createOpenBridge()}, it is a lexical anchor captured once by the library
      * module, never a Prelude binding, public module member or capability slot, and it confers no
-     * authority. Each operation admits only a genuine Filesystem capability whose library binding
-     * was installed, refuses a backend that does not implement the required stronger contract
-     * before reaching it, and delegates to that capability's own Actor-local flows. Library policy
-     * stays in Protos source:
+     * authority. Filesystem operations admit only a genuine capability whose library binding
+     * was installed and refuse unsupported providers before reaching their Actor-local flows.
+     * File timestamp operations use the exact installed File flow; Entropy recognition only
+     * authenticates an explicitly supplied grant. Library policy stays in Protos source:
      *
      * <ul>
      *   <li>{@code support(filesystem)}: {@code -1} for a non-capability, {@code 0} for Core
@@ -406,7 +410,14 @@ public final class ProtosStandardFilesystemProtocol {
      *       mutations;
      *   <li>{@code isPath(value)}: whether {@code value} is a genuine Path;
      *   <li>{@code metadata}, {@code entries}, {@code openExisting} (strict reads);
-     *   <li>{@code createDirectory}, {@code openNew}, {@code remove} (mutations).
+     *   <li>{@code createDirectory}, {@code openNew}, {@code remove} (mutations);
+     *   <li>{@code isEntropy(value)}: whether {@code value} is an authentic Entropy grant of the
+     *       current Process and RootActor; it acquires no entropy and confers no authority;
+     *   <li>{@code isFileCapability(value)}: whether {@code value} is a genuine File with its
+     *       installed File flow;
+     *   <li>{@code setTimes(file, accessedSeconds, accessedNanoseconds, modifiedSeconds,
+     *       modifiedNanoseconds)}: one ordered descriptor-based timestamp mutation through that
+     *       File's own installed flow, never through a guest-overridable File slot.
      * </ul>
      */
     public static ProtosObjectValue createLibraryBridge() {
@@ -436,13 +447,32 @@ public final class ProtosStandardFilesystemProtocol {
             case CREATE_DIRECTORY -> "createDirectory";
             case OPEN_NEW -> "openNew";
             case REMOVE -> "remove";
+            case IS_ENTROPY -> "isEntropy";
+            case IS_FILE_CAPABILITY -> "isFileCapability";
+            case SET_TIMES -> "setTimes";
         };
     }
 
     private static Object libraryOperation(
             ProtosActivation activation, LibraryOperation operation, List<?> arguments) {
-        if (operation == LibraryOperation.IS_PATH) {
-            return arguments.get(0) instanceof ProtosPathValue;
+        switch (operation) {
+            case IS_PATH -> {
+                return arguments.get(0) instanceof ProtosPathValue;
+            }
+            case IS_ENTROPY -> {
+                return ProtosEntropyHostFacility.isAuthenticForRuntime(
+                        activation, arguments.get(0));
+            }
+            case IS_FILE_CAPABILITY -> {
+                return arguments.get(0) instanceof ProtosFileValue file
+                        && file.flowForRuntime() != null;
+            }
+            case SET_TIMES -> {
+                return setTimes(activation, arguments);
+            }
+            default -> {
+                // Filesystem operations follow.
+            }
         }
         ProtosFilesystemValue.LibraryBinding binding =
                 arguments.get(0) instanceof ProtosFilesystemValue filesystem
@@ -477,8 +507,33 @@ public final class ProtosStandardFilesystemProtocol {
             case CREATE_DIRECTORY -> binding.namespaceFlow().createDirectory(activation, path);
             case OPEN_NEW -> openFlow.open(activation, path, exclusiveWriteOptions());
             case REMOVE -> binding.namespaceFlow().remove(activation, path);
-            case SUPPORT, IS_PATH -> throw new AssertionError(operation);
+            case SUPPORT, IS_PATH, IS_ENTROPY, IS_FILE_CAPABILITY, SET_TIMES ->
+                    throw new AssertionError(operation);
         };
+    }
+
+    /*
+     * Admits only a genuine File with its installed flow and four exact native longs, then
+     * delegates to that flow, which owns ordering, capability and nanosecond-range checks.
+     */
+    private static Object setTimes(ProtosActivation activation, List<?> arguments) {
+        if (!(arguments.get(0) instanceof ProtosFileValue file)
+                || !(arguments.get(1) instanceof Long accessedSeconds)
+                || !(arguments.get(2) instanceof Long accessedNanoseconds)
+                || !(arguments.get(3) instanceof Long modifiedSeconds)
+                || !(arguments.get(4) instanceof Long modifiedNanoseconds)) {
+            return invalid(activation);
+        }
+        ProtosFileFlow flow = file.flowForRuntime();
+        if (flow == null) {
+            return invalid(activation);
+        }
+        return flow.setTimes(
+                activation,
+                accessedSeconds,
+                accessedNanoseconds,
+                modifiedSeconds,
+                modifiedNanoseconds);
     }
 
     /** The ordinary option tuple of one exclusive, write-only regular-file creation. */

@@ -30,7 +30,6 @@ import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.util.List;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
@@ -248,25 +247,8 @@ public final class ProtosPasswordArgon2Facility {
             return Boolean.FALSE;
         }
 
-        Optional<ProtosActor> actor =
-                activation.executionDomain().currentActorForRuntime();
-
-        if (actor.isEmpty()) {
-            return Boolean.FALSE;
-        }
-
-        Optional<ProtosProcessRuntime> process =
-                actor.orElseThrow().processForRuntime();
-
-        if (process.isEmpty()) {
-            return Boolean.FALSE;
-        }
-
-        ProtosProcessRuntime owner = process.orElseThrow();
-
         return bool(
-                actor.orElseThrow() == owner.rootActorForRuntime()
-                        && entropy.ownerForRuntime().orElse(null) == owner
+                ProtosEntropyHostFacility.ownedByCurrentRootActor(activation, entropy)
                         && !entropy.retiredForRuntime());
     }
 

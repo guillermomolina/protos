@@ -1,0 +1,148 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Temporary-resource naming, admission and acquisition custody of
+// std:io/files over a controlled provider and a deterministic Entropy grant
+// of the hosting Process. The JUnit harness binds `filesystem`, `entropy`,
+// `scenario`, `control` and `gate`, and verifies every backend effect.
+
+Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+
+parent: Path.relative().child("staging")
+zeros: "00000000000000000000000000000000"
+known: "00017f80abff10200a0b0c0d0e0f5aa5"
+
+requireIo: (future) => {
+    Assertions.signals(IOError, () => { future.value() })
+}
+
+requireInvalid: (future) => {
+    Assertions.signals(InvalidIOArgument, () => { future.value() })
+}
+
+observeCancelled: (future) => {
+    cancelled: false
+    Cancelled.handle(
+        () => {
+            future.value()
+            null
+        },
+        (error) => {
+            cancelled = true
+            null
+        }
+    )
+    cancelled
+}
+
+result: false
+
+if(scenario == "names") {
+    // All-zero octets keep all 32 leading zeroes.
+    created: Files.createTemporaryFile(filesystem, parent, entropy).value()
+    Assertions.require(created.slotNames().size() == 2)
+    Assertions.require(Paths.parent(created.path) == parent)
+    Assertions.require(Paths.name(created.path) == "tmp-" + zeros)
+    // Frozen: no slot can be replaced.
+    Assertions.signals(Error, () => { created.path = parent })
+    // The published File stays open and writable for its caller.
+    Assertions.require(created.file.write(Encoding.UTF8.encode("x")).value() === created.file)
+    created.file.close().value()
+
+    // Known octets, custom fragments, independent creation.
+    directory: Files.createTemporaryDirectory(
+        filesystem,
+        parent,
+        entropy,
+        prefix: "",
+        suffix: ".d"
+    ).value()
+    Assertions.require(Paths.name(directory) == known + ".d")
+    other: Files.createTemporaryFile(filesystem, parent, entropy, prefix: "a-", suffix: ".tmp").value()
+    Assertions.require(Paths.name(other.path) == "a-" + zeros + ".tmp")
+    Assertions.require(other.file !== created.file)
+    other.file.close().value()
+    result = true
+}
+
+if(scenario == "invalid") {
+    for(fragment in Array("a/b", "a\\b", "a:b", "a\u{0}b", 1, null, Path.relative())) {
+        requireInvalid(Files.createTemporaryFile(filesystem, parent, entropy, prefix: fragment))
+        requireInvalid(Files.createTemporaryFile(filesystem, parent, entropy, suffix: fragment))
+        requireInvalid(Files.createTemporaryDirectory(filesystem, parent, entropy, prefix: fragment))
+        requireInvalid(Files.createTemporaryDirectory(filesystem, parent, entropy, suffix: fragment))
+    }
+    fakeEntropy: { bytes: (count) => { null } }
+    for(candidate in Array(null, 1, fakeEntropy, filesystem)) {
+        requireInvalid(Files.createTemporaryFile(filesystem, parent, candidate))
+        requireInvalid(Files.createTemporaryDirectory(filesystem, parent, candidate))
+    }
+    requireInvalid(Files.createTemporaryFile(filesystem, "staging", entropy))
+    result = true
+}
+
+if(scenario == "unsupported") {
+    requireIo(Files.createTemporaryFile(filesystem, parent, entropy))
+    requireIo(Files.createTemporaryDirectory(filesystem, parent, entropy))
+    result = true
+}
+
+if(scenario == "collision") {
+    requireIo(Files.createTemporaryFile(filesystem, parent, entropy))
+    requireIo(Files.createTemporaryDirectory(filesystem, parent, entropy))
+    result = true
+}
+
+if(scenario == "entropyFailure") {
+    requireIo(Files.createTemporaryFile(filesystem, parent, entropy))
+    requireIo(Files.createTemporaryDirectory(filesystem, parent, entropy))
+    result = true
+}
+
+if(scenario == "retiredEntropy") {
+    entropy.close().value()
+    Assertions.signals(IOLifecycleError, () => {
+        Files.createTemporaryFile(filesystem, parent, entropy).value()
+    })
+    Assertions.signals(IOLifecycleError, () => {
+        Files.createTemporaryDirectory(filesystem, parent, entropy).value()
+    })
+    result = true
+}
+
+if(scenario == "cancelPending") {
+    future: Files.createTemporaryFile(filesystem, parent, entropy)
+    control.future: future
+    // The backend resolves `gate` while acquisition is pending. The harness
+    // covers both sides of the exclusive creation's commitment boundary.
+    gate.value()
+    future.cancel()
+    result = observeCancelled(future)
+}
+
+if(scenario == "cancelReady") {
+    future: Files.createTemporaryFile(filesystem, parent, entropy)
+    control.future: future
+    gate.value()
+    // The acquisition succeeds while this parent owns Actor execution. The
+    // child is ready but has not resumed its suspended acquisition observation.
+    control.completeAcquisition()
+    future.cancel()
+    result = observeCancelled(future)
+}
+
+result

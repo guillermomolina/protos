@@ -27,10 +27,15 @@
 //! Multi-step operations keep completed steps after a failure or
 //! cancellation: nothing is rolled back, retried or claimed to be atomic, and
 //! no tree snapshot or stable entry identity is promised.
+//!
+//! Temporary entries need an explicitly supplied Entropy capability; no
+//! ambient randomness, Clock or current time is ever used. Timestamps are set
+//! only through an already acquired File, never by pathname.
 
 Paths: import("std:io/paths")
 Traversal: import("./internal/Traversal.protos")
 Glob: import("./internal/Glob.protos")
+TemporaryNames: import("./internal/TemporaryNames.protos")
 
 // The runtime-provisioned private library bridge is captured here and is not
 // module surface. It confers no authority: every operation still needs a
@@ -68,6 +73,12 @@ requireProvider: (filesystem, level) => {
 
 requirePath: (path) => {
     bridge.isPath(path).ifFalse(() => {
+        invalid()
+    })
+}
+
+requireEntropy: (entropy) => {
+    bridge.isEntropy(entropy).ifFalse(() => {
         invalid()
     })
 }
@@ -272,6 +283,58 @@ copyFileOf: (sourceFilesystem, source, targetFilesystem, target, limit) => {
         release(sourceFuture, sourceFile)
     })
     total
+}
+
+// Exclusively creates one regular file and publishes the frozen `{path, file}`
+// result. Ownership of the File transfers to the caller only after that
+// result exists: until then any abnormal exit, including cancellation while
+// the acquisition is pending, closes an acquired or late File. The generated
+// pathname is never deleted as compensation.
+temporaryFileOf: (filesystem, temporaryPath) => {
+    openFuture: null
+    file: null
+    transferred: false
+
+    (() => {
+        openFuture = bridge.openNew(filesystem, temporaryPath)
+        file = openFuture.value()
+        created: {
+            path: temporaryPath
+            file: file
+        }
+        published: created.freeze()
+        // Nothing below suspends: the transfer and the return are final.
+        transferred = true
+        published
+    }).ensure(() => {
+        transferred.ifFalse(() => {
+            release(openFuture, file)
+        })
+    })
+}
+
+// The exact native timespec of one Integer of epoch nanoseconds, or null when
+// its whole seconds cannot be represented by the native provider. `div`
+// truncates toward zero, so a negative remainder borrows one second.
+minimumSeconds: -9223372036854775807 - 1
+maximumSeconds: 9223372036854775807
+
+timespecOf: (epochNanoseconds) => {
+    whole: epochNanoseconds.div(1000000000)
+    fraction: epochNanoseconds % 1000000000
+    if(fraction < 0) {
+        whole = whole - 1
+        fraction = fraction + 1000000000
+    }
+    result: null
+    if((whole >= minimumSeconds) && (whole <= maximumSeconds)) {
+        pair: {
+            seconds: whole
+            nanoseconds: fraction
+        }
+        result = pair.freeze()
+    }
+    result
 }
 
 // True when `inner` is `outer` or one of its descendants by exact components.
@@ -727,4 +790,77 @@ this.glob: (fs, root, pattern, maxDepth: 256, maxEntries: 1000000) => {
         requireProvider(fs, strictReads)
         Traversal.glob(Glob, entriesOf, fs, root, compiled, maxDepth, maxEntries)
     }).future()
+}
+
+/// Answers a Future of a frozen object with exactly `path`, the generated
+/// Path, and `file`, a live writable File of a new regular file created
+/// exclusively below `parent` in `filesystem`. The name is `prefix`, then 32
+/// lowercase hexadecimal characters of 16 octets requested from the explicit
+/// `entropy` capability, then `suffix`, and must be one portable Path
+/// component. Exactly one creation is attempted: a collision fails the Future
+/// and the existing entry is never changed. The caller owns the File and its
+/// removal; nothing is deleted automatically and no private permissions are
+/// promised.
+this.createTemporaryFile: (fs, parent, entropy, prefix: "tmp-", suffix: "") => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(parent)
+        requireEntropy(entropy)
+        TemporaryNames.require(prefix, suffix)
+        requireProvider(fs, mutations)
+        temporaryFileOf(fs, TemporaryNames.child(parent, entropy, prefix, suffix))
+    }).future()
+}
+
+/// Answers a Future of the generated Path of a new directory created
+/// exclusively below `parent` in `filesystem`, named as by
+/// `createTemporaryFile`. Exactly one creation is attempted: an existing
+/// entry of any kind is a collision that fails the Future unchanged. Parents
+/// are never created and nothing is removed automatically.
+this.createTemporaryDirectory: (fs, parent, entropy, prefix: "tmp-", suffix: "") => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(parent)
+        requireEntropy(entropy)
+        TemporaryNames.require(prefix, suffix)
+        requireProvider(fs, mutations)
+        temporaryPath: TemporaryNames.child(parent, entropy, prefix, suffix)
+        createDirectoryOf(fs, temporaryPath, false)
+        temporaryPath
+    }).future()
+}
+
+/// Answers a Future that sets the access and modification timestamps of the
+/// resource already selected by the writable `file` to the exact Integer
+/// epoch nanoseconds given, which may be negative, and answers `file`. The
+/// operation is ordered with the File's other operations, uses the File's
+/// own resource rather than any pathname, and never uses the current time.
+/// A provider that does not support it, or cannot represent the decomposed
+/// seconds, fails the Future with IOError. The Linux provider requires exact
+/// readback of both timestamps; a failure after commitment may leave them changed.
+this.setTimes: (file, accessedEpochNanoseconds, modifiedEpochNanoseconds) => {
+    admitted: bridge.isFileCapability(file) &&
+        Integer.recognizes(accessedEpochNanoseconds) &&
+        Integer.recognizes(modifiedEpochNanoseconds)
+    result: null
+    if(!admitted) {
+        result = (() => { invalid() }).future()
+    } else {
+        accessed: timespecOf(accessedEpochNanoseconds)
+        modified: timespecOf(modifiedEpochNanoseconds)
+        if((accessed === null) || (modified === null)) {
+            result = (() => { failed() }).future()
+        } else {
+            // The File's own ordered operation Future: no source Task delays
+            // its admission to the File queue.
+            result = bridge.setTimes(
+                file,
+                accessed.seconds,
+                accessed.nanoseconds,
+                modified.seconds,
+                modified.nanoseconds
+            )
+        }
+    }
+    result
 }

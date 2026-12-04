@@ -20,7 +20,7 @@ import java.util.Objects;
 
 /**
  * Resource-backed operations of one {@link ProtosFileFlow}: read, write, seekToEnd, size,
- * truncate and sync. Each starts the backend call for an already ordered request and settles its
+ * truncate, sync and timestamp mutation. Each starts the backend call for an already ordered request and settles its
  * completion.
  *
  * <p>Ordering, the logical cursor, write retention and the lifecycle stay in {@link
@@ -330,6 +330,39 @@ final class ProtosFileFlowResourceCalls {
                                     new ProtosFileFlow.SyncCompletion() {
                                         @Override
                                         public boolean commitDurability() {
+                                            return request.operation.commit();
+                                        }
+
+                                        @Override
+                                        public void succeeded() {
+                                            settle(request, () -> completeChange(request));
+                                        }
+
+                                        @Override
+                                        public void failed() {
+                                            settleFailure(request);
+                                        }
+                                    }));
+        } catch (RuntimeException backendFailure) {
+            flow.failIo(request);
+            flow.finish(request);
+        }
+    }
+
+    void startSetTimes(ProtosFileFlow.Request request) {
+        ProtosFileFlow.Times times = request.times;
+        try {
+            flow.setCancellation(
+                    request,
+                    ((ProtosFileFlow.TimestampResource) flow.resource)
+                            .setTimes(
+                                    times.accessedSeconds(),
+                                    times.accessedNanoseconds(),
+                                    times.modifiedSeconds(),
+                                    times.modifiedNanoseconds(),
+                                    new ProtosFileFlow.ChangeCompletion() {
+                                        @Override
+                                        public boolean commitChange() {
                                             return request.operation.commit();
                                         }
 

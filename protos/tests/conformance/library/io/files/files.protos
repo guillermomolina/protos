@@ -38,6 +38,16 @@ fakeFilesystem: {
 }
 DelegatingPath: Path {}
 
+// Values that are neither genuine Entropy grants nor genuine Files.
+fakeEntropy: {
+    bytes: (count) => { null }
+    close: () => { null }
+}
+fakeFile: {
+    write: (bytes) => { null }
+    close: () => { null }
+}
+
 requireInvalid: (future) => {
     Assertions.signals(InvalidIOArgument, () => { future.value() })
     null
@@ -47,22 +57,20 @@ publicNames: Array(
     "readAllBytes", "writeAllBytes", "readAllText", "writeAllText",
     "createDirectory", "createDirectories", "metadata", "exists", "isFile",
     "isDirectory", "isLink", "writeNewBytes", "writeNewText", "copy",
-    "copyTree", "removeTree", "walk", "glob"
+    "copyTree", "removeTree", "walk", "glob", "createTemporaryFile",
+    "createTemporaryDirectory", "setTimes"
 )
 
 tests: [
-    Test("the module surface is exactly eighteen operations", () => {
-        Assertions.require(Files.slotNames().size() == 18)
+    Test("the module surface is exactly twenty-one operations", () => {
+        Assertions.require(Files.slotNames().size() == 21)
         for(name in publicNames) {
             Assertions.require(Files.hasSlot(name))
-        }
-        for(name in Array("createTemporaryFile", "createTemporaryDirectory", "setTimes")) {
-            Assertions.require(!Files.hasSlot(name))
         }
         null
     }),
     Test("the private bridge and helpers are not reachable", () => {
-        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "Paths", "metadataOf", "copyFileOf", "createDirectoryOf", "failed", "invalid")) {
+        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "TemporaryNames", "Paths", "metadataOf", "copyFileOf", "createDirectoryOf", "temporaryFileOf", "timespecOf", "requireEntropy", "isEntropy", "isFileCapability", "failed", "invalid")) {
             Assertions.require(!Files.hasSlot(hidden))
         }
         null
@@ -85,6 +93,55 @@ tests: [
             requireInvalid(Files.walk(candidate, path, (p, k) => { true }))
             requireInvalid(Files.glob(candidate, path, "*"))
         }
+        null
+    }),
+    Test("temporary operations admit only genuine Filesystems", () => {
+        for(candidate in Array(null, 1, "fs", fakeFilesystem, Path.relative())) {
+            requireInvalid(Files.createTemporaryFile(candidate, Path.relative(), fakeEntropy))
+            requireInvalid(Files.createTemporaryDirectory(candidate, Path.relative(), fakeEntropy))
+        }
+        null
+    }),
+    Test("temporary operations admit only genuine Paths and Entropy", () => {
+        // Admission order: the Filesystem is refused first, so these only
+        // prove that no fake capability is ever accepted.
+        for(candidate in Array(null, 1, "path", DelegatingPath, fakeEntropy)) {
+            requireInvalid(Files.createTemporaryFile(fakeFilesystem, candidate, fakeEntropy))
+            requireInvalid(Files.createTemporaryFile(fakeFilesystem, Path.relative(), candidate))
+            requireInvalid(Files.createTemporaryDirectory(fakeFilesystem, candidate, fakeEntropy))
+            requireInvalid(Files.createTemporaryDirectory(fakeFilesystem, Path.relative(), candidate))
+        }
+        null
+    }),
+    Test("temporary operations have the exact named-argument signatures", () => {
+        requireInvalid(Files.createTemporaryFile(fakeFilesystem, Path.relative(), fakeEntropy, prefix: "a", suffix: "b"))
+        requireInvalid(Files.createTemporaryDirectory(fakeFilesystem, Path.relative(), fakeEntropy, suffix: ".d", prefix: ""))
+        Assertions.signals(Error, () => {
+            Files.createTemporaryFile(fakeFilesystem, Path.relative(), fakeEntropy, mode: 448)
+        })
+        Assertions.signals(Error, () => {
+            Files.createTemporaryDirectory(fakeFilesystem, Path.relative(), fakeEntropy, retries: 3)
+        })
+        null
+    }),
+    Test("setTimes admits only genuine Files", () => {
+        for(candidate in Array(null, 1, "file", fakeFile, fakeFilesystem, Path.relative())) {
+            requireInvalid(Files.setTimes(candidate, 0, 0))
+        }
+        null
+    }),
+    Test("setTimes never signals synchronously for invalid arguments", () => {
+        // Each call answers a failed Future instead of signalling here.
+        requireInvalid(Files.setTimes(fakeFile, 1.5, "now"))
+        requireInvalid(Files.setTimes(fakeFile, 0, 1.0))
+        requireInvalid(Files.setTimes(fakeFile, null, 0))
+        requireInvalid(Files.setTimes(fakeFile, true, false))
+        null
+    }),
+    Test("setTimes has the exact positional signature", () => {
+        Assertions.signals(Error, () => {
+            Files.setTimes(fakeFile, 0, 0, now: true)
+        })
         null
     }),
     Test("text encoding fails synchronously before any capability is used", () => {

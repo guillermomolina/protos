@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosFileFlow;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import java.io.IOException;
@@ -275,6 +276,9 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                         "_coreFilesystemOpenMethod",
                         "_coreFilesystemOpenBridge",
                         "_filesystemLibraryBridge",
+                        "isEntropy",
+                        "isFileCapability",
+                        "setTimes",
                         "_coreNetworkListenBridge",
                         "_coreNetworkListenMissing")) {
             assertTrue(
@@ -502,6 +506,32 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                 "a Filesystem capability must delegate directly to Object");
         assertNativeSelectors("Filesystem", filesystem, Set.of("replace", "remove", "entries"));
         assertSourceBacked(filesystem, "open");
+        ProtosObjectValue file =
+                ProtosStandardFileProtocol.create(
+                        prelude.bytesPrototypeForRuntime(),
+                        prelude.newModuleActivation(),
+                        new ProtosFileFlow.ReadableResource() {
+                            @Override
+                            public ProtosFileFlow.Cancellation readAt(
+                                    long position,
+                                    int maxBytes,
+                                    ProtosFileFlow.ReadCompletion completion) {
+                                completion.failed();
+                                return () -> {};
+                            }
+
+                            @Override
+                            public void close(
+                                    ProtosFileFlow.CloseCompletion completion) {
+                                completion.succeeded();
+                            }
+                        },
+                        new ProtosFileFlow.Capabilities(
+                                true, false, false, false, false, false));
+        assertEquals(Set.of("read", "close"), file.localSlotsSnapshot().keySet());
+        for (String privateSelector : List.of("setTimes", "isEntropy", "isFileCapability")) {
+            assertFalse(file.hasLocalSlot(privateSelector));
+        }
         assertNativeSelectors(
                 "TcpListener",
                 prelude.tcpListenerPrototypeForRuntime(),

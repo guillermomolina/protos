@@ -779,7 +779,7 @@ and importing it acquires no Filesystem, Process or other grant. Every
 operation receives each Filesystem capability and Path explicitly. Its module
 surface is exactly the four whole-file operations `readAllBytes`,
 `writeAllBytes`, `readAllText` and `writeAllText`, whose contracts are
-unchanged, and the fourteen operations of this section.
+unchanged, and the seventeen operations of this section (21 operations total).
 
 **Argument admission.** A Filesystem argument must be a genuine
 host-provisioned Filesystem capability and a Path argument a genuine Path
@@ -900,10 +900,75 @@ costs at most the product of the pattern and name lengths, never exponential
 backtracking, and a directory below which no remaining pattern position could
 match is not read.
 
+**Temporary entries.** `createTemporaryFile(fs, parent, entropy, prefix: "tmp-",
+suffix: "")` answers a fresh Future of a frozen ordinary object containing
+exactly `path`, the generated genuine Path, and `file`, the exact acquired live
+writable File. `createTemporaryDirectory(fs, parent, entropy, prefix: "tmp-",
+suffix: "")` answers a fresh Future of the generated Path. Both require a
+genuine Filesystem, genuine parent Path, an explicitly supplied genuine Entropy
+capability and genuine String fragments. Before requesting entropy or performing
+any filesystem effect, they admit all arguments and require a mutable provider.
+They validate the complete name shape with a placeholder of exactly 32
+hexadecimal characters: it must be one portable Path component (§20.2.1).
+Slash, backslash, colon and NUL in either fragment are invalid; empty fragments
+are valid and no fragment is trimmed, normalized, interpreted or split.
+
+Each invocation requests exactly 16 random bytes through `entropy.bytes(16)`,
+encodes every byte as two lowercase hexadecimal characters preserving leading
+zeroes, and constructs `prefix + hex + suffix` below `parent` using Path
+operations. It attempts exactly one exclusive creation. Any occupied name is a
+collision that fails with `IOError` without changing the existing entry; no
+retry, predictable alternative or implicit parent creation occurs. Entropy
+failure causes no filesystem effect. A genuine retired Entropy remains genuine
+and fails through its normal operational failure contract.
+
+These are named staging resources: neither operation guarantees private
+permissions or automatic deletion. The temporary File operation retains the
+exact acquisition Future until it can publish its frozen result. On abnormal
+exit before ownership transfer it cancels and observes a pending acquisition
+and closes an acquired or late successful File, without deleting its pathname.
+Ownership transfers only after result construction and freezing, immediately
+before the final non-suspending return; no further suspension or child Task is
+introduced on that path. The cancellation resume boundary in
+`../concurrency/FUTURES_AND_TASKS.md` remains authoritative. Successful
+publication leaves the File open: the caller owns closure and explicit removal.
+
+**Explicit timestamps.** `setTimes(file, accessedEpochNanoseconds,
+modifiedEpochNanoseconds)` answers a fresh Future resolving to the exact
+supplied File. The receiver must be a genuine bound writable File and both
+timestamps genuine Integers; inadmissible arguments fail with a fresh
+`InvalidIOArgument`. Negative values are valid. Each timestamp is decomposed
+exactly into floor seconds and a nanosecond remainder in `[0, 999999999]`, so
+`timestamp = seconds * 1000000000 + nanoseconds`. The entire timestamp need not
+fit a signed native long; only the decomposed seconds must. An unrepresentable
+seconds value fails with `IOError` before any effect, without Float conversion,
+clamping or truncation.
+
+The operation enters the existing File queue synchronously after admission and
+decomposition and returns that operation's Future. It shares ordering,
+commitment, cancellation, close and revocation with other File operations,
+requires no known logical position and changes neither position nor contents.
+It mutates the selected resource by descriptor, never by resolving its former
+pathname: rename or replacement does not retarget it. Optional timestamp
+support is required independently of writable authority; unsupported providers
+fail before invoking a backend. There is no implicit Clock, current time,
+omitted timestamp, new public Core File selector or additional authority.
+
+The Linux confined read-write provider makes one descriptor-based native
+mutation and verifies both stored timestamp pairs by `fstat` of that same
+descriptor. It requires exact readback of all four components: a provider that
+clamps or coarsens the values fails with `IOError` rather than claiming success.
+This conservative policy may refuse precision that a coarser provider cannot
+preserve; permitted precision quantization is not required. Verification is not
+a transaction: mismatch or observation failure after commitment may leave
+changed timestamps. Nothing is restored, retried or rolled back. Other current
+providers do not support timestamp mutation.
+
 **Partial progress and custody.** Multi-step operations are not atomic: after
 a failure or cancellation, completed directory creations, written chunks,
 copied files and removals remain, and nothing is rolled back, retried or
-deleted by pathname. Every File acquired by an operation is closed by it; when
+deleted by pathname. Except for a successfully published temporary File, every
+File acquired by an operation is closed by it; when
 cancellation or failure wins while an acquisition is pending, the operation
 retains and observes that acquisition and closes a late File. These
 operations observe a live namespace: they provide no tree snapshot, no stable
@@ -920,10 +985,6 @@ reads only.
 lexical subtree of one capability; the authority boundary is the capability
 itself (§20.1). These operations never widen it: they never follow links,
 cross mounts or reach entries outside the capability.
-
-The temporary-entry and timestamp-setting operations of D276-L2-R1
-(`createTemporaryFile`, `createTemporaryDirectory` and `setTimes`) are not part
-of this revision.
 
 ---
 ## 21. URL and Path

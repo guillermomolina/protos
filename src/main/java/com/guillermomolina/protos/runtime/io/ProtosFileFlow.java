@@ -1,4 +1,19 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
 package com.guillermomolina.protos.runtime;
 
 import java.util.ArrayDeque;
@@ -112,6 +127,30 @@ public final class ProtosFileFlow {
         Cancellation sync(SyncCompletion completion);
     }
 
+    /**
+     * Optional descriptor-based timestamp mutation of the already selected resource, used only
+     * by the private Standard Library bridge. It is never advertised as a public File selector
+     * and confers nothing by itself: the flow also requires the File's own writable capability.
+     * The components are one access and one modification timespec, each nanosecond component in
+     * {@code [0, 999999999]}. The backend calls {@link ChangeCompletion#commitChange()}
+     * immediately before the mutation and may proceed only when it answers true.
+     */
+    public interface TimestampResource extends Resource {
+        Cancellation setTimes(
+                long accessedSeconds,
+                long accessedNanoseconds,
+                long modifiedSeconds,
+                long modifiedNanoseconds,
+                ChangeCompletion completion);
+    }
+
+    /** One immutable explicit access/modification timespec pair. */
+    record Times(
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds) {}
+
     /** Stable public capability shape for one File lifetime. */
     public record Capabilities(
             boolean readable,
@@ -139,9 +178,11 @@ public final class ProtosFileFlow {
         SEEK_END,
         SIZE,
         TRUNCATE,
-        SYNC
+        SYNC,
+        SET_TIMES
     }
 
+    private static final long NANOSECONDS_PER_SECOND = 1_000_000_000L;
     private static final int DEFAULT_MAX_RETAINED_WRITE_BYTES = 1024 * 1024;
     private static final Object ZERO = ProtosNumericValueSupport.integer(0L);
 
@@ -324,6 +365,39 @@ public final class ProtosFileFlow {
         return enqueue(new Request(Kind.SYNC, begin(activation), null, null));
     }
 
+    /**
+     * Ordered descriptor-based timestamp mutation for the private Standard Library bridge. It
+     * needs no known logical position and never changes it. Read-only Files and resources without
+     * {@link TimestampResource} support fail with IOError before any backend call.
+     */
+    public ProtosFutureValue setTimes(
+            ProtosActivation activation,
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds) {
+        check(activation);
+        if (!validNanoseconds(accessedNanoseconds) || !validNanoseconds(modifiedNanoseconds)) {
+            return invalidFuture(activation);
+        }
+        if (!capabilities.writable() || !(resource instanceof TimestampResource)) {
+            return ioFailedFuture(activation);
+        }
+        return enqueue(
+                new Request(
+                        Kind.SET_TIMES,
+                        begin(activation),
+                        new Times(
+                                accessedSeconds,
+                                accessedNanoseconds,
+                                modifiedSeconds,
+                                modifiedNanoseconds)));
+    }
+
+    private static boolean validNanoseconds(long nanoseconds) {
+        return nanoseconds >= 0 && nanoseconds < NANOSECONDS_PER_SECOND;
+    }
+
     /** Standard committed-at-invocation Closable lifecycle. */
     public ProtosFutureValue close(ProtosActivation activation) {
         check(activation);
@@ -388,6 +462,7 @@ public final class ProtosFileFlow {
             case SIZE -> resourceCalls.startSize(request);
             case TRUNCATE -> resourceCalls.startTruncate(request);
             case SYNC -> resourceCalls.startSync(request);
+            case SET_TIMES -> resourceCalls.startSetTimes(request);
         }
     }
 
@@ -532,7 +607,7 @@ public final class ProtosFileFlow {
     private static boolean requiresKnownPosition(Kind kind) {
         return switch (kind) {
             case READ, WRITE, POSITION, SEEK_BY -> true;
-            case SEEK, SEEK_END, SIZE, TRUNCATE, SYNC -> false;
+            case SEEK, SEEK_END, SIZE, TRUNCATE, SYNC, SET_TIMES -> false;
         };
     }
 
@@ -614,6 +689,8 @@ public final class ProtosFileFlow {
         /* The exact semantic Integer argument, if any. */
         final Object number;
         final byte[] bytes;
+        /* The explicit timespec pair of a timestamp mutation, otherwise null. */
+        final Times times;
         boolean started;
         boolean cancellationRequested;
         Cancellation cancellation;
@@ -628,6 +705,15 @@ public final class ProtosFileFlow {
             this.operation = operation;
             this.number = number;
             this.bytes = bytes;
+            this.times = null;
+        }
+
+        Request(Kind kind, ProtosIoOperation operation, Times times) {
+            this.kind = kind;
+            this.operation = operation;
+            this.number = null;
+            this.bytes = null;
+            this.times = Objects.requireNonNull(times, "times");
         }
     }
 }

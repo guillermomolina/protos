@@ -261,6 +261,28 @@ concurrent changes may affect later steps. See
 [`examples/filesystem/library-files.protos`](../../protos/examples/filesystem/library-files.protos)
 and the [`std:io/files` reference](library/io.md#confined-file-and-tree-operations).
 
+`Files.createTemporaryFile(filesystem, parent, entropy)` and
+`Files.createTemporaryDirectory(filesystem, parent, entropy)` additionally
+require an explicitly supplied Entropy grant (`--allow-entropy`). They attempt
+one exclusive creation with a name containing exactly 32 lowercase hexadecimal
+characters from 16 random bytes; optional `prefix:` and `suffix:` must preserve
+one portable component. A collision fails without retrying. The File operation
+answers a frozen `{path, file}` record; the caller owns the live File, closure
+and removal. Neither operation promises private permissions or automatic
+deletion. Before publication the helper closes an acquired or late File on
+cancellation, while leaving its pathname intact.
+
+`Files.setTimes(file, accessedEpochNanoseconds, modifiedEpochNanoseconds)`
+uses explicit exact Integer timestamps, including negative values, without a
+Clock or implicit current time. Exact decomposition checks native seconds,
+not whether the original nanoseconds fit 64 bits. It shares File ordering and
+commitment, preserves the cursor and acts on the selected descriptor even if
+the old pathname is replaced. Writable authority and optional provider support
+are required. Linux checks exact readback and fails on clamping or unsupported
+precision; after commitment a failure can leave changed timestamps without
+rollback. These are Standard Library operations, with no new public Core
+selectors. See the [temporary resources reference](library/io.md#temporary-resources-and-explicit-timestamps).
+
 Because the grant belongs to the Process, a future Protos shell running many
 commands inside one authorized session can hand the same capability to each
 in-Process command explicitly, without prompting per operation. Child Protos

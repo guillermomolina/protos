@@ -348,6 +348,32 @@ final class ProtosLinuxConfinedFilesystemSecurityTest {
     }
 
     @Test
+    void setTimesNeverFollowsAPathnameSwappedForAnOutsideLink() throws Exception {
+        Path root = temporary.resolve("root");
+        Path outside = temporary.resolve("outside");
+        Files.createDirectories(root.resolve("d"));
+        Files.createDirectories(outside);
+        Files.writeString(root.resolve("d/f"), "inside");
+        Path secret = Files.writeString(outside.resolve("secret"), "secret");
+        List<java.time.Instant> secretBefore = storedTimes(secret);
+        try (var backend = provision(root)) {
+            Opened file = open(backend, options(false, true, null, false), "d", "f");
+            Files.move(root.resolve("d/f"), root.resolve("d/kept"));
+            createSymlinkOrSkip(root.resolve("d/f"), secret);
+
+            // The outcome depends on host precision; the target never does.
+            setTimes(file, 1_234_567_890L, 0L, 1_234_567_890L, 0L);
+            assertEquals(secretBefore, storedTimes(secret), "nothing outside changes");
+            assertTrue(Files.isSymbolicLink(root.resolve("d/f")));
+            assertEquals(
+                    java.time.Instant.ofEpochSecond(1_234_567_890L),
+                    Files.getLastModifiedTime(root.resolve("d/kept")).toInstant(),
+                    "the selected descriptor was the target");
+            close(file);
+        }
+    }
+
+    @Test
     void anAlreadySelectedEntryStaysTheObservationTargetAfterARename() throws Exception {
         assumeConfinementPrimitives();
         Path root = temporary.resolve("root");

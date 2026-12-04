@@ -22,7 +22,7 @@ unchanged: filesystem.slotNames().size() == 4
 for(name in Array("open", "replace", "remove", "entries")) {
     unchanged = unchanged && filesystem.hasSlot(name)
 }
-for(hidden in Array("metadata", "createDirectory", "glob", "walk", "_filesystemLibraryBridge")) {
+for(hidden in Array("metadata", "createDirectory", "glob", "walk", "createTemporaryFile", "createTemporaryDirectory", "setTimes", "isEntropy", "isFileCapability", "_filesystemLibraryBridge")) {
     unchanged = unchanged && !filesystem.hasSlot(hidden)
 }
-unchanged && !Files.hasSlot("_filesystemLibraryBridge") && (Files.slotNames().size() == 18)
+unchanged && !Files.hasSlot("_filesystemLibraryBridge") && Files.hasSlot("setTimes") && (Files.slotNames().size() == 21)

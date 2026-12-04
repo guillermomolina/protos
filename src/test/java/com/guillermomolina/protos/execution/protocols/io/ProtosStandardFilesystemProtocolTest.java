@@ -325,7 +325,10 @@ class ProtosStandardFilesystemProtocolTest {
                         "openExisting",
                         "createDirectory",
                         "openNew",
-                        "remove"),
+                        "remove",
+                        "isEntropy",
+                        "isFileCapability",
+                        "setTimes"),
                 bridge.localSlotsSnapshot().keySet());
         assertEquals(
                 Set.of("open", "replace", "remove", "entries"),
@@ -449,6 +452,199 @@ class ProtosStandardFilesystemProtocolTest {
                 x,
                 (ProtosFutureValue)
                         invoke(x, bridge, "metadata", filesystem, new ProtosStringValue("f")));
+    }
+
+    @Test
+    void libraryBridgeRecognizesOnlyGenuineFilesAndEntropy() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        TimesResource resource = new TimesResource();
+        ProtosObjectValue file = timesFile(x, resource, true);
+        assertSame(Boolean.TRUE, invoke(x, bridge, "isFileCapability", file));
+        for (Object nonFile :
+                List.of(
+                        new ProtosObjectValue(ProtosObjectValue.rootObject()),
+                        new ProtosObjectValue(file),
+                        new ProtosFileValue(),
+                        x.filesystem,
+                        path(x.prelude, "a"),
+                        new ProtosStringValue("file"))) {
+            assertSame(Boolean.FALSE, invoke(x, bridge, "isFileCapability", nonFile));
+            assertSame(Boolean.FALSE, invoke(x, bridge, "isEntropy", nonFile));
+        }
+        assertSame(Boolean.FALSE, invoke(x, bridge, "isEntropy", file));
+        assertThrows(
+                IllegalStateException.class,
+                () -> ((ProtosFileValue) file).bindFlowForRuntime(
+                        ((ProtosFileValue) file).flowForRuntime()),
+                "the File flow is bound exactly once");
+        // Wrong arity and wrong receivers never reach a backend.
+        assertInvalid(x, (ProtosFutureValue) invoke(x, bridge, "isFileCapability"));
+        assertInvalid(x, (ProtosFutureValue) invoke(x, bridge, "setTimes", file, 0L, 0L, 0L));
+        assertInvalid(
+                x,
+                (ProtosFutureValue)
+                        ProtosInvocation.invokeMessage(
+                                new ProtosObjectValue(bridge),
+                                "setTimes",
+                                List.of(file, 0L, 0L, 0L, 0L),
+                                x.activation));
+        assertTrue(resource.times.isEmpty());
+    }
+
+    @Test
+    void libraryBridgeSetTimesAdmitsOnlyExactNativeComponents() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        TimesResource resource = new TimesResource();
+        ProtosObjectValue file = timesFile(x, resource, true);
+        for (Object nonFile :
+                List.of(
+                        new ProtosObjectValue(file),
+                        new ProtosFileValue(),
+                        x.filesystem,
+                        new ProtosStringValue("file"))) {
+            assertInvalid(
+                    x, (ProtosFutureValue) invoke(x, bridge, "setTimes", nonFile, 0L, 0L, 0L, 0L));
+        }
+        for (Object component :
+                List.of(1.0d, new ProtosStringValue("1"), Boolean.TRUE, ProtosNullValue.INSTANCE)) {
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue) invoke(x, bridge, "setTimes", file, component, 0L, 0L, 0L));
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue) invoke(x, bridge, "setTimes", file, 0L, component, 0L, 0L));
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue) invoke(x, bridge, "setTimes", file, 0L, 0L, component, 0L));
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue) invoke(x, bridge, "setTimes", file, 0L, 0L, 0L, component));
+        }
+        for (long nanoseconds : new long[] {-1L, 1_000_000_000L, Long.MIN_VALUE, Long.MAX_VALUE}) {
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue)
+                            invoke(x, bridge, "setTimes", file, 0L, nanoseconds, 0L, 0L));
+            assertInvalid(
+                    x,
+                    (ProtosFutureValue)
+                            invoke(x, bridge, "setTimes", file, 0L, 0L, 0L, nanoseconds));
+        }
+        assertTrue(resource.times.isEmpty());
+
+        ProtosFutureValue set =
+                (ProtosFutureValue)
+                        invoke(
+                                x,
+                                bridge,
+                                "setTimes",
+                                file,
+                                Long.MIN_VALUE,
+                                999_999_999L,
+                                Long.MAX_VALUE,
+                                0L);
+        assertArrayEquals(
+                new long[] {Long.MIN_VALUE, 999_999_999L, Long.MAX_VALUE, 0L},
+                resource.times.remove());
+        ProtosFileFlow.ChangeCompletion completion = resource.completions.remove();
+        assertTrue(completion.commitChange());
+        completion.succeeded();
+        assertSame(file, set.resolvedValue().orElseThrow(), "resolves to the exact File");
+    }
+
+    @Test
+    void libraryBridgeSetTimesRequiresWritableTimestampSupport() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        TimesResource readOnlyResource = new TimesResource();
+        ProtosObjectValue readOnly = timesFile(x, readOnlyResource, false);
+        assertIoError(
+                x, (ProtosFutureValue) invoke(x, bridge, "setTimes", readOnly, 0L, 0L, 0L, 0L));
+        assertTrue(readOnlyResource.times.isEmpty(), "read-only access never gains timestamps");
+
+        WriteOnlyResource unsupported = new WriteOnlyResource();
+        ProtosObjectValue plain =
+                ProtosStandardFileProtocol.create(
+                        x.prelude.bytesPrototypeForRuntime(),
+                        x.activation,
+                        unsupported,
+                        new ProtosFileFlow.Capabilities(false, true, false, false, false, false));
+        assertSame(Boolean.TRUE, invoke(x, bridge, "isFileCapability", plain));
+        assertIoError(x, (ProtosFutureValue) invoke(x, bridge, "setTimes", plain, 0L, 0L, 0L, 0L));
+        assertEquals(0, unsupported.calls.get(), "no backend operation is invoked");
+        assertFalse(plain.hasLocalSlot("setTimes"), "no public File selector is added");
+    }
+
+    private static ProtosObjectValue timesFile(
+            Fixture x, TimesResource resource, boolean writable) {
+        return ProtosStandardFileProtocol.create(
+                x.prelude.bytesPrototypeForRuntime(),
+                x.activation,
+                resource,
+                new ProtosFileFlow.Capabilities(true, writable, false, false, false, false));
+    }
+
+    /** Readable and writable resource with timestamp support that records each request. */
+    private static final class TimesResource
+            implements ProtosFileFlow.ReadableResource,
+                    ProtosFileFlow.WritableResource,
+                    ProtosFileFlow.TimestampResource {
+        private final ArrayDeque<long[]> times = new ArrayDeque<>();
+        private final ArrayDeque<ProtosFileFlow.ChangeCompletion> completions = new ArrayDeque<>();
+
+        @Override
+        public ProtosFileFlow.Cancellation readAt(
+                long position, int maxBytes, ProtosFileFlow.ReadCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFileFlow.Cancellation writeAt(
+                long position, byte[] bytes, ProtosFileFlow.WriteCompletion completion) {
+            completion.failed(0);
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFileFlow.Cancellation setTimes(
+                long accessedSeconds,
+                long accessedNanoseconds,
+                long modifiedSeconds,
+                long modifiedNanoseconds,
+                ProtosFileFlow.ChangeCompletion completion) {
+            times.add(
+                    new long[] {
+                        accessedSeconds, accessedNanoseconds, modifiedSeconds, modifiedNanoseconds
+                    });
+            completions.add(completion);
+            return () -> {};
+        }
+
+        @Override
+        public void close(ProtosFileFlow.CloseCompletion completion) {
+            completion.succeeded();
+        }
+    }
+
+    /** Writable resource without timestamp support; counts every backend call. */
+    private static final class WriteOnlyResource implements ProtosFileFlow.WritableResource {
+        private final AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public ProtosFileFlow.Cancellation writeAt(
+                long position, byte[] bytes, ProtosFileFlow.WriteCompletion completion) {
+            calls.incrementAndGet();
+            completion.failed(0);
+            return () -> {};
+        }
+
+        @Override
+        public void close(ProtosFileFlow.CloseCompletion completion) {
+            completion.succeeded();
+        }
     }
 
     private static Object invoke(

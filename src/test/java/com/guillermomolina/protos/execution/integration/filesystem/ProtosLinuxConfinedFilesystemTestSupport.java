@@ -31,7 +31,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,7 +47,7 @@ import java.util.concurrent.TimeUnit;
  * Shared I156 fixtures. Backend completions arrive on the grant's restricted worker thread, so
  * every helper waits (bounded) for the completion instead of assuming a synchronous callback.
  */
-final class ProtosLinuxConfinedFilesystemTestSupport {
+public final class ProtosLinuxConfinedFilesystemTestSupport {
     static final long TIMEOUT_SECONDS = 10;
 
     private ProtosLinuxConfinedFilesystemTestSupport() {}
@@ -359,6 +364,163 @@ final class ProtosLinuxConfinedFilesystemTestSupport {
                         });
         await(done);
         return succeeded[0];
+    }
+
+    /** Independent host observation of the stored access and modification instants. */
+    static List<Instant> storedTimes(Path file) throws IOException {
+        BasicFileAttributes attributes =
+                Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        return List.of(
+                attributes.lastAccessTime().toInstant(), attributes.lastModifiedTime().toInstant());
+    }
+
+    /**
+     * Whether the host filesystem below {@code directory} stores exactly these instants, probed
+     * through the host API on a separate file, independently of the backend under test.
+     */
+    public static boolean hostStoresExactly(
+            Path directory, Instant accessed, Instant modified) {
+        try {
+            Path probe = Files.createTempFile(directory, "times-probe", ".bin");
+            try {
+                if (accessed.getEpochSecond() < 0
+                        || modified.getEpochSecond() < 0) {
+                    if (!setSignedProbeTimes(probe, accessed, modified)) {
+                        return false;
+                    }
+                } else {
+                    Files.getFileAttributeView(probe, BasicFileAttributeView.class)
+                            .setTimes(FileTime.from(modified), FileTime.from(accessed), null);
+                }
+
+                return storedTimes(probe).equals(List.of(accessed, modified));
+            } finally {
+                Files.deleteIfExists(probe);
+            }
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    /**
+     * Independent test-only libc probe.
+     *
+     * OpenJDK's Unix timestamp setter can produce a negative timespec remainder
+     * and retry EINVAL with zero. Use canonical Instant components directly.
+     * This probe deliberately does not call the production native bridge.
+     */
+    private static boolean setSignedProbeTimes(
+            Path probe, Instant accessed, Instant modified) {
+        String os = System.getProperty("os.name", "");
+        String arch = System.getProperty("os.arch", "");
+
+        if (!os.equalsIgnoreCase("Linux")
+                || !(arch.equalsIgnoreCase("amd64")
+                        || arch.equalsIgnoreCase("x86_64"))) {
+            return false;
+        }
+
+        try (var arena = java.lang.foreign.Arena.ofConfined()) {
+            var linker = java.lang.foreign.Linker.nativeLinker();
+
+            var symbol = linker.defaultLookup()
+                    .find("utimensat")
+                    .orElseThrow();
+
+            var handle = linker.downcallHandle(
+                    symbol,
+                    java.lang.foreign.FunctionDescriptor.of(
+                            java.lang.foreign.ValueLayout.JAVA_INT,
+                            java.lang.foreign.ValueLayout.JAVA_INT,
+                            java.lang.foreign.ValueLayout.ADDRESS,
+                            java.lang.foreign.ValueLayout.ADDRESS,
+                            java.lang.foreign.ValueLayout.JAVA_INT));
+
+            var pathname = arena.allocateFrom(
+                    probe.toAbsolutePath().toString());
+
+            var layout = java.lang.foreign.ValueLayout.JAVA_LONG;
+            var times = arena.allocate(layout, 4);
+
+            times.setAtIndex(layout, 0, accessed.getEpochSecond());
+            times.setAtIndex(layout, 1, (long) accessed.getNano());
+            times.setAtIndex(layout, 2, modified.getEpochSecond());
+            times.setAtIndex(layout, 3, (long) modified.getNano());
+
+            // Linux AT_FDCWD; the probe pathname is absolute.
+            int status = (int) handle.invokeExact(
+                    -100, pathname, times, 0);
+
+            return status == 0;
+        } catch (Throwable failure) {
+            throw new AssertionError(
+                    "Independent signed timestamp probe failed", failure);
+        }
+    }
+
+    /** One descriptor timestamp mutation that is allowed to commit; answers its success. */
+    static boolean setTimes(
+            Opened file,
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds) {
+        return setTimes(
+                        file,
+                        true,
+                        accessedSeconds,
+                        accessedNanoseconds,
+                        modifiedSeconds,
+                        modifiedNanoseconds)
+                .succeeded();
+    }
+
+    /** Outcome of one timestamp mutation and whether the backend asked to commit it. */
+    record TimesOutcome(boolean succeeded, boolean commitRequested) {}
+
+    /**
+     * One descriptor timestamp mutation whose commitment answers {@code allowCommit}; a denied
+     * commitment completes the call without any reported outcome, as cancellation does.
+     */
+    static TimesOutcome setTimes(
+            Opened file,
+            boolean allowCommit,
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds) {
+        boolean[] succeeded = new boolean[1];
+        boolean[] commitRequested = new boolean[1];
+        CountDownLatch done = new CountDownLatch(1);
+        ((ProtosFileFlow.TimestampResource) file.resource)
+                .setTimes(
+                        accessedSeconds,
+                        accessedNanoseconds,
+                        modifiedSeconds,
+                        modifiedNanoseconds,
+                        new ProtosFileFlow.ChangeCompletion() {
+                            @Override
+                            public boolean commitChange() {
+                                commitRequested[0] = true;
+                                if (!allowCommit) {
+                                    done.countDown();
+                                }
+                                return allowCommit;
+                            }
+
+                            @Override
+                            public void succeeded() {
+                                succeeded[0] = true;
+                                done.countDown();
+                            }
+
+                            @Override
+                            public void failed() {
+                                done.countDown();
+                            }
+                        });
+        await(done);
+        return new TimesOutcome(succeeded[0], commitRequested[0]);
     }
 
     static boolean sync(Opened file) {

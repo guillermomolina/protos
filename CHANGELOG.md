@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.279-SNAPSHOT
+
+- **LIB033-C.** Complete `std:io/files` with exclusive temporary file and directory creation using an explicit Entropy capability, one 128-bit hexadecimal name and one acquisition attempt, with retained acquisition custody, late-File cleanup and caller ownership after publication.
+- Add `setTimes` with exact Integer epoch-nanosecond decomposition in Protos and direct admission to the existing File queue; reuse private capability recognition, resource commitment and cancellation without adding public Core selectors or a second lifecycle.
+- Implement Linux descriptor-based timestamp mutation through `utimensat(fd, NULL, ...)`, followed by exact `fstat` readback; reject unsupported representation, precision or silent clamping without promising rollback after commitment.
+- Add deterministic entropy and exact negative/large timestamp tests, acquisition and File-ordering cancellation coverage, descriptor-identity and native-backend regressions; complete the filesystem specification, guides and examples. The public module surfaces remain 21 file operations and eight Path utilities.
+
 ## 0.4.278-SNAPSHOT
 
 - **LIB033-B.** Extend `std:io/files` with fourteen Protos-first confined file and tree operations: exact metadata and predicates, exclusive file and directory creation, streaming copies, planned tree copies, bounded removal and traversal, and portable glob matching.

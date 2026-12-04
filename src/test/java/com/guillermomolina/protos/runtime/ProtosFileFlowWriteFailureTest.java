@@ -232,6 +232,47 @@ final class ProtosFileFlowWriteFailureTest {
         assertTrue(closing.state() != ProtosFutureValue.State.PENDING, "the File still closes");
     }
 
+    @Test
+    void setTimesNeedsNoKnownCursorAndNeverRestoresIt() throws Exception {
+        Fixture x = Fixture.create();
+        ProtosFutureValue first = x.write(1, 2, 3);
+        Pending pending = x.resource.writes.pollFirst();
+        assertTrue(pending.completion.commitFirstContribution());
+        pending.completion.failedWithUnknownProgress();
+        assertIoError(x, first);
+
+        ProtosFutureValue times = x.flow.setTimes(x.activation, -2L, 999_999_999L, 0L, 1L);
+        assertEquals(ProtosFutureValue.State.RESOLVED, times.state());
+        assertSame(x.receiver, times.resolvedValue().orElseThrow(), "the exact receiver");
+        assertEquals(List.of(-2L, 999_999_999L, 0L, 1L), x.resource.times);
+        assertIoError(x, x.flow.position(x.activation));
+    }
+
+    @Test
+    void setTimesBackendFailuresPropagateAsIoErrors() throws Exception {
+        Fixture x = Fixture.create();
+        x.resource.failTimesAfterCommit = true;
+        ProtosFutureValue committed = x.flow.setTimes(x.activation, 1L, 0L, 1L, 0L);
+        assertIoError(x, committed);
+
+        x.resource.failTimesAfterCommit = false;
+        x.resource.throwOnTimes = true;
+        assertIoError(x, x.flow.setTimes(x.activation, 1L, 0L, 1L, 0L));
+
+        // The queue still advances after both failures.
+        x.write(7);
+        assertEquals(0L, x.resource.lastPosition());
+    }
+
+    @Test
+    void setTimesOnAClosedFileFailsWithoutReachingTheBackend() throws Exception {
+        Fixture x = Fixture.create();
+        x.flow.close(x.activation);
+        ProtosFutureValue late = x.flow.setTimes(x.activation, 1L, 0L, 1L, 0L);
+        assertEquals(ProtosFutureValue.State.FAILED, late.state());
+        assertTrue(x.resource.times.isEmpty());
+    }
+
     private static void assertIoError(Fixture x, ProtosFutureValue future) {
         assertEquals(ProtosFutureValue.State.FAILED, future.state());
         assertSame(
@@ -247,9 +288,35 @@ final class ProtosFileFlowWriteFailureTest {
                     ProtosFileFlow.SeekableResource,
                     ProtosFileFlow.SizedResource,
                     ProtosFileFlow.TruncatableResource,
-                    ProtosFileFlow.SyncableResource {
+                    ProtosFileFlow.SyncableResource,
+                    ProtosFileFlow.TimestampResource {
         final ArrayDeque<Pending> writes = new ArrayDeque<>();
         final List<Long> positions = new ArrayList<>();
+        final List<Long> times = new ArrayList<>();
+        volatile boolean failTimesAfterCommit;
+        volatile boolean throwOnTimes;
+
+        @Override
+        public ProtosFileFlow.Cancellation setTimes(
+                long accessedSeconds,
+                long accessedNanoseconds,
+                long modifiedSeconds,
+                long modifiedNanoseconds,
+                ProtosFileFlow.ChangeCompletion completion) {
+            if (throwOnTimes) {
+                throw new IllegalStateException("backend failure before any effect");
+            }
+            times.addAll(
+                    List.of(accessedSeconds, accessedNanoseconds, modifiedSeconds, modifiedNanoseconds));
+            if (!completion.commitChange()) {
+                completion.failed();
+            } else if (failTimesAfterCommit) {
+                completion.failed();
+            } else {
+                completion.succeeded();
+            }
+            return () -> {};
+        }
 
         @Override
         public synchronized ProtosFileFlow.Cancellation writeAt(
@@ -309,19 +376,21 @@ final class ProtosFileFlowWriteFailureTest {
             ProtosPrelude prelude,
             ProtosActivation activation,
             ControlledResource resource,
+            ProtosObjectValue receiver,
             ProtosFileFlow flow) {
         static Fixture create() throws Exception {
             ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
             ProtosActivation activation = prelude.newModuleActivation();
             ControlledResource resource = new ControlledResource();
+            ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
             ProtosFileFlow flow =
                     new ProtosFileFlow(
-                            new ProtosObjectValue(ProtosObjectValue.rootObject()),
+                            receiver,
                             new ProtosObjectValue(ProtosObjectValue.rootObject()),
                             activation,
                             resource,
                             new ProtosFileFlow.Capabilities(false, true, true, true, true, true));
-            return new Fixture(prelude, activation, resource, flow);
+            return new Fixture(prelude, activation, resource, receiver, flow);
         }
 
         ProtosFutureValue write(int... octets) {

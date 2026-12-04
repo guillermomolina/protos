@@ -275,10 +275,12 @@ final class ProtosLinuxConfinedFilesystemNative {
             long prctl,
             long landlockCreateRuleset,
             long landlockAddRule,
-            long landlockRestrictSelf) {
+            long landlockRestrictSelf,
+            long utimensat) {
         static final SyscallTable X86_64 =
                 new SyscallTable(
-                        257, 437, 3, 17, 18, 5, 77, 74, 217, 316, 263, 258, 157, 444, 445, 446);
+                        257, 437, 3, 17, 18, 5, 77, 74, 217, 316, 263, 258, 157, 444, 445, 446,
+                        280);
 
         static SyscallTable forHost() throws NativeException {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -575,6 +577,29 @@ final class ProtosLinuxConfinedFilesystemNative {
 
     static void fsync(int fd) throws NativeException {
         syscallRestartable("fsync", table().fsync(), fd, 0, 0, 0, 0, 0);
+    }
+
+    /**
+     * Descriptor-based {@code futimens(fd, times)}: {@code utimensat(fd, NULL, times, 0)} with
+     * a null pathname, so nothing is resolved by name. The two {@code timespec} values are
+     * explicit, in POSIX order (access, then modification); no {@code UTIME_NOW} or
+     * {@code UTIME_OMIT} is ever passed. The mutation is attempted exactly once and never retried.
+     */
+    static void futimens(
+            int fd,
+            long accessSeconds,
+            long accessNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds)
+            throws NativeException {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment times = arena.allocate(ValueLayout.JAVA_LONG, 4);
+            times.setAtIndex(ValueLayout.JAVA_LONG, 0, accessSeconds);
+            times.setAtIndex(ValueLayout.JAVA_LONG, 1, accessNanoseconds);
+            times.setAtIndex(ValueLayout.JAVA_LONG, 2, modifiedSeconds);
+            times.setAtIndex(ValueLayout.JAVA_LONG, 3, modifiedNanoseconds);
+            syscall("utimensat", table().utimensat(), fd, 0L, times.address(), 0, 0, 0);
+        }
     }
 
     /**

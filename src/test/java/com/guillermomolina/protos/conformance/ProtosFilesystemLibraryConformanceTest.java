@@ -19,9 +19,9 @@ package com.guillermomolina.protos.conformance;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
@@ -31,19 +31,33 @@ import com.guillermomolina.protos.execution.ProtosRootTaskExecution;
 import com.guillermomolina.protos.execution.ProtosSourceCompiler;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
 import com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver;
+import com.guillermomolina.protos.execution.ProtosStandaloneHostedExecution;
+import com.guillermomolina.protos.execution.ProtosStandaloneProcessBootstrap;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
-import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosFileFlow;
-import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
-import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
-import com.guillermomolina.protos.runtime.io.ProtosPathComponents;import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.io.ProtosEntropyBackend;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -53,10 +67,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Arrays;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -718,6 +728,407 @@ final class ProtosFilesystemLibraryConformanceTest {
         return result;
     }
 
+
+    // ----- std:io/files temporary resources (D276-L2-R1) -----
+
+    private static final Path TEMPORARY_CASE =
+            Path.of("protos", "tests", "filesystem", "library", "files-temporary-custody.protos");
+    private static final byte[] ZERO_OCTETS = new byte[16];
+    private static final byte[] KNOWN_OCTETS = {
+        0x00, 0x01, 0x7f, (byte) 0x80, (byte) 0xab, (byte) 0xff, 0x10, 0x20,
+        0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x5a, (byte) 0xa5
+    };
+    private static final String ZERO_HEX = "0".repeat(32);
+    private static final String KNOWN_HEX = "00017f80abff10200a0b0c0d0e0f5aa5";
+
+    @Test
+    void temporaryNamesUseSixteenExplicitEntropyOctetsAndKeepLeadingZeroes() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture(
+                        "names",
+                        TemporaryMode.NORMAL,
+                        List.of(ZERO_OCTETS, KNOWN_OCTETS, ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertEquals(List.of(16, 16, 16), x.entropy().requests);
+            assertEquals(
+                    List.of(
+                            List.of("staging", "tmp-" + ZERO_HEX),
+                            List.of("staging", "a-" + ZERO_HEX + ".tmp")),
+                    x.backend().opens);
+            assertEquals(List.of(List.of("staging", KNOWN_HEX + ".d")), x.backend().directories);
+            assertEquals(2, x.backend().resources.size());
+            assertEquals(1, x.backend().resources.get(0).writes.get(), "the File stayed writable");
+            for (TemporaryResource resource : x.backend().resources) {
+                assertEquals(1, resource.closes.get(), "closed once, by the caller");
+            }
+            assertEquals(0, x.backend().untransferredReleases.get());
+            assertEquals(0, x.backend().removals.get());
+        }
+    }
+
+    @Test
+    void invalidTemporaryArgumentsConsumeNoEntropyAndHaveNoEffect() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("invalid", TemporaryMode.NORMAL, List.of(ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertTrue(x.entropy().requests.isEmpty());
+            assertTrue(x.backend().opens.isEmpty());
+            assertTrue(x.backend().directories.isEmpty());
+        }
+    }
+
+    @Test
+    void unsupportedProvidersConsumeNoEntropyAndHaveNoEffect() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("unsupported", TemporaryMode.UNSUPPORTED, List.of(ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertTrue(x.entropy().requests.isEmpty());
+            assertTrue(x.backend().opens.isEmpty());
+            assertTrue(x.backend().directories.isEmpty());
+        }
+    }
+
+    @Test
+    void aCollisionIsOneExclusiveAttemptThatNeverOverwrites() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("collision", TemporaryMode.COLLISION, List.of(ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertEquals(List.of(16, 16), x.entropy().requests);
+            assertEquals(List.of(List.of("staging", "tmp-" + ZERO_HEX)), x.backend().opens);
+            assertEquals(List.of(List.of("staging", "tmp-" + ZERO_HEX)), x.backend().directories);
+            assertTrue(x.backend().resources.isEmpty(), "the existing entry was never acquired");
+            assertEquals(0, x.backend().removals.get());
+        }
+    }
+
+    @Test
+    void anEntropyFailureHasNoFilesystemEffect() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("entropyFailure", TemporaryMode.ENTROPY_FAILURE, List.of())) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertEquals(List.of(16, 16), x.entropy().requests);
+            assertTrue(x.backend().opens.isEmpty());
+            assertTrue(x.backend().directories.isEmpty());
+        }
+    }
+
+    @Test
+    void retiredEntropyIsAuthenticButUnavailableWithoutAnyFilesystemEffect() throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("retiredEntropy", TemporaryMode.NORMAL, List.of(ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertTrue(x.entropy().requests.isEmpty());
+            assertTrue(x.backend().opens.isEmpty());
+            assertTrue(x.backend().directories.isEmpty());
+        }
+    }
+
+    @Test
+    void cancellationDuringACommittedPendingAcquisitionClosesTheLateFileOnce() throws Exception {
+        ExecutorService executor = daemonExecutor();
+        try (TemporaryFixture x =
+                temporaryFixture("cancelPending", TemporaryMode.PENDING, List.of(ZERO_OCTETS))) {
+            CompletableFuture<Object> execution =
+                    CompletableFuture.supplyAsync(() -> executeTemporary(x), executor);
+            try {
+                assertTrue(
+                        x.backend().pendingCancellation.await(5, TimeUnit.SECONDS),
+                        "the pending acquisition was not cancelled");
+                assertTrue(x.backend().resources.isEmpty());
+
+                x.backend().completePendingOpen();
+                assertSame(Boolean.TRUE, execution.get(5, TimeUnit.SECONDS));
+
+                assertEquals(1, x.backend().resources.size());
+                TemporaryResource late = x.backend().resources.get(0);
+                assertEquals(1, late.closes.get(), "the late File is closed exactly once");
+                assertEquals(0, late.writes.get());
+                assertEquals(0, x.backend().untransferredReleases.get());
+                assertEquals(0, x.backend().removals.get(), "no pathname is deleted");
+                assertEquals(List.of(List.of("staging", "tmp-" + ZERO_HEX)), x.backend().opens);
+            } finally {
+                x.backend().completePendingOpenIfNeeded();
+            }
+        } finally {
+            shutdown(executor);
+        }
+    }
+
+    @Test
+    void cancellationBeforeAcquisitionCommitmentReleasesAnyUntransferredLateResult()
+            throws Exception {
+        ExecutorService executor = daemonExecutor();
+        try (TemporaryFixture x =
+                temporaryFixture("cancelPending", TemporaryMode.PRECOMMIT, List.of(ZERO_OCTETS))) {
+            CompletableFuture<Object> execution =
+                    CompletableFuture.supplyAsync(() -> executeTemporary(x), executor);
+            try {
+                assertTrue(x.backend().pendingCancellation.await(5, TimeUnit.SECONDS));
+                assertSame(Boolean.TRUE, execution.get(5, TimeUnit.SECONDS));
+                assertTrue(x.backend().resources.isEmpty());
+                x.backend().completePendingOpen();
+                assertEquals(1, x.backend().untransferredReleases.get());
+                assertEquals(0, x.backend().resources.get(0).closes.get());
+                assertEquals(0, x.backend().removals.get());
+                assertEquals(1, x.backend().opens.size());
+            } finally {
+                x.backend().completePendingOpenIfNeeded();
+            }
+        } finally {
+            shutdown(executor);
+        }
+    }
+
+    @Test
+    void cancellationAfterAcquisitionCompletionBeforeConsumerResumeClosesTheFileOnce()
+            throws Exception {
+        try (TemporaryFixture x =
+                temporaryFixture("cancelReady", TemporaryMode.PENDING, List.of(ZERO_OCTETS))) {
+            assertSame(Boolean.TRUE, executeTemporary(x));
+            assertEquals(1, x.backend().resources.size());
+            assertEquals(1, x.backend().resources.get(0).closes.get());
+            assertEquals(0, x.backend().resources.get(0).writes.get());
+            assertEquals(0, x.backend().untransferredReleases.get());
+            assertEquals(0, x.backend().removals.get());
+        }
+    }
+
+    private enum TemporaryMode {
+        NORMAL,
+        UNSUPPORTED,
+        COLLISION,
+        ENTROPY_FAILURE,
+        PENDING,
+        PRECOMMIT
+    }
+
+    private record TemporaryFixture(
+            ProtosStandaloneProcessBootstrap.Result process,
+            TemporaryBackend backend,
+            DeterministicEntropy entropy)
+            implements AutoCloseable {
+        @Override
+        public void close() {
+            process.process().requestTerminationForRuntime();
+        }
+    }
+
+    /**
+     * A genuine Entropy grant owned by a bootstrapped Process, whose backend answers the given
+     * octet sequences in order; its RootActor activation executes the fixture.
+     */
+    private static TemporaryFixture temporaryFixture(
+            String scenario, TemporaryMode mode, List<byte[]> octets) {
+        DeterministicEntropy entropy =
+                new DeterministicEntropy(octets, mode == TemporaryMode.ENTROPY_FAILURE);
+        ProtosEntropyCapabilityValue grant = new ProtosEntropyCapabilityValue(prelude, entropy);
+        ProtosStandaloneProcessBootstrap.Result process =
+                ProtosStandaloneProcessBootstrap.create(
+                        prelude,
+                        List.of(),
+                        ProtosStandaloneHostedExecution.HOST_ENVIRONMENT_NAME_DOMAIN,
+                        List.of(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        grant);
+        ProtosActivation activation = process.activation();
+        ProtosFutureValue gate =
+                new ProtosFutureValue(prelude.futurePrototype(), activation.executionDomain());
+        TemporaryBackend backend = new TemporaryBackend(mode, gate, activation);
+        activation.context().createLocalSlot(
+                "filesystem",
+                ProtosStandardFilesystemProtocol.createCapability(
+                        prelude.bytesPrototypeForRuntime(), activation, backend));
+        activation.context().createLocalSlot("scenario", new ProtosStringValue(scenario));
+        ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        // Test-only owner-domain completion: the parent Task makes acquisition ready before
+        // cancelling its suspended child, without letting that child cross its resume boundary.
+        control.createLocalSlot(
+                "completeAcquisition",
+                ProtosClosureValue.nativeClosure((ignoredActivation, arguments) -> {
+                    backend.completePendingOpen();
+                    return ProtosNullValue.INSTANCE;
+                }));
+        activation.context().createLocalSlot("control", control);
+        activation.context().createLocalSlot("gate", gate);
+        return new TemporaryFixture(process, backend, entropy);
+    }
+
+    private static Object executeTemporary(TemporaryFixture x) {
+        String source;
+        try {
+            source = Files.readString(TEMPORARY_CASE, StandardCharsets.UTF_8);
+        } catch (IOException failure) {
+            throw new CompletionException(failure);
+        }
+        ProtosExecutionOutcome outcome =
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.execute(
+                        TEMPORARY_CASE.toString(), source, x.process().activation());
+        return switch (outcome.state()) {
+            case COMPLETED -> outcome.value();
+            case FAILED -> throw new ProtosSignalException(outcome.error());
+            case CANCELLED -> throw new AssertionError("temporary custody root unexpectedly cancelled");
+        };
+    }
+
+    /** Deterministic test Entropy backend; never a public deterministic mode. */
+    private static final class DeterministicEntropy implements ProtosEntropyBackend {
+        private final List<byte[]> octets;
+        private final boolean fail;
+        private final List<Integer> requests = new ArrayList<>();
+
+        DeterministicEntropy(List<byte[]> octets, boolean fail) {
+            this.octets = octets;
+            this.fail = fail;
+        }
+
+        @Override
+        public synchronized Cancellation generate(int count, Completion completion) {
+            requests.add(count);
+            if (fail || octets.isEmpty()) {
+                completion.failed();
+            } else {
+                completion.succeeded(octets.get((requests.size() - 1) % octets.size()).clone());
+            }
+            return () -> {};
+        }
+
+        @Override
+        public void close() {
+            // Nothing is held.
+        }
+    }
+
+    /** Controlled provider of exclusive creation; records every effect that reaches it. */
+    private static final class TemporaryBackend
+            implements ProtosStandardFilesystemProtocol.Backend {
+        private final TemporaryMode mode;
+        private final ProtosFutureValue gate;
+        private final ProtosActivation activation;
+        private final List<List<String>> opens = new ArrayList<>();
+        private final List<List<String>> directories = new ArrayList<>();
+        private final List<TemporaryResource> resources = new ArrayList<>();
+        private final AtomicInteger removals = new AtomicInteger();
+        private final AtomicInteger untransferredReleases = new AtomicInteger();
+        private final CountDownLatch pendingCancellation = new CountDownLatch(1);
+        private final AtomicReference<ProtosStandardFilesystemProtocol.OpenCompletion> pending =
+                new AtomicReference<>();
+        private final AtomicBoolean pendingCompleted = new AtomicBoolean();
+
+        TemporaryBackend(TemporaryMode mode, ProtosFutureValue gate, ProtosActivation activation) {
+            this.mode = mode;
+            this.gate = gate;
+            this.activation = activation;
+        }
+
+        @Override
+        public synchronized ProtosFilesystemOpenFlow.Cancellation open(
+                ProtosPathComponents path,
+                ProtosFilesystemOpenOptions options,
+                ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+            assertFalse(options.readAccess());
+            assertTrue(options.writeAccess());
+            assertEquals(ProtosFilesystemOpenOptions.Creation.CREATE_NEW, options.creation());
+            assertFalse(options.truncateInitialContent());
+            opens.add(path.components());
+            if (mode == TemporaryMode.COLLISION) {
+                completion.failed();
+                return () -> {};
+            }
+            if (mode == TemporaryMode.PRECOMMIT) {
+                pending.set(completion);
+                gate.resolve(ProtosNullValue.INSTANCE, activation);
+                return pendingCancellation::countDown;
+            }
+            if (!completion.commitPortableEffect()) {
+                return () -> {};
+            }
+            if (mode == TemporaryMode.PENDING) {
+                pending.set(completion);
+                gate.resolve(ProtosNullValue.INSTANCE, activation);
+                return pendingCancellation::countDown;
+            }
+            succeed(completion);
+            return () -> {};
+        }
+
+        private synchronized void succeed(
+                ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+            TemporaryResource resource = new TemporaryResource();
+            resources.add(resource);
+            completion.succeeded(
+                    resource,
+                    new ProtosFileFlow.Capabilities(false, true, false, false, false, false),
+                    untransferredReleases::incrementAndGet);
+        }
+
+        private void completePendingOpen() {
+            if (!pendingCompleted.compareAndSet(false, true)) {
+                throw new IllegalStateException("pending open already completed");
+            }
+            succeed(pending.get());
+        }
+
+        private void completePendingOpenIfNeeded() {
+            if (pending.get() != null && pendingCompleted.compareAndSet(false, true)) {
+                succeed(pending.get());
+            }
+        }
+
+        @Override
+        public synchronized ProtosFilesystemNamespaceMutationFlow.Cancellation createDirectory(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+            directories.add(path.components());
+            completion.commitDirectoryCreation(() -> mode != TemporaryMode.COLLISION);
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation remove(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            removals.incrementAndGet();
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+            return mode == TemporaryMode.UNSUPPORTED
+                    ? ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS
+                    : ProtosStandardFilesystemProtocol.LibrarySupport.MUTATIONS;
+        }
+    }
+
+    /** One acquired temporary File resource; counts writes and closes. */
+    private static final class TemporaryResource implements ProtosFileFlow.WritableResource {
+        private final AtomicInteger writes = new AtomicInteger();
+        private final AtomicInteger closes = new AtomicInteger();
+
+        @Override
+        public ProtosFileFlow.Cancellation writeAt(
+                long position, byte[] bytes, ProtosFileFlow.WriteCompletion completion) {
+            writes.incrementAndGet();
+            if (completion.commitFirstContribution()) {
+                completion.succeeded();
+            }
+            return () -> {};
+        }
+
+        @Override
+        public void close(ProtosFileFlow.CloseCompletion completion) {
+            closes.incrementAndGet();
+            completion.succeeded();
+        }
+    }
 
     private static Object execute(String file, ProtosActivation activation) throws IOException {
         String source =

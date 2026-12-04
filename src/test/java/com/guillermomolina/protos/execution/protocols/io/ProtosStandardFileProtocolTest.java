@@ -1,4 +1,19 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -6,9 +21,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.guillermomolina.protos.runtime.*;
 
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
+import com.guillermomolina.protos.runtime.io.ProtosFileValue;
+import com.guillermomolina.protos.runtime.ProtosHostCompletionThread;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -305,6 +325,179 @@ class ProtosStandardFileProtocolTest {
         assertEquals(String.valueOf("0"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(position.resolvedValue().orElseThrow()));
     }
 
+    private static ProtosFutureValue setTimes(
+            Fixture fixture, long accessed, long accessedNanos, long modified, long modifiedNanos) {
+        return ((ProtosFileValue) fixture.file)
+                .flowForRuntime()
+                .setTimes(fixture.activation, accessed, accessedNanos, modified, modifiedNanos);
+    }
+
+    private static ProtosFutureValue write(Fixture fixture, int... octets) {
+        return (ProtosFutureValue)
+                ProtosInvocation.invokeMessage(
+                        fixture.file,
+                        "write",
+                        List.of(bytes(fixture.bytesPrototype, octets)),
+                        fixture.activation);
+    }
+
+    private static String position(Fixture fixture) {
+        ProtosFutureValue position =
+                (ProtosFutureValue)
+                        ProtosInvocation.invokeMessage(
+                                fixture.file, "position", List.of(), fixture.activation);
+        return ProtosNumericValueSupport.integerDecimalText(position.resolvedValue().orElseThrow());
+    }
+
+    @Test
+    void setTimesIsOrderedAfterAPendingWriteAndLaterOperationsCannotOvertakeIt()
+            throws Exception {
+        Fixture fixture = fixture();
+        ProtosFutureValue write = write(fixture, 1, 2, 3);
+        ProtosFutureValue times = setTimes(fixture, -1L, 999_999_999L, 7L, 5L);
+        ProtosFutureValue sync =
+                (ProtosFutureValue)
+                        ProtosInvocation.invokeMessage(
+                                fixture.file, "sync", List.of(), fixture.activation);
+        ProtosFutureValue laterWrite = write(fixture, 4);
+        assertTrue(fixture.resource.timesRequests.isEmpty(), "queued behind the pending write");
+
+        ProtosFileFlow.WriteCompletion first = fixture.resource.writeCompletions.remove();
+        assertTrue(first.commitFirstContribution());
+        first.succeeded();
+        assertSame(fixture.file, write.resolvedValue().orElseThrow());
+        assertArrayEquals(
+                new long[] {-1L, 999_999_999L, 7L, 5L}, fixture.resource.timesRequests.remove());
+
+        ProtosFileFlow.ChangeCompletion change = fixture.resource.timesCompletions.remove();
+        assertTrue(change.commitChange());
+        assertTrue(fixture.resource.syncCompletions.isEmpty(), "sync cannot overtake");
+        assertTrue(fixture.resource.writeCompletions.isEmpty(), "write cannot overtake");
+        change.succeeded();
+        assertSame(fixture.file, times.resolvedValue().orElseThrow(), "the exact File");
+
+        ProtosFileFlow.SyncCompletion durability = fixture.resource.syncCompletions.remove();
+        assertTrue(durability.commitDurability());
+        durability.succeeded();
+        assertSame(fixture.file, sync.resolvedValue().orElseThrow());
+        assertEquals(List.of(0L, 3L), List.copyOf(fixture.resource.writePositions));
+        ProtosFileFlow.WriteCompletion second = fixture.resource.writeCompletions.remove();
+        assertTrue(second.commitFirstContribution());
+        second.succeeded();
+        assertSame(fixture.file, laterWrite.resolvedValue().orElseThrow());
+        assertEquals("4", position(fixture), "setTimes never moves the cursor");
+    }
+
+    @Test
+    void setTimesCancellationBeforeCommitmentPreventsTheMutation() throws Exception {
+        Fixture fixture = fixture();
+        ProtosFutureValue times = setTimes(fixture, 1L, 2L, 3L, 4L);
+        ProtosFileFlow.ChangeCompletion change = fixture.resource.timesCompletions.remove();
+
+        assertTrue(times.cancelRequest());
+        assertEquals(ProtosFutureValue.State.CANCELLED, times.state());
+        assertEquals(1, fixture.resource.cancellations.get());
+        assertFalse(change.commitChange(), "a cancelled request never commits");
+
+        ProtosFutureValue next = write(fixture, 9);
+        assertEquals(1, fixture.resource.writeCompletions.size(), "the queue advanced");
+        fixture.resource.writeCompletions.remove().succeeded();
+        assertSame(fixture.file, next.resolvedValue().orElseThrow());
+    }
+
+    @Test
+    void setTimesCommittedOutcomeSurvivesCancellationAndBlocksTheQueue() throws Exception {
+        Fixture fixture = fixture();
+        ProtosFutureValue succeeded = setTimes(fixture, 1L, 2L, 3L, 4L);
+        ProtosFileFlow.ChangeCompletion change = fixture.resource.timesCompletions.remove();
+        assertTrue(change.commitChange());
+        succeeded.cancelRequest();
+        assertEquals(ProtosFutureValue.State.PENDING, succeeded.state());
+        ProtosFutureValue next = write(fixture, 9);
+        assertTrue(fixture.resource.writeCompletions.isEmpty(), "no overtaking after commitment");
+        change.succeeded();
+        assertSame(fixture.file, succeeded.resolvedValue().orElseThrow());
+        assertEquals(1, fixture.resource.writeCompletions.size());
+        fixture.resource.writeCompletions.remove().succeeded();
+        assertSame(fixture.file, next.resolvedValue().orElseThrow());
+
+        ProtosFutureValue failed = setTimes(fixture, 1L, 2L, 3L, 4L);
+        ProtosFileFlow.ChangeCompletion failing = fixture.resource.timesCompletions.remove();
+        assertTrue(failing.commitChange());
+        failed.cancelRequest();
+        failing.failed();
+        assertEquals(ProtosFutureValue.State.FAILED, failed.state());
+        assertSame(
+                fixture.prelude.bindings().readLocalSlot("IOError").orElseThrow(),
+                failed.failedError().orElseThrow().parent().orElseThrow(),
+                "the real backend failure is kept");
+        assertEquals("1", position(fixture));
+    }
+
+    @Test
+    void setTimesHostCompletionIsDeliveredInsideTheOwningActor() throws Exception {
+        Fixture fixture = fixture();
+        ProtosFutureValue times = setTimes(fixture, 10L, 0L, 20L, 0L);
+        ProtosFileFlow.ChangeCompletion change = fixture.resource.timesCompletions.remove();
+        CountDownLatch committed = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        AtomicBoolean commitResult = new AtomicBoolean();
+        Throwable[] failure = new Throwable[1];
+        Thread host =
+                new Thread(
+                        () -> {
+                            try {
+                                ProtosHostCompletionThread.markCurrent();
+                                commitResult.set(change.commitChange());
+                                committed.countDown();
+                                assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+                                change.succeeded();
+                            } catch (Throwable t) {
+                                failure[0] = t;
+                            }
+                        },
+                        "file-times-host-callback");
+        host.start();
+        assertTrue(committed.await(5, TimeUnit.SECONDS));
+        assertTrue(commitResult.get());
+        // Cancellation from the owner, concurrently with the committing host thread.
+        times.cancelRequest();
+        cancelled.countDown();
+        host.join();
+        assertNull(failure[0], "host callback failed");
+        assertEquals(ProtosFutureValue.State.PENDING, times.state(), "published by the owner");
+        while (fixture.activation.executionDomain().dispatchOne()) {
+            // Owner-domain delivery of the queued host completion.
+        }
+        assertSame(fixture.file, times.resolvedValue().orElseThrow());
+    }
+
+    @Test
+    void closeCancelsAnUncommittedSetTimesAndLaterRequestsFail() throws Exception {
+        Fixture fixture = fixture();
+        ProtosFutureValue times = setTimes(fixture, 1L, 2L, 3L, 4L);
+        ProtosFileFlow.ChangeCompletion change = fixture.resource.timesCompletions.remove();
+
+        assertArrayEquals(
+                new long[] {1L, 2L, 3L, 4L},
+                fixture.resource.timesRequests.remove());
+        ProtosFutureValue close =
+                (ProtosFutureValue)
+                        ProtosInvocation.invokeMessage(
+                                fixture.file, "close", List.of(), fixture.activation);
+        assertEquals(ProtosFutureValue.State.FAILED, times.state());
+        assertSame(
+                fixture.prelude.bindings().readLocalSlot("IOLifecycleError").orElseThrow(),
+                times.failedError().orElseThrow().parent().orElseThrow());
+        assertFalse(change.commitChange());
+        fixture.resource.closeCompletion.succeeded();
+        assertSame(fixture.file, close.resolvedValue().orElseThrow());
+
+        ProtosFutureValue late = setTimes(fixture, 1L, 2L, 3L, 4L);
+        assertEquals(ProtosFutureValue.State.FAILED, late.state());
+        assertTrue(fixture.resource.timesRequests.isEmpty());
+    }
+
     private record Fixture(
             ProtosPrelude prelude,
             ProtosActivation activation,
@@ -318,7 +511,11 @@ class ProtosStandardFileProtocolTest {
                     ProtosFileFlow.SeekableResource,
                     ProtosFileFlow.SizedResource,
                     ProtosFileFlow.TruncatableResource,
-                    ProtosFileFlow.SyncableResource {
+                    ProtosFileFlow.SyncableResource,
+                    ProtosFileFlow.TimestampResource {
+        private final ArrayDeque<long[]> timesRequests = new ArrayDeque<>();
+        private final ArrayDeque<ProtosFileFlow.ChangeCompletion> timesCompletions =
+                new ArrayDeque<>();
         private final ArrayDeque<Long> readPositions = new ArrayDeque<>();
         private final ArrayDeque<ProtosFileFlow.ReadCompletion> readCompletions =
                 new ArrayDeque<>();
@@ -376,6 +573,21 @@ class ProtosStandardFileProtocolTest {
         @Override
         public ProtosFileFlow.Cancellation sync(ProtosFileFlow.SyncCompletion completion) {
             syncCompletions.add(completion);
+            return cancellations::incrementAndGet;
+        }
+
+        @Override
+        public ProtosFileFlow.Cancellation setTimes(
+                long accessedSeconds,
+                long accessedNanoseconds,
+                long modifiedSeconds,
+                long modifiedNanoseconds,
+                ProtosFileFlow.ChangeCompletion completion) {
+            timesRequests.add(
+                    new long[] {
+                        accessedSeconds, accessedNanoseconds, modifiedSeconds, modifiedNanoseconds
+                    });
+            timesCompletions.add(completion);
             return cancellations::incrementAndGet;
         }
 

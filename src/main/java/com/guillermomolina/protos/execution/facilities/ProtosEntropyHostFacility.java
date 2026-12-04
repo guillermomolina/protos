@@ -18,16 +18,19 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosEntropyCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.io.ProtosEntropyFlow;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Private Core bridge for the source-backed D243-C Entropy protocol.
@@ -99,6 +102,33 @@ public final class ProtosEntropyHostFacility {
         }
 
         return entropy.lifecycleForRuntime(activation).close(activation);
+    }
+
+    /**
+     * Host-only semantic authenticity of an Entropy grant for private Standard Library bridges:
+     * the actual represented capability, owned by the exact current Process and reached from
+     * its original RootActor. Retirement is operational availability, not authenticity: a
+     * genuine retired grant is still recognized and fails its own operations normally.
+     */
+    static boolean isAuthenticForRuntime(ProtosActivation activation, Object value) {
+        ProtosEntropyCapabilityValue entropy = grantedOrNull(activation, value);
+        return entropy != null && ownedByCurrentRootActor(activation, entropy);
+    }
+
+    /** Whether {@code entropy} belongs to the current Process and its original RootActor. */
+    static boolean ownedByCurrentRootActor(
+            ProtosActivation activation, ProtosEntropyCapabilityValue entropy) {
+        Optional<ProtosActor> actor = activation.executionDomain().currentActorForRuntime();
+        if (actor.isEmpty()) {
+            return false;
+        }
+        Optional<ProtosProcessRuntime> process = actor.orElseThrow().processForRuntime();
+        if (process.isEmpty()) {
+            return false;
+        }
+        ProtosProcessRuntime owner = process.orElseThrow();
+        return actor.orElseThrow() == owner.rootActorForRuntime()
+                && entropy.ownerForRuntime().orElse(null) == owner;
     }
 
     private static ProtosEntropyCapabilityValue grantedOrNull(

@@ -30,8 +30,13 @@ import com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver;
 import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosFileFlow;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
@@ -43,6 +48,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -247,17 +253,177 @@ final class ProtosFilesystemLanguageConformanceTest {
         assertEquals("hello", Files.readString(root.resolve("out/readme.txt")));
     }
 
+    @Test
+    void filesLibraryTemporaryResourcesAndTimestampsOverTheConfinedGrant() throws Exception {
+        Path root = Files.createDirectories(authorityRoot.resolve("grant"));
+        Files.createDirectories(root.resolve("staging"));
+        Path outside = Files.createDirectories(authorityRoot.resolve("outside"));
+        createSymlinkOrSkip(root.resolve("outside-link"), outside);
+        // Independent host probes decide what the provider must store exactly.
+        Path probes = Files.createDirectories(authorityRoot.resolve("probes"));
+        if (hostStoresExactly(
+                probes,
+                java.time.Instant.ofEpochSecond(1_000_000_000L, 123_456_789L),
+                java.time.Instant.ofEpochSecond(2_000_000_000L, 987_654_321L))) {
+            Files.writeString(root.resolve("exact-times"), "");
+        }
+        if (hostStoresExactly(
+                probes,
+                java.time.Instant.ofEpochSecond(-1L, 999_999_999L),
+                java.time.Instant.ofEpochSecond(-2L, 999_999_999L))) {
+            Files.writeString(root.resolve("pre-epoch-times"), "");
+        }
+        CliResult result = runGranted(root, "files-temporary-and-times.protos", "--allow-entropy");
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("ok\n", result.stdout());
+        try (Stream<Path> entries = Files.list(outside)) {
+            assertEquals(0, entries.count(), "nothing was created through the link");
+        }
+        try (Stream<Path> entries = Files.list(root.resolve("staging"))) {
+            assertEquals(0, entries.count(), "the caller removed every temporary entry");
+        }
+    }
+
+    /** Independent host timestamp probe shared with the Linux backend tests. */
+    private static boolean hostStoresExactly(
+            Path directory, java.time.Instant accessed, java.time.Instant modified) {
+        return com.guillermomolina.protos.execution
+                .ProtosLinuxConfinedFilesystemTestSupport.hostStoresExactly(
+                        directory, accessed, modified);
+    }
+
+    @Test
+    void filesLibraryComposesAndDecomposesExactIntegerTimestamps() throws Exception {
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap()
+                        .bootstrap(CORE, new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY));
+        ProtosActivation activation = prelude.newModuleActivation();
+        ProtosObjectValue filesystem =
+                ProtosStandardFilesystemProtocol.createCapability(
+                        prelude.bytesPrototypeForRuntime(), activation, new SyntheticMetadata());
+        RecordingTimes times = new RecordingTimes();
+        ProtosObjectValue file =
+                com.guillermomolina.protos.execution.ProtosStandardFileProtocol.create(
+                        prelude.bytesPrototypeForRuntime(),
+                        activation,
+                        times,
+                        new ProtosFileFlow.Capabilities(false, true, false, false, false, false));
+        activation.context().createLocalSlot("filesystem", filesystem);
+        activation.context().createLocalSlot("file", file);
+
+        assertSame(
+                Boolean.TRUE,
+                ProtosTestExecutionSupport.executeFileValue(
+                        CASE_ROOT.resolve("library/files-timestamp-decomposition.protos"),
+                        activation));
+        assertEquals(
+                List.of(
+                        List.of(0L, 0L, -1L, 999_999_999L),
+                        List.of(-1L, 999_999_999L, 0L, 0L),
+                        List.of(-1L, 0L, -2L, 999_999_999L),
+                        List.of(-2L, 999_999_999L, -1L, 0L),
+                        List.of(9_223_372_036L, 854_775_808L, 0L, 0L),
+                        List.of(0L, 0L, 9_223_372_036L, 854_775_808L),
+                        List.of(Long.MIN_VALUE, 0L, Long.MAX_VALUE, 999_999_999L)),
+                times.received,
+                "only representable timestamps reach the resource, decomposed exactly");
+    }
+
+    /** Strict-read provider whose metadata is synthetic native timespec components. */
+    private static final class SyntheticMetadata
+            implements ProtosStandardFilesystemProtocol.Backend {
+        @Override
+        public ProtosFilesystemOpenFlow.Cancellation open(
+                ProtosPathComponents path,
+                ProtosFilesystemOpenOptions options,
+                ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+                ProtosPathComponents path,
+                ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+            ProtosFilesystemTreeObservationFlow.EntryKind regular =
+                    ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR;
+            switch (path.components().get(0)) {
+                case "negative" ->
+                        completion.succeeded(
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        regular, 0L, null, null, -1L, 999_999_999L));
+                case "large" ->
+                        completion.succeeded(
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        regular,
+                                        0L,
+                                        Long.MIN_VALUE,
+                                        0L,
+                                        9_223_372_036L,
+                                        854_775_808L));
+                case "unavailable" ->
+                        completion.succeeded(
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        regular, 0L, null, null, null, null));
+                default -> completion.absent();
+            }
+            return () -> {};
+        }
+
+        @Override
+        public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+            return ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS;
+        }
+    }
+
+    /** Writable timestamp resource recording the exact native components it receives. */
+    private static final class RecordingTimes
+            implements ProtosFileFlow.WritableResource, ProtosFileFlow.TimestampResource {
+        private final List<List<Long>> received = new ArrayList<>();
+
+        @Override
+        public ProtosFileFlow.Cancellation writeAt(
+                long position, byte[] bytes, ProtosFileFlow.WriteCompletion completion) {
+            completion.failed(0);
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFileFlow.Cancellation setTimes(
+                long accessedSeconds,
+                long accessedNanoseconds,
+                long modifiedSeconds,
+                long modifiedNanoseconds,
+                ProtosFileFlow.ChangeCompletion completion) {
+            received.add(
+                    List.of(accessedSeconds, accessedNanoseconds, modifiedSeconds, modifiedNanoseconds));
+            if (completion.commitChange()) {
+                completion.succeeded();
+            } else {
+                completion.failed();
+            }
+            return () -> {};
+        }
+
+        @Override
+        public void close(ProtosFileFlow.CloseCompletion completion) {
+            completion.succeeded();
+        }
+    }
+
     private record CliResult(int code, String stdout, String stderr) {}
 
     /** Runs one library fixture under the kernel-confined grant, or reports an admission skip. */
-    private static CliResult runGranted(Path root, String file) {
+    private static CliResult runGranted(Path root, String file, String... grants) {
         CliResult probe = runCli("--allow-filesystem=" + root, "-e", "null");
         assumeTrue(
                 probe.code() == 0,
                 "ADMISSION: host cannot provide the confinement primitives: " + probe.stderr());
-        return runCli(
-                "--allow-filesystem=" + root,
-                CASE_ROOT.resolve("library").resolve(file).toAbsolutePath().toString());
+        List<String> arguments = new ArrayList<>();
+        arguments.add("--allow-filesystem=" + root);
+        arguments.addAll(List.of(grants));
+        arguments.add(CASE_ROOT.resolve("library").resolve(file).toAbsolutePath().toString());
+        return runCli(arguments.toArray(String[]::new));
     }
 
     private static CliResult runCli(String... arguments) {

@@ -140,6 +140,11 @@ Filesystem provides only the observations; other providers refuse with
 | `Files.removeTree(fs, path, maxDepth: 256, maxEntries: 1000000)` | `fs`; children before directories |
 | `Files.walk(fs, root, visit, maxDepth: 256, maxEntries: 1000000)` | `fs`; `visit(path, kind)` answers `true` or `false` |
 | `Files.glob(fs, root, pattern, maxDepth: 256, maxEntries: 1000000)` | fresh Array of matching descendant Paths |
+| `Files.createTemporaryFile(fs, parent, entropy, prefix: "tmp-", suffix: "")` | frozen `{ path, file }`; caller owns the live File |
+| `Files.createTemporaryDirectory(fs, parent, entropy, prefix: "tmp-", suffix: "")` | generated Path |
+| `Files.setTimes(file, accessedEpochNanoseconds, modifiedEpochNanoseconds)` | exact supplied writable File |
+
+The complete `std:io/files` surface has 21 operations; `std:io/paths` has eight.
 
 - **Links are entries, not detours.** `metadata` describes a link itself;
   traversal never follows one; a link to a directory is not a directory.
@@ -165,6 +170,42 @@ Files.glob(filesystem, Paths.parse("backup"), "**/*.html").value()   // [backup/
 ```
 
 Example: [`examples/filesystem/library-files.protos`](../../../protos/examples/filesystem/library-files.protos).
+
+### Temporary resources and explicit timestamps
+
+Temporary creation also requires an explicit Entropy capability, supplied to
+the initial RootActor with `--allow-entropy`. Each name contains exactly 128
+random bits: 16 bytes encoded as 32 lowercase hexadecimal characters, between
+the prefix and suffix. Both fragments must form one portable component with
+those characters; slash, backslash, colon and NUL are refused before entropy
+is consumed. Empty fragments are valid. One exclusive creation is attempted:
+a collision fails without overwriting or retrying. Parents must already exist.
+
+```protos
+staged: Files.createTemporaryFile(filesystem, Path.relative(), entropy, suffix: ".part").value()
+(() => {
+    staged.file.write(Encoding.UTF8.encode("staged data")).value()
+    Files.setTimes(staged.file, 1000000000000000000, 1000000001000000000).value()
+}).ensure(() => { staged.file.close().value() })
+filesystem.remove(staged.path).value()
+```
+
+The caller owns the returned File and explicit removal. There is no private
+permission or automatic deletion guarantee. Before publication the helper
+retains and observes its exact acquisition Future, closing even a late File
+after cancellation; it never deletes the generated pathname as compensation.
+
+`setTimes` accepts two exact Integer epoch nanosecond values, including
+negative values and values larger than signed 64-bit nanoseconds. It decomposes
+them using exact Integer arithmetic and checks native seconds representability;
+it never converts through Float or uses an implicit Clock or current time.
+The operation shares the File queue and commitment rules, preserves its cursor
+and follows the selected descriptor even after rename or pathname replacement.
+Optional provider support and writable File authority are both required.
+Linux verifies exact readback of both timestamps on that descriptor; clamping
+or coarser precision fails with `IOError`. A failure after commitment may leave
+changed timestamps: there is no restoration or retry. No public Core selector
+is added.
 
 ## Process text streams: `std:io/process_streams`
 

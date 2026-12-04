@@ -15,10 +15,10 @@
 
 // Capability-confined file and tree operations of std:io/files: recursive
 // directory creation, exclusive file writing, streaming copy, tree copying
-// and glob. Run it over an empty directory grant:
+// and glob, temporary resources and explicit timestamps. Run it over an empty directory grant:
 //
 //     mkdir -p ./files-demo
-//     protos --allow-filesystem=./files-demo protos/examples/filesystem/library-files.protos
+//     protos --allow-filesystem=./files-demo --allow-entropy protos/examples/filesystem/library-files.protos
 //
 // Every operation names the granted `filesystem` capability explicitly and
 // answers a Future; `.value()` waits for it. Paths are lexical subtrees of
@@ -72,6 +72,25 @@ Files.walk(filesystem, Paths.parse("site"), (path, kind) => {
     say("walk " + Paths.format(path) + " (" + kind + ")")
     true
 }).value()
+
+// Explicit Entropy supplies 16 random bytes per name. One exclusive attempt,
+// no private-permission or automatic-deletion guarantee: the caller owns both.
+staging: Files.createTemporaryDirectory(filesystem, Path.relative(), entropy, prefix: "stage-").value()
+temporary: Files.createTemporaryFile(filesystem, staging, entropy, suffix: ".part").value()
+(() => {
+    temporary.file.write(Encoding.UTF8.encode("staged data")).value()
+    // Both times are explicit Integer epoch nanoseconds, never implicit now.
+    // Unsupported precision fails; after commitment timestamps may have changed.
+    Error.handle(
+        () => {
+            Files.setTimes(temporary.file, 1000000000000000000, 1000000001000000000).value()
+            say("timestamps stored exactly")
+        },
+        (failure) => { say("timestamp update failed; timestamps may have changed") }
+    )
+}).ensure(() => { temporary.file.close().value() })
+filesystem.remove(temporary.path).value()
+filesystem.remove(staging).value()
 
 // Remove the copy again, children before their directories.
 Files.removeTree(filesystem, Paths.parse("backup")).value()

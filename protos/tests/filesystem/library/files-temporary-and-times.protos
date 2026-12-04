@@ -1,0 +1,149 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Temporary resources and descriptor timestamps of std:io/files (D276-L2-R1)
+// over the real kernel-confined grant and the explicit Entropy grant. The
+// host prepares: an empty `staging` directory; `outside-link`, a symbolic
+// link to a directory outside the grant; and the markers `exact-times` and
+// `pre-epoch-times`, present only when an independent host probe showed that
+// the filesystem stores those timestamps exactly. Prints "ok".
+
+Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+
+fs: filesystem
+staging: Paths.parse("staging")
+alphabet: "0123456789abcdef"
+
+requireIoError: (body) => {
+    Assertions.signals(IOError, body)
+    null
+}
+
+requireInvalid: (body) => {
+    Assertions.signals(InvalidIOArgument, body)
+    null
+}
+
+markerPresent: (name) => { Files.exists(fs, Paths.parse(name)).value() }
+
+// The generated part is exactly 32 lowercase hexadecimal characters.
+requireName: (path, prefix, suffix) => {
+    name: Paths.name(path)
+    Assertions.require(name.size() == prefix.size() + 32 + suffix.size())
+    index: 0
+    while(index < name.size()) {
+        scalar: name[index]
+        if(index < prefix.size()) {
+            Assertions.require(scalar == prefix[index])
+        } else {
+            if(index < prefix.size() + 32) {
+                found: false
+                digit: 0
+                while(digit < alphabet.size()) {
+                    if(alphabet[digit] == scalar) {
+                        found = true
+                    }
+                    digit = digit + 1
+                }
+                Assertions.require(found)
+            } else {
+                Assertions.require(scalar == suffix[index - prefix.size() - 32])
+            }
+        }
+        index = index + 1
+    }
+    Assertions.require(Paths.parent(path) == staging)
+}
+
+// ----- createTemporaryFile -----
+
+created: Files.createTemporaryFile(fs, staging, entropy).value()
+requireName(created.path, "tmp-", "")
+Assertions.require(created.slotNames().size() == 2)
+Assertions.signals(Error, () => { created.path = staging })
+Assertions.require(Files.isFile(fs, created.path).value())
+Assertions.require(created.file.write(Encoding.UTF8.encode("staged")).value() === created.file)
+
+custom: Files.createTemporaryFile(fs, staging, entropy, prefix: "job-", suffix: ".part").value()
+requireName(custom.path, "job-", ".part")
+Assertions.require(custom.path != created.path)
+Assertions.require(custom.file !== created.file)
+
+// ----- setTimes on the returned File -----
+
+if(markerPresent("exact-times")) {
+    Assertions.require(Files.setTimes(created.file, 1000000000123456789, 2000000000987654321).value() === created.file)
+    exact: Files.metadata(fs, created.path).value()
+    Assertions.require(exact.accessedEpochNanoseconds == 1000000000123456789)
+    Assertions.require(exact.modifiedEpochNanoseconds == 2000000000987654321)
+} else {
+    requireIoError(() => { Files.setTimes(created.file, 1000000000123456789, 2000000000987654321).value() })
+}
+
+if(markerPresent("pre-epoch-times")) {
+    Assertions.require(Files.setTimes(custom.file, -1, -1000000001).value() === custom.file)
+    preEpoch: Files.metadata(fs, custom.path).value()
+    Assertions.require(preEpoch.accessedEpochNanoseconds == -1)
+    Assertions.require(preEpoch.modifiedEpochNanoseconds == -1000000001)
+} else {
+    // A host that would clamp the values never reports success.
+    requireIoError(() => { Files.setTimes(custom.file, -1, -1000000001).value() })
+}
+
+requireInvalid(() => { Files.setTimes(created.file, 1.5, 0).value() })
+requireInvalid(() => { Files.setTimes(created.file, 0, "0").value() })
+requireIoError(() => { Files.setTimes(created.file, 9223372036854775808 * 1000000000, 0).value() })
+
+// The caller closes and removes; nothing was removed for it.
+created.file.close().value()
+custom.file.close().value()
+Assertions.require(Files.readAllText(fs, created.path, Encoding.UTF8).value() == "staged")
+// A closed File no longer accepts operations.
+Assertions.signals(Error, () => { Files.setTimes(created.file, 0, 0).value() })
+fs.remove(created.path).value()
+fs.remove(custom.path).value()
+Assertions.require(!Files.exists(fs, created.path).value())
+
+// ----- createTemporaryDirectory -----
+
+directory: Files.createTemporaryDirectory(fs, staging, entropy, suffix: ".d").value()
+requireName(directory, "tmp-", ".d")
+Assertions.require(Files.isDirectory(fs, directory).value())
+second: Files.createTemporaryDirectory(fs, staging, entropy).value()
+Assertions.require(second != directory)
+fs.remove(directory).value()
+fs.remove(second).value()
+
+// ----- admission and confinement -----
+
+for(fragment in Array("a/b", "a\\b", "a:b", "a\u{0}b", 1)) {
+    requireInvalid(() => { Files.createTemporaryFile(fs, staging, entropy, prefix: fragment).value() })
+    requireInvalid(() => { Files.createTemporaryDirectory(fs, staging, entropy, suffix: fragment).value() })
+}
+fakeEntropy: { bytes: (count) => { null } }
+for(candidate in Array(null, fakeEntropy, fs)) {
+    requireInvalid(() => { Files.createTemporaryFile(fs, staging, candidate).value() })
+    requireInvalid(() => { Files.createTemporaryDirectory(fs, staging, candidate).value() })
+}
+requireIoError(() => { Files.createTemporaryFile(fs, Paths.parse("absent"), entropy).value() })
+requireIoError(() => { Files.createTemporaryDirectory(fs, Paths.parse("absent/deeper"), entropy).value() })
+requireIoError(() => { Files.createTemporaryFile(fs, Paths.parse("outside-link"), entropy).value() })
+requireIoError(() => { Files.createTemporaryDirectory(fs, Paths.parse("outside-link"), entropy).value() })
+
+Assertions.require(Files.glob(fs, staging, "*").value().size() == 0)
+
+print("ok")

@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
@@ -33,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -433,6 +435,98 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
             assertEquals("original", readText(file));
             close(file);
         }
+    }
+
+    // ----- descriptor timestamps -----
+
+    @Test
+    void setTimesStoresDistinctAccessAndModificationOnTheSelectedDescriptor() throws Exception {
+        Path root = rootWith("d");
+        Instant accessed = Instant.ofEpochSecond(1_000_000_000L, 123_456_789L);
+        Instant modified = Instant.ofEpochSecond(2_000_000_000L, 987_654_321L);
+        assumeTrue(
+                hostStoresExactly(root.resolve("d"), accessed, modified),
+                "host filesystem does not store nanosecond timestamps");
+        try (var backend = provision(root)) {
+            Opened file = open(backend, options(false, true, "createNew", false), "d", "f");
+            assertTrue(write(file, 0, "abc").succeeded);
+            assertTrue(setTimes(file, 1_000_000_000L, 123_456_789L, 2_000_000_000L, 987_654_321L));
+            assertEquals(List.of(accessed, modified), storedTimes(root.resolve("d/f")));
+            assertEquals("abc", Files.readString(root.resolve("d/f")), "contents are unchanged");
+            close(file);
+        }
+    }
+
+    @Test
+    void setTimesFollowsTheResourceAfterRenameAndReplacement() throws Exception {
+        Path root = rootWith("d");
+        Instant accessed = Instant.ofEpochSecond(1_500_000_000L, 1L);
+        Instant modified = Instant.ofEpochSecond(1_600_000_000L, 2L);
+        assumeTrue(
+                hostStoresExactly(root.resolve("d"), accessed, modified),
+                "host filesystem does not store nanosecond timestamps");
+        Files.writeString(root.resolve("d/f"), "original");
+        try (var backend = provision(root)) {
+            Opened file = open(backend, options(true, true, null, false), "d", "f");
+            assertTrue(replace(backend, path("d", "f"), path("d", "moved")).succeededOutcome());
+            Files.writeString(root.resolve("d/f"), "replacement");
+            List<Instant> replacement = storedTimes(root.resolve("d/f"));
+
+            assertTrue(setTimes(file, 1_500_000_000L, 1L, 1_600_000_000L, 2L));
+            assertEquals(List.of(accessed, modified), storedTimes(root.resolve("d/moved")));
+            assertEquals(replacement, storedTimes(root.resolve("d/f")), "replacement untouched");
+            assertEquals("replacement", Files.readString(root.resolve("d/f")));
+            close(file);
+        }
+    }
+
+    @Test
+    void preEpochTimestampsSucceedOnlyWhenTheHostStoresThemExactly() throws Exception {
+        Path root = rootWith("d");
+        Instant accessed = Instant.ofEpochSecond(-1L, 999_999_999L);
+        Instant modified = Instant.ofEpochSecond(-2L, 5L);
+        boolean representable = hostStoresExactly(root.resolve("d"), accessed, modified);
+        Files.writeString(root.resolve("d/f"), "x");
+        try (var backend = provision(root)) {
+            Opened file = open(backend, options(false, true, null, false), "d", "f");
+            boolean succeeded = setTimes(file, -1L, 999_999_999L, -2L, 5L);
+            if (representable) {
+                assertTrue(succeeded);
+                assertEquals(List.of(accessed, modified), storedTimes(root.resolve("d/f")));
+            } else {
+                assertFalse(succeeded, "a clamped or coarsened result is never a success");
+            }
+            close(file);
+        }
+    }
+
+    @Test
+    void setTimesRefusesReadOnlyClosedAndRevokedResourcesAndDeniedCommitment()
+            throws Exception {
+        Path root = rootWith("d");
+        Files.writeString(root.resolve("d/f"), "x");
+        List<Instant> before = storedTimes(root.resolve("d/f"));
+        try (var backend = provision(root)) {
+            Opened readOnly = open(backend, options(true, false, null, false), "d", "f");
+            TimesOutcome refused = setTimes(readOnly, true, 1L, 0L, 1L, 0L);
+            assertFalse(refused.succeeded());
+            assertFalse(refused.commitRequested(), "refused before any commitment");
+            close(readOnly);
+
+            Opened writable = open(backend, options(false, true, null, false), "d", "f");
+            assertFalse(setTimes(writable, true, 1L, 1_000_000_000L, 1L, 0L).commitRequested());
+            TimesOutcome denied = setTimes(writable, false, 1L, 0L, 1L, 0L);
+            assertTrue(denied.commitRequested());
+            assertFalse(denied.succeeded());
+            assertEquals(before, storedTimes(root.resolve("d/f")), "denied commitment, no change");
+            close(writable);
+            assertFalse(setTimes(writable, 1L, 0L, 1L, 0L), "a closed File has no descriptor");
+
+            Opened revoked = open(backend, options(false, true, null, false), "d", "f");
+            backend.close();
+            assertFalse(setTimes(revoked, 1L, 0L, 1L, 0L), "revocation refuses the worker");
+        }
+        assertEquals(before, storedTimes(root.resolve("d/f")));
     }
 
     @Test

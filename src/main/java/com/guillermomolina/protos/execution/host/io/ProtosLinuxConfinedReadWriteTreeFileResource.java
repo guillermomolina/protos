@@ -47,7 +47,8 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
                 ProtosFileFlow.SeekableResource,
                 ProtosFileFlow.SizedResource,
                 ProtosFileFlow.TruncatableResource,
-                ProtosFileFlow.SyncableResource {
+                ProtosFileFlow.SyncableResource,
+                ProtosFileFlow.TimestampResource {
     private static final int MAX_READ_CHUNK = 64 * 1024;
     private static final ProtosFileFlow.Cancellation NO_CANCELLATION = () -> {};
 
@@ -319,6 +320,79 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
         try {
             ProtosLinuxConfinedFilesystemNative.fsync(fd);
         } catch (ProtosLinuxConfinedFilesystemNative.NativeException failure) {
+            completion.failed();
+            return;
+        }
+        completion.succeeded();
+    }
+
+    /**
+     * Descriptor-based timestamp mutation ({@code futimens}) of the selected resource, so a
+     * renamed or replaced original pathname is never consulted. The commitment handshake runs
+     * immediately before the single native mutation, which is never retried.
+     *
+     * <p>This provider requires exact readback: after the mutation, an {@code fstat} of the same
+     * descriptor must report all four requested components. Some filesystems silently clamp or
+     * coarsen timestamps (for example pre-epoch values to zero); such a provider fails with
+     * IOError instead of claiming a precision it did not store. The check is not a transaction:
+     * after a mismatch or a failed observation the timestamps may already have changed, and they
+     * are neither restored nor retried.
+     */
+    @Override
+    public ProtosFileFlow.Cancellation setTimes(
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds,
+            ProtosFileFlow.ChangeCompletion completion) {
+        Objects.requireNonNull(completion, "completion");
+        if (!writable
+                || !validNanoseconds(accessedNanoseconds)
+                || !validNanoseconds(modifiedNanoseconds)) {
+            completion.failed();
+            return NO_CANCELLATION;
+        }
+        return submit(
+                () ->
+                        setTimesOnWorker(
+                                accessedSeconds,
+                                accessedNanoseconds,
+                                modifiedSeconds,
+                                modifiedNanoseconds,
+                                completion),
+                completion::failed);
+    }
+
+    private static boolean validNanoseconds(long nanoseconds) {
+        return nanoseconds >= 0 && nanoseconds < 1_000_000_000L;
+    }
+
+    private void setTimesOnWorker(
+            long accessedSeconds,
+            long accessedNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds,
+            ProtosFileFlow.ChangeCompletion completion) {
+        if (closed) {
+            completion.failed();
+            return;
+        }
+        if (!completion.commitChange()) {
+            return;
+        }
+        ProtosLinuxConfinedFilesystemNative.Stat stored;
+        try {
+            ProtosLinuxConfinedFilesystemNative.futimens(
+                    fd, accessedSeconds, accessedNanoseconds, modifiedSeconds, modifiedNanoseconds);
+            stored = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+        } catch (ProtosLinuxConfinedFilesystemNative.NativeException failure) {
+            completion.failed();
+            return;
+        }
+        if (stored.accessSeconds() != accessedSeconds
+                || stored.accessNanoseconds() != accessedNanoseconds
+                || stored.modifiedSeconds() != modifiedSeconds
+                || stored.modifiedNanoseconds() != modifiedNanoseconds) {
             completion.failed();
             return;
         }

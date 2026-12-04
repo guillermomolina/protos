@@ -175,6 +175,48 @@ final class ProtosI156LinuxFfmAbiTest {
     }
 
     @Test
+    void futimensWritesBothTimespecsInPosixOrderThroughTheSelectedDescriptor()
+            throws Exception {
+        assumeConfinementPrimitives();
+        Path root = temporary.resolve("futimens");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("f"), "x");
+        int fd = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            int selected =
+                    ProtosLinuxConfinedFilesystemNative.openBeneath(
+                            fd, "f", ProtosLinuxConfinedFilesystemNative.O_WRONLY, 0);
+            try {
+                ProtosLinuxConfinedFilesystemNative.futimens(
+                        selected, 1_100_000_000L, 111L, 1_200_000_000L, 222L);
+                ProtosLinuxConfinedFilesystemNative.Stat stat =
+                        ProtosLinuxConfinedFilesystemNative.fstat(selected);
+                // Access first, then modification: distinct values expose any swap.
+                assertEquals(1_100_000_000L, stat.accessSeconds());
+                assertEquals(111L, stat.accessNanoseconds());
+                assertEquals(1_200_000_000L, stat.modifiedSeconds());
+                assertEquals(222L, stat.modifiedNanoseconds());
+                assertEquals(
+                        java.time.Instant.ofEpochSecond(1_200_000_000L, 222L),
+                        Files.getLastModifiedTime(root.resolve("f")).toInstant(),
+                        "the host observes the same stored modification time");
+                // An out-of-range fraction is refused by the kernel, never normalized.
+                assertErrno(
+                        ProtosLinuxConfinedFilesystemNative.EINVAL,
+                        () -> {
+                            ProtosLinuxConfinedFilesystemNative.futimens(
+                                    selected, 0L, 1_000_000_000L, 0L, 0L);
+                            return 0;
+                        });
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(selected);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+        }
+    }
+
+    @Test
     void fstatReadsAccessAndModifiedTimespecsOfAPathDescriptor() throws Exception {
         assumeConfinementPrimitives();
         Path root = temporary.resolve("times");

@@ -17,7 +17,9 @@
 
 package com.guillermomolina.protos.runtime.io;
 
+import com.guillermomolina.protos.runtime.ProtosFileFlow;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import java.util.Objects;
 
 /**
  * Runtime representation marker for one live standard File authority capability.
@@ -28,7 +30,30 @@ import com.guillermomolina.protos.runtime.ProtosObjectValue;
  * traversal could accidentally copy the wrapper.
  */
 public final class ProtosFileValue extends ProtosObjectValue {
+    /*
+     * The exact operation flow installed when this File was constructed. It is host-only custody
+     * for the private Standard Library bridge, never a Protos-visible slot.
+     */
+    private ProtosFileFlow flow;
+
     public ProtosFileValue() {
         super(ProtosObjectValue.rootObject());
+    }
+
+    /**
+     * Runtime-only, one-time binding of this File's operation flow during File construction. A
+     * second binding is rejected: an existing File's flow is never replaced.
+     */
+    public synchronized void bindFlowForRuntime(ProtosFileFlow fileFlow) {
+        Objects.requireNonNull(fileFlow, "fileFlow");
+        if (flow != null) {
+            throw new IllegalStateException("File flow is already bound");
+        }
+        flow = fileFlow;
+    }
+
+    /** Runtime-only read of the bound flow; {@code null} when none was installed. */
+    public synchronized ProtosFileFlow flowForRuntime() {
+        return flow;
     }
 }
