@@ -113,6 +113,32 @@ public final class ProtosMatrixValue extends ProtosObjectValue {
         this.storage = owned;
     }
 
+    private ProtosMatrixValue(Object parent, Object rows, Object columns, long[] owned) {
+        super(parent);
+        this.rows = rows;
+        this.columns = columns;
+        this.storage = owned;
+    }
+
+    /** Internal transfer allocation; Float storage retains reference-shell population. */
+    public static ProtosMatrixValue transferShellForRuntime(
+            Object parent, Object rows, Object columns, ProtosMatrixValue source) {
+        Object current = source.storage;
+        if (current instanceof long[] integers) {
+            requireDimension(rows);
+            requireDimension(columns);
+            if (!hasVolume(rows, columns, integers.length)) {
+                throw new IllegalArgumentException("matrix element count does not match its shape");
+            }
+            return new ProtosMatrixValue(parent, rows, columns, integers.clone());
+        }
+        return transferShellForRuntime(parent, rows, columns);
+    }
+
+    public boolean requiresTransferPopulationForRuntime() {
+        return storage instanceof Object[];
+    }
+
     /**
      * Float kernel results only: a fresh Matrix born in R2 that takes ownership of {@code
      * packed}, its row-major binary64 elements. The caller must hold the only reference to {@code

@@ -369,7 +369,7 @@ class ProtosStandardBytesProtocolTest {
         assertThrows(IllegalStateException.class, () -> closed.indexedAdd(integer(256)));
         assertThrows(IllegalStateException.class, () -> closed.indexedRemoveAt(5));
         assertThrows(
-                IllegalStateException.class, () -> closed.appendOctetsForRuntime(new byte[] {1}));
+                IllegalStateException.class, () -> closed.copyOctetsForRuntime(fixture.create()));
         Long two = integer(2);
         assertSame(two, closed.indexedPut(0, two));
         assertArrayEquals(new byte[] {2}, closed.octetSnapshot());
@@ -432,9 +432,8 @@ class ProtosStandardBytesProtocolTest {
         assertSameInteger(integer(0x80), bytes.indexedAt(1));
         assertNotSame(octets, bytes.octetSnapshot());
 
-        byte[] appended = {5, 6};
-        bytes.appendOctetsForRuntime(appended);
-        appended[0] = 0;
+        bytes.indexedAdd(integer(5));
+        bytes.indexedAdd(integer(6));
         assertArrayEquals(new byte[] {1, (byte) 0x80, (byte) 0xff, 5, 6}, bytes.octetSnapshot());
 
         bytes.indexedPut(2, integer(7));
@@ -442,6 +441,53 @@ class ProtosStandardBytesProtocolTest {
         assertSameInteger(integer(0xff), listed.get(2));
         assertThrows(UnsupportedOperationException.class, () -> listed.set(0, integer(1)));
         assertFalse(listed.contains(integer(5)));
+    }
+
+    @Test
+    void transferCopiesOnlyLogicalOctetsAndRejectsInvalidDestinations() throws Exception {
+        Fixture fixture = fixture();
+        ProtosBytesValue source = fixture.create();
+        ProtosBytesValue destination = fixture.create();
+        destination.copyOctetsForRuntime(source);
+        assertEquals(0, destination.indexedSize());
+        for (long octet : new long[] {0, 127, 128, 255, 7}) {
+            source.indexedAdd(integer(octet));
+        }
+        source.indexedRemoveAt(4);
+        destination.copyOctetsForRuntime(source);
+        byte[] expected = {0, 127, (byte) 128, (byte) 255};
+        assertArrayEquals(expected, destination.octetSnapshot());
+        java.lang.reflect.Field values = ProtosBytesValue.class.getDeclaredField("values");
+        values.setAccessible(true);
+        assertTrue(((byte[]) values.get(source)).length > source.indexedSize());
+        assertEquals(4, ((byte[]) values.get(destination)).length);
+        assertNotSame(values.get(source), values.get(destination));
+        assertThrows(IllegalStateException.class, () -> destination.copyOctetsForRuntime(source));
+        assertArrayEquals(expected, destination.octetSnapshot());
+        source.indexedPut(0, integer(9));
+        destination.indexedPut(1, integer(8));
+        destination.indexedAdd(integer(6));
+        assertSameInteger(integer(128), destination.indexedRemoveAt(2));
+        assertArrayEquals(new byte[] {0, 8, (byte) 255, 6}, destination.octetSnapshot());
+        assertArrayEquals(new byte[] {9, 127, (byte) 128, (byte) 255}, source.octetSnapshot());
+        for (boolean frozen : new boolean[] {false, true}) {
+            for (boolean nonempty : new boolean[] {false, true}) {
+                ProtosBytesValue rejected = fixture.create();
+                if (nonempty) {
+                    rejected.indexedAdd(integer(5));
+                }
+                if (frozen) {
+                    rejected.freeze();
+                } else {
+                    rejected.close();
+                }
+                byte[] before = rejected.octetSnapshot();
+                Object backing = values.get(rejected);
+                assertThrows(IllegalStateException.class, () -> rejected.copyOctetsForRuntime(source));
+                assertArrayEquals(before, rejected.octetSnapshot());
+                assertSame(backing, values.get(rejected));
+            }
+        }
     }
 
     private static void assertSameInteger(Object expected, Object actual) {

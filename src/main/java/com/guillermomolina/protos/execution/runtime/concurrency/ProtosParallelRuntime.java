@@ -530,29 +530,19 @@ public final class ProtosParallelRuntime {
                 memo.put(v,y);deferPopulation(x,y,a,memo);return y;
             }
             if(v instanceof ProtosArrayValue x){
-                // I091-F4: allocate the definitive destination Array before
-                // following any elements. A cycle must resolve through memo
-                // to this same Array, never to a discarded temporary shell.
-                List<Object> elements=x.indexedSnapshot();
-                ArrayList<Object> placeholders=new ArrayList<>(elements.size());
-                for(int index=0;index<elements.size();index++){
-                    placeholders.add(ProtosNullValue.INSTANCE);
-                }
-
                 Object copiedParent=copy(x.parent().orElseThrow(),a,memo);
-                ProtosArrayValue y=new ProtosArrayValue(
-                        copiedParent,placeholders);
+                ProtosArrayValue y=ProtosArrayValue.transferShellForRuntime(copiedParent,x);
                 memo.put(v,y);
+                List<Object> elements=y.requiresTransferPopulationForRuntime()
+                        ?x.indexedSnapshot():null;
                 // The definitive destination shell is already memoized.
                 // Defer indexed/keyed content and local slots together.
                 defer(memo,() -> {
-                    // Populate only after memo publication. This preserves
-                    // self-reference, mutual cycles and shared object identity.
-                    for(int index=0;index<elements.size();index++){
-                        y.indexedPut(index,copy(elements.get(index),a,memo));
+                    if(elements!=null){
+                        for(int index=0;index<elements.size();index++){
+                            y.indexedPut(index,copy(elements.get(index),a,memo));
+                        }
                     }
-
-
                     slots(x,y,a,memo);
                     state(x,y);
                 });
@@ -563,7 +553,7 @@ public final class ProtosParallelRuntime {
                 // The definitive destination shell is already memoized.
                 // Defer indexed/keyed content and local slots together.
                 defer(memo,() -> {
-                    y.appendOctetsForRuntime(x.octetSnapshot());
+                    y.copyOctetsForRuntime(x);
                     slots(x,y,a,memo);
                     state(x,y);
                 });
@@ -622,37 +612,40 @@ public final class ProtosParallelRuntime {
                 return y;
             }
             if(v instanceof ProtosVectorValue x){
-                // LIB024: the definitive shell is memoized before its numeric payload is copied.
-                List<Object> elements=x.indexedSnapshot();
                 Object copiedParent=copy(x.parent().orElseThrow(),a,memo);
                 ProtosVectorValue y=ProtosVectorValue.transferShellForRuntime(
-                        copiedParent,elements.size());
+                        copiedParent,x);
                 memo.put(v,y);
+                List<Object> elements=y.requiresTransferPopulationForRuntime()
+                        ?x.indexedSnapshot():null;
                 defer(memo,() -> {
-                    for(int index=0;index<elements.size();index++){
-                        y.transferPutForRuntime(index,copy(elements.get(index),a,memo));
+                    if(elements!=null){
+                        for(int index=0;index<elements.size();index++){
+                            y.transferPutForRuntime(index,copy(elements.get(index),a,memo));
+                        }
+                        y.completeTransferForRuntime();
                     }
-                    y.completeTransferForRuntime();
                     slots(x,y,a,memo);
                     state(x,y);
                 });
                 return y;
             }
             if(v instanceof ProtosMatrixValue x){
-                // LIB024: the exact dimensions cross with the definitive shell, which is
-                // memoized before its numeric payload is copied.
-                List<Object> elements=x.indexedSnapshot();
                 Object copiedParent=copy(x.parent().orElseThrow(),a,memo);
                 ProtosMatrixValue y=ProtosMatrixValue.transferShellForRuntime(
                         copiedParent,
                         copy(x.rowsValue(),a,memo),
-                        copy(x.columnsValue(),a,memo));
+                        copy(x.columnsValue(),a,memo),x);
                 memo.put(v,y);
+                List<Object> elements=y.requiresTransferPopulationForRuntime()
+                        ?x.indexedSnapshot():null;
                 defer(memo,() -> {
-                    for(int index=0;index<elements.size();index++){
-                        y.transferPutForRuntime(index,copy(elements.get(index),a,memo));
+                    if(elements!=null){
+                        for(int index=0;index<elements.size();index++){
+                            y.transferPutForRuntime(index,copy(elements.get(index),a,memo));
+                        }
+                        y.completeTransferForRuntime();
                     }
-                    y.completeTransferForRuntime();
                     slots(x,y,a,memo);
                     state(x,y);
                 });

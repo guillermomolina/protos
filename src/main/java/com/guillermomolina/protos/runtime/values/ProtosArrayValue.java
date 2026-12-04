@@ -109,6 +109,25 @@ public final class ProtosArrayValue extends ProtosObjectValue {
             length = values.length;
         }
 
+        private IndexedGeneration publishPrimitiveTransferGeneration() {
+            IndexedGeneration destination;
+            if (longElements != null) {
+                destination = new IndexedGeneration(longElements);
+            } else if (doubleElements != null) {
+                destination = new IndexedGeneration(doubleElements);
+            } else if (booleanElements != null) {
+                destination = new IndexedGeneration(booleanElements);
+            } else {
+                throw new IllegalStateException("primitive transfer requires primitive storage");
+            }
+            // Only the protected payload crosses domains; each owns its metadata.
+            if (!published) {
+                published = true;
+            }
+            destination.published = true;
+            return destination;
+        }
+
         private int size() {
             return length;
         }
@@ -266,6 +285,27 @@ public final class ProtosArrayValue extends ProtosObjectValue {
     }
 
     private IndexedGeneration indexedGeneration;
+
+    private ProtosArrayValue(Object parent, IndexedGeneration generation) {
+        super(parent);
+        this.indexedGeneration = generation;
+    }
+
+    /** Internal transfer allocation; reference edges still require recursive population. */
+    public static ProtosArrayValue transferShellForRuntime(
+            Object parent, ProtosArrayValue source) {
+        IndexedGeneration generation = source.indexedGeneration;
+        if (generation.elements == null) {
+            return new ProtosArrayValue(parent, generation.publishPrimitiveTransferGeneration());
+        }
+        Object[] placeholders = new Object[generation.size()];
+        Arrays.fill(placeholders, ProtosNullValue.INSTANCE);
+        return new ProtosArrayValue(parent, new IndexedGeneration(placeholders));
+    }
+
+    public boolean requiresTransferPopulationForRuntime() {
+        return indexedGeneration.elements != null;
+    }
 
     public ProtosArrayValue(Object parent, List<?> elements) {
         super(parent);

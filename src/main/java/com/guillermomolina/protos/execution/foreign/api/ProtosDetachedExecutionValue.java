@@ -20,7 +20,6 @@ import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.io.ProtosFileValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -170,12 +169,7 @@ public final class ProtosDetachedExecutionValue {
 
             Object shell;
             if (object instanceof ProtosArrayValue array) {
-                int size = array.indexedSize();
-                ArrayList<Object> placeholders = new ArrayList<>(size);
-                for (int index = 0; index < size; index++) {
-                    placeholders.add(ProtosNullValue.INSTANCE);
-                }
-                shell = new ProtosArrayValue(destinationParent, placeholders);
+                shell = ProtosArrayValue.transferShellForRuntime(destinationParent, array);
             } else if (object instanceof ProtosBytesValue) {
                 shell = new ProtosBytesValue(destinationParent);
             } else if (object.getClass() == ProtosObjectValue.class) {
@@ -214,17 +208,16 @@ public final class ProtosDetachedExecutionValue {
                 if (source instanceof ProtosArrayValue sourceArray) {
                     ProtosArrayValue destinationArray =
                             (ProtosArrayValue) destinationObject;
-                    java.util.List<Object> elements =
-                            sourceArray.indexedSnapshot();
-                    for (int index = 0; index < elements.size(); index++) {
-                        destinationArray.indexedPut(
-                                index,
-                                copy(elements.get(index)));
+                    if (destinationArray.requiresTransferPopulationForRuntime()) {
+                        java.util.List<Object> elements = sourceArray.indexedSnapshot();
+                        for (int index = 0; index < elements.size(); index++) {
+                            destinationArray.indexedPut(index, copy(elements.get(index)));
+                        }
                     }
                 } else if (source instanceof ProtosBytesValue sourceBytes) {
                     ProtosBytesValue destinationBytes =
                             (ProtosBytesValue) destinationObject;
-                    destinationBytes.appendOctetsForRuntime(sourceBytes.octetSnapshot());
+                    destinationBytes.copyOctetsForRuntime(sourceBytes);
                 }
 
                 java.util.ArrayList<String> slotNames = new java.util.ArrayList<>();

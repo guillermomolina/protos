@@ -123,6 +123,29 @@ tests: [
                 (stored !== source) &&
                 (Encoding.Latin1.decode(stored) == "/api/articles"))
     }),
+    Test("repeated group requests capture independent bytes and arrays", () => {
+        worker: Actor.spawn("workers", "echo")
+        group: Actor.group(worker)
+        bytes: Encoding.Latin1.encode("ABC")
+        integers: [1, 2]
+        source: [bytes, integers, integers]
+        firstRequest: group.request("echo", source)
+        secondRequest: group.request("echo", source)
+        bytes[0] = 90
+        integers[0] = 9
+        first: firstRequest.value()
+        second: secondRequest.value()
+        worker.stop()
+        Assertions.require((first !== second) && (first[0] !== second[0]) && (first[1] !== second[1]))
+        Assertions.require((first[1] === first[2]) && (second[1] === second[2]))
+        Assertions.require((Encoding.Latin1.decode(first[0]) == "ABC") && (Encoding.Latin1.decode(second[0]) == "ABC"))
+        Assertions.require((first[1][0] == 1) && (second[1][0] == 1))
+        first[0][1] = 88
+        first[1][1] = 8
+        Assertions.require((second[0][1] == 66) && (bytes[1] == 66) && (bytes[0] == 90))
+        Assertions.require((second[1][1] == 2) && (integers[1] == 2) && (integers[0] == 9))
+        Assertions.require(first[2][1] == 8)
+    }),
     Test("group rejects closure bearing graph", () => {
         worker: Actor.spawn("workers", "echo")
         group: Actor.group(worker)

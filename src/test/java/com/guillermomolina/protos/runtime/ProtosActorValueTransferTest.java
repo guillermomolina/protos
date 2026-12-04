@@ -1625,9 +1625,20 @@ final class ProtosActorValueTransferTest {
         twin.freeze();
         floats.close();
 
+        ProtosArrayValue longs = new ProtosArrayValue(prelude.arrayPrototype(), new long[] {1, 2});
+        ProtosArrayValue doubles = new ProtosArrayValue(prelude.arrayPrototype(), new double[] {-0.0d, 2.5d});
+        ProtosArrayValue flags = new ProtosArrayValue(prelude.arrayPrototype(), new boolean[] {true, false});
+        ProtosArrayValue longTwin = new ProtosArrayValue(prelude.arrayPrototype(), new long[] {1, 2});
+        longs.createLocalSlot("self", longs);
+        longs.createLocalSlot("holder", holder);
+        holder.createLocalSlot("array", longs);
+        doubles.close();
+        flags.freeze();
+
         List<Object> result =
                 ProtosActorValueTransfer.snapshotArguments(
-                        List.of(holder, octets, twin, integers, floats, mixed, octets), source);
+                        List.of(holder, octets, twin, integers, floats, mixed, octets,
+                                longs, doubles, flags, longs, longTwin), source);
         List<?> delivered =
                 ProtosActorValueTransfer.requiresMaterialization(result)
                         ? ProtosActorValueTransfer.materializeArguments(result, prelude.newModuleActivation())
@@ -1641,6 +1652,47 @@ final class ProtosActorValueTransferTest {
         ProtosVectorValue copiedMixed = assertInstanceOf(ProtosVectorValue.class, delivered.get(5));
         ProtosMatrixValue copiedMatrix =
                 assertInstanceOf(ProtosMatrixValue.class, copiedHolder.readLocalSlot("matrix").orElseThrow());
+        ProtosArrayValue copiedLongs = (ProtosArrayValue) delivered.get(7);
+        ProtosArrayValue copiedDoubles = (ProtosArrayValue) delivered.get(8);
+        ProtosArrayValue copiedFlags = (ProtosArrayValue) delivered.get(9);
+        assertSame(copiedLongs, delivered.get(10));
+        assertNotSame(copiedLongs, delivered.get(11));
+        assertNotSame(longs, copiedLongs);
+        assertSame(copiedLongs, copiedLongs.readLocalSlot("self").orElseThrow());
+        assertSame(copiedHolder, copiedLongs.readLocalSlot("holder").orElseThrow());
+        assertSame(copiedLongs, copiedHolder.readLocalSlot("array").orElseThrow());
+        assertTrue(copiedLongs.isOpen());
+        assertTrue(copiedDoubles.isClosed());
+        assertTrue(copiedFlags.isFrozen());
+        assertTrue(copiedLongs.hasLongStorageForRuntime());
+        assertTrue(copiedDoubles.hasDoubleStorageForRuntime());
+        assertTrue(copiedFlags.hasBooleanStorageForRuntime());
+        assertNotSame(arrayGeneration(longs), arrayGeneration(copiedLongs));
+        assertSame(arrayBacking(longs, "longElements"), arrayBacking(copiedLongs, "longElements"));
+        assertSame(arrayBacking(doubles, "doubleElements"), arrayBacking(copiedDoubles, "doubleElements"));
+        assertSame(arrayBacking(flags, "booleanElements"), arrayBacking(copiedFlags, "booleanElements"));
+        List<Object> independent = ProtosActorValueTransfer.snapshotArguments(
+                List.of(longs, octets, integers, floats, matrix), source);
+        assertFalse(ProtosActorValueTransfer.requiresMaterialization(independent));
+        ProtosArrayValue again = (ProtosArrayValue) independent.get(0);
+        assertNotSame(copiedLongs, again);
+        assertNotSame(arrayGeneration(copiedLongs), arrayGeneration(again));
+        assertNotSame(copiedOctets, independent.get(1));
+        assertNotSame(linearAlgebraStorage(copiedIntegers),
+                linearAlgebraStorage((ProtosObjectValue) independent.get(2)));
+        assertNotSame(linearAlgebraStorage(copiedFloats),
+                linearAlgebraStorage((ProtosObjectValue) independent.get(3)));
+        assertNotSame(linearAlgebraStorage(copiedMatrix),
+                linearAlgebraStorage((ProtosObjectValue) independent.get(4)));
+        longs.indexedLongPutNormalized(0, 7L);
+        copiedLongs.indexedLongPutNormalized(1, 8L);
+        copiedDoubles.indexedDoublePutNormalized(0, 9.0d);
+        assertEquals(1L, copiedLongs.indexedLongAtNormalized(0));
+        assertEquals(2L, longs.indexedLongAtNormalized(1));
+        assertEquals(List.of(1L, 2L), again.indexedSnapshot());
+        assertEquals(Double.doubleToRawLongBits(-0.0d),
+                Double.doubleToRawLongBits(doubles.indexedDoubleAtNormalized(0)));
+        assertThrows(IllegalStateException.class, () -> copiedFlags.indexedBooleanPut(0, false));
 
         // Aliases stay one object; equal content in distinct objects stays distinct.
         assertNotSame(octets, copiedOctets);
@@ -1675,6 +1727,13 @@ final class ProtosActorValueTransferTest {
         assertInstanceOf(double[].class, linearAlgebraStorage(copiedFloats));
         assertInstanceOf(Object[].class, linearAlgebraStorage(copiedMixed));
         assertInstanceOf(long[].class, linearAlgebraStorage(copiedMatrix));
+        assertNotSame(linearAlgebraStorage(integers), linearAlgebraStorage(copiedIntegers));
+        assertNotSame(linearAlgebraStorage(floats), linearAlgebraStorage(copiedFloats));
+        assertNotSame(linearAlgebraStorage(matrix), linearAlgebraStorage(copiedMatrix));
+        java.lang.reflect.Field bytesBacking = ProtosBytesValue.class.getDeclaredField("values");
+        bytesBacking.setAccessible(true);
+        assertNotSame(bytesBacking.get(octets), bytesBacking.get(copiedOctets));
+        assertNotSame(bytesBacking.get(copiedOctets), bytesBacking.get(independent.get(1)));
 
         // Later mutation on either side never reaches the other payload.
         octets.indexedPut(0, Long.valueOf(7));
@@ -1714,10 +1773,19 @@ final class ProtosActorValueTransferTest {
                         matrixPrototype, Long.valueOf(2), Long.valueOf(1), List.of(Long.valueOf(3), complex));
         rich.createLocalSlot("peer", integers);
 
+        ProtosArrayValue primitive = new ProtosArrayValue(prelude.arrayPrototype(), new long[] {3, 4});
+        ProtosBytesValue bytes = new ProtosBytesValue(prelude.bytesPrototypeForRuntime(), new byte[] {5, 6});
+        primitive.createLocalSlot("rich", rich);
+        bytes.createLocalSlot("rich", rich);
+
         List<Object> snapshot =
                 ProtosActorValueTransfer.snapshotArguments(
-                        List.of(rich, integers, floats, mixedMatrix), source);
+                        List.of(rich, integers, floats, mixedMatrix, primitive, bytes), source);
         assertTrue(ProtosActorValueTransfer.requiresMaterialization(snapshot));
+        Object originalGeneration = arrayGeneration(primitive);
+        Object capturedBacking = arrayBacking(primitive, "longElements");
+        primitive.indexedLongPutNormalized(0, 99L);
+        bytes.indexedPut(0, 99L);
 
         List<?> delivered =
                 ProtosActorValueTransfer.materializeArguments(snapshot, prelude.newModuleActivation());
@@ -1725,6 +1793,29 @@ final class ProtosActorValueTransferTest {
         ProtosVectorValue copiedIntegers = assertInstanceOf(ProtosVectorValue.class, delivered.get(1));
         ProtosMatrixValue copiedFloats = assertInstanceOf(ProtosMatrixValue.class, delivered.get(2));
         ProtosMatrixValue copiedMixed = assertInstanceOf(ProtosMatrixValue.class, delivered.get(3));
+        ProtosArrayValue copiedPrimitive = (ProtosArrayValue) delivered.get(4);
+        ProtosBytesValue copiedBytes = (ProtosBytesValue) delivered.get(5);
+        assertNotSame(primitive, copiedPrimitive);
+        assertNotSame(originalGeneration, arrayGeneration(copiedPrimitive));
+        assertSame(capturedBacking, arrayBacking(copiedPrimitive, "longElements"));
+
+        List<?> secondDelivery =
+                ProtosActorValueTransfer.materializeArguments(
+                        snapshot, prelude.newModuleActivation());
+        ProtosArrayValue secondPrimitive =
+                assertInstanceOf(ProtosArrayValue.class, secondDelivery.get(4));
+
+        assertNotSame(copiedPrimitive, secondPrimitive);
+        assertNotSame(arrayGeneration(copiedPrimitive), arrayGeneration(secondPrimitive));
+        assertSame(capturedBacking, arrayBacking(secondPrimitive, "longElements"));
+
+        copiedPrimitive.indexedLongPutNormalized(1, 88L);
+        assertEquals(4L, secondPrimitive.indexedLongAtNormalized(1));
+        assertEquals(4L, primitive.indexedLongAtNormalized(1));
+        assertEquals(3L, copiedPrimitive.indexedLongAtNormalized(0));
+        assertArrayEquals(new byte[] {5, 6}, copiedBytes.octetSnapshot());
+        assertSame(copiedRich, copiedPrimitive.readLocalSlot("rich").orElseThrow());
+        assertSame(copiedRich, copiedBytes.readLocalSlot("rich").orElseThrow());
 
         assertSame(copiedIntegers, copiedRich.readLocalSlot("peer").orElseThrow());
         assertInstanceOf(Object[].class, linearAlgebraStorage(copiedRich));
@@ -1739,6 +1830,34 @@ final class ProtosActorValueTransferTest {
         // The Float Matrix enters R2 only through the existing packing.
         assertNotNull(copiedFloats.readonlyPackedFloatsForRuntime());
         assertInstanceOf(double[].class, linearAlgebraStorage(copiedFloats));
+    }
+
+    @Test
+    void primitiveArrayStillRejectsNonTransferableSlotsAndParents() throws Exception {
+        ProtosPrelude prelude = core();
+        ProtosActivation source = prelude.newModuleActivation();
+        ProtosClosureValue unsupported = closure();
+        ProtosArrayValue tagged = new ProtosArrayValue(prelude.arrayPrototype(), new long[] {1});
+        tagged.createLocalSlot("unsupported", unsupported);
+        ProtosArrayValue delegated = new ProtosArrayValue(unsupported, new boolean[] {true});
+        for (ProtosArrayValue value : List.of(tagged, delegated)) {
+            assertNonTransferable(source, () -> ProtosActorValueTransfer.snapshotValue(value, source));
+            assertTrue(value.isOpen());
+            assertEquals(1, value.indexedSize());
+        }
+    }
+
+    private static Object arrayGeneration(ProtosArrayValue value) throws Exception {
+        java.lang.reflect.Field field = ProtosArrayValue.class.getDeclaredField("indexedGeneration");
+        field.setAccessible(true);
+        return field.get(value);
+    }
+
+    private static Object arrayBacking(ProtosArrayValue value, String name) throws Exception {
+        Object generation = arrayGeneration(value);
+        java.lang.reflect.Field field = generation.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(generation);
     }
 
     /* Test-side inspection of the private Vector/Matrix storage; no production API exposes it. */

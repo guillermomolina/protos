@@ -505,7 +505,7 @@ class ProtosParallelExecutionTest{
 
  /*
   * P transfer of primitive Bytes, Vector and Matrix payloads: definitive memoized shells keep
-  * aliases, cycles and slots; the payload is captured at transfer time and never shared.
+  * aliases, cycles and slots; each delivery retains independent logical state.
   */
  @Test void primitivePayloadsTransferIndependentlyThroughP()throws Exception{
   var p=core();
@@ -521,10 +521,27 @@ class ProtosParallelExecutionTest{
   matrix.createLocalSlot("bytes",bytes);
   integers.createLocalSlot("self",integers);
   bytes.close();
+  var longs=new ProtosArrayValue(p.arrayPrototype(),new long[]{1,2});
+  var doubles=new ProtosArrayValue(p.arrayPrototype(),new double[]{-0.0d,2.5d});
+  var flags=new ProtosArrayValue(p.arrayPrototype(),new boolean[]{true,false});
+  var holder=new ProtosObjectValue(ProtosObjectValue.rootObject());
+  holder.createLocalSlot("array",longs);
+  longs.createLocalSlot("holder",holder);
+  longs.createLocalSlot("self",longs);
 
   boolean[] semanticRecords=new boolean[1];
   var captured=ProtosParallelRuntime.captureValuesForTesting(
-      List.of(bytes,twin,integers,floats,matrix,bytes),source,semanticRecords);
+      List.of(bytes,twin,integers,floats,matrix,bytes,longs,doubles,flags,longs),source,semanticRecords);
+  for(int index=6;index<9;index++){
+   var original=List.of(longs,doubles,flags).get(index-6);
+   var copy=(ProtosArrayValue)captured.get(index);
+   assertNotSame(original,copy);
+   assertNotSame(arrayGeneration(original),arrayGeneration(copy));
+   assertSame(arrayBacking(original),arrayBacking(copy));
+  }
+  longs.indexedLongPutNormalized(0,7L);
+  doubles.indexedDoublePutNormalized(0,9.0d);
+  flags.indexedBooleanPutNormalized(0,false);
   // The capture is a snapshot: later source mutation does not reach the delivered values.
   integers.indexedPut(Long.valueOf(0),Long.valueOf(1));
   matrix.indexedPut(Long.valueOf(0),Long.valueOf(0),Long.valueOf(9));
@@ -536,6 +553,26 @@ class ProtosParallelExecutionTest{
   var copiedIntegers=assertInstanceOf(ProtosVectorValue.class,delivered.get(2));
   var copiedFloats=assertInstanceOf(ProtosVectorValue.class,delivered.get(3));
   var copiedMatrix=assertInstanceOf(ProtosMatrixValue.class,delivered.get(4));
+  var copiedLongs=(ProtosArrayValue)delivered.get(6);
+  var copiedDoubles=(ProtosArrayValue)delivered.get(7);
+  var copiedFlags=(ProtosArrayValue)delivered.get(8);
+  assertSame(copiedLongs,delivered.get(9));
+  assertSame(copiedLongs,copiedLongs.readLocalSlot("self").orElseThrow());
+  var copiedHolder=(ProtosObjectValue)copiedLongs.readLocalSlot("holder").orElseThrow();
+  assertNotSame(holder,copiedHolder);
+  assertSame(copiedLongs,copiedHolder.readLocalSlot("array").orElseThrow());
+  assertTrue(copiedLongs.hasLongStorageForRuntime());
+  assertTrue(copiedDoubles.hasDoubleStorageForRuntime());
+  assertTrue(copiedFlags.hasBooleanStorageForRuntime());
+  assertEquals(List.of(1L,2L),copiedLongs.indexedSnapshot());
+  assertEquals(Double.doubleToRawLongBits(-0.0d),Double.doubleToRawLongBits(copiedDoubles.indexedDoubleAtNormalized(0)));
+  assertTrue(copiedFlags.indexedBooleanAtNormalized(0));
+  copiedLongs.indexedLongPutNormalized(1,8L);
+  copiedDoubles.indexedDoublePutNormalized(1,8.0d);
+  copiedFlags.indexedBooleanPutNormalized(1,true);
+  assertEquals(2L,longs.indexedLongAtNormalized(1));
+  assertEquals(2.5d,doubles.indexedDoubleAtNormalized(1));
+  assertFalse(flags.indexedBooleanAtNormalized(1));
   assertSame(copiedBytes,delivered.get(5));
   assertNotSame(bytes,copiedBytes);
   assertNotSame(copiedBytes,copiedTwin);
@@ -577,10 +614,16 @@ class ProtosParallelExecutionTest{
   var integers=new ProtosVectorValue(vectorPrototype,List.of(Long.valueOf(1),Long.valueOf(2)));
   var matrix=new ProtosMatrixValue(matrixPrototype,Long.valueOf(1),Long.valueOf(2),List.of(Long.valueOf(3),half));
   rich.createLocalSlot("peer",integers);
+  var primitive=new ProtosArrayValue(p.arrayPrototype(),new long[]{3,4});
+  var bytes=new ProtosBytesValue(p.bytesPrototypeForRuntime(),new byte[]{5,6});
+  primitive.createLocalSlot("rich",rich);
+  bytes.createLocalSlot("primitive",primitive);
 
   boolean[] semanticRecords=new boolean[1];
-  var captured=ProtosParallelRuntime.captureValuesForTesting(List.of(rich,mixed,integers,matrix),source,semanticRecords);
+  var captured=ProtosParallelRuntime.captureValuesForTesting(List.of(rich,mixed,integers,matrix,primitive,bytes),source,semanticRecords);
   assertTrue(semanticRecords[0]);
+  primitive.indexedLongPutNormalized(0,99L);
+  bytes.indexedPut(0,99L);
   assertInstanceOf(Object[].class,linearAlgebraStorage((ProtosObjectValue)captured.get(0)));
   assertInstanceOf(Object[].class,linearAlgebraStorage((ProtosObjectValue)captured.get(3)));
   var delivered=ProtosParallelRuntime.materializeValuesForTesting(captured,p.newModuleActivation());
@@ -589,6 +632,17 @@ class ProtosParallelExecutionTest{
   var copiedMixed=assertInstanceOf(ProtosVectorValue.class,delivered.get(1));
   var copiedIntegers=assertInstanceOf(ProtosVectorValue.class,delivered.get(2));
   var copiedMatrix=assertInstanceOf(ProtosMatrixValue.class,delivered.get(3));
+  var copiedPrimitive=(ProtosArrayValue)delivered.get(4);
+  var copiedBytes=(ProtosBytesValue)delivered.get(5);
+  assertNotSame(captured.get(4),copiedPrimitive);
+  assertNotSame(arrayGeneration((ProtosArrayValue)captured.get(4)),arrayGeneration(copiedPrimitive));
+  assertSame(arrayBacking((ProtosArrayValue)captured.get(4)),arrayBacking(copiedPrimitive));
+  assertEquals(List.of(3L,4L),copiedPrimitive.indexedSnapshot());
+  assertArrayEquals(new byte[]{5,6},copiedBytes.octetSnapshot());
+  assertSame(copiedRich,copiedPrimitive.readLocalSlot("rich").orElseThrow());
+  assertSame(copiedPrimitive,copiedBytes.readLocalSlot("primitive").orElseThrow());
+  copiedPrimitive.indexedLongPutNormalized(1,88L);
+  assertEquals(4L,primitive.indexedLongAtNormalized(1));
   assertSame(copiedIntegers,copiedRich.readLocalSlot("peer").orElseThrow());
   assertInstanceOf(Object[].class,linearAlgebraStorage(copiedRich));
   assertInstanceOf(Object[].class,linearAlgebraStorage(copiedMixed));
@@ -598,6 +652,36 @@ class ProtosParallelExecutionTest{
   assertTrue(ProtosIdentity.identical(complex,copiedRich.indexedAt(Long.valueOf(1))));
   assertTrue(ProtosIdentity.identical(half,copiedMatrix.indexedAt(Long.valueOf(0),Long.valueOf(1))));
   assertTrue(ProtosNumericValueSupport.isCurrentFloat(copiedMixed.indexedAt(Long.valueOf(1))));
+ }
+
+ @Test void primitiveArraySlotsStillRejectNonParallelAuthority()throws Exception{
+  var p=core();
+  try(var h=ProtosHostedExecutionTestFixture.open(p)){
+   ProtosSignalException rejected=assertThrows(ProtosSignalException.class,()->evalHosted(h,
+       "payload: [1, 2]\npayload.authority: (() => { 1 }).future()\n((x) => x).parallel(payload)"));
+   assertErrorCategory(p,"NonParallelValue",rejected.error());
+   assertEquals(List.of(1L,2L),((ProtosArrayValue)evalHosted(h,"payload")).indexedSnapshot());
+   assertErrorCategory(p,"NonParallelValue",failedP(h,
+       "(() => { result: [1, 2]\nresult.authority: (() => { 1 }).future()\nresult }).parallel()"));
+   dispatchHosted(h,h.activation().executionDomain());
+  }
+ }
+
+ private static Object arrayGeneration(ProtosArrayValue value)throws Exception{
+  var field=ProtosArrayValue.class.getDeclaredField("indexedGeneration");
+  field.setAccessible(true);
+  return field.get(value);
+ }
+
+ private static Object arrayBacking(ProtosArrayValue value)throws Exception{
+  Object generation=arrayGeneration(value);
+  for(String name:List.of("longElements","doubleElements","booleanElements")){
+   var field=generation.getClass().getDeclaredField(name);
+   field.setAccessible(true);
+   Object backing=field.get(generation);
+   if(backing!=null)return backing;
+  }
+  throw new AssertionError("expected primitive Array storage");
  }
 
  /* Test-side inspection of the private Vector/Matrix storage; no production API exposes it. */

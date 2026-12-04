@@ -538,23 +538,17 @@ public final class ProtosActorValueTransfer {
             } else if (object instanceof ProtosIdentityMapValue) {
                 shell = new ProtosIdentityMapValue(destinationParent);
             } else if (object instanceof ProtosArrayValue array) {
-                int size = array.indexedSize();
-                ArrayList<Object> placeholders = new ArrayList<>(size);
-                for (int index = 0; index < size; index++) {
-                    placeholders.add(ProtosNullValue.INSTANCE);
-                }
-                shell = new ProtosArrayValue(destinationParent, placeholders);
+                shell = ProtosArrayValue.transferShellForRuntime(destinationParent, array);
             } else if (object instanceof ProtosBytesValue) {
                 shell = new ProtosBytesValue(destinationParent);
             } else if (object instanceof ProtosVectorValue vector) {
-                // LIB024: the private numeric payload is copied by population, never shared.
                 shell = ProtosVectorValue.transferShellForRuntime(
-                        destinationParent, vector.indexedSize());
+                        destinationParent, vector);
             } else if (object instanceof ProtosMatrixValue matrix) {
                 shell = ProtosMatrixValue.transferShellForRuntime(
                         destinationParent,
                         copy(matrix.rowsValue()),
-                        copy(matrix.columnsValue()));
+                        copy(matrix.columnsValue()), matrix);
             } else {
                 shell = new ProtosObjectValue(destinationParent);
             }
@@ -605,28 +599,33 @@ public final class ProtosActorValueTransfer {
                     }
                 } else if (sourceObject instanceof ProtosArrayValue sourceArray) {
                     ProtosArrayValue destinationArray = (ProtosArrayValue) destination;
-                    List<Object> elements = sourceArray.indexedSnapshot();
-                    for (int index = 0; index < elements.size(); index++) {
-                        destinationArray.indexedPut(
-                                index, copy(elements.get(index)));
+                    if (destinationArray.requiresTransferPopulationForRuntime()) {
+                        List<Object> elements = sourceArray.indexedSnapshot();
+                        for (int index = 0; index < elements.size(); index++) {
+                            destinationArray.indexedPut(index, copy(elements.get(index)));
+                        }
                     }
                 } else if (sourceObject instanceof ProtosBytesValue sourceBytes) {
                     ProtosBytesValue destinationBytes = (ProtosBytesValue) destination;
-                    destinationBytes.appendOctetsForRuntime(sourceBytes.octetSnapshot());
+                    destinationBytes.copyOctetsForRuntime(sourceBytes);
                 } else if (sourceObject instanceof ProtosVectorValue sourceVector) {
                     ProtosVectorValue destinationVector = (ProtosVectorValue) destination;
-                    List<Object> elements = sourceVector.indexedSnapshot();
-                    for (int index = 0; index < elements.size(); index++) {
-                        destinationVector.transferPutForRuntime(index, copy(elements.get(index)));
+                    if (destinationVector.requiresTransferPopulationForRuntime()) {
+                        List<Object> elements = sourceVector.indexedSnapshot();
+                        for (int index = 0; index < elements.size(); index++) {
+                            destinationVector.transferPutForRuntime(index, copy(elements.get(index)));
+                        }
+                        destinationVector.completeTransferForRuntime();
                     }
-                    destinationVector.completeTransferForRuntime();
                 } else if (sourceObject instanceof ProtosMatrixValue sourceMatrix) {
                     ProtosMatrixValue destinationMatrix = (ProtosMatrixValue) destination;
-                    List<Object> elements = sourceMatrix.indexedSnapshot();
-                    for (int index = 0; index < elements.size(); index++) {
-                        destinationMatrix.transferPutForRuntime(index, copy(elements.get(index)));
+                    if (destinationMatrix.requiresTransferPopulationForRuntime()) {
+                        List<Object> elements = sourceMatrix.indexedSnapshot();
+                        for (int index = 0; index < elements.size(); index++) {
+                            destinationMatrix.transferPutForRuntime(index, copy(elements.get(index)));
+                        }
+                        destinationMatrix.completeTransferForRuntime();
                     }
-                    destinationMatrix.completeTransferForRuntime();
                 }
 
                 copyLocalSlots(sourceObject, destination);

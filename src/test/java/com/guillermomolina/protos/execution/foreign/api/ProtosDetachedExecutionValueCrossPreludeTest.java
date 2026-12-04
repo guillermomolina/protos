@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosArrayValue;
+import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosComplexNumericSupport;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
@@ -288,6 +290,68 @@ final class ProtosDetachedExecutionValueCrossPreludeTest {
                             ProtosCoreErrors.StandardError.NON_TRANSFERABLE_VALUE),
                     signal.error().parent().orElseThrow());
         }
+    }
+
+    @Test
+    void primitivePayloadGraphCrossesPreludesWithIndependentState() throws Exception {
+        Pair pair = pair();
+        ProtosArrayValue longs = new ProtosArrayValue(ProtosObjectValue.rootObject(), new long[] {1, 2});
+        ProtosArrayValue doubles = new ProtosArrayValue(ProtosObjectValue.rootObject(), new double[] {-0.0d, 2.5d});
+        ProtosArrayValue flags = new ProtosArrayValue(ProtosObjectValue.rootObject(), new boolean[] {true, false});
+        ProtosBytesValue bytes = new ProtosBytesValue(ProtosObjectValue.rootObject(), new byte[] {0, (byte) 255});
+        ProtosObjectValue graph = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        graph.createLocalSlot("longs", longs);
+        graph.createLocalSlot("alias", longs);
+        graph.createLocalSlot("doubles", doubles);
+        graph.createLocalSlot("flags", flags);
+        graph.createLocalSlot("bytes", bytes);
+        longs.createLocalSlot("graph", graph);
+        bytes.createLocalSlot("graph", graph);
+        ProtosObjectValue copied = (ProtosObjectValue) ProtosDetachedExecutionValue.snapshot(
+                graph, pair.sourcePrelude, pair.destinationActivation);
+        ProtosArrayValue copiedLongs = (ProtosArrayValue) slot(copied, "longs");
+        ProtosArrayValue copiedDoubles = (ProtosArrayValue) slot(copied, "doubles");
+        ProtosArrayValue copiedFlags = (ProtosArrayValue) slot(copied, "flags");
+        ProtosBytesValue copiedBytes = (ProtosBytesValue) slot(copied, "bytes");
+        assertNotSame(graph, copied);
+        assertNotSame(longs, copiedLongs);
+        assertNotSame(doubles, copiedDoubles);
+        assertNotSame(flags, copiedFlags);
+        assertNotSame(bytes, copiedBytes);
+        assertSame(copiedLongs, slot(copied, "alias"));
+        assertSame(copied, slot(copiedLongs, "graph"));
+        assertSame(copied, slot(copiedBytes, "graph"));
+        longs.indexedLongPutNormalized(0, 7L);
+        doubles.indexedDoublePutNormalized(0, 7.0d);
+        flags.indexedBooleanPutNormalized(0, false);
+        bytes.indexedPut(0, 7L);
+        assertEquals(java.util.List.of(1L, 2L), copiedLongs.indexedSnapshot());
+        assertEquals(Double.doubleToRawLongBits(-0.0d),
+                Double.doubleToRawLongBits(copiedDoubles.indexedDoubleAtNormalized(0)));
+        assertTrue(copiedFlags.indexedBooleanAtNormalized(0));
+        assertEquals(java.util.List.of(0L, 255L), copiedBytes.indexedSnapshot());
+        copiedLongs.indexedLongPutNormalized(1, 8L);
+        copiedDoubles.indexedDoublePutNormalized(1, 8.0d);
+        copiedFlags.indexedBooleanPutNormalized(1, true);
+        copiedBytes.indexedPut(1, 8L);
+        assertEquals(2L, longs.indexedLongAtNormalized(1));
+        assertEquals(2.5d, doubles.indexedDoubleAtNormalized(1));
+        assertEquals(false, flags.indexedBooleanAtNormalized(1));
+        assertEquals(255L, bytes.indexedAt(1));
+        assertTrue(copiedLongs.hasLongStorageForRuntime());
+        assertTrue(copiedDoubles.hasDoubleStorageForRuntime());
+        assertTrue(copiedFlags.hasBooleanStorageForRuntime());
+    }
+
+    @Test
+    void referenceArrayStillRejectsUnsupportedElements() throws Exception {
+        Pair pair = pair();
+        ProtosArrayValue array = new ProtosArrayValue(ProtosObjectValue.rootObject(),
+                java.util.List.of(1L, ProtosClosureValue.nativeClosure((a, x) -> 1L)));
+        ProtosSignalException signal = assertThrows(ProtosSignalException.class,
+                () -> ProtosDetachedExecutionValue.snapshot(array, pair.sourcePrelude, pair.destinationActivation));
+        assertSame(ProtosCoreErrors.prototype(pair.destinationActivation,
+                ProtosCoreErrors.StandardError.NON_TRANSFERABLE_VALUE), signal.error().parent().orElseThrow());
     }
 
     private static Object slot(ProtosObjectValue object, String name) {

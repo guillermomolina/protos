@@ -52,7 +52,7 @@ public final class ProtosVectorValue extends ProtosObjectValue {
         this.storage = specializedStorage(owned);
     }
 
-    private ProtosVectorValue(Object parent, Object[] owned) {
+    private ProtosVectorValue(Object parent, Object owned) {
         super(parent);
         this.storage = owned;
     }
@@ -66,6 +66,23 @@ public final class ProtosVectorValue extends ProtosObjectValue {
         Object[] placeholders = new Object[size];
         Arrays.fill(placeholders, ProtosNumericValueSupport.integer(0));
         return new ProtosVectorValue(parent, placeholders);
+    }
+
+    /** Internal transfer allocation with independently owned primitive storage. */
+    public static ProtosVectorValue transferShellForRuntime(
+            Object parent, ProtosVectorValue source) {
+        Object current = source.storage;
+        if (current instanceof long[] integers) {
+            return new ProtosVectorValue(parent, integers.clone());
+        }
+        if (current instanceof double[] floats) {
+            return new ProtosVectorValue(parent, floats.clone());
+        }
+        return transferShellForRuntime(parent, ((Object[]) current).length);
+    }
+
+    public boolean requiresTransferPopulationForRuntime() {
+        return storage instanceof Object[];
     }
 
     public int indexedSize() {

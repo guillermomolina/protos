@@ -162,6 +162,55 @@ tests: [
             (Encoding.Latin1.decode(copy) == "/api/articles") &&
                 (Encoding.Latin1.decode(source) == "_api/articles!"))
     }),
+    Test("large bytes requests capture independent snapshots", () => {
+        source: Encoding.Latin1.encode("")
+        index: 0
+        while(index < 65536) {
+            source.add(index % 256)
+            index = index + 1
+        }
+        firstWorker: Actor.spawn("workers", "echo")
+        secondWorker: Actor.spawn("workers", "echo")
+        firstRequest: firstWorker.request("echo", source)
+        secondRequest: secondWorker.request("echo", source)
+        source[0] = 17
+        source[65535] = 18
+        first: firstRequest.value()
+        second: secondRequest.value()
+        firstWorker.stop()
+        secondWorker.stop()
+        Assertions.require((first !== second) && (first !== source) && (second !== source))
+        Assertions.require((first.size() == 65536) && (second.size() == 65536))
+        index = 0
+        while(index < 65536) {
+            Assertions.require((first[index] == (index % 256)) && (second[index] == (index % 256)))
+            index = index + 1
+        }
+        first[0] = 19
+        first.removeAt(65535)
+        Assertions.require((first.size() == 65535) && (first[65534] == 254))
+        Assertions.require((second.size() == 65536) && (second[0] == 0) && (second[65535] == 255))
+        Assertions.require((source.size() == 65536) && (source[0] == 17) && (source[65535] == 18))
+    }),
+    Test("primitive array requests preserve aliases and isolate mutations", () => {
+        worker: Actor.spawn("workers", "echo")
+        integers: [1, 2]
+        floats: [1.5, 2.5]
+        flags: [true, false]
+        request: worker.request("echo", [integers, floats, flags, integers])
+        integers[0] = 7
+        floats[0] = 7.5
+        flags[0] = false
+        reply: request.value()
+        worker.stop()
+        Assertions.require((reply[0] === reply[3]) && (reply[0] !== integers))
+        Assertions.require((reply[0][0] == 1) && (reply[1][0] == 1.5) && (reply[2][0] === true))
+        reply[0][1] = 8
+        reply[1][1] = 8.5
+        reply[2][1] = true
+        Assertions.require((integers[1] == 2) && (floats[1] == 2.5) && (flags[1] === false))
+        Assertions.require(reply[3][1] == 8)
+    }),
     Test("empty bytes transfer stays open", () => {
         worker: Actor.spawn("workers", "echo")
         source: Encoding.Latin1.encode("")

@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.281-SNAPSHOT
+
+- **PERF050.** Optimize existing isolated value-transfer representations across Actor, isolated parallel execution and detached execution: copy logical Bytes directly into independent storage and transfer primitive Arrays through distinct published generations sharing protected primitive backing with existing copy-on-write detachment.
+- Copy primitive Vector and Integer Matrix backing directly into independently owned storage; allocate reference Array placeholders without intermediate collections, retaining recursive graph population, exact Matrix dimensions, rich-number materialization and the existing Matrix Float packing policy.
+- Extend Java storage, graph, rejection and cross-Prelude regressions and Actor/Group conformance, including independent snapshots of a 65,536-octet payload. No measured performance result is established by these source changes.
+
 ## 0.4.280-SNAPSHOT
 
 - **PERF054.** Replace the Protos-first JSON tree parser's per-octet token dispatch with complete-document cursor scanning, numeric container phases and an explicit linked container stack.

@@ -295,6 +295,103 @@ final class ProtosPerf025ArraySnapshotGenerationTest {
     }
 
     @Test
+    void primitiveTransferGenerationsShareOnlyProtectedPayloads() throws Exception {
+        Object parent = ProtosObjectValue.rootObject();
+        long nanBits = 0x7ff8000000000042L;
+        ProtosArrayValue[] sources = {
+            new ProtosArrayValue(parent, new long[] {1, 2}),
+            new ProtosArrayValue(parent, new double[] {-0.0d, Double.longBitsToDouble(nanBits)}),
+            new ProtosArrayValue(parent, new boolean[] {true, false})
+        };
+        String[] payloads = {"longElements", "doubleElements", "booleanElements"};
+        for (int family = 0; family < sources.length; family++) {
+            ProtosArrayValue source = sources[family];
+            Object generation = indexedGeneration(source);
+            ProtosArrayValue destination = ProtosArrayValue.transferShellForRuntime(parent, source);
+            Object transferred = indexedGeneration(destination);
+            assertNotSame(source, destination);
+            assertNotSame(generation, transferred);
+            assertSame(generationField(generation, payloads[family]),
+                    generationField(transferred, payloads[family]));
+            assertEquals(true, generationField(generation, "published"));
+            assertEquals(true, generationField(transferred, "published"));
+            assertEquals(null, generationField(transferred, "snapshotView"));
+            assertEquals(null, generationField(transferred, "indexedView"));
+            assertFalse(destination.requiresTransferPopulationForRuntime());
+            List<Object> sourceSnapshot = source.indexedSnapshot();
+            List<Object> destinationSnapshot = destination.indexedSnapshot();
+            source.indexedGenerationSnapshot();
+            destination.indexedGenerationSnapshot();
+            assertNotSame(generationField(generation, "snapshotView"),
+                    generationField(transferred, "snapshotView"));
+            assertNotSame(generationField(generation, "indexedView"),
+                    generationField(transferred, "indexedView"));
+            ProtosArrayValue repeated = ProtosArrayValue.transferShellForRuntime(parent, source);
+            assertNotSame(transferred, indexedGeneration(repeated));
+            assertSame(generationField(generation, payloads[family]),
+                    generationField(indexedGeneration(repeated), payloads[family]));
+            if (family == 0) {
+                source.indexedLongPutNormalized(0, 7L);
+                destination.indexedLongPutNormalized(1, 8L);
+                assertEquals(1L, destination.indexedLongAtNormalized(0));
+                assertEquals(2L, source.indexedLongAtNormalized(1));
+                assertTrue(destination.hasLongStorageForRuntime());
+            } else if (family == 1) {
+                assertEquals(nanBits, Double.doubleToRawLongBits(destination.indexedDoubleAtNormalized(1)));
+                assertEquals(Double.doubleToRawLongBits(-0.0d),
+                        Double.doubleToRawLongBits(destination.indexedDoubleAtNormalized(0)));
+                source.indexedDoublePutNormalized(0, 7.0d);
+                destination.indexedDoublePutNormalized(1, 8.0d);
+                assertEquals(nanBits, Double.doubleToRawLongBits(source.indexedDoubleAtNormalized(1)));
+                assertEquals(Double.doubleToRawLongBits(-0.0d),
+                        Double.doubleToRawLongBits(destination.indexedDoubleAtNormalized(0)));
+                assertTrue(destination.hasDoubleStorageForRuntime());
+            } else {
+                source.indexedBooleanPutNormalized(0, false);
+                destination.indexedBooleanPutNormalized(1, true);
+                assertTrue(destination.indexedBooleanAtNormalized(0));
+                assertFalse(source.indexedBooleanAtNormalized(1));
+                assertTrue(destination.hasBooleanStorageForRuntime());
+            }
+            assertNotSame(generation, indexedGeneration(source));
+            assertNotSame(transferred, indexedGeneration(destination));
+            assertNotSame(generationField(indexedGeneration(source), payloads[family]),
+                    generationField(indexedGeneration(destination), payloads[family]));
+            assertEquals(sourceSnapshot, destinationSnapshot);
+            assertEquals(sourceSnapshot, repeated.indexedSnapshot());
+            source.indexedPut(0, new Object());
+            assertTrue(source.requiresTransferPopulationForRuntime());
+            assertFalse(destination.requiresTransferPopulationForRuntime());
+            assertFalse(repeated.requiresTransferPopulationForRuntime());
+        }
+    }
+
+    @Test
+    void referenceTransferShellOwnsPlaceholdersAndRequiresPopulation() throws Exception {
+        Object parent = ProtosObjectValue.rootObject();
+        Object element = new Object();
+        ProtosArrayValue source = new ProtosArrayValue(parent, List.of(1L, element));
+        source.freeze();
+        ProtosArrayValue destination = ProtosArrayValue.transferShellForRuntime(parent, source);
+        assertTrue(destination.requiresTransferPopulationForRuntime());
+        assertNotSame(generationField(indexedGeneration(source), "elements"),
+                generationField(indexedGeneration(destination), "elements"));
+        assertSame(com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE, destination.indexedAt(0));
+        assertSame(com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE, destination.indexedAt(1));
+        destination.indexedPut(1, element);
+        assertSame(element, source.indexedAt(1));
+        ProtosArrayValue empty = new ProtosArrayValue(parent, List.of());
+        assertTrue(ProtosArrayValue.transferShellForRuntime(parent, empty)
+                .requiresTransferPopulationForRuntime());
+    }
+
+    private static Object generationField(Object generation, String name) throws Exception {
+        Field field = generation.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(generation);
+    }
+
+    @Test
     void longElementSnapshotPreservesPrimitiveStorage() throws Exception {
         long[] storage = new long[] {7L, -3L};
         ProtosIndexedSnapshot snapshot = ProtosIndexedSnapshot.longElements(storage);
