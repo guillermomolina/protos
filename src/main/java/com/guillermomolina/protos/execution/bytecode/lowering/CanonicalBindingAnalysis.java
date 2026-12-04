@@ -268,10 +268,20 @@ final class CanonicalBindingAnalysis {
      * Isolated analysis supplies callback-owned identities; enclosing analysis
      * supplies the exact capture owner. Neither name spelling nor a candidate
      * binding is sufficient evidence for the parent route.
+     *
+     * <p>The isolated analysis also contains the sites of Closures nested in
+     * the callback. A site of such a descendant that reaches a binding owned
+     * by this callback is a captured resolution in isolation, although the
+     * descendant is admitted only when it runs inline in the same physical
+     * root (the caller's recursive admission proves it). It is admitted as a
+     * region access only when the whole-tree analysis resolves it to the
+     * exact same owner, {@code ownWholeTreeScope}, with DIRECT access; an
+     * assignment additionally needs a bare destination.
      */
     boolean admitsOwnBindingsAndDirectParentCaptures(
             CanonicalBindingAnalysis enclosing,
             CanonicalLexicalScope ownScope,
+            CanonicalLexicalScope ownWholeTreeScope,
             CanonicalLexicalScope parentScope,
             java.util.Set<String> parentFrameNames,
             boolean parentHasFrameLayout,
@@ -299,6 +309,10 @@ final class CanonicalBindingAnalysis {
             }
             CanonicalBindingResolution parent =
                     enclosing.resolutionOf(entry.getKey()).orElse(null);
+            if (descendantAccessOfOwnBinding(local, parent, ownScope, ownWholeTreeScope)
+                    && enclosing.accessOf(entry.getKey()) == LexicalAccess.DIRECT) {
+                continue;
+            }
             if (parent instanceof CanonicalBindingResolution.Dynamic) {
                 // Live selection by name, as in admitsDirectParentCaptures.
                 continue;
@@ -307,9 +321,16 @@ final class CanonicalBindingAnalysis {
                     && admittedInlineCandidateRead(candidate, parentScope)) {
                 continue;
             }
+            int siteRegionCount = inlineRegionCountAt(
+                    enclosing.lookupSites.get(entry.getKey()),
+                    ownWholeTreeScope,
+                    inlineRegions.size());
+            if (siteRegionCount < 0) {
+                return false;
+            }
             if (!(parent instanceof CanonicalBindingResolution.CapturedResolved captured)
-                    || (!admittedInlineGlobalAccess(captured, parentScope, inlineRegions.size())
-                            && !admittedInlineCarriedCell(captured, parentScope, inlineRegions.size())
+                    || (!admittedInlineGlobalAccess(captured, parentScope, siteRegionCount)
+                            && !admittedInlineCarriedCell(captured, parentScope, siteRegionCount)
                             && !directParentCapture(
                                     parent, parentScope, parentFrameNames)
                             && !inlineRegionRead(enclosing, entry.getKey(), captured, inlineRegions))) {
@@ -325,9 +346,21 @@ final class CanonicalBindingAnalysis {
             }
             CanonicalBindingResolution parent =
                     enclosing.resolutionOf(entry.getKey()).orElse(null);
+            if (entry.getKey().target().isEmpty()
+                    && descendantAccessOfOwnBinding(local, parent, ownScope, ownWholeTreeScope)
+                    && enclosing.accessOf(entry.getKey()) == LexicalAccess.DIRECT) {
+                continue;
+            }
+            int siteRegionCount = inlineRegionCountAt(
+                    enclosing.assignSites.get(entry.getKey()),
+                    ownWholeTreeScope,
+                    inlineRegions.size());
+            if (siteRegionCount < 0) {
+                return false;
+            }
             if (!(parent instanceof CanonicalBindingResolution.CapturedResolved captured)
-                    || (!admittedInlineGlobalAccess(captured, parentScope, inlineRegions.size())
-                            && !admittedInlineCarriedCell(captured, parentScope, inlineRegions.size())
+                    || (!admittedInlineGlobalAccess(captured, parentScope, siteRegionCount)
+                            && !admittedInlineCarriedCell(captured, parentScope, siteRegionCount)
                             && !directParentCapture(
                                     parent, parentScope, parentFrameNames)
                             && !inlineRegionWrite(enclosing, entry.getKey(), captured, inlineRegions))) {
@@ -335,6 +368,55 @@ final class CanonicalBindingAnalysis {
             }
         }
         return true;
+    }
+
+    /*
+     * A site of a Closure nested in the callback that reaches one of the
+     * callback's own bindings: captured from {@code ownScope} in isolation
+     * and, in the whole tree, captured from {@code ownWholeTreeScope}, the
+     * same callback, under the same binding of that owner.
+     */
+    private static boolean descendantAccessOfOwnBinding(
+            CanonicalBindingResolution local,
+            CanonicalBindingResolution parent,
+            CanonicalLexicalScope ownScope,
+            CanonicalLexicalScope ownWholeTreeScope) {
+        return ownWholeTreeScope != null
+                && local instanceof CanonicalBindingResolution.CapturedResolved isolated
+                && isolated.identity().owner() == ownScope
+                && parent instanceof CanonicalBindingResolution.CapturedResolved wholeTree
+                && wholeTree.identity().owner() == ownWholeTreeScope
+                && ownWholeTreeScope.declaresName(isolated.identity().name())
+                && wholeTree.identity() == ownWholeTreeScope.identity(isolated.identity().name());
+    }
+
+    /*
+     * A descendant reference crosses the enclosing inline regions
+     * of the callback and every intervening nested callback region.
+     * Count those regions from the exact lexical site, without
+     * changing its resolved binding or its access classification.
+     */
+    private static int inlineRegionCountAt(
+            CanonicalLexicalScope site,
+            CanonicalLexicalScope ownScope,
+            int enclosingRegionCount) {
+        if (site == null || ownScope == null) {
+            return -1;
+        }
+
+        int count = enclosingRegionCount;
+        CanonicalLexicalScope current = site;
+
+        while (current != ownScope) {
+            if (current == null
+                    || current.kind() != CanonicalLexicalScope.Kind.CLOSURE) {
+                return -1;
+            }
+            count++;
+            current = current.lexicalParent();
+        }
+
+        return count;
     }
 
     /** Multiple targets use owned locals without observable structural mutation. */

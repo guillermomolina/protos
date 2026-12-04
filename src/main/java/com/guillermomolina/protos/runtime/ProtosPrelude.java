@@ -41,6 +41,7 @@ public final class ProtosPrelude {
     private final ProtosClosureValue runtimeObjectEqualsMethod;
     private final ProtosClosureValue runtimeIntegerNegatedMethod;
     private final ProtosClosureValue runtimeIntegerPercentMethod;
+    private final ProtosClosureValue runtimeFloatNegatedMethod;
     private final ProtosObjectValue runtimeBytesPrototype;
     private final ProtosObjectValue runtimeActorRefPrototype;
     private final ProtosObjectValue runtimeTcpConnectionPrototype;
@@ -520,11 +521,51 @@ public final class ProtosPrelude {
             ProtosClosureValue runtimeIntegerNegatedMethod,
             ProtosClosureValue runtimeIntegerPercentMethod,
             ProtosObjectValue runtimeTimingPrototype) {
+        this(bindings, contextPrototype, runtimeBytesPrototype,
+                runtimeActorRefPrototype, runtimeTcpConnectionPrototype,
+                runtimeTcpListenerPrototype, runtimeIpAddressPrototype,
+                runtimeIpEndpointPrototype, standardModuleMembers,
+                semanticTransferFamilies, lazyStandardModuleMembers,
+                runtimeTcpAcceptorPrototype, runtimeFilesystemOpenMethod,
+                runtimeEntropyPrototype, runtimeClockPrototype,
+                runtimeExecutionProtocols, runtimeAnyPrototype,
+                runtimeAnyMatchMethod, runtimeObjectMatchMethod,
+                runtimeObjectEqualsMethod, runtimeIntegerNegatedMethod,
+                runtimeIntegerPercentMethod, runtimeTimingPrototype, null);
+    }
+
+    public ProtosPrelude(
+            ProtosObjectValue bindings,
+            ProtosObjectValue contextPrototype,
+            ProtosObjectValue runtimeBytesPrototype,
+            ProtosObjectValue runtimeActorRefPrototype,
+            ProtosObjectValue runtimeTcpConnectionPrototype,
+            ProtosObjectValue runtimeTcpListenerPrototype,
+            ProtosObjectValue runtimeIpAddressPrototype,
+            ProtosObjectValue runtimeIpEndpointPrototype,
+            Map<ProtosModuleKey, Map<String, ProtosObjectValue>>
+                    standardModuleMembers,
+            List<ProtosSemanticTransferFamily> semanticTransferFamilies,
+            Map<ProtosModuleKey, Map<String, Supplier<ProtosObjectValue>>>
+                    lazyStandardModuleMembers,
+            ProtosObjectValue runtimeTcpAcceptorPrototype,
+            ProtosClosureValue runtimeFilesystemOpenMethod,
+            ProtosObjectValue runtimeEntropyPrototype,
+            ProtosObjectValue runtimeClockPrototype,
+            ExecutionProtocols runtimeExecutionProtocols,
+            ProtosObjectValue runtimeAnyPrototype,
+            ProtosClosureValue runtimeAnyMatchMethod,
+            ProtosClosureValue runtimeObjectMatchMethod,
+            ProtosClosureValue runtimeObjectEqualsMethod,
+            ProtosClosureValue runtimeIntegerNegatedMethod,
+            ProtosClosureValue runtimeIntegerPercentMethod,
+            ProtosObjectValue runtimeTimingPrototype,
+            ProtosClosureValue runtimeFloatNegatedMethod) {
         requireFrozenDirectChildOfObject(runtimeAnyPrototype, "Any");
         for (ProtosClosureValue method : new ProtosClosureValue[] {
                 runtimeAnyMatchMethod, runtimeObjectMatchMethod,
                 runtimeObjectEqualsMethod, runtimeIntegerNegatedMethod,
-                runtimeIntegerPercentMethod}) {
+                runtimeIntegerPercentMethod, runtimeFloatNegatedMethod}) {
             if (method != null && (method.definition() == null || method.nativeBody().isPresent())) {
                 throw new IllegalArgumentException("runtime certified methods must be source-backed Closures");
             }
@@ -535,6 +576,7 @@ public final class ProtosPrelude {
         this.runtimeObjectEqualsMethod = runtimeObjectEqualsMethod;
         this.runtimeIntegerNegatedMethod = runtimeIntegerNegatedMethod;
         this.runtimeIntegerPercentMethod = runtimeIntegerPercentMethod;
+        this.runtimeFloatNegatedMethod = runtimeFloatNegatedMethod;
         if (runtimeFilesystemOpenMethod != null
                 && (runtimeFilesystemOpenMethod.definition() == null
                         || runtimeFilesystemOpenMethod.nativeBody().isPresent())) {
@@ -977,6 +1019,10 @@ public final class ProtosPrelude {
 
     public boolean isStandardIntegerNegatedForRuntime(Object candidate) {
         return runtimeIntegerNegatedMethod != null && candidate == runtimeIntegerNegatedMethod;
+    }
+
+    public boolean isStandardFloatNegatedForRuntime(Object candidate) {
+        return runtimeFloatNegatedMethod != null && candidate == runtimeFloatNegatedMethod;
     }
 
     public boolean isStandardIntegerPercentForRuntime(Object candidate) {

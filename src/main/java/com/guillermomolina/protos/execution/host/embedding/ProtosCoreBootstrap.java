@@ -738,7 +738,8 @@ public final class ProtosCoreBootstrap {
                 objectEqualsMethod,
                 requireSourceBackedClosure(integerPrototype, "negated"),
                 requireSourceBackedClosure(integerPrototype, "%"),
-                timingPrototype);
+                timingPrototype,
+                requireSourceBackedClosure(floatPrototype, "negated"));
         // The source-backed facility hides its runtime behind guest code, so the Prelude keeps
         // that identity privately for runtimeForPrelude (semantic transfer and Actor consumers).
         prelude.bindModuleRuntimeForRuntime(moduleRuntime);

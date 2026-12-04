@@ -1498,6 +1498,32 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberNegativeNode.java",
+      "class": "ProtosNumberNegativeNode",
+      "method": "doLong(VirtualFrame,LocalAccessor,long,ProtosNumericSelectionNode,BytecodeNode)",
+      "family": "LocalAccessor",
+      "operation": "setLong",
+      "receiver": "outcome",
+      "bytecode_node": "bytecode",
+      "occurrence": 0,
+      "receiver_class": "HELPER_PARAMETER_RECEIVER",
+      "bytecode_node_class": "HELPER_PARAMETER_BYTECODE_NODE",
+      "pe_reachability": "NOT_PE_REACHABLE"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberNegativeNode.java",
+      "class": "ProtosNumberNegativeNode",
+      "method": "doDouble(VirtualFrame,LocalAccessor,double,ProtosNumericSelectionNode,BytecodeNode)",
+      "family": "LocalAccessor",
+      "operation": "setDouble",
+      "receiver": "outcome",
+      "bytecode_node": "bytecode",
+      "occurrence": 0,
+      "receiver_class": "HELPER_PARAMETER_RECEIVER",
+      "bytecode_node_class": "HELPER_PARAMETER_BYTECODE_NODE",
+      "pe_reachability": "NOT_PE_REACHABLE"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberSubtractFastPathsBase.java",
       "class": "ProtosNumberSubtractFastPathsBase",
       "method": "doLL(VirtualFrame,boolean,LocalAccessor,LocalAccessor,boolean,SourceSection,long,long,ProtosNumericSelectionNode,BytecodeNode)",

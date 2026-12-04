@@ -315,6 +315,18 @@
       "pe_reachability": "NOT_PE_REACHABLE"
     },
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberNegativeNode.java",
+      "class": "ProtosNumberNegativeNode",
+      "method": "bytecodeOf(Node)",
+      "family": "BytecodeNode",
+      "operation": "get",
+      "arity": 1,
+      "arguments": "NODE_ARGUMENT=node",
+      "occurrence": 0,
+      "provenance": "NODE_ARGUMENT=HELPER_PARAMETER",
+      "pe_reachability": "NOT_PE_REACHABLE"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/numeric/ProtosNumberSubtractFastPathsBase.java",
       "class": "ProtosNumberSubtractFastPathsBase",
       "method": "rootOf(Node)",

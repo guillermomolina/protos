@@ -587,7 +587,64 @@ abstract class ProtosNumericSelectionNode extends Node {
             return receiver instanceof Long
                     && frozenSourceBackedPercent(selection, prelude);
         }
+        if ("negated".equals(selector)) {
+            return frozenSourceBackedNegated(receiver, selection, prelude);
+        }
         return standard(selector, receiver, selection.read(), selection.home(), prelude);
+    }
+
+    /*
+     * The source-backed Integer negation computes 0 - this and the Float
+     * negation computes (0.0 - 1.0) * this. The direct operation is valid only
+     * when the selected Closure is the certified method of the receiver's
+     * standard family, owned by its standard prototype, called canonically,
+     * and the arithmetic selections it makes, under this Prelude and under
+     * the Prelude it captured, cannot change.
+     */
+    @TruffleBoundary
+    static boolean frozenSourceBackedNegated(
+            Object receiver,
+            ProtosValueLookup.StructuralSelection selection,
+            ProtosPrelude prelude) {
+        if (prelude == null || selection == null
+                || !selection.isValid() || !selection.allOwnersFrozen()
+                || !(selection.read() instanceof ProtosClosureValue closure)) {
+            return false;
+        }
+        String binding;
+        String[] operators;
+        if (ProtosNumericValueSupport.isCurrentInteger(receiver)) {
+            if (!prelude.isStandardIntegerNegatedForRuntime(closure)
+                    || selection.home() != prelude.integerPrototype()) {
+                return false;
+            }
+            binding = SMALL_INTEGER_BINDING;
+            operators = new String[] {"-"};
+        } else if (ProtosNumericValueSupport.isCurrentFloat(receiver)) {
+            if (!prelude.isStandardFloatNegatedForRuntime(closure)
+                    || selection.home() != prelude.floatPrototype()) {
+                return false;
+            }
+            binding = FLOAT_BINDING;
+            operators = new String[] {"-", "*"};
+        } else {
+            return false;
+        }
+        if (!frozenStandardOperators(prelude, binding, operators)) {
+            return false;
+        }
+
+        ProtosValueLookup.StructuralSelection call =
+                ProtosValueLookup.selectStructural(closure, "call");
+        if (call == null || !call.isValid() || !call.allOwnersFrozen()
+                || !ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(
+                        call.read(), call.home())) {
+            return false;
+        }
+
+        ProtosPrelude captured = closure.preludeOrNullForRuntime();
+        return captured == null || captured == prelude
+                || frozenStandardOperators(captured, binding, operators);
     }
 
     /*
@@ -662,11 +719,23 @@ abstract class ProtosNumericSelectionNode extends Node {
      */
     @TruffleBoundary
     static boolean frozenStandardLongOperators(ProtosPrelude prelude, String... selectors) {
+        return frozenStandardOperators(prelude, SMALL_INTEGER_BINDING, selectors);
+    }
+
+    /*
+     * Specialization time only: as frozenStandardLongOperators, for the
+     * prototype selected by the FROZEN local binding {@code bindingName}
+     * (SmallInteger or Float), classified with a receiver of that family.
+     */
+    @TruffleBoundary
+    static boolean frozenStandardOperators(
+            ProtosPrelude prelude, String bindingName, String... selectors) {
         if (prelude == null) {
             return false;
         }
+        Object sample = FLOAT_BINDING.equals(bindingName) ? (Object) 0.0d : (Object) 0L;
         ProtosValueLookup.StructuralSelection binding =
-                selectBinding(prelude, SMALL_INTEGER_BINDING);
+                selectBinding(prelude, bindingName);
         ProtosObjectValue prototype = frozenBoundPrototype(binding);
         if (prototype == null) {
             return false;
@@ -676,7 +745,7 @@ abstract class ProtosNumericSelectionNode extends Node {
             if (selection == null || !selection.isValid() || !selection.allOwnersFrozen()) {
                 return false;
             }
-            if (!standard(selector, 0L, selection.read(), selection.home(), prelude)) {
+            if (!standard(selector, sample, selection.read(), selection.home(), prelude)) {
                 return false;
             }
         }

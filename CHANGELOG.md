@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.274-SNAPSHOT
+
+- **PERF053.** Run contextual control callbacks that own indexed-read-initialized bindings and contain further contextual controls inline in their method root: callback-owned initializers admit the non-contextual one-argument `at` read, the mixed-callback mutation proof admits literal callbacks of recognized contextual controls that the shared inline policy executes in the same root, descendant accesses to a callback's own bindings are admitted when the whole-tree analysis proves the same owner with direct access, and conditionals whose receiver is proven to produce the canonical Boolean treat their callbacks as inline positions. Escaping Closures, unproven bindings and context-observing shapes keep their genuine callbacks and cells.
+- Lower prefix minus and zero-argument `negated` sends to a new `NumberNegative` Bytecode DSL operation that negates signed-64 and Float operands directly, completes `Long.MIN_VALUE` and large Integers through the exact subtraction kernel, and otherwise invokes the selected behavior through the existing method selection, nilary call and continuation machinery. The direct path requires the certified source-backed Integer or Float `negated` (the Prelude now also certifies Float negation) with frozen standard `-`/`*` selections under the caller and captured Preludes.
+- Add captured-control inlining and numeric negation structural and semantic regressions, and baseline the new operation in the Bytecode API and generated BCI guards.
+
 ## 0.4.273-SNAPSHOT
 
 - **LIB027.** Implement D274-C1 `std:io/commands` entirely in Protos: frozen reusable command descriptions (`command`) and ordered byte pipelines (`run`) over an explicitly supplied external-execution capability, started last to first, with borrowed stdin/stdout/per-stage stderr endpoints, bounded validated byte pumps, independent exit and initial stdin-close observation, an operation ledger, explicit `stop()`, guarded cleanup on cancellation and a frozen result (started, statuses, failures, cancelled operations, error, stopped, success). No shell, no inherited environment, no text conversion and no production Java changes.

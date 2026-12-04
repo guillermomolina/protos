@@ -69,8 +69,8 @@ final class ProtosPerf025DirectSourceClosureCompactInvocationTest {
             context.enter();
             try {
                 ProtosActivation module = coreModule();
-                // PERF040-E1: a certified primitive '+' never observes the
-                // activation; the source-backed 'negated' send does.
+                // Certified standard numeric operations do not require
+                // publication of the invocation activation.
                 ProtosClosureValue add =
                         parsedClosure(
                                 "(a, b) => { b - a.negated() }", "perf025-add.protos", module);
@@ -238,8 +238,8 @@ final class ProtosPerf025DirectSourceClosureCompactInvocationTest {
             context.enter();
             try {
                 ProtosActivation module = coreModule();
-                // PERF040-E1: a certified primitive '+' never observes the
-                // activation; the source-backed 'negated' send does.
+                // Certified standard numeric operations do not require
+                // publication of the invocation activation.
                 ProtosClosureValue add =
                         parsedClosure(
                                 "(a, b) => { b - a.negated() }",
@@ -272,10 +272,15 @@ final class ProtosPerf025DirectSourceClosureCompactInvocationTest {
 
                 assertEquals(ProtosTask.State.COMPLETED, task.state());
                 assertEquals("9", integerValue(task.result().orElseThrow()));
+                Object[] targetArguments = preparedRef.get().arguments();
+                assertSame(add, targetArguments[0],
+                        "standard numeric operations keep the task entry compact");
+                assertFalse(ProtosFrameArguments.hasPublishedActivation(targetArguments),
+                        "the task completes without publishing its activation");
                 ProtosActivation callee =
-                        assertInstanceOf(
-                                ProtosActivation.class,
-                                preparedRef.get().arguments()[0]);
+                        ProtosFrameArguments.activation(targetArguments);
+                assertSame(callee, targetArguments[0]);
+                assertSame(callee, ProtosFrameArguments.activation(targetArguments));
                 assertSame(task, callee.task().orElseThrow());
                 assertTrue(module.task().isEmpty(), "the creator is never mutated");
                 assertDeferred(callee);

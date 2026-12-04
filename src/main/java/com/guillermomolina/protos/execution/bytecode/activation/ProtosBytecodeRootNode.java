@@ -177,6 +177,7 @@ import com.oracle.truffle.api.source.Source;
         })
 @OperationProxy(value = ProtosNumberDivideNode.class, name = "NumberDivide")
 @OperationProxy(value = ProtosIntegerBitwiseNode.class, name = "IntegerBitwise")
+@OperationProxy(value = ProtosNumberNegativeNode.class, name = "NumberNegative")
 @OperationProxy(value = ProtosRichCompareLtNode.class, name = "RichCompareLt")
 @OperationProxy(value = ProtosRichCompareEqNode.class, name = "RichCompareEq")
 @OperationProxy(value = ProtosRichCompareLeNode.class, name = "RichCompareLe")

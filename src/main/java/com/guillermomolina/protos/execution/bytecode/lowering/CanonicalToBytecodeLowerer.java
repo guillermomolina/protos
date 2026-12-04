@@ -283,8 +283,7 @@ final class CanonicalToBytecodeLowerer {
                     ControlSelector control = ControlSelector.of(send.message(), send.arguments());
                     if (control != null) {
                         return control.callbackPosition(position)
-                                && (send.receiver() instanceof CanonicalClosure
-                                        || canonicalBooleanLiteral(send.receiver()) != null
+                                && (withoutCustomSelection(control, send.receiver())
                                         || admitsSelectedCallbacks(send.arguments()));
                     }
                     /*
@@ -324,9 +323,8 @@ final class CanonicalToBytecodeLowerer {
                     if (!inlineCallbackPosition(send, position)) {
                         return false;
                     }
-                    if (ControlSelector.of(send.message(), send.arguments()) != null
-                            && (send.receiver() instanceof CanonicalClosure
-                                    || canonicalBooleanLiteral(send.receiver()) != null)) {
+                    ControlSelector control = ControlSelector.of(send.message(), send.arguments());
+                    if (control != null && withoutCustomSelection(control, send.receiver())) {
                         // No custom-selection branch exists for this receiver.
                         return false;
                     }
@@ -6883,6 +6881,17 @@ final class CanonicalToBytecodeLowerer {
                     resumeValue, stager, primitiveCarrierResult);
             return;
         }
+        if (shape == InvocationShape.SEND
+                && numericNegationSend(selector, arguments)
+                && result != null
+                && scratch != null
+                && childResult != null
+                && resumeValue != null) {
+            emitNumericNegation(
+                    builder, receiver, result, scratch, childResult, resumeValue,
+                    stager, primitiveCarrierResult);
+            return;
+        }
         if (admitsDirectUnaryInvocation(shape, receiver, selector, arguments)) {
             if (result == null) {
                 builder.beginDiscardValue();
@@ -7843,8 +7852,7 @@ final class CanonicalToBytecodeLowerer {
             CanonicalExpression operand = operands.get(position);
             boolean callback = control.callbackPosition(position);
             boolean admitted = callback && admitsInlineControlClosure(operand)
-                    && (receiver instanceof CanonicalClosure
-                            || canonicalBooleanLiteral(receiver) != null
+                    && (withoutCustomSelection(control, receiver)
                             || admitsSelectedCallbacks(arguments));
             inline.add(admitted);
             boolean directDecision = !callback
@@ -7946,6 +7954,20 @@ final class CanonicalToBytecodeLowerer {
         builder.beginRequireLoopClosure();
         builder.emitLoadLocal(operand);
         builder.endRequireLoopClosure();
+    }
+
+    /*
+     * Whether a control site with this receiver never selects a custom
+     * behavior and therefore never creates a genuine callback: a literal
+     * Closure receiver, a Boolean literal, or a conditional whose
+     * receiver is proven to produce the canonical Boolean (emitControl then
+     * emits no custom-selection branch). Its callbacks run only inline.
+     */
+    private static boolean withoutCustomSelection(
+            ControlSelector control, CanonicalExpression receiver) {
+        return receiver instanceof CanonicalClosure
+                || canonicalBooleanLiteral(receiver) != null
+                || (!control.loop() && producesCanonicalBoolean(receiver));
     }
 
     /*
@@ -8640,6 +8662,67 @@ final class CanonicalToBytecodeLowerer {
             emitExpression(builder, expression);
             builder.endStoreLocal();
         }
+    }
+
+    /*
+     * The zero-argument negated message, the canonical form of prefix minus.
+     * Its operand count is distinct from the binary numeric selectors of
+     * primitiveNumericSendCandidate.
+     */
+    private static boolean numericNegationSend(
+            String selector, java.util.List<CanonicalExpression> arguments) {
+        return "negated".equals(selector) && arguments.isEmpty();
+    }
+
+    /**
+     * Lowers one {@code negated} send through {@code NumberNegative}. The
+     * receiver is evaluated exactly once: a value that needs no composition
+     * is consumed directly, any other is staged with the site's operand
+     * stager first. The operation verifies the selected behavior itself: the
+     * proven standard Integer or Float negation executes internally, any
+     * other selection is invoked as the ordinary send, whose suspended
+     * result is composed here with the shared continuation loop. A
+     * resumption continues the selected invocation and never re-evaluates
+     * the receiver.
+     */
+    private void emitNumericNegation(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalExpression receiver,
+            BytecodeLocal result,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            OperandStager stager,
+            boolean primitiveCarrierResult) {
+        noteDynamicInvocation();
+        BytecodeLocal operand = null;
+        BytecodeLocal negationResult = builder.createLocal("numericResult", null);
+        BytecodeLocal negationResume = builder.createLocal("numericResume", null);
+        builder.beginBlock();
+        if (requiresComposedInvocation(receiver)) {
+            operand = builder.createLocal("negationOperand", null);
+            stager.stage(builder, receiver, operand, scratch, childResult, resumeValue);
+        }
+        builder.beginIfThen();
+        builder.beginNumberNegative(negationResult);
+        if (operand != null) {
+            builder.emitLoadAndClearTempLocal(operand);
+        } else {
+            emitExpression(builder, receiver);
+        }
+        builder.endNumberNegative();
+        emitDispatchedContinuationComposition(builder, negationResult, negationResume);
+        builder.endIfThen();
+        builder.beginStoreLocal(result);
+        if (primitiveCarrierResult) {
+            builder.emitLoadAndClearTempLocal(negationResult);
+        } else {
+            builder.beginMaterializePrimitiveNumericCarrier(true);
+            builder.emitLoadAndClearTempLocal(negationResult);
+            builder.endMaterializePrimitiveNumericCarrier();
+        }
+        builder.endStoreLocal();
+        builder.endBlock();
     }
 
     /** {@code GetMethod(selector)} on the staged receiver, stored in {@code callable}. */
@@ -10691,13 +10774,15 @@ final class CanonicalToBytecodeLowerer {
                                 context.hasFrameLayout(),
                                 regions);
 
+        CanonicalInlineStoragePlan.InlinePolicy policy = inlinePolicyUnder(context);
         boolean mixedOwnBindingsAndParentCaptures =
                 !scope.declaredNames().isEmpty()
                         && admitsNormalMixedCallbackOwnCreations(
-                                closure.body(), analysis, scope)
+                                closure.body(), analysis, scope, policy)
                         && analysis.admitsOwnBindingsAndDirectParentCaptures(
                                 context.analysis(),
                                 scope,
+                                wholeTreeScope,
                                 context.topScope(),
                                 context.frameNames(),
                                 context.hasFrameLayout(),
@@ -10705,7 +10790,7 @@ final class CanonicalToBytecodeLowerer {
 
         boolean requiresPersistentAuthority =
                 CanonicalCompilationFacts.inlineBodyRequiresPersistentFrameAuthority(
-                        closure, analysis, scope, inlinePolicyUnder(context));
+                        closure, analysis, scope, policy);
         boolean admitted = (ownScalarBindings
                         || noOwnBindingsAndProvenCaptures
                         || mixedOwnBindingsAndParentCaptures)
@@ -10724,9 +10809,10 @@ final class CanonicalToBytecodeLowerer {
     private static boolean admitsNormalMixedCallbackOwnCreations(
             CanonicalSequence body,
             CanonicalBindingAnalysis analysis,
-            CanonicalLexicalScope scope) {
+            CanonicalLexicalScope scope,
+            CanonicalInlineStoragePlan.InlinePolicy policy) {
         return admitsNormalMixedCallbackOwnCreations(
-                body, analysis, scope, java.util.Set.of());
+                body, analysis, scope, java.util.Set.of(), policy);
     }
 
     /**
@@ -10738,7 +10824,8 @@ final class CanonicalToBytecodeLowerer {
             CanonicalSequence body,
             CanonicalBindingAnalysis analysis,
             CanonicalLexicalScope scope,
-            java.util.Set<String> boundParameters) {
+            java.util.Set<String> boundParameters,
+            CanonicalInlineStoragePlan.InlinePolicy policy) {
         java.util.LinkedHashSet<String> established =
                 new java.util.LinkedHashSet<>(boundParameters);
         int createSites = 0;
@@ -10777,7 +10864,7 @@ final class CanonicalToBytecodeLowerer {
             }
             if (expression instanceof CanonicalAssign assign) {
                 if (assign.target().isPresent()
-                        || containsMutationInMixedInlineOperand(assign.value())) {
+                        || containsMutationInMixedInlineOperand(assign.value(), policy)) {
                     return false;
                 }
                 if (scope.declaresName(assign.name())
@@ -10789,7 +10876,7 @@ final class CanonicalToBytecodeLowerer {
                 }
                 continue;
             }
-            if (containsMutationInMixedInlineOperand(expression)) {
+            if (containsMutationInMixedInlineOperand(expression, policy)) {
                 return false;
             }
         }
@@ -10798,7 +10885,12 @@ final class CanonicalToBytecodeLowerer {
                 && analysis.lexicalCreateSiteCount() == createSites;
     }
 
-    /** Values using existing local, identity and numeric operations without nested bindings. */
+    /**
+     * Values using existing local, identity, numeric and indexed-read
+     * operations without nested bindings. An indexed read is the
+     * non-contextual one-argument {@code at} form; {@code atPut} is never an
+     * initializer read.
+     */
     private static boolean admittedInlineCreationValue(CanonicalExpression expression) {
         return switch (expression) {
             case CanonicalLiteral ignored -> true;
@@ -10821,17 +10913,28 @@ final class CanonicalToBytecodeLowerer {
                     : !send.contextual()
                             && send.arguments().size() == 1
                             && !hasVectorArgument(send.arguments())
-                            && java.util.Set.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")
-                                    .contains(send.message())
+                            && (java.util.Set.of("+", "-", "*", "/", "%", "<", "<=", ">", ">=")
+                                            .contains(send.message())
+                                    || (indexedProtocolSend(send) && "at".equals(send.message())))
                             && admittedInlineCreationValue(send.receiver())
                             && admittedInlineCreationValue(send.arguments().get(0));
             default -> false;
         };
     }
 
-    /** Reject nested binding mutations; ordinary side-effectful sends stay allowed. */
+    /**
+     * Reject nested binding mutations; ordinary side-effectful sends stay
+     * allowed. A Closure is rejected unless it occupies an inline callback
+     * position of a recognized control send and {@code policy} admits it to
+     * execute inside the same physical root without transporting it as a
+     * genuine Closure; that callback's own recursive admission validates its
+     * body, bindings, captures, ReturnHome and frame authority.
+     */
     private static boolean containsMutationInMixedInlineOperand(
-            CanonicalExpression expression) {
+            CanonicalExpression expression,
+            CanonicalInlineStoragePlan.InlinePolicy policy) {
+        java.util.function.Predicate<CanonicalExpression> mutates =
+                operand -> containsMutationInMixedInlineOperand(operand, policy);
         return switch (expression) {
             case CanonicalCreate ignored -> true;
             case CanonicalMultipleCreate ignored -> true;
@@ -10841,44 +10944,72 @@ final class CanonicalToBytecodeLowerer {
             case CanonicalObject ignored -> true;
             case CanonicalCompose ignored -> true;
             case CanonicalSequence sequence ->
-                    sequence.expressions().stream()
-                            .anyMatch(CanonicalToBytecodeLowerer::containsMutationInMixedInlineOperand);
+                    sequence.expressions().stream().anyMatch(mutates);
             case CanonicalCall call ->
-                    containsMutationInMixedInlineOperand(call.receiver())
-                            || call.arguments().stream().anyMatch(
-                                    CanonicalToBytecodeLowerer::containsMutationInMixedInlineOperand);
+                    mutates.test(call.receiver())
+                            || call.arguments().stream().anyMatch(mutates);
             case CanonicalSend send ->
-                    containsMutationInMixedInlineOperand(send.receiver())
-                            || send.arguments().stream().anyMatch(
-                                    CanonicalToBytecodeLowerer::containsMutationInMixedInlineOperand);
+                    containsMutationInMixedInlineSend(send, policy);
             case CanonicalSuperSend send ->
-                    send.arguments().stream().anyMatch(
-                            CanonicalToBytecodeLowerer::containsMutationInMixedInlineOperand);
+                    send.arguments().stream().anyMatch(mutates);
             case CanonicalMember member ->
-                    containsMutationInMixedInlineOperand(member.receiver());
+                    mutates.test(member.receiver());
             case CanonicalIdentity identity ->
-                    containsMutationInMixedInlineOperand(identity.left())
-                            || containsMutationInMixedInlineOperand(identity.right());
+                    mutates.test(identity.left())
+                            || mutates.test(identity.right());
             case CanonicalNotIdentity identity ->
-                    containsMutationInMixedInlineOperand(identity.left())
-                            || containsMutationInMixedInlineOperand(identity.right());
+                    mutates.test(identity.left())
+                            || mutates.test(identity.right());
             case CanonicalDerivedInequality inequality ->
-                    containsMutationInMixedInlineOperand(inequality.left())
-                            || containsMutationInMixedInlineOperand(inequality.right());
+                    mutates.test(inequality.left())
+                            || mutates.test(inequality.right());
             case CanonicalMapConstruction map ->
-                    containsMutationInMixedInlineOperand(map.factory())
+                    mutates.test(map.factory())
                             || map.entries().stream().anyMatch(entry ->
-                                    containsMutationInMixedInlineOperand(entry.key())
-                                            || containsMutationInMixedInlineOperand(entry.value()));
+                                    mutates.test(entry.key())
+                                            || mutates.test(entry.value()));
             case CanonicalReturn result ->
-                    containsMutationInMixedInlineOperand(result.value());
+                    mutates.test(result.value());
             case CanonicalSpread spread ->
-                    containsMutationInMixedInlineOperand(spread.expression());
+                    mutates.test(spread.expression());
             case CanonicalNamedArgument ignored -> true;
             case CanonicalIntrinsic ignored -> false;
             case CanonicalLiteral ignored -> false;
             case CanonicalLookup ignored -> false;
         };
+    }
+
+    /*
+     * The operands of one send in a mixed inline body. Only a contextual
+     * send recognized as control (its row from ControlSelector.of) admits a
+     * Closure operand, and only at an inline callback position that the
+     * policy admits and does not materialize; every other operand keeps the
+     * ordinary checks.
+     */
+    private static boolean containsMutationInMixedInlineSend(
+            CanonicalSend send, CanonicalInlineStoragePlan.InlinePolicy policy) {
+        ControlSelector control =
+                send.contextual() && !hasNamedArgument(send.arguments())
+                        ? ControlSelector.of(send.message(), send.arguments())
+                        : null;
+        java.util.List<CanonicalExpression> operands =
+                new java.util.ArrayList<>(send.arguments().size() + 1);
+        operands.add(send.receiver());
+        operands.addAll(send.arguments());
+        for (int position = 0; position < operands.size(); position++) {
+            CanonicalExpression operand = operands.get(position);
+            if (control != null
+                    && operand instanceof CanonicalClosure callback
+                    && control.callbackPosition(position)
+                    && policy.admitsInlineCallback(send, position, callback)
+                    && !policy.materializesInlineCallback(send, position)) {
+                continue;
+            }
+            if (containsMutationInMixedInlineOperand(operand, policy)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -11106,7 +11237,8 @@ final class CanonicalToBytecodeLowerer {
             parameterNames.add(identity.name());
         }
         return admitsNormalMixedCallbackOwnCreations(
-                        closure.body(), analysis, scope, parameterNames)
+                        closure.body(), analysis, scope, parameterNames,
+                        inlinePolicyUnder(context))
                 && analysis.admitsParameterBindingsAndDirectParentCaptures(
                         context.analysis(),
                         scope,
