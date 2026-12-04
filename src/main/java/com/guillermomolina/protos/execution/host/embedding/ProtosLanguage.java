@@ -17,7 +17,10 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.lexer.LexicalError;
+import com.guillermomolina.protos.parser.ParseError;
 import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.Option;
 import com.oracle.truffle.api.TruffleLanguage;
@@ -212,10 +215,36 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         }
         // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context's
         // own Protos compiler frontend recognizes the source.
-        return new ProtosHostEvalRootNode(
-                        this,
-                        sourceCompiler.compileFor(
-                                ProtosLanguageContext.current(), request.getSource()))
-                .getCallTarget();
+        Source source = request.getSource();
+        ProtosLanguageContext context = ProtosLanguageContext.current();
+        boolean internal = context.hostExecutionContextOrNullForRuntime() != null
+                || context.isCompilerContextForRuntime();
+        try {
+            return new ProtosHostEvalRootNode(
+                            this,
+                            sourceCompiler.compileFor(
+                                    context, source))
+                    .getCallTarget();
+        } catch (ParseError error) {
+            if (internal) {
+                throw error;
+            }
+            throw new ProtosEmbeddingException(
+                    error.getMessage(),
+                    source.createSection(
+                            error.span().startOffset(), error.span().length()),
+                    error.isUnexpectedEndOfSource());
+        } catch (LexicalError error) {
+            if (internal) {
+                throw error;
+            }
+            int offset = error.offset().orElse(-1);
+            throw new ProtosEmbeddingException(
+                    error.getMessage(),
+                    offset >= 0
+                            ? source.createSection(offset, 0)
+                            : source.createUnavailableSection(),
+                    false);
+        }
     }
 }

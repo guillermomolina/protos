@@ -238,7 +238,7 @@ public final class ProtosI190AFrontendProbe {
                 owner.context().parse(polyglotSource("f(", "broken.protos"));
                 fail("a syntax error is reported");
             } catch (PolyglotException syntax) {
-                check(syntax.isSyntaxError() || !syntax.isInternalError(),
+                check(syntax.isSyntaxError() && !syntax.isInternalError() && syntax.isIncompleteSource(),
                         "a syntax error is a source failure: " + describe(syntax));
             }
             check(owner.isReady(), "a source failure keeps the owner ready");

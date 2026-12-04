@@ -53,6 +53,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -209,15 +210,35 @@ def run(command, log_name, timeout_minutes, cwd=ROOT, env=None):
         process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env,
                                    stdin=subprocess.DEVNULL, stdout=sink,
                                    stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            code = process.wait(timeout=timeout_minutes * 60)
-        except subprocess.TimeoutExpired:
+        with open(log, "rb") as reader:
+            deadline = time.monotonic() + timeout_minutes * 60
+
+            def display_output():
+                sys.stdout.buffer.write(reader.read())
+                sys.stdout.buffer.flush()
+
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            code = None
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(
+                            command, timeout_minutes * 60
+                        )
+                    try:
+                        code = process.wait(timeout=min(0.2, remaining))
+                    except subprocess.TimeoutExpired:
+                        display_output()
+                        continue
+                    break
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+                code = None
+            finally:
+                display_output()
     output = log.read_text(encoding="utf-8", errors="replace")
     if code is None:
         with open(log, "a", encoding="utf-8") as sink:
@@ -509,7 +530,8 @@ class Acceptance:
             passed, reasons, _ = probe_outcome(arguments[0], code, output, REQUIRED[arguments[0]])
             report(f"native {arguments[0]} (fresh process)", passed, reasons)
             hard &= passed
-        return hard and root_matrix(launch, "native", self.options.probe_timeout)
+        roots_passed = root_matrix(launch, "native", self.options.probe_timeout)
+        return hard and roots_passed
 
     def check_contract(self, executable):
         """Rejects an executable that does not implement the current acceptance contract."""

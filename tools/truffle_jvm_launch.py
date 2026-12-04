@@ -28,7 +28,10 @@ from __future__ import print_function
 
 import os
 import subprocess
+import tempfile
+import sys
 import time
+import codecs
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
@@ -71,10 +74,45 @@ def run_cli(root: Path, command: Sequence[str], timeout: int) -> Tuple[int, str,
     environment = dict(os.environ)
     environment["PROTOS_HOME"] = str(root)
     started = time.monotonic()
-    completed = subprocess.run(list(command), cwd=str(root), env=environment, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=timeout, check=False)
+    deadline = started + timeout
+    output = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "process.log"
+
+        with log.open("wb") as sink, log.open("rb") as reader:
+            def display_output(final=False):
+                chunk = reader.read()
+                output.extend(chunk)
+                sys.stderr.write(decoder.decode(chunk, final=final))
+                sys.stderr.flush()
+
+            with subprocess.Popen(
+                    list(command), cwd=str(root), env=environment,
+                    stdout=sink, stderr=subprocess.STDOUT) as process:
+                try:
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(command, timeout)
+                        try:
+                            process.wait(timeout=min(0.2, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            display_output()
+                except BaseException as error:
+                    process.kill()
+                    process.wait()
+                    display_output(final=True)
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        error.output = bytes(output)
+                    raise
+                else:
+                    display_output(final=True)
+
     elapsed = time.monotonic() - started
-    return completed.returncode, completed.stdout.decode("utf-8", errors="replace"), elapsed
+    return process.returncode, output.decode("utf-8", errors="replace"), elapsed
 
 
 def is_failure_line(line: str) -> bool:
