@@ -267,7 +267,9 @@ final class ProtosPerf006B3BTaskBytecodeCompositionTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosObjectValue bindings =

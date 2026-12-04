@@ -292,7 +292,9 @@ class ProtosPolyglotExecutionContextTest {
         // Polymorphic call dispatch requires a Core prelude. Install the ordinary Object.call
         // protocol before concurrent execution, then build only the minimum valid prelude shape
         // needed by this focused carrier-entry fixture. No bootstrap mutation occurs on carriers.
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosObjectValue errorPrototype =

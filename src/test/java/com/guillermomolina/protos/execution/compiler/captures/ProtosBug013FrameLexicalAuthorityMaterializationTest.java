@@ -229,7 +229,9 @@ final class ProtosBug013FrameLexicalAuthorityMaterializationTest {
     }
 
     private static ProtosPrelude prelude() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());

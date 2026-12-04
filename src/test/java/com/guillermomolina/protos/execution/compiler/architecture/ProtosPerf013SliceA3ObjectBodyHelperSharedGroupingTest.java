@@ -310,7 +310,9 @@ final class ProtosPerf013SliceA3ObjectBodyHelperSharedGroupingTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());

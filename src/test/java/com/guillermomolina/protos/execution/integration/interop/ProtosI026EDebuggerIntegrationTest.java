@@ -543,7 +543,9 @@ final class ProtosI026EDebuggerIntegrationTest {
     }
 
     private static ProtosPrelude minimalPrelude() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());

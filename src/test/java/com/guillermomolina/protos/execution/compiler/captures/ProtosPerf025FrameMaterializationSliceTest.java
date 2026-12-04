@@ -579,7 +579,9 @@ final class ProtosPerf025FrameMaterializationSliceTest {
             context.initialize(ProtosLanguage.ID);
             context.enter();
             try {
-                ProtosStandardObjectProtocol.install();
+                synchronized (ProtosObjectValue.rootObject()) {
+                    ProtosStandardObjectProtocol.install();
+                }
 
                 ProtosObjectValue contextPrototype = newObject();
                 ProtosObjectValue bindings = new ProtosObjectValue(contextPrototype);

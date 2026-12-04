@@ -1405,7 +1405,9 @@ final class ProtosI068Slice5CapturedMaterializedLexicalLoweringTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
@@ -1429,7 +1431,9 @@ final class ProtosI068Slice5CapturedMaterializedLexicalLoweringTest {
      * prototype that ReadGlobal's ABSENT error construction requires.
      */
     private static ProtosActivation moduleActivationWithSlotNotFound() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());

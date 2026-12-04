@@ -401,7 +401,9 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosObjectValue bindings =

@@ -8,6 +8,10 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.276-SNAPSHOT
+
+- Synchronize standard object protocol installation on the shared root object in compiler and execution integration test fixtures to serialize concurrent bootstrap mutations.
+
 ## 0.4.275-SNAPSHOT
 
 - **GITHUB027.** Consolidate Native Image runtime-compilation inventory validation into the production O2 build, eliminating the separate reachability-only build from successful mandatory CI.

@@ -559,7 +559,9 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
 
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(

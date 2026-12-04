@@ -676,7 +676,9 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
     }
 
     private static ProtosActivation moduleActivation() {
-        ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            ProtosStandardObjectProtocol.install();
+        }
         ProtosObjectValue contextPrototype =
                 new ProtosObjectValue(
                         ProtosObjectValue.rootObject());

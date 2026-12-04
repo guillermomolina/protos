@@ -146,7 +146,9 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
     @Test
     void structuredInvocationRetainsPreparedArgumentsWithoutCopy() throws Exception {
         ProtosActivation activation = moduleActivation();
-        com.guillermomolina.protos.execution.ProtosStandardObjectProtocol.install();
+        synchronized (ProtosObjectValue.rootObject()) {
+            com.guillermomolina.protos.execution.ProtosStandardObjectProtocol.install();
+        }
         ProtosClosureValue standardCall =
                 assertInstanceOf(
                         ProtosClosureValue.class,
