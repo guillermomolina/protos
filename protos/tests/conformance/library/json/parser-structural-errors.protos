@@ -142,6 +142,32 @@ tests: [
         Assertions.signals(Error, () => {
             JSON.parse(input)
         })
+    }),
+    Test("parse rejects incomplete and conflicting structural transitions", () => {
+        JSON: import("std:json/json")
+        inputs: [
+            "", " \t\r\n ", "[true false]", "{\"a\":1 \"b\":2}",
+            "{\"a\" 1}", "{\"a\":}", "[1,]", "{\"a\":1,}",
+            "[,1]", "{,}", "[}", "{]", "[1}", "{\"a\":1]",
+            "[]{}", "null true", "1 2", "\"a\"\"b\"", "truex",
+            "[", "[1", "[1,", "{", "{\"a\"", "{\"a\":", "{\"a\":1,",
+            "t", "tr", "tru", "f", "fals", "n", "nul", "True", "trux", "falso", "nulk",
+            "{\"é\":0,\"\\u00e9\":1}", "{\"😀\":0,\"\\uD83D\\uDE00\":1}"
+        ]
+        for(input in inputs) {
+            Assertions.signals(Error, () => { JSON.parse(input) })
+            null
+        }
+        null
+    }),
+    Test("parse rejects truncated and misspelled literals in containers", () => {
+        JSON: import("std:json/json")
+        for(input in ["t", "tr", "tru", "f", "fa", "fal", "fals", "n", "nu", "nul", "trux", "falso", "nulk", "truex", "nullfalse"]) {
+            Assertions.signals(Error, () => { JSON.parse("[" + input + "]") })
+            Assertions.signals(Error, () => { JSON.parse("{\"a\":" + input + "}") })
+            null
+        }
+        null
     })
 ]
 tests.freeze()

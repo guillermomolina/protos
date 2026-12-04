@@ -13,306 +13,104 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Invocation-local JSON token state and octet consumption.
+//! Private stateless complete-token scanners. Positions are UTF-8 octet indices.
 
-create: (fail, hexDigit, isNumberCharacter, isNumberTerminator, appendScalarUtf8, admitNumber, getTopFrame, acceptValue, selectString, selectNumber, selectBoolean, selectNullValue, processNormal) => {
-    mode: "normal"
-    stringRole: null
-    stringBuffer: Encoding.UTF8.encode("")
-    unicodeValue: 0
-    unicodeDigits: 0
-    pendingHighSurrogate: null
-
-    beginString: (role) => {
-        stringRole = role
-        stringBuffer = Encoding.UTF8.encode("")
-        pendingHighSurrogate = null
-        mode = "string"
-    }
-
-    completeString: () => {
-        decoded: Encoding.UTF8.decode(stringBuffer)
-        role: stringRole
-        stringRole = null
-        mode = "normal"
-
-        if(role == "name") {
-            frame: getTopFrame()
-            (frame.kind == "object").ifFalse(() => {
-                fail()
-            })
-            if(frame.entries.containsKey(decoded)) {
-                fail()
-            }
-            frame.pendingName = decoded
-            frame.phase = "colon"
-        }
-
-        if(role == "value") {
-            acceptValue((selectString())(decoded))
-        }
-
-        validRole: role == "name"
-        if(role == "value") {
-            validRole = true
-        }
-        validRole.ifFalse(() => {
-            fail()
-        })
-    }
-
-    numberBuffer: Encoding.UTF8.encode("")
-
-    beginNumber: (octet) => {
-        numberBuffer = Encoding.UTF8.encode("")
-        numberBuffer.add(octet)
-        mode = "number"
-    }
-
-    finalizeNumber: () => {
-        admitNumber(numberBuffer, (coefficient, exponent) => {
-            mode = "normal"
-            acceptValue((selectNumber())(coefficient, exponent))
-        })
-    }
-
-    literalKind: null
-    literalIndex: 0
-
-    beginLiteral: (kind) => {
-        literalKind = kind
-        literalIndex = 0
-        mode = "literal"
-    }
-
-    consumeLiteralOctet: (octet) => {
-        expected: -1
-        finalIndex: -1
-
-        if(literalKind == "true") {
-            finalIndex = 2
-            if(literalIndex == 0) { expected = 114 }
-            if(literalIndex == 1) { expected = 117 }
-            if(literalIndex == 2) { expected = 101 }
-        }
-
-        if(literalKind == "false") {
-            finalIndex = 3
-            if(literalIndex == 0) { expected = 97 }
-            if(literalIndex == 1) { expected = 108 }
-            if(literalIndex == 2) { expected = 115 }
-            if(literalIndex == 3) { expected = 101 }
-        }
-
-        if(literalKind == "null") {
-            finalIndex = 2
-            if(literalIndex == 0) { expected = 117 }
-            if(literalIndex == 1) { expected = 108 }
-            if(literalIndex == 2) { expected = 108 }
-        }
-
-        if(expected < 0) {
-            fail()
-        }
-        (octet == expected).ifFalse(() => {
-            fail()
-        })
-
-        done: literalIndex == finalIndex
-        literalIndex = literalIndex + 1
-
-        if(done) {
-            kind: literalKind
-            literalKind = null
-            mode = "normal"
-
-            if(kind == "true") {
-                acceptValue((selectBoolean())(true))
-            }
-            if(kind == "false") {
-                acceptValue((selectBoolean())(false))
-            }
-            if(kind == "null") {
-                acceptValue((selectNullValue())())
-            }
-        }
-    }
-
-    consumeOctet: (octet) => {
-        previousMode: mode
-
-        if(previousMode == "normal") {
-            processNormal(octet)
-        }
-
-        if(previousMode == "number") {
-            if(isNumberCharacter(octet)) {
-                numberBuffer.add(octet)
-            }
-
-            isNumberCharacter(octet).ifFalse(() => {
-                isNumberTerminator(octet).ifFalse(() => {
-                    fail()
-                })
-                finalizeNumber()
-                processNormal(octet)
-            })
-        }
-
-        if(previousMode == "literal") {
-            consumeLiteralOctet(octet)
-        }
-
-        if(previousMode == "string") {
-            handled: false
-
+create: (fail, hexDigit, appendScalarUtf8, scanNumber) => {
+    scanString: (source, start, limit) => {
+        if(start >= limit || source[start] != 34) { fail() }
+        position: start + 1
+        buffer: Encoding.UTF8.encode("")
+        closed: false
+        while(position < limit && closed == false) {
+            octet: source[position]
+            position = position + 1
             if(octet == 34) {
-                completeString()
-                handled = true
-            }
-
-            if(octet == 92) {
-                mode = "escape"
-                handled = true
-            }
-
-            handled.ifFalse(() => {
-                if(octet < 32) {
-                    fail()
-                }
-                stringBuffer.add(octet)
-            })
-        }
-
-        if(previousMode == "escape") {
-            handled: false
-
-            if(octet == 34) {
-                stringBuffer.add(34)
-                handled = true
-            }
-            if(octet == 92) {
-                stringBuffer.add(92)
-                handled = true
-            }
-            if(octet == 47) {
-                stringBuffer.add(47)
-                handled = true
-            }
-            if(octet == 98) {
-                stringBuffer.add(8)
-                handled = true
-            }
-            if(octet == 102) {
-                stringBuffer.add(12)
-                handled = true
-            }
-            if(octet == 110) {
-                stringBuffer.add(10)
-                handled = true
-            }
-            if(octet == 114) {
-                stringBuffer.add(13)
-                handled = true
-            }
-            if(octet == 116) {
-                stringBuffer.add(9)
-                handled = true
-            }
-
-            if(octet == 117) {
-                unicodeValue = 0
-                unicodeDigits = 0
-                mode = "unicode"
-                handled = true
-            }
-
-            handled.ifFalse(() => {
-                fail()
-            })
-
-            if(mode == "escape") {
-                mode = "string"
-            }
-        }
-
-        if(previousMode == "unicode") {
-            digit: hexDigit(octet)
-            if(digit < 0) {
-                fail()
-            }
-
-            unicodeValue = unicodeValue * 16 + digit
-            unicodeDigits = unicodeDigits + 1
-
-            if(unicodeDigits == 4) {
-                hadPendingHigh: pendingHighSurrogate === null
-
-                if(hadPendingHigh) {
-                    high: unicodeValue >= 55296
-                    (unicodeValue <= 56319).ifFalse(() => {
-                        high = false
-                    })
-
-                    low: unicodeValue >= 56320
-                    (unicodeValue <= 57343).ifFalse(() => {
-                        low = false
-                    })
-
-                    if(high) {
-                        pendingHighSurrogate = unicodeValue
-                        mode = "surrogateBackslash"
-                    }
-
-                    high.ifFalse(() => {
-                        if(low) {
-                            fail()
+                closed = true
+            } else {
+                if(octet == 92) {
+                    if(position >= limit) { fail() }
+                    escape: source[position]
+                    position = position + 1
+                    if(escape == 117) {
+                        if(position + 4 > limit) { fail() }
+                        scalar: 0
+                        end: position + 4
+                        while(position < end) {
+                            digit: hexDigit(source[position])
+                            if(digit < 0) { fail() }
+                            scalar = scalar * 16 + digit
+                            position = position + 1
                         }
-                        appendScalarUtf8(stringBuffer, unicodeValue)
-                        mode = "string"
-                    })
+                        if(scalar >= 55296 && scalar <= 56319) {
+                            // A high surrogate requires an immediately adjacent escaped low one.
+                            if(position + 6 > limit) { fail() }
+                            if(source[position] != 92 || source[position + 1] != 117) { fail() }
+                            position = position + 2
+                            low: 0
+                            end = position + 4
+                            while(position < end) {
+                                digit: hexDigit(source[position])
+                                if(digit < 0) { fail() }
+                                low = low * 16 + digit
+                                position = position + 1
+                            }
+                            if(low < 56320 || low > 57343) { fail() }
+                            scalar = 65536 + (scalar - 55296) * 1024 + (low - 56320)
+                        } else {
+                            if(scalar >= 56320 && scalar <= 57343) { fail() }
+                        }
+                        appendScalarUtf8(buffer, scalar)
+                    } else {
+                        decoded: -1
+                        if(escape == 34 || escape == 92 || escape == 47) { decoded = escape }
+                        if(escape == 98) { decoded = 8 }
+                        if(escape == 102) { decoded = 12 }
+                        if(escape == 110) { decoded = 10 }
+                        if(escape == 114) { decoded = 13 }
+                        if(escape == 116) { decoded = 9 }
+                        if(decoded < 0) { fail() }
+                        buffer.add(decoded)
+                    }
+                } else {
+                    if(octet < 32) { fail() }
+                    // Ordinary UTF-8 is copied unchanged; only escapes emit new scalar bytes.
+                    buffer.add(octet)
                 }
-
-                hadPendingHigh.ifFalse(() => {
-                    low: unicodeValue >= 56320
-                    (unicodeValue <= 57343).ifFalse(() => {
-                        low = false
-                    })
-                    low.ifFalse(() => {
-                        fail()
-                    })
-
-                    scalar: 65536 + (pendingHighSurrogate - 55296) * 1024 + (unicodeValue - 56320)
-                    pendingHighSurrogate = null
-                    appendScalarUtf8(stringBuffer, scalar)
-                    mode = "string"
-                })
             }
         }
+        if(closed == false) { fail() }
+        { value: Encoding.UTF8.decode(buffer); next: position }
+    }
 
-        if(previousMode == "surrogateBackslash") {
-            (octet == 92).ifFalse(() => {
-                fail()
-            })
-            mode = "surrogateU"
+    scanLiteral: (source, start, limit) => {
+        if(start >= limit) { fail() }
+        first: source[start]
+        value: null
+        next: start
+        if(first == 116) {
+            if(start + 4 > limit) { fail() }
+            if(source[start + 1] != 114 || source[start + 2] != 117 || source[start + 3] != 101) { fail() }
+            value = true
+            next = start + 4
+        } else {
+            if(first == 102) {
+                if(start + 5 > limit) { fail() }
+                if(source[start + 1] != 97 || source[start + 2] != 108 || source[start + 3] != 115 || source[start + 4] != 101) { fail() }
+                value = false
+                next = start + 5
+            } else {
+                if(first != 110 || start + 4 > limit) { fail() }
+                if(source[start + 1] != 117 || source[start + 2] != 108 || source[start + 3] != 108) { fail() }
+                next = start + 4
+            }
         }
-
-        if(previousMode == "surrogateU") {
-            (octet == 117).ifFalse(() => {
-                fail()
-            })
-            unicodeValue = 0
-            unicodeDigits = 0
-            mode = "unicode"
-        }
+        // The structural parser checks the next octet in the enclosing grammar.
+        { value: value; next: next }
     }
 
     {
-        beginString: beginString
-        beginNumber: beginNumber
-        beginLiteral: beginLiteral
-        finalizeNumber: finalizeNumber
-        consumeOctet: consumeOctet
-        currentMode: () => mode
+        scanString: scanString
+        scanLiteral: scanLiteral
+        scanNumber: scanNumber
     }
 }

@@ -13,7 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private JSON treeparser implementation.
+//! Private complete-document JSON tree parser.
 
 Characters: import("./Characters.protos")
 Numbers: import("./Numbers.protos")
@@ -21,355 +21,196 @@ TreeParserTokens: import("./TreeParserTokens.protos")
 
 create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray, selectObject) => {
     parse: (text) => {
-        String.recognizes(text).ifFalse(() => {
-            Error().signal()
-        })
+        if(String.recognizes(text) == false) { Error().signal() }
+        fail: () => { Error().signal() }
         source: Encoding.UTF8.encode(text)
+        limit: source.size()
+        position: 0
 
         characters: Characters.create(fail)
-        isWhitespace: characters.slotValue("isWhitespace")
-        decimalDigit: characters.slotValue("decimalDigit")
-        hexDigit: characters.slotValue("hexDigit")
-        isNumberCharacter: characters.slotValue("isNumberCharacter")
-        isNumberTerminator: characters.slotValue("isNumberTerminator")
-        appendScalarUtf8: characters.slotValue("appendScalarUtf8")
-        numbers: Numbers.create(fail, decimalDigit)
-        admitNumber: numbers.slotValue("admit")
+        numbers: Numbers.create(fail, characters.slotValue("decimalDigit"))
+        tokens: TreeParserTokens.create(fail, characters.slotValue("hexDigit"), characters.slotValue("appendScalarUtf8"), numbers.slotValue("scan"))
+        scanString: tokens.slotValue("scanString")
+        scanLiteral: tokens.slotValue("scanLiteral")
+        scanNumber: tokens.slotValue("scanNumber")
+
+        // Required phases deliberately exclude closing delimiters after commas.
+        arrayInitial: 0
+        arrayValue: 1
+        arraySeparator: 2
+        objectInitial: 3
+        objectName: 4
+        objectColon: 5
+        objectValue: 6
+        objectSeparator: 7
 
         topFrame: null
-        depth: 0
         root: null
         rootDone: false
 
-        pushArrayFrame: () => {
-            frame: {
-                parent: topFrame
-                kind: "array"
-                phase: "valueOrEnd"
-                chunks: Map()
-                maxLevel: -1
+        while(position < limit) {
+            // Skip a whole run without a per-octet helper invocation.
+            while(position < limit && (source[position] == 32 || source[position] == 9 || source[position] == 10 || source[position] == 13)) {
+                position = position + 1
             }
-            topFrame = frame
-            depth = depth + 1
-        }
-
-        pushObjectFrame: () => {
-            frame: {
-                parent: topFrame
-                kind: "object"
-                phase: "nameOrEnd"
-                entries: Map()
-                pendingName: null
-            }
-            topFrame = frame
-            depth = depth + 1
-        }
-
-        carryArrayChunk: null
-        carryArrayChunk = (frame, chunk, level) => {
-            present: frame.chunks.containsKey(level)
-
-            if(present) {
-                left: frame.chunks[level]
-                frame.chunks.remove(level)
-                merged: Array(...left, ...chunk)
-                carryArrayChunk(frame, merged, level + 1)
-            }
-
-            present.ifFalse(() => {
-                frame.chunks[level] = chunk
-                if(level > frame.maxLevel) {
-                    frame.maxLevel = level
-                }
-            })
-        }
-
-        appendArrayValue: (frame, node) => {
-            carryArrayChunk(frame, Array(node), 0)
-            frame.phase = "commaOrEnd"
-        }
-
-        collectArrayChunks: null
-        collectArrayChunks = (frame, level, result) => {
-            finalResult: result
-
-            if(level >= 0) {
-                nextResult: result
-                if(frame.chunks.containsKey(level)) {
-                    nextResult = Array(...result, ...frame.chunks[level])
-                }
-                finalResult = collectArrayChunks(frame, level - 1, nextResult)
-            }
-
-            finalResult
-        }
-
-        acceptValue: (node) => {
-            if(depth == 0) {
-                if(rootDone) {
-                    fail()
-                }
-                root = node
-                rootDone = true
-            }
-
-            (depth == 0).ifFalse(() => {
-                frame: topFrame
-
-                if(frame.kind == "array") {
-                    validPhase: frame.phase == "valueOrEnd"
-                    if(frame.phase == "value") {
-                        validPhase = true
-                    }
-                    validPhase.ifFalse(() => {
-                        fail()
-                    })
-                    appendArrayValue(frame, node)
-                }
-
-                if(frame.kind == "object") {
-                    (frame.phase == "value").ifFalse(() => {
-                        fail()
-                    })
-                    frame.entries[frame.pendingName] = node
-                    frame.pendingName = null
-                    frame.phase = "commaOrEnd"
-                }
-            })
-        }
-
-        closeArray: () => {
-            frame: topFrame
-            (frame.kind == "array").ifFalse(() => {
-                fail()
-            })
-
-            validPhase: frame.phase == "valueOrEnd"
-            if(frame.phase == "commaOrEnd") {
-                validPhase = true
-            }
-            validPhase.ifFalse(() => {
-                fail()
-            })
-
-            materialized: collectArrayChunks(frame, frame.maxLevel, Array())
-            node: (selectArray())(...materialized)
-
-            topFrame = frame.parent
-            depth = depth - 1
-            acceptValue(node)
-        }
-
-        closeObject: () => {
-            frame: topFrame
-            (frame.kind == "object").ifFalse(() => {
-                fail()
-            })
-
-            validPhase: frame.phase == "nameOrEnd"
-            if(frame.phase == "commaOrEnd") {
-                validPhase = true
-            }
-            validPhase.ifFalse(() => {
-                fail()
-            })
-
-            node: {
-                kind: "object"
-                value: frame.entries
-            }
-
-            topFrame = frame.parent
-            depth = depth - 1
-            acceptValue(node)
-        }
-
-        beginString: null
-        beginNumber: null
-        beginLiteral: null
-
-        startValue: (octet) => {
-            handled: false
-
-            if(octet == 34) {
-                beginString("value")
-                handled = true
-            }
-
-            if(octet == 123) {
-                pushObjectFrame()
-                handled = true
-            }
-
-            if(octet == 91) {
-                pushArrayFrame()
-                handled = true
-            }
-
-            if(octet == 116) {
-                beginLiteral("true")
-                handled = true
-            }
-
-            if(octet == 102) {
-                beginLiteral("false")
-                handled = true
-            }
-
-            if(octet == 110) {
-                beginLiteral("null")
-                handled = true
-            }
-
-            if(octet == 45) {
-                beginNumber(octet)
-                handled = true
-            }
-
-            if(decimalDigit(octet) >= 0) {
-                beginNumber(octet)
-                handled = true
-            }
-
-            handled.ifFalse(() => {
-                fail()
-            })
-        }
-
-        processNormal: null
-        processNormal = (octet) => {
-            whitespace: isWhitespace(octet)
-
-            whitespace.ifFalse(() => {
-                wasTopLevel: depth == 0
-
-                if(wasTopLevel) {
-                    if(rootDone) {
-                        fail()
-                    }
-                    rootDone.ifFalse(() => {
-                        startValue(octet)
-                    })
-                }
-
-                wasTopLevel.ifFalse(() => {
-                    frame: topFrame
-
-                    if(frame.kind == "array") {
-                        phase: frame.phase
-
-                        if(phase == "valueOrEnd") {
-                            if(octet == 93) {
-                                closeArray()
+            if(position < limit) {
+                if(rootDone) { fail() }
+                octet: source[position]
+                // Select exactly one structural transition before changing frames.
+                // Actions: value, name, close array, close object, punctuation.
+                action: 0
+                if(topFrame !== null) {
+                    phase: topFrame.phase
+                    if(phase == arrayInitial) {
+                        if(octet == 93) { action = 2 }
+                    } else {
+                        if(phase == arrayValue || phase == objectValue) {
+                            action = 0
+                        } else {
+                            if(phase == arraySeparator) {
+                                if(octet == 44) {
+                                    topFrame.phase = arrayValue
+                                    action = 4
+                                } else {
+                                    if(octet != 93) { fail() }
+                                    action = 2
+                                }
+                            } else {
+                                if(phase == objectInitial || phase == objectName) {
+                                    if(phase == objectInitial && octet == 125) {
+                                        action = 3
+                                    } else {
+                                        if(octet != 34) { fail() }
+                                        action = 1
+                                    }
+                                } else {
+                                    if(phase == objectColon) {
+                                        if(octet != 58) { fail() }
+                                        topFrame.phase = objectValue
+                                        action = 4
+                                    } else {
+                                        if(octet == 44) {
+                                            topFrame.phase = objectName
+                                            action = 4
+                                        } else {
+                                            if(octet != 125) { fail() }
+                                            action = 3
+                                        }
+                                    }
+                                }
                             }
-                            (octet == 93).ifFalse(() => {
-                                startValue(octet)
-                            })
-                        }
-
-                        if(phase == "value") {
-                            startValue(octet)
-                        }
-
-                        if(phase == "commaOrEnd") {
-                            handled: false
-                            if(octet == 44) {
-                                frame.phase = "value"
-                                handled = true
-                            }
-                            if(octet == 93) {
-                                closeArray()
-                                handled = true
-                            }
-                            handled.ifFalse(() => {
-                                fail()
-                            })
                         }
                     }
+                }
 
-                    if(frame.kind == "object") {
-                        phase: frame.phase
-
-                        if(phase == "nameOrEnd") {
-                            handled: false
-                            if(octet == 125) {
-                                closeObject()
-                                handled = true
+                node: null
+                completed: false
+                if(action == 4) {
+                    position = position + 1
+                } else {
+                    if(action == 1) {
+                        token: scanString(source, position, limit)
+                        position = token.next
+                        if(topFrame.entries.containsKey(token.value)) { fail() }
+                        topFrame.pendingName = token.value
+                        topFrame.phase = objectColon
+                    } else {
+                        if(action == 2 || action == 3) {
+                            frame: topFrame
+                            if(action == 2) {
+                                // Descending levels are consecutive chunks in document order.
+                                materialized: Array()
+                                level: frame.maxLevel
+                                while(level >= 0) {
+                                    if(frame.chunks.containsKey(level)) {
+                                        materialized = Array(...materialized, ...frame.chunks[level])
+                                    }
+                                    level = level - 1
+                                }
+                                node = (selectArray())(...materialized)
+                            } else {
+                                // Preserve the existing direct ordered-Map object materialization.
+                                node = { kind: "object"; value: frame.entries }
                             }
-                            if(octet == 34) {
-                                beginString("name")
-                                handled = true
+                            topFrame = frame.parent
+                            position = position + 1
+                            completed = true
+                        } else {
+                            if(octet == 91) {
+                                topFrame = {
+                                    parent: topFrame
+                                    phase: arrayInitial
+                                    chunks: Map()
+                                    maxLevel: -1
+                                }
+                                position = position + 1
+                            } else {
+                                if(octet == 123) {
+                                    topFrame = {
+                                        parent: topFrame
+                                        phase: objectInitial
+                                        entries: Map()
+                                        pendingName: null
+                                    }
+                                    position = position + 1
+                                } else {
+                                    if(octet == 34) {
+                                        token: scanString(source, position, limit)
+                                        position = token.next
+                                        node = (selectString())(token.value)
+                                    } else {
+                                        if(octet == 45 || (octet >= 48 && octet <= 57)) {
+                                            token: scanNumber(source, position, limit)
+                                            position = token.next
+                                            node = (selectNumber())(token.coefficient, token.exponent)
+                                        } else {
+                                            token: scanLiteral(source, position, limit)
+                                            position = token.next
+                                            if(token.value === null) {
+                                                node = (selectNullValue())()
+                                            } else {
+                                                node = (selectBoolean())(token.value)
+                                            }
+                                        }
+                                    }
+                                    completed = true
+                                }
                             }
-                            handled.ifFalse(() => {
-                                fail()
-                            })
-                        }
-
-                        if(phase == "name") {
-                            (octet == 34).ifFalse(() => {
-                                fail()
-                            })
-                            beginString("name")
-                        }
-
-                        if(phase == "colon") {
-                            (octet == 58).ifFalse(() => {
-                                fail()
-                            })
-                            frame.phase = "value"
-                        }
-
-                        if(phase == "value") {
-                            startValue(octet)
-                        }
-
-                        if(phase == "commaOrEnd") {
-                            handled: false
-                            if(octet == 44) {
-                                frame.phase = "name"
-                                handled = true
-                            }
-                            if(octet == 125) {
-                                closeObject()
-                                handled = true
-                            }
-                            handled.ifFalse(() => {
-                                fail()
-                            })
                         }
                     }
-                })
-            })
+                }
+
+                // A scalar or closed container is accepted exactly once into its parent.
+                if(completed) {
+                    if(topFrame === null) {
+                        root = node
+                        rootDone = true
+                    } else {
+                        frame: topFrame
+                        if(frame.phase == arrayInitial || frame.phase == arrayValue) {
+                            chunk: Array(node)
+                            level: 0
+                            // Binary carry: the older chunk always precedes the newer chunk.
+                            while(frame.chunks.containsKey(level)) {
+                                left: frame.chunks[level]
+                                frame.chunks.remove(level)
+                                chunk = Array(...left, ...chunk)
+                                level = level + 1
+                            }
+                            frame.chunks[level] = chunk
+                            if(level > frame.maxLevel) { frame.maxLevel = level }
+                            frame.phase = arraySeparator
+                        } else {
+                            if(frame.phase != objectValue) { fail() }
+                            frame.entries[frame.pendingName] = node
+                            frame.pendingName = null
+                            frame.phase = objectSeparator
+                        }
+                    }
+                }
+            }
         }
-
-        tokens: TreeParserTokens.create(fail, hexDigit, isNumberCharacter, isNumberTerminator, appendScalarUtf8, admitNumber, () => topFrame, acceptValue, selectString, selectNumber, selectBoolean, selectNullValue, processNormal)
-        beginString = tokens.slotValue("beginString")
-        beginNumber = tokens.slotValue("beginNumber")
-        beginLiteral = tokens.slotValue("beginLiteral")
-        finalizeNumber: tokens.slotValue("finalizeNumber")
-        consumeOctet: tokens.slotValue("consumeOctet")
-        currentMode: tokens.slotValue("currentMode")
-
-        for(octet in source) {
-            consumeOctet(octet)
-        }
-
-        if(currentMode() == "number") {
-            finalizeNumber()
-        }
-
-        (currentMode() == "normal").ifFalse(() => {
-            fail()
-        })
-
-        (depth == 0).ifFalse(() => {
-            fail()
-        })
-
-        rootDone.ifFalse(() => {
-            fail()
-        })
-
+        if(topFrame !== null || rootDone == false) { fail() }
         root
     }
 

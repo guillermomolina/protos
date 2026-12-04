@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.280-SNAPSHOT
+
+- **PERF054.** Replace the Protos-first JSON tree parser's per-octet token dispatch with complete-document cursor scanning, numeric container phases and an explicit linked container stack.
+- Scan strings and literals directly from indexed UTF-8 bytes and accumulate exact number coefficients and exponents through ordinary Integer arithmetic, removing number-token buffers and their second traversal while retaining arbitrary precision and written fractional precision.
+- Make binary-carry array chunk merging and collection iterative, preserving element identities and order, dynamic scalar and array constructor selection, ordered object members and decoded-name duplicate rejection; leave incremental event parsing unchanged.
+- Extend the existing JSON conformance files with malformed-input, Unicode, exact-number, constructor-selection and fresh-identity coverage, mixed-object arrays around carry boundaries, deep mixed-container nesting and incremental round-trip equivalence across token chunk boundaries.
+
 ## 0.4.279-SNAPSHOT
 
 - **LIB033-C.** Complete `std:io/files` with exclusive temporary file and directory creation using an explicit Entropy capability, one 128-bit hexadecimal name and one acquisition attempt, with retained acquisition custody, late-File cleanup and caller ownership after publication.

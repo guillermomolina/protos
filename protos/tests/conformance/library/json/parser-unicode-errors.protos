@@ -63,6 +63,29 @@ tests: [
         Assertions.signals(Error, () => {
             JSON.parse(input)
         })
+    }),
+    Test("parse rejects truncated strings controls escapes and surrogate sequences", () => {
+        JSON: import("std:json/json")
+        for(input in [
+            "\"", "\"abc", "\"雪", "\"abc\\", "\"a\nb\"", "\"\t\"", "\"\u{0}\"", "\"\u{1f}\"",
+            "\"\\q\"", "\"\\u", "\"\\u0", "\"\\u00", "\"\\u000", "\"\\u000\"", "\"\\u00x0\"", "\"\\uGGGG\"",
+            "\"\\uDC00\"", "\"\\uDFFF\"", "\"\\uD800", "\"\\uDBFF\"", "\"\\uD800x\"",
+            "\"\\uD800\\", "\"\\uD800\\n\"", "\"\\uD800\\xDC00\"", "\"\\uD800\\u", "\"\\uD800\\uDC0",
+            "\"\\uD800\\uDC0x\"", "\"\\uD800\\uD800\"", "\"\\uDBFF\\u0041\""
+        ]) {
+            Assertions.signals(Error, () => { JSON.parse(input) })
+            Assertions.signals(Error, () => { JSON.parse("[" + input + "]") })
+            Assertions.signals(Error, () => { JSON.parse("{" + input + ":null}") })
+            null
+        }
+        null
+    }),
+    Test("parse supplementary scalar boundaries with ordinary UTF8", () => {
+        JSON: import("std:json/json")
+        node: JSON.parse("\"雪\\uD800\\uDC00\\uDBFF\\uDFFF\\uD83D\\uDE00終\"")
+        Assertions.require(node.value == "雪\u{10000}\u{10ffff}😀終")
+        named: JSON.parse("{\"\\uD800\\uDC00\":true}")
+        Assertions.require(named.value["\u{10000}"].value === true)
     })
 ]
 tests.freeze()

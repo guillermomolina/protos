@@ -177,7 +177,70 @@ create: (fail, decimalDigit) => {
         complete(coefficient, exponent)
     }
 
+    // Complete-document scanning accumulates exact Integers directly, without a
+    // token buffer or a second traversal. A structural terminator stays unconsumed.
+    scan: (source, start, limit) => {
+        position: start
+        negative: false
+        coefficient: 0
+        fractionDigits: 0
+        exponentNegative: false
+        exponent: 0
+
+        if(position >= limit) { fail() }
+        if(source[position] == 45) {
+            negative = true
+            position = position + 1
+        }
+        if(position >= limit) { fail() }
+        first: source[position]
+        if(first == 48) {
+            position = position + 1
+        } else {
+            if(first < 49 || first > 57) { fail() }
+            while(position < limit && source[position] >= 48 && source[position] <= 57) {
+                coefficient = coefficient * 10 + (source[position] - 48)
+                position = position + 1
+            }
+        }
+
+        if(position < limit && source[position] == 46) {
+            position = position + 1
+            fractionStart: position
+            while(position < limit && source[position] >= 48 && source[position] <= 57) {
+                coefficient = coefficient * 10 + (source[position] - 48)
+                fractionDigits = fractionDigits + 1
+                position = position + 1
+            }
+            if(position == fractionStart) { fail() }
+        }
+
+        if(position < limit && (source[position] == 101 || source[position] == 69)) {
+            position = position + 1
+            if(position < limit && (source[position] == 43 || source[position] == 45)) {
+                exponentNegative = source[position] == 45
+                position = position + 1
+            }
+            exponentStart: position
+            while(position < limit && source[position] >= 48 && source[position] <= 57) {
+                exponent = exponent * 10 + (source[position] - 48)
+                position = position + 1
+            }
+            if(position == exponentStart) { fail() }
+        }
+
+        if(position < limit) {
+            octet: source[position]
+            if((octet == 32 || octet == 9 || octet == 10 || octet == 13 || octet == 44 || octet == 93 || octet == 125) == false) { fail() }
+        }
+        if(negative) { coefficient = 0 - coefficient }
+        if(exponentNegative) { exponent = 0 - exponent }
+        exponent = exponent - fractionDigits
+        { coefficient: coefficient; exponent: exponent; next: position }
+    }
+
     {
         admit: admit
+        scan: scan
     }
 }

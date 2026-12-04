@@ -72,6 +72,65 @@ tests: [
             ok
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("final mixed object arrays retain every element across carry boundaries", () => {
+        JSON: import("std:json/json")
+        for(length in [31, 32, 33, 63, 64, 65]) {
+            source: "["
+            index: 0
+            while(index < length) {
+                if(index > 0) { source = source + "," }
+                written: JSON.encode(JSON.number(index, 0))
+                source = source + "{\"name\":\"entry" + written + "\",\"path\":\"src/雪/" + written + "\",\"active\":true,\"removed\":false,\"missing\":null,\"size\":" + written + ".00,\"ratio\":-12.30e-2}"
+                index = index + 1
+            }
+            source = source + "]"
+            root: JSON.parse(source)
+            Assertions.require(root.kind == "array")
+            Assertions.require(root.value.size() == length)
+            root.probe: true
+            Assertions.require(root.probe)
+            index = 0
+            previous: null
+            while(index < length) {
+                node: root.value[index]
+                Assertions.require(node.kind == "object")
+                Assertions.require(node !== previous)
+                node.probe: index
+                Assertions.require(node.probe == index)
+                entries: node.value
+                Assertions.require(entries.size() == 7)
+                Assertions.require(entries["name"].value == "entry" + JSON.encode(JSON.number(index, 0)))
+                Assertions.require(entries["path"].value == "src/雪/" + JSON.encode(JSON.number(index, 0)))
+                Assertions.require(entries["active"].value === true)
+                Assertions.require(entries["removed"].value === false)
+                Assertions.require(entries["missing"].kind == "null")
+                Assertions.require(entries["missing"].value === null)
+                Assertions.require(entries["size"].value.coefficient == index * 100)
+                Assertions.require(entries["size"].value.exponent == -2)
+                Assertions.require(entries["ratio"].value.coefficient == -1230)
+                Assertions.require(entries["ratio"].value.exponent == -4)
+                names: ""
+                entries.each((name, child) => { names = names + name + "," })
+                Assertions.require(names == "name,path,active,removed,missing,size,ratio,")
+                entries["size"].probe: true
+                entries["size"].value.probe: true
+                Assertions.require(entries["size"].probe && entries["size"].value.probe)
+                previous = node
+                index = index + 1
+            }
+            first: root.value[0]
+            last: root.value[length - 1]
+            first.value["size"].value.coefficient = -1
+            first.value["extra"] = JSON.nullValue()
+            Assertions.require(root.value[0] === first)
+            Assertions.require(root.value[length - 1] === last)
+            Assertions.require(last.value.size() == 7)
+            Assertions.require(last.value["size"].value.coefficient == (length - 1) * 100)
+            Assertions.require(JSON.parse(source).value[0] !== first)
+            null
+        }
+        null
     })
 ]
 tests.freeze()

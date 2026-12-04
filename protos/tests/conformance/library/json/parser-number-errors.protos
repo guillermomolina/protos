@@ -90,6 +90,17 @@ tests: [
         Assertions.signals(Error, () => {
             JSON.parse(input)
         })
+    }),
+    Test("parse rejects malformed number phases at end and in containers", () => {
+        JSON: import("std:json/json")
+        for(input in ["01", "-01", "1.", "1e", "1e+", "1e-", "--1", "+1", ".1", "1x", "1:", "1[", "1{", "1\"x\"", "1+2", "1-2", "1..0", "1e2.0", "0x10", "1\u{b}", "1\u{c}"]) {
+            Assertions.signals(Error, () => { JSON.parse(input) })
+            Assertions.signals(Error, () => { JSON.parse("[" + input + "]") })
+            Assertions.signals(Error, () => { JSON.parse("{\"n\":" + input + "}") })
+            Assertions.signals(Error, () => { JSON.parse("[" + input) })
+            null
+        }
+        null
     })
 ]
 tests.freeze()

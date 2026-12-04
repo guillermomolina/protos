@@ -162,6 +162,128 @@ tests: [
                 (emoji.value == "😀")
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("parse whitespace runs and adjacent mixed containers", () => {
+        JSON: import("std:json/json")
+        root: JSON.parse(" \t\r\n  [ \t { \r\n \"empty\" \t : [] , \"nested\" : [{},[true,false,null]] } , {} ] \r\n\t ")
+        Assertions.require(root.value.size() == 2)
+        first: root.value[0].value
+        Assertions.require(first["empty"].kind == "array")
+        Assertions.require(first["empty"].value.size() == 0)
+        nested: first["nested"].value
+        Assertions.require(nested.size() == 2)
+        Assertions.require(nested[0].kind == "object")
+        Assertions.require(nested[0].value.size() == 0)
+        Assertions.require(nested[1].value[0].value === true)
+        Assertions.require(nested[1].value[1].value === false)
+        Assertions.require(nested[1].value[2].value === null)
+        Assertions.require(root.value[1].kind == "object")
+        Assertions.require(root.value[1].value.size() == 0)
+        Assertions.require(JSON.parse("[{},[],[{}]]").value[2].value[0].kind == "object")
+        Assertions.require(JSON.parse(" \t true \r\n").value === true)
+        Assertions.require(JSON.parse("\nfalse\t ").value === false)
+        Assertions.require(JSON.parse(" \rnull\n").value === null)
+        Assertions.require(JSON.parse("\t\"雪\"\r").value == "雪")
+        Assertions.require(JSON.parse(" 42 \n").value.coefficient == 42)
+    }),
+    Test("parse mixed raw UTF8 and escaped names and values", () => {
+        JSON: import("std:json/json")
+        node: JSON.parse("{\"雪\\u0061\\uD83D\\uDE00\":\"café\\n雪\\t\\u0041\\uD834\\uDD1E終\"}")
+        Assertions.require(node.value.size() == 1)
+        Assertions.require(node.value["雪a😀"].value == "café\n雪\tA𝄞終")
+        names: ""
+        node.value.each((name, value) => { names = names + name })
+        Assertions.require(names == "雪a😀")
+    }),
+    Test("parse exact decimal spellings and unbounded exponent", () => {
+        JSON: import("std:json/json")
+        values: JSON.parse("[19.90,-12.30e-2,0.000,-0.00E+2,1E+3,1e9223372036854775808,-123456789012345678901234567890.00]").value
+        coefficients: [1990, -1230, 0, 0, 1, 1, -12345678901234567890123456789000]
+        exponents: [-2, -4, -3, 0, 3, 9223372036854775808, -2]
+        index: 0
+        while(index < values.size()) {
+            Assertions.require(values[index].kind == "number")
+            Assertions.require(values[index].value.coefficient == coefficients[index])
+            Assertions.require(values[index].value.exponent == exponents[index])
+            index = index + 1
+        }
+        Assertions.require(JSON.parse("1e-9223372036854775809").value.exponent == -9223372036854775809)
+    }),
+    Test("parse consecutive calls preserve independent fresh open identities", () => {
+        JSON: import("std:json/json")
+        first: JSON.parse("{\"a\":[1.00,1.00,{},{}],\"b\":null}")
+        Assertions.signals(Error, () => { JSON.parse("[1,") })
+        second: JSON.parse("{\"a\":[1.00,1.00,{},{}],\"b\":null}")
+        Assertions.require(first !== second)
+        Assertions.require(first.value !== second.value)
+        left: first.value["a"]
+        right: second.value["a"]
+        Assertions.require(left !== right)
+        Assertions.require(left.value !== right.value)
+        Assertions.require(left.value[0] !== left.value[1])
+        Assertions.require(left.value[0].value !== left.value[1].value)
+        Assertions.require(left.value[0] !== right.value[0])
+        Assertions.require(left.value[2] !== left.value[3])
+        Assertions.require(left.value[2].value !== right.value[2].value)
+        Assertions.require(first.value["b"] !== second.value["b"])
+        first.probe: true
+        first.value.probe: true
+        left.probe: true
+        left.value[0].probe: true
+        left.value[0].value.probe: true
+        left.value[0].value.coefficient = 7
+        left.value[2].value["new"] = JSON.boolean(true)
+        Assertions.require(first.probe && first.value.probe && left.probe)
+        Assertions.require(left.value[0].probe && left.value[0].value.probe)
+        Assertions.require(left.value[1].value.coefficient == 100)
+        Assertions.require(right.value[0].value.coefficient == 100)
+        Assertions.require(right.value[2].value.size() == 0)
+        Assertions.require(JSON.parse("[]") !== JSON.parse("[]"))
+        Assertions.require(JSON.parse("{}").value !== JSON.parse("{}").value)
+    }),
+    Test("parse selects current number and array constructors at token boundaries", () => {
+        JSON: import("std:json/json")
+        expectedReceiver: this
+        originalNumber: JSON.slotValue("number")
+        originalArray: JSON.slotValue("array")
+        numberCalls: 0
+        arrayCalls: 0
+        selected: Map()
+        (() => {
+            JSON.number = (coefficient, exponent) => {
+                Assertions.require(this === expectedReceiver)
+                numberCalls = numberCalls + 1
+                node: originalNumber(coefficient, exponent)
+                selected[0] = node
+                JSON.number = (nextCoefficient, nextExponent) => {
+                    Assertions.require(this === expectedReceiver)
+                    numberCalls = numberCalls + 1
+                    nextNode: originalNumber(nextCoefficient, nextExponent)
+                    selected[numberCalls - 1] = nextNode
+                    nextNode
+                }
+                node
+            }
+            JSON.array = (...nodes) => {
+                Assertions.require(this === expectedReceiver)
+                arrayCalls = arrayCalls + 1
+                Assertions.require(nodes[0] === selected[0])
+                Assertions.require(nodes[1] === selected[1])
+                originalArray(...nodes)
+            }
+            parsed: JSON.parse("[19.90,-12.30e-2]")
+            Assertions.require(numberCalls == 2)
+            Assertions.require(arrayCalls == 1)
+            Assertions.require(parsed.value[0] === selected[0])
+            Assertions.require(parsed.value[1] === selected[1])
+            Assertions.require(parsed.value[0].value.coefficient == 1990)
+            Assertions.require(parsed.value[1].value.exponent == -4)
+            JSON.parse("0")
+            Assertions.require(numberCalls == 3)
+        }).ensure(() => {
+            JSON.number = originalNumber
+            JSON.array = originalArray
+        })
     })
 ]
 tests.freeze()

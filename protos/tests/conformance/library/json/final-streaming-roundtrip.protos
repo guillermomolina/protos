@@ -582,6 +582,57 @@ tests: [
             seen
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("final tree and incremental parsing agree across token chunk boundaries", () => {
+        JSON: import("std:json/json")
+        // Boundaries split the escaped name, surrogate pair, literals and number phases.
+        chunks: ["{\"\\", "u00", "61\":\"雪\\uD8", "3D\\", "uDE", "00\\", "n終\",\"values\":[t", "r", "ue,fal", "se,n", "ull,-", "12.", "30e", "-", "2,0.", "000,123456789012345678901234567890", "e+", "3,1e-9223372036854775809],\"empty\":{}}"]
+        source: ""
+        output: ""
+        numberEvents: Map()
+        numberCount: 0
+        writer: JSON.eventWriter((chunk) => { output = output + chunk })
+        parser: JSON.eventParser((event) => {
+            if(event.kind == "number") {
+                numberEvents[numberCount] = event.value
+                numberCount = numberCount + 1
+            }
+            writer.feed(event)
+        })
+        for(chunk in chunks) {
+            source = source + chunk
+            parser.feed(chunk)
+        }
+        parser.finish()
+        writer.finish()
+        direct: JSON.parse(source)
+        streamed: JSON.parse(output)
+        Assertions.require(JSON.encode(direct) == JSON.encode(streamed))
+        for(root in [direct, streamed]) {
+            Assertions.require(root.kind == "object")
+            Assertions.require(root.value.size() == 3)
+            Assertions.require(root.value["a"].value == "雪😀\n終")
+            Assertions.require(root.value["empty"].kind == "object")
+            Assertions.require(root.value["empty"].value.size() == 0)
+            values: root.value["values"].value
+            Assertions.require(values.size() == 7)
+            Assertions.require(values[0].value === true)
+            Assertions.require(values[1].value === false)
+            Assertions.require(values[2].value === null)
+            coefficients: [-1230, 0, 123456789012345678901234567890, 1]
+            exponents: [-4, -3, 3, -9223372036854775809]
+            index: 0
+            while(index < 4) {
+                decimal: values[index + 3].value
+                Assertions.require(values[index + 3].kind == "number")
+                Assertions.require(decimal.coefficient == coefficients[index])
+                Assertions.require(decimal.exponent == exponents[index])
+                Assertions.require(decimal.coefficient == numberEvents[index].coefficient)
+                Assertions.require(decimal.exponent == numberEvents[index].exponent)
+                index = index + 1
+            }
+        }
+        Assertions.require(numberCount == 4)
     })
 ]
 tests.freeze()
