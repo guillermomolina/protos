@@ -3,58 +3,6 @@
   "description": "Exact topology of every determinate PE-safe LocalAccessor/MaterializedLocalAccessor sink. Risks are never baselined.",
   "entries": [
     {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
-      "class": "ProtosBytecodeLexicalFrameView",
-      "method": "stored(int,BytecodeNode)",
-      "family": "LocalAccessor",
-      "operation": "isCleared",
-      "receiver": "layout.accessor(index)",
-      "bytecode_node": "bytecode",
-      "occurrence": 0,
-      "receiver_class": "UNKNOWN_RECEIVER",
-      "bytecode_node_class": "HELPER_PARAMETER_BYTECODE_NODE",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
-      "class": "ProtosBytecodeLexicalFrameView",
-      "method": "stored(int,BytecodeNode)",
-      "family": "LocalAccessor",
-      "operation": "getObject",
-      "receiver": "layout.accessor(index)",
-      "bytecode_node": "bytecode",
-      "occurrence": 0,
-      "receiver_class": "UNKNOWN_RECEIVER",
-      "bytecode_node_class": "HELPER_PARAMETER_BYTECODE_NODE",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
-      "class": "ProtosBytecodeLexicalFrameView",
-      "method": "putBinding(String,Object)",
-      "family": "LocalAccessor",
-      "operation": "setObject",
-      "receiver": "layout.accessor(index)",
-      "bytecode_node": "bytecode",
-      "occurrence": 0,
-      "receiver_class": "UNKNOWN_RECEIVER",
-      "bytecode_node_class": "FIELD_OR_OBJECT_DERIVED_BYTECODE_NODE",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
-      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
-      "class": "ProtosBytecodeLexicalFrameView",
-      "method": "removeBinding(String)",
-      "family": "LocalAccessor",
-      "operation": "clear",
-      "receiver": "layout.accessor(index)",
-      "bytecode_node": "bytecode",
-      "occurrence": 0,
-      "receiver_class": "UNKNOWN_RECEIVER",
-      "bytecode_node_class": "FIELD_OR_OBJECT_DERIVED_BYTECODE_NODE",
-      "pe_reachability": "BOUNDARY_CUT"
-    },
-    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.LoadCell",
       "method": "perform(LocalAccessor,VirtualFrame,BytecodeNode)",
@@ -109,7 +57,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "isCleared",
       "receiver": "activationCache",
@@ -122,7 +70,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "getObject",
       "receiver": "activationCache",
@@ -135,7 +83,7 @@
     {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.PublishInlineCallbackContext",
-      "method": "perform(LocalAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
+      "method": "perform(LocalAccessor,LocalRangeAccessor,LocalRangeAccessor,LexicalFrameLayout,ProtosSelectedCallbackPlan,VirtualFrame,ProtosBytecodeRootNode,BytecodeNode,int)",
       "family": "LocalAccessor",
       "operation": "setObject",
       "receiver": "activationCache",

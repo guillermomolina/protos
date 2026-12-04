@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -507,6 +508,61 @@ final class ProtosI115PublishedLexicalContextTest {
     }
 
     @Test
+    void generatedRangeIsPublishedOnceAndSharedWithoutSharingInvocationStorage() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue make = closure(f, "((v) => { x: v\n context })");
+            ProtosBytecodeRootNode root = make.executionPlan().orElseThrow().bytecodeActivationRootForTesting();
+            assertSame(null, root.lexicalFrameRangeOrNull());
+            assertEquals(2, root.lexicalFrameLayoutOrNull().size());
+            ProtosActivation firstActivation = invocation(f, make, 1L);
+            ProtosObjectValue preexisting = firstActivation.context();
+            Object dynamic = newObject();
+            preexisting.createLocalSlot("dynamic", dynamic);
+            assertSame(preexisting, make.executionPlan().orElseThrow()
+                    .executeBytecodeActivationForTesting(firstActivation));
+            var range = root.lexicalFrameRangeOrNull();
+            assertNotNull(range);
+            assertEquals(root.lexicalFrameLayoutOrNull().size(), range.getLength());
+            assertSame(dynamic, local(preexisting, "dynamic"));
+            var authority = firstActivation.publishedClosureLexicalAuthorityForRuntime();
+            assertNotNull(authority);
+            root.getRootNodes().ensureComplete();
+            ProtosObjectValue second = assertInstanceOf(ProtosObjectValue.class, execute(f, make, 2L));
+            assertSame(range, root.lexicalFrameRangeOrNull(), "reparse must not republish the accessor");
+            assertNotSame(preexisting, second);
+            assertFalse(second.hasLocalSlot("dynamic"));
+            assertEquals(1L, preexisting.removeLocalSlot("x"));
+            preexisting.createLocalSlot("x", ProtosNullValue.INSTANCE);
+            assertSame(ProtosNullValue.INSTANCE, local(preexisting, "x"));
+            assertEquals(2L, local(second, "x"));
+            assertSame(authority, firstActivation.publishedClosureLexicalAuthorityForRuntime());
+            assertSame(preexisting, firstActivation.context());
+            assertEquals(1L, operations(root.getBytecodeNode()).stream()
+                    .filter("BindLexicalFrameRange"::equals).count());
+        });
+    }
+
+    @Test
+    void emptyClosureLayoutKeepsPreexistingDynamicContextWithoutRangePublication() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue make = closure(f, "(() => context)");
+            ProtosBytecodeRootNode root = make.executionPlan().orElseThrow().bytecodeActivationRootForTesting();
+            assertNotNull(root.lexicalFrameLayoutOrNull());
+            assertEquals(0, root.lexicalFrameLayoutOrNull().size());
+            ProtosActivation activation = invocation(f, make);
+            ProtosObjectValue preexisting = activation.context();
+            Object value = newObject();
+            preexisting.createLocalSlot("dynamic", value);
+            assertSame(preexisting, make.executionPlan().orElseThrow()
+                    .executeBytecodeActivationForTesting(activation));
+            assertSame(value, local(preexisting, "dynamic"));
+            assertSame(null, root.lexicalFrameRangeOrNull());
+            assertFalse(operations(root.getBytecodeNode()).contains("BindLexicalFrameRange"));
+            assertSame(value, preexisting.removeLocalSlot("dynamic"));
+        });
+    }
+
+    @Test
     void retainedViewFollowsBytecodeTierTransitionAndReparse() throws Exception {
         withFixture(f -> {
             ProtosClosureValue make = closure(f, "((v) => { x: v\n context })");
@@ -522,6 +578,53 @@ final class ProtosI115PublishedLexicalContextTest {
             root.getRootNodes().ensureSourceInformation();
             early.assignLocalSlot("x", 4L);
             assertEquals(4L, local(early, "x"));
+        });
+    }
+
+    @Test
+    void retainedViewPreservesBindingPresenceAcrossReparse() throws Exception {
+        withFixture(f -> {
+            ProtosClosureValue make = closure(f,
+                    "(() => { ordinary: 1\n captured: 2\n reader: (() => captured)\n context })");
+            ProtosActivation activation = invocation(f, make);
+            ProtosExecutionContextValue retained = assertInstanceOf(ProtosExecutionContextValue.class,
+                    make.executionPlan().orElseThrow().executeBytecodeActivationForTesting(activation));
+            ProtosLexicalBindingAuthority authority = retained.lexicalBindingAuthorityForRuntime();
+            ProtosClosureValue reader = callable(retained, "reader");
+            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+
+            assertEquals(1L, retained.removeLocalSlot("ordinary"));
+            assertFalse(authority.containsBinding("ordinary"));
+            assertTrue(retained.readLocalSlot("ordinary").isEmpty());
+            retained.assignLocalSlot("captured", ProtosNullValue.INSTANCE);
+            assertTrue(authority.containsBinding("captured"));
+            assertSame(ProtosNullValue.INSTANCE, local(retained, "captured"));
+            assertSame(ProtosNullValue.INSTANCE, execute(f, reader));
+
+            make.executionPlan().orElseThrow().bytecodeActivationRootForTesting()
+                    .getRootNodes().ensureSourceInformation();
+
+            assertFalse(retained.hasLocalSlot("ordinary"));
+            assertFalse(authority.containsBinding("ordinary"));
+            assertTrue(authority.readBinding("ordinary").isEmpty());
+            assertTrue(retained.hasLocalSlot("captured"));
+            assertTrue(authority.containsBinding("captured"));
+            assertSame(ProtosNullValue.INSTANCE, authority.readBinding("captured").orElseThrow());
+            assertSame(ProtosNullValue.INSTANCE, execute(f, reader));
+            retained.createLocalSlot("ordinary", 3L);
+            assertEquals(3L, authority.readBinding("ordinary").orElseThrow());
+            retained.assignLocalSlot("captured", 4L);
+            assertEquals(3L, retained.removeLocalSlot("ordinary"));
+            retained.createLocalSlot("ordinary", ProtosNullValue.INSTANCE);
+            assertSame(ProtosNullValue.INSTANCE, authority.readBinding("ordinary").orElseThrow());
+            assertEquals(4L, retained.removeLocalSlot("captured"));
+            assertFalse(authority.containsBinding("captured"));
+            retained.createLocalSlot("captured", 4L);
+            assertSame(cell, reader.capturedCellsForRuntime()[0]);
+            assertEquals(4L, cell.valueOrNullForRuntime());
+            assertEquals(4L, execute(f, reader));
+            assertSame(authority, retained.lexicalBindingAuthorityForRuntime());
+            assertSame(retained, activation.context());
         });
     }
 

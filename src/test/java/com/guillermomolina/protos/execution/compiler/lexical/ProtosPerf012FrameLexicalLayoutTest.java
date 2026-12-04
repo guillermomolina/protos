@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -92,8 +93,39 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                                     "(x, y) => {\n    z: x\n    () => z\n}"));
                     ProtosBytecodeRootNode root = rootOf(closure);
                     List<String> before = localShape(root);
+                    var layout = root.lexicalFrameLayoutOrNull();
+                    assertEquals(3, layout.size());
+                    int[] offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(root.getBytecodeNode(), layout);
+                    for (int binding = 0; binding < layout.size(); binding++) {
+                        int index = binding;
+                        int offset = offsets[index];
+                        var metadata = root.getBytecodeNode().getLocals().stream()
+                                .filter(local -> local.getLocalOffset() == offset).findFirst().orElseThrow();
+                        assertEquals(layout.name(index), metadata.getName());
+                        assertEquals(Boolean.TRUE, metadata.getInfo());
+                    }
+                    assertArrayEquals(new int[] {0, 1, 2}, offsets);
+                    assertEquals(layout.size(), root.getBytecodeNode().getLocals().stream()
+                            .filter(local -> local.getInfo() instanceof Boolean).count());
+                    for (LocalVariable local : root.getBytecodeNode().getLocals()) {
+                        if (local.getInfo() == null) {
+                            assertEquals(-1, layout.indexOf(String.valueOf(local.getName())),
+                                    "implementation temporaries are not declared bindings");
+                        }
+                    }
 
                     root.getRootNodes().ensureComplete();
+
+                    var reparsedLayout = root.lexicalFrameLayoutOrNull();
+                    int[] reparsedOffsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(
+                            root.getBytecodeNode(), reparsedLayout);
+                    assertArrayEquals(offsets, reparsedOffsets);
+                    assertEquals(layout.size(), reparsedLayout.size());
+                    for (int binding = 0; binding < layout.size(); binding++) {
+                        assertEquals(layout.name(binding), reparsedLayout.name(binding));
+                        assertEquals(layout.isCell(binding), reparsedLayout.isCell(binding));
+                        assertEquals(layout.ordinal(binding), reparsedLayout.ordinal(binding));
+                    }
 
                     assertEquals(before, localShape(rootOf(closure)));
                     assertTrue(before.stream().anyMatch(entry -> entry.startsWith("z@")),

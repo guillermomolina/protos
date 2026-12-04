@@ -386,31 +386,41 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     /**
-     * the single immutable physical layout of a Closure root's
-     * declared LOCAL/CELL bindings: each binding's name, the offset and
-     * {@link LocalAccessor} of its Bytecode DSL local, and whether that local
-     * holds a shared {@link ProtosLexicalCell} (the physical storage, so a
-     * capture promoted to a plain local by the inline storage plan is a
-     * LOCAL). Both tooling scope projection and the lazy guest Context
-     * projection ({@link ProtosBytecodeLexicalFrameView}) read the live frame
-     * through it; there is no second layout.
+     * Immutable binding metadata, independent of the generated physical accessors.
+     * Root bindings follow allocation order; inline bindings retain semantic name
+     * order and identify an ordinal in either the parameter or own-local range.
      */
     static final class LexicalFrameLayout {
         @CompilationFinal(dimensions = 1) private final String[] names;
-        @CompilationFinal(dimensions = 1) private final int[] offsets;
         @CompilationFinal(dimensions = 1) private final boolean[] cells;
-        @CompilationFinal(dimensions = 1) private final LocalAccessor[] accessors;
+        @CompilationFinal(dimensions = 1) private final boolean[] parameters;
+        @CompilationFinal(dimensions = 1) private final int[] ordinals;
+        private final int region;
 
-        LexicalFrameLayout(String[] names, int[] offsets, boolean[] cells, LocalAccessor[] accessors) {
-            if (names.length != offsets.length
-                    || names.length != cells.length
-                    || names.length != accessors.length) {
+        LexicalFrameLayout(String[] names, boolean[] cells) {
+            this(names, cells, -1, new boolean[names.length], rootOrdinals(names.length));
+        }
+
+        LexicalFrameLayout(
+                String[] names, boolean[] cells, int region,
+                boolean[] parameters, int[] ordinals) {
+            if (names.length != cells.length || names.length != parameters.length
+                    || names.length != ordinals.length) {
                 throw new IllegalArgumentException("inconsistent lexical frame layout");
             }
             this.names = names.clone();
-            this.offsets = offsets.clone();
             this.cells = cells.clone();
-            this.accessors = accessors.clone();
+            this.region = region;
+            this.parameters = parameters.clone();
+            this.ordinals = ordinals.clone();
+        }
+
+        private static int[] rootOrdinals(int count) {
+            int[] ordinals = new int[count];
+            for (int index = 0; index < count; index++) {
+                ordinals[index] = index;
+            }
+            return ordinals;
         }
 
         int size() {
@@ -421,16 +431,20 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return names[index];
         }
 
-        int offset(int index) {
-            return offsets[index];
-        }
-
         boolean isCell(int index) {
             return cells[index];
         }
 
-        LocalAccessor accessor(int index) {
-            return accessors[index];
+        int region() {
+            return region;
+        }
+
+        boolean isParameter(int index) {
+            return parameters[index];
+        }
+
+        int ordinal(int index) {
+            return ordinals[index];
         }
 
         /** The layout index of {@code name}, or {@code -1} for a name outside the layout. */
@@ -446,7 +460,37 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     }
 
     static final LexicalFrameLayout EMPTY_LEXICAL_FRAME_LAYOUT =
-            new LexicalFrameLayout(new String[0], new int[0], new boolean[0], new LocalAccessor[0]);
+            new LexicalFrameLayout(new String[0], new boolean[0]);
+
+    @CompilationFinal private transient volatile LocalRangeAccessor lexicalFrameRange;
+
+    final LocalRangeAccessor lexicalFrameRangeOrNull() {
+        return lexicalFrameRange;
+    }
+
+    /** Publishes immutable coordinates once; invocation storage stays in each frame. */
+    private synchronized void publishLexicalFrameRange(LocalRangeAccessor locals) {
+        if (lexicalFrameRange != null) {
+            return;
+        }
+        if (lexicalFrameLayout == null || locals.getLength() != lexicalFrameLayout.size()) {
+            throw new IllegalStateException("inconsistent lexical frame range");
+        }
+        CompilerDirectives.transferToInterpreterAndInvalidate();
+        lexicalFrameRange = locals;
+    }
+
+    @Operation(storeBytecodeIndex = false)
+    @ConstantOperand(type = LocalRangeAccessor.class)
+    public static final class BindLexicalFrameRange {
+        @Specialization
+        public static void perform(LocalRangeAccessor locals, @Bind ProtosBytecodeRootNode root) {
+            if (root.lexicalFrameRange == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                root.publishLexicalFrameRange(locals);
+            }
+        }
+    }
 
     /* The layout of a genuine Closure root, or null for any other root. */
     @CompilationFinal private transient LexicalFrameLayout lexicalFrameLayout;
@@ -1247,7 +1291,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             LexicalFrameLayout layout) {
         ProtosBytecodeLexicalFrameView view =
                 new ProtosBytecodeLexicalFrameView(
-                        frame, bytecode.getBytecodeLocation(bytecodeIndex), layout);
+                        frame, bytecode.getBytecodeLocation(bytecodeIndex), layout, this);
         activation.installPublishedClosureLexicalAuthorityForRuntime(view);
         view.attachCellOwners(activation);
     }
@@ -1300,12 +1344,16 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      */
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = LocalAccessor.class, name = "activationCache")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "parameters")
+    @ConstantOperand(type = LocalRangeAccessor.class, name = "ownLocals")
     @ConstantOperand(type = LexicalFrameLayout.class, name = "layout")
     @ConstantOperand(type = ProtosSelectedCallbackPlan.class, name = "callback")
     public static final class PublishInlineCallbackContext {
         @Specialization
         public static ProtosObjectValue perform(
                 LocalAccessor activationCache,
+                LocalRangeAccessor parameters,
+                LocalRangeAccessor ownLocals,
                 LexicalFrameLayout layout,
                 ProtosSelectedCallbackPlan callback,
                 @Bind VirtualFrame frame,
@@ -1320,7 +1368,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             root.ensureLexicalFrameView(frame, bytecode, bytecodeIndex, creator);
             ProtosActivation inline = materialize(
                     frame.materialize(), bytecode.getBytecodeLocation(bytecodeIndex),
-                    layout, callback, creator);
+                    layout, parameters, ownLocals, callback, creator);
             activationCache.setObject(bytecode, frame, inline);
             return inline.context();
         }
@@ -1330,6 +1378,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 MaterializedFrame frame,
                 BytecodeLocation location,
                 LexicalFrameLayout layout,
+                LocalRangeAccessor parameters,
+                LocalRangeAccessor ownLocals,
                 ProtosSelectedCallbackPlan callback,
                 ProtosActivation creator) {
             ProtosClosureValue closure = callback.materialize(creator);
@@ -1341,7 +1391,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     creator.currentModuleKey().orElse(null),
                     creator.executionDomain());
             ProtosBytecodeLexicalFrameView view =
-                    new ProtosBytecodeLexicalFrameView(frame, location, layout);
+                    new ProtosBytecodeLexicalFrameView(frame, location, layout, parameters, ownLocals);
             inline.installPublishedClosureLexicalAuthorityForRuntime(view);
             view.attachCellOwners(inline);
             return inline;

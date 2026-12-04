@@ -18,8 +18,10 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.oracle.truffle.api.bytecode.BytecodeTier;
@@ -40,9 +42,13 @@ import org.junit.jupiter.api.Test;
 
 /**
  * PERF038-I: opt-in physical Graal compilation of the canonical terminal
- * method send. The measured unit is run, not the module or identity root.
+ * method send, with optional acquisition of its identity callee root.
  *
  * Each requested compiler tier must be acquired in a separate JVM.
+ * {@code protos.perf038i.graphTarget=identity} selects the physical method
+ * root; the default remains run. Acquisition alone proves no elimination:
+ * the identity BGV still needs inspection in After TruffleTier for residual
+ * publication calls, monitors, and reads or writes of lexicalFrameRange.
  * Nothing in this test changes the NORMAL execution or compiler policy.
  */
 final class ProtosPerf038ICompilationGraphTest {
@@ -76,6 +82,10 @@ final class ProtosPerf038ICompilationGraphTest {
                 "graphTier must be 1 or 2");
 
         int requestedTier = Integer.parseInt(tierText);
+        String graphTarget = System.getProperty("protos.perf038i.graphTarget", "run");
+        assertTrue(graphTarget.equals("run") || graphTarget.equals("identity"),
+                "graphTarget must be run or identity");
+        boolean identityTarget = graphTarget.equals("identity");
 
         assertEquals(
                 "true",
@@ -163,50 +173,75 @@ final class ProtosPerf038ICompilationGraphTest {
             List<String> methodBytecode = instructionNames(method);
             List<String> runBytecode = instructionNames(root);
 
-            assertEquals(52, moduleBytecode.size(),
-                    "Canonical module DSL FULL");
-            assertEquals(5, methodBytecode.size(),
-                    "Canonical identity DSL FULL");
-            assertEquals(17, runBytecode.size(),
-                    "Canonical run DSL FULL");
+            System.out.println("GRAPH_MODULE_INSTRUCTIONS=" + moduleBytecode);
+            System.out.println("GRAPH_IDENTITY_INSTRUCTIONS=" + methodBytecode);
+            System.out.println("GRAPH_RUN_INSTRUCTIONS=" + runBytecode);
 
-            assertEquals(
-                    1,
-                    runBytecode.stream()
-                            .filter("c.InvokeMethodOneTail"::equals)
-                            .count(),
-                    "Run must contain one terminal method invocation");
+            if (identityTarget) {
+                assertEquals(1L, methodBytecode.stream()
+                        .filter("c.BindLexicalFrameRange"::equals).count());
+                assertFalse(moduleBytecode.contains("c.BindLexicalFrameRange"));
+                assertFalse(runBytecode.contains("c.BindLexicalFrameRange"));
+                assertTrue(methodBytecode.contains("return"));
+            } else {
+                assertEquals(38, moduleBytecode.size(),
+                        "Canonical module DSL FULL");
+                assertEquals(6, methodBytecode.size(),
+                        "Canonical identity DSL FULL, including generated lexical range publication");
+                assertEquals(1L, methodBytecode.stream().filter("c.BindLexicalFrameRange"::equals).count());
+                assertEquals(12, runBytecode.size(),
+                        "Canonical run DSL FULL");
 
-            for (String forbidden : List.of(
-                    "c.TryDirectSendOne",
-                    "c.PrepareSendOne",
-                    "c.IsPreparedClosureInvocation",
-                    "c.EnterNestedStructuredDispatch",
-                    "c.ResumeContinuation",
-                    "yield")) {
-                assertFalse(runBytecode.contains(forbidden),
-                        () -> "Unexpected operation in run: " + forbidden);
+                assertEquals(
+                        1,
+                        runBytecode.stream()
+                                .filter(name -> name.equals("c.CallBinaryMethod") || name.startsWith("c.CallBinaryMethod$"))
+                                .count(),
+                        "Run must contain one terminal method invocation");
+
+                for (String forbidden : List.of(
+                        "c.TryDirectSendOne",
+                        "c.PrepareSendOne",
+                        "c.IsPreparedClosureInvocation",
+                        "c.EnterNestedStructuredDispatch",
+                        "c.ResumeContinuation",
+                        "yield")) {
+                    assertFalse(runBytecode.contains(forbidden),
+                            () -> "Unexpected operation in run: " + forbidden);
+                }
             }
 
-            Object target = host.target;
+            ProtosBytecodeRootNode selectedRoot = identityTarget ? method : root;
+            List<String> selectedBytecode = identityTarget ? methodBytecode : runBytecode;
+            if (identityTarget) {
+                var layout = selectedRoot.lexicalFrameLayoutOrNull();
+                assertNotNull(layout);
+                assertEquals(1, layout.size());
+                assertEquals("value", layout.name(0));
+                assertEquals(1L, selectedBytecode.stream().filter("c.BindLexicalFrameRange"::equals).count());
+            }
+            Object target = identityTarget ? selectedRoot.getCallTarget() : host.target;
 
             assertTrue(isOptimizingTarget(target.getClass()),
                     "Requires GraalVM optimizing Truffle runtime");
 
-            assertTrue(target == root.getCallTarget(),
-                    "Compile the exact run call target");
+            assertSame(selectedRoot.getCallTarget(), target,
+                    "Compile the exact selected call target");
+            assertSame(selectedRoot, ((com.oracle.truffle.api.RootCallTarget) target).getRootNode());
 
-            String targetName = root.toString();
+            String targetName = selectedRoot.toString();
 
             assertTrue(
                     targetName.matches(
                             "protos-root:[0-9a-f]{16}\\[CLOSURE\\|[^\\] ]+\\]"),
-                    "Unattributable run target: " + targetName);
+                    "Unattributable " + graphTarget + " target: " + targetName);
 
             String selector = targetName.split("\\[", 2)[0];
 
             System.out.println("PERF038_I_GRAPH_TIER_REQUESTED=" + requestedTier);
+            System.out.println("PERF038_I_GRAPH_TARGET_KIND=" + graphTarget);
             System.out.println("PERF038_I_GRAPH_TARGET=" + targetName);
+            System.out.println("PERF038_I_GRAPH_TARGET_BYTECODE=" + selectedBytecode);
             System.out.println("PERF038_I_GRAPH_SELECTOR=" + selector);
             System.out.println("PERF038_I_GRAPH_SOURCE=" + SOURCE);
             System.out.println("PERF038_I_GRAPH_ROOT_COUNT=" + roots.size());
@@ -228,21 +263,27 @@ final class ProtosPerf038ICompilationGraphTest {
             int calls = 0;
 
             while (calls < 128
-                    && root.getBytecodeNode().getTier() != BytecodeTier.CACHED) {
+                    && (selectedRoot.getBytecodeNode().getTier() != BytecodeTier.CACHED
+                            || (identityTarget && calls == 0))) {
                 assertEquals(1, executable.execute().asInt());
                 calls++;
             }
 
             assertEquals(
                     BytecodeTier.CACHED,
-                    root.getBytecodeNode().getTier(),
-                    "Run did not reach the cached Bytecode DSL interpreter");
+                    selectedRoot.getBytecodeNode().getTier(),
+                    "Selected root did not reach the cached Bytecode DSL interpreter");
+            var publishedRange = selectedRoot.lexicalFrameRangeOrNull();
+            if (identityTarget) {
+                assertTrue(calls > 0);
+                assertNotNull(publishedRange, "identity must publish its range before compilation");
+            }
 
             System.out.println("PERF038_I_GRAPH_WARMUP_CALLS=" + calls);
             printCallerDiagnostics("WARM", root, runBytecode);
             System.out.println(
                     "PERF038_I_GRAPH_BYTECODE_TIER="
-                            + root.getBytecodeNode().getTier());
+                            + selectedRoot.getBytecodeNode().getTier());
 
             /*
              * Record the pre-compilation inventory. A previous BGV must
@@ -275,6 +316,11 @@ final class ProtosPerf038ICompilationGraphTest {
 
             assertEquals(1, executable.execute().asInt(),
                     "Compiled run changed the guest result");
+            assertTrue((Boolean) compilerMethod(target, "isValid"),
+                    "Selected target must remain valid after executing the compiled program");
+            if (identityTarget) {
+                assertSame(publishedRange, selectedRoot.lexicalFrameRangeOrNull());
+            }
             printCallerDiagnostics("COMPILED", root, runBytecode);
 
             List<Path> captured = matchingGraphs(dumpPath, selector)
@@ -291,7 +337,7 @@ final class ProtosPerf038ICompilationGraphTest {
             }
 
             assertFalse(captured.isEmpty(),
-                    "No fresh BGV attributed to the compiled run target");
+                    "No fresh BGV attributed to the selected " + graphTarget + " target");
 
             System.out.println("PERF038_I_GRAPH_RESULT=1");
             System.out.println("PERF038_I_GRAPH_CAPTURE=READY");
@@ -300,7 +346,7 @@ final class ProtosPerf038ICompilationGraphTest {
 
     /*
      * I115 diagnostics only, attributed to the run root and printed per
-     * requested tier; nothing here is asserted. INVOKE_METHOD_ONE_TAIL counts
+     * requested tier; nothing here is asserted. CALL_BINARY_METHOD counts
      * the run root's terminal method sends, GUARDED_ENTRIES the installed
      * direct-tier entries, FALLBACK_INSTANTIATED whether the generic
      * fallback of that site was ever specialized, and
@@ -310,8 +356,8 @@ final class ProtosPerf038ICompilationGraphTest {
     private static void printCallerDiagnostics(
             String phase, ProtosBytecodeRootNode run, List<String> runBytecode) {
         String prefix = "PERF038_I_GRAPH_" + phase + "_";
-        System.out.println(prefix + "INVOKE_METHOD_ONE_TAIL="
-                + runBytecode.stream().filter("c.InvokeMethodOneTail"::equals).count());
+        System.out.println(prefix + "CALL_BINARY_METHOD="
+                + runBytecode.stream().filter(name -> name.equals("c.CallBinaryMethod") || name.startsWith("c.CallBinaryMethod$")).count());
         int entries = 0;
         boolean fallback = false;
         try {
@@ -319,16 +365,16 @@ final class ProtosPerf038ICompilationGraphTest {
             Object[] cachedNodes = (Object[]) field(bytecode, "cachedNodes_");
             for (Object node : cachedNodes) {
                 if (node == null || !node.getClass().getSimpleName()
-                        .equals("InvokeMethodOneTail_Node")) {
+                        .equals("CallBinaryMethod_Node")) {
                     continue;
                 }
-                for (Object entry = field(node, "guardedSource_cache");
+                for (Object entry = field(node, "callDirectSourceSend_cache");
                         entry != null;
                         entry = field(entry, "next_")) {
                     entries++;
                 }
                 for (java.lang.reflect.Field declared : node.getClass().getDeclaredFields()) {
-                    if (declared.getName().startsWith("generic")) {
+                    if (declared.getName().startsWith("callGenericSend")) {
                         declared.setAccessible(true);
                         fallback |= declared.get(node) != null;
                     }

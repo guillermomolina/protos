@@ -52,7 +52,6 @@ import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.bytecode.BytecodeLabel;
 import com.oracle.truffle.api.bytecode.BytecodeLocal;
 import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
-import com.oracle.truffle.api.bytecode.LocalAccessor;
 import com.oracle.truffle.api.bytecode.StackValue;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.source.Source;
@@ -258,6 +257,8 @@ final class CanonicalToBytecodeLowerer {
      * layout of its region locals and its Closure for the activation.
      */
     private BytecodeLocal currentInlineContextCache;
+    private BytecodeLocal[] currentInlineContextParameters;
+    private BytecodeLocal[] currentInlineContextOwnLocals;
     /* The cache allocated by the inline body wrapper for the body it opens next. */
     private BytecodeLocal pendingInlineContextCache;
     private ProtosBytecodeRootNode.LexicalFrameLayout currentInlineContextLayout;
@@ -1189,13 +1190,13 @@ final class CanonicalToBytecodeLowerer {
                     String name = parameter.name();
                     if (scopeForThisRoot.declaredNames().contains(name)
                             && !frameLocals.containsKey(name)) {
-                        frameLocals.put(name, builder.createLocal(name, null));
+                        frameLocals.put(name, builder.createLocal(name, Boolean.TRUE));
                     }
                 }
             }
             for (String name : scopeForThisRoot.declaredNames()) {
                 if (!frameLocals.containsKey(name)) {
-                    frameLocals.put(name, builder.createLocal(name, null));
+                    frameLocals.put(name, builder.createLocal(name, Boolean.TRUE));
                 }
             }
             /*
@@ -1237,6 +1238,9 @@ final class CanonicalToBytecodeLowerer {
          * frame stays compact until an operation that needs the rich
          * activation loads it through emitCurrentActivation.
          */
+        if (scopeForThisRoot.kind() == CanonicalLexicalScope.Kind.CLOSURE && !frameLocals.isEmpty()) {
+            builder.emitBindLexicalFrameRange(frameLocals.values().toArray(BytecodeLocal[]::new));
+        }
         emitCellPrologue(builder, scopeForThisRoot);
 
         currentRootScalarLocals =
@@ -1661,30 +1665,26 @@ final class CanonicalToBytecodeLowerer {
         return result;
     }
 
-    /*
-     * the single physical layout of a Closure root's LOCAL/CELL
-     * bindings, shared by tooling scope projection and the lazy frame-backed
-     * guest Context view. It records each binding's physical storage (a
-     * capture promoted by the inline storage plan is a LOCAL of this root,
-     * never a second stored value). A module root records none: its bindings
-     * are NAME bindings of its module Context.
-     */
-    /* The physical layout of an inline callback region's own LOCAL bindings. */
-    private static ProtosBytecodeRootNode.LexicalFrameLayout inlineRegionLayout(
-            java.util.Map<String, BytecodeLocal> locals) {
-        int count = locals.size();
-        String[] names = new String[count];
-        int[] offsets = new int[count];
-        boolean[] cells = new boolean[count];
-        LocalAccessor[] accessors = new LocalAccessor[count];
-        int index = 0;
-        for (java.util.Map.Entry<String, BytecodeLocal> entry : locals.entrySet()) {
-            names[index] = entry.getKey();
-            offsets[index] = entry.getValue().getLocalOffset();
-            accessors[index] = LocalAccessor.constantOf(entry.getValue());
-            index++;
+    /** Semantic name order is independent of the two symbolic allocation groups. */
+    private ProtosBytecodeRootNode.LexicalFrameLayout inlineRegionLayout(
+            java.util.Map<String, BytecodeLocal> locals,
+            java.util.List<BytecodeLocal> parameters,
+            java.util.List<BytecodeLocal> ownLocals) {
+        String[] names = locals.keySet().toArray(String[]::new);
+        boolean[] parameterBindings = new boolean[names.length];
+        int[] ordinals = new int[names.length];
+        for (int index = 0; index < names.length; index++) {
+            BytecodeLocal local = locals.get(names[index]);
+            int parameter = parameters.indexOf(local);
+            parameterBindings[index] = parameter >= 0;
+            ordinals[index] = parameter >= 0 ? parameter : ownLocals.indexOf(local);
+            if (ordinals[index] < 0) {
+                throw new IllegalStateException("inline binding has no symbolic range ordinal");
+            }
         }
-        return new ProtosBytecodeRootNode.LexicalFrameLayout(names, offsets, cells, accessors);
+        return new ProtosBytecodeRootNode.LexicalFrameLayout(
+                names, new boolean[names.length], currentInlineCallbackRegion,
+                parameterBindings, ordinals);
     }
 
     private void recordLexicalFrameLayout(
@@ -1693,22 +1693,13 @@ final class CanonicalToBytecodeLowerer {
         if (scope.kind() != CanonicalLexicalScope.Kind.CLOSURE) {
             return;
         }
-        int count = currentRootFrameLocals.size();
-        String[] names = new String[count];
-        int[] offsets = new int[count];
-        boolean[] cells = new boolean[count];
-        LocalAccessor[] accessors = new LocalAccessor[count];
-        int index = 0;
-        for (java.util.Map.Entry<String, BytecodeLocal> entry : currentRootFrameLocals.entrySet()) {
-            names[index] = entry.getKey();
-            offsets[index] = entry.getValue().getLocalOffset();
-            accessors[index] = LocalAccessor.constantOf(entry.getValue());
-            cells[index] = scope.needsCell(entry.getKey())
-                    && !currentRootPromotedCells.contains(scope.identity(entry.getKey()));
-            index++;
+        String[] names = currentRootFrameLocals.keySet().toArray(String[]::new);
+        boolean[] cells = new boolean[names.length];
+        for (int index = 0; index < names.length; index++) {
+            cells[index] = scope.needsCell(names[index])
+                    && !currentRootPromotedCells.contains(scope.identity(names[index]));
         }
-        root.recordLexicalFrameLayout(
-                new ProtosBytecodeRootNode.LexicalFrameLayout(names, offsets, cells, accessors));
+        root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(names, cells));
     }
 
     /**
@@ -7698,6 +7689,8 @@ final class CanonicalToBytecodeLowerer {
                 currentNormalCallbackScalarScope;
         boolean savedInlineBody = currentInlineClosureCallBody;
         BytecodeLocal savedContextCache = currentInlineContextCache;
+        BytecodeLocal[] savedContextParameters = currentInlineContextParameters;
+        BytecodeLocal[] savedContextOwnLocals = currentInlineContextOwnLocals;
         ProtosBytecodeRootNode.LexicalFrameLayout savedContextLayout = currentInlineContextLayout;
         ProtosSelectedCallbackPlan savedContextCallback = currentInlineContextCallback;
 
@@ -7747,10 +7740,21 @@ final class CanonicalToBytecodeLowerer {
             pendingInlineContextCache = null;
             builder.emitResetInlineCallbackLocal(cache);
             currentInlineContextCache = cache;
-            currentInlineContextLayout = inlineRegionLayout(locals);
+            java.util.List<BytecodeLocal> parameters = new java.util.ArrayList<>();
+            for (CanonicalParameter parameter : closure.parameters()) {
+                BytecodeLocal bound = boundParameters.get(parameter.name());
+                if (bound != null) {
+                    parameters.add(bound);
+                }
+            }
+            currentInlineContextParameters = parameters.toArray(BytecodeLocal[]::new);
+            currentInlineContextOwnLocals = freshLocals.toArray(BytecodeLocal[]::new);
+            currentInlineContextLayout = inlineRegionLayout(locals, parameters, freshLocals);
             currentInlineContextCallback = selectedCallbackPlan(closure);
         } else {
             currentInlineContextCache = null;
+            currentInlineContextParameters = null;
+            currentInlineContextOwnLocals = null;
             currentInlineContextLayout = null;
             currentInlineContextCallback = null;
         }
@@ -7831,6 +7835,8 @@ final class CanonicalToBytecodeLowerer {
             currentNormalCallbackScalarScope = savedScope;
             currentInlineClosureCallBody = savedInlineBody;
             currentInlineContextCache = savedContextCache;
+            currentInlineContextParameters = savedContextParameters;
+            currentInlineContextOwnLocals = savedContextOwnLocals;
             currentInlineContextLayout = savedContextLayout;
             currentInlineContextCallback = savedContextCallback;
         }
@@ -9853,6 +9859,8 @@ final class CanonicalToBytecodeLowerer {
                     && currentInlineContextCache != null) {
                 builder.emitPublishInlineCallbackContext(
                         currentInlineContextCache,
+                        currentInlineContextParameters,
+                        currentInlineContextOwnLocals,
                         currentInlineContextLayout,
                         currentInlineContextCallback);
                 return;

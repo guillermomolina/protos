@@ -18,14 +18,18 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.oracle.truffle.api.debug.DebuggerSession;
 import com.oracle.truffle.api.debug.Debugger;
+import com.oracle.truffle.api.debug.SourceElement;
+import com.oracle.truffle.api.debug.SuspendAnchor;
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
@@ -45,14 +49,19 @@ import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeRootNodes;
 import com.oracle.truffle.api.bytecode.ContinuationResult;
 import com.oracle.truffle.api.bytecode.TagTree;
+import com.oracle.truffle.api.bytecode.TagTreeNode;
 import com.oracle.truffle.api.debug.DebuggerTags;
+import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.FrameInstance;
 import com.oracle.truffle.api.instrumentation.StandardTags;
+import com.oracle.truffle.api.interop.NodeLibrary;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.source.SourceSection;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 
@@ -747,6 +756,119 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
         }
 
         System.out.println("I111_A_EXPLICIT_ROOT_TAG_LAZY_REPARSE=PASS");
+    }
+
+    @Test
+    void lexicalScopeIsAvailableAtFirstSemanticRootEntry() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosActivation module = core().newModuleActivation();
+            String characters = "() => {\n x: 7\n y: null\n reader: (() => y)\n context\n}";
+            Source source = Source.newBuilder(ProtosLanguage.ID, characters,
+                    "perf057-first-root-scope.protos").build();
+            ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
+                    new CanonicalToBytecodeLowerer(scope.language(), source)
+                            .lowerRoot(canonicalize(characters)).getCallTarget().call(module));
+            var plan = closure.executionPlan().orElseThrow();
+            ProtosBytecodeRootNode root = plan.bytecodeActivationRootForTesting();
+            BytecodeRootNodes<?> group = root.getRootNodes();
+            RootCallTarget target = root.getCallTarget();
+            group.update(ProtosBytecodeRootNodeGen.newConfigBuilder()
+                    .addSource()
+                    .addTag(StandardTags.RootTag.class)
+                    .addTag(StandardTags.RootBodyTag.class)
+                    .addTag(StandardTags.StatementTag.class)
+                    .build());
+            ProtosActivation activation = ProtosActivation.forClosureInvocation(
+                    closure, List.of(), module.prelude().orElseThrow(), module.actorModuleState(),
+                    module.currentModuleKey().orElse(null), module.executionDomain());
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            AtomicReference<ProtosObjectValue> retained = new AtomicReference<>();
+            AtomicInteger entries = new AtomicInteger();
+            AtomicInteger establishedObservations = new AtomicInteger();
+            try (DebuggerSession session = Debugger.find(scope.context().getEngine()).startSession(event -> {
+                try {
+                    var top = event.getTopStackFrame();
+                    TagTreeNode node = assertInstanceOf(TagTreeNode.class,
+                            top.getRawNode(ProtosLanguage.class));
+                    assertSame(root, node.getBytecodeNode().getBytecodeRootNode());
+                    Frame frame = top.getRawFrame(ProtosLanguage.class, FrameInstance.FrameAccess.READ_ONLY);
+                    assertSame(activation, ProtosFrameArguments.activation(frame));
+                    boolean entering = event.getSuspendAnchor() == SuspendAnchor.BEFORE;
+                    ProtosDebuggerScope observed = assertInstanceOf(ProtosDebuggerScope.class,
+                            NodeLibrary.getUncached().getScope(node, frame, entering));
+                    ProtosObjectValue current = activation.context();
+                    if (retained.compareAndSet(null, current)) {
+                        assertTrue(event.hasSourceElement(SourceElement.ROOT),
+                                "the first observation must be the semantic RootTag, before the body");
+                        assertTrue(entering);
+                        entries.incrementAndGet();
+                        assertTrue(current.localSlotsSnapshot().isEmpty(),
+                                "no body declaration is established at semantic root entry");
+                        for (String name : List.of("x", "y", "reader")) {
+                            assertFalse(observed.isMemberReadable(name), name + " is not yet established");
+                        }
+                        assertNotSame(module.context(), current);
+                        var authority = activation.publishedClosureLexicalAuthorityForRuntime();
+                        assertNotNull(authority);
+                        group.ensureSourceInformation();
+                        assertSame(authority, activation.publishedClosureLexicalAuthorityForRuntime());
+                        assertSame(current, activation.context());
+                        assertTrue(current.localSlotsSnapshot().isEmpty());
+                    } else {
+                        assertSame(retained.get(), current);
+                    }
+                    java.util.Set<String> ownNames = current.localSlotsSnapshot().keySet();
+                    assertTrue(java.util.Set.of("x", "y", "reader").containsAll(ownNames),
+                            "only source bindings may belong to this activation");
+                    // Inspect the backend's own names too: no temporary may leak through tooling.
+                    for (Object name : node.getBytecodeNode().getLocalNames(node.getEnterBytecodeIndex())) {
+                        if (name instanceof String physicalName
+                                && !java.util.Set.of("x", "y", "reader").contains(physicalName)) {
+                            assertFalse(observed.isMemberReadable(physicalName), physicalName);
+                        }
+                    }
+                    if (entering && event.hasSourceElement(SourceElement.STATEMENT)
+                            && event.getSourceSection().getCharacters().toString().equals("context")) {
+                        assertEquals(java.util.Set.of("x", "y", "reader"), ownNames);
+                        assertEquals(7L, observed.readMember("x"));
+                        assertTrue(observed.isMemberReadable("y"));
+                        assertSame(ProtosNullValue.INSTANCE, observed.readMember("y"));
+                        assertSame(current.readLocalSlot("reader").orElseThrow(), observed.readMember("reader"));
+                        establishedObservations.incrementAndGet();
+                    }
+                    event.prepareStepInto(1);
+                } catch (Throwable caught) {
+                    failure.compareAndSet(null, caught);
+                    event.prepareContinue();
+                }
+            }, SourceElement.ROOT, SourceElement.STATEMENT)) {
+                session.suspendNextExecution();
+                Object result = plan.executeBytecodeActivationForTesting(activation);
+                if (failure.get() != null) {
+                    throw new AssertionError("semantic RootTag scope observation failed", failure.get());
+                }
+                assertSame(retained.get(), result);
+            }
+            assertEquals(1, entries.get());
+            assertTrue(establishedObservations.get() > 0);
+            ProtosObjectValue context = retained.get();
+            ProtosClosureValue reader = assertInstanceOf(ProtosClosureValue.class,
+                    context.readLocalSlot("reader").orElseThrow());
+            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            var authority = activation.publishedClosureLexicalAuthorityForRuntime();
+            group.ensureComplete();
+            assertSame(group, root.getRootNodes());
+            assertSame(target, root.getCallTarget());
+            assertSame(context, activation.context());
+            assertSame(authority, activation.publishedClosureLexicalAuthorityForRuntime());
+            context.assignLocalSlot("y", 9L);
+            assertSame(cell, reader.capturedCellsForRuntime()[0]);
+            assertEquals(9L, cell.valueOrNullForRuntime());
+            ProtosActivation read = ProtosActivation.forClosureInvocation(
+                    reader, List.of(), module.prelude().orElseThrow(), module.actorModuleState(),
+                    module.currentModuleKey().orElse(null), module.executionDomain());
+            assertEquals(9L, reader.executionPlan().orElseThrow().executeBytecodeActivationForTesting(read));
+        }
     }
 
     private static void assertExplicitSemanticRootTag(

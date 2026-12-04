@@ -8,6 +8,14 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.285-SNAPSHOT
+
+- **PERF057.** Replace manually constructed lexical accessors during Bytecode DSL lowering with generated local ranges. Keep immutable semantic binding layouts separate from physical accessors, publish the physical range once per nonempty Closure root, and pass separate generated parameter and own-local ranges to context-observing inline callbacks while preserving prepared callback-plan reuse.
+- Resolve declared local offsets in one pass over public Bytecode DSL metadata when creating a lexical frame view, reuse those offsets for cold reflective reads and writes, and resolve offsets once per candidate root during debugger cell-owner lookup. Preserve the original frame authority, native LOCAL clearing, shared CELL identity, dynamic bindings, lazy Context publication and inline activation detachment.
+- Extend lexical, compact-call, physical-layout and inline-callback regressions for presence and guest null, removal and recreation, reparse and invocation isolation, preexisting Context identity, disjoint generated ranges and semantic ordinals. Add real debugger and instrumentation coverage of the first semantic RootTag before range publication and subsequent observation of established bindings.
+- Extend the existing opt-in compilation-graph acquisition test with an identity-root target alongside the default run target, separate Tier 1 and Tier 2 acquisition, mandatory identity warmup, published-accessor identity checks and fresh BGV attribution. Graph acquisition does not establish elimination of publication calls, monitors or lexical range field accesses; inspection in After TruffleTier remains required.
+- Update the accessor, range-operand, range-reachability, public Bytecode API and generated cached-dispatch BCI topology inventories for the new entry operation and inline operands without relaxing their guards. No measured performance result is established by these changes.
+
 ## 0.4.284-SNAPSHOT
 
 - **PERF058.** Prepare standalone selected callback execution plans during compilation and retain them in a compiler-instance identity map across Bytecode DSL replay, removing semantic compilation and first-use synchronization from ordinary callback materialization.

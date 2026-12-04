@@ -3,6 +3,18 @@
   "description": "Exact topology of every determinate PE-safe LocalRangeAccessor sink (receiver and BytecodeNode provenance). Risks are never baselined.",
   "entries": [
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
+      "class": "ProtosBytecodeLexicalFrameView",
+      "method": "removeBinding(String)",
+      "operation": "clear",
+      "receiver": "range",
+      "bytecode_node": "bytecode",
+      "occurrence": 0,
+      "receiver_class": "UNKNOWN_RECEIVER",
+      "bytecode_node_class": "FIELD_OR_OBJECT_DERIVED_BYTECODE_NODE",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeRootNode.java",
       "class": "ProtosBytecodeRootNode.CopySuppliedArguments",
       "method": "perform(LocalRangeAccessor,VirtualFrame,BytecodeNode)",

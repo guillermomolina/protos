@@ -153,7 +153,8 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         com.oracle.truffle.api.bytecode.BytecodeConfig.DEFAULT,
                         builder -> {
                             builder.beginRoot();
-                            local[0] = builder.createLocal("liveName", null);
+                            local[0] = builder.createLocal("liveName", Boolean.TRUE);
+                            builder.emitBindLexicalFrameRange(local);
                             builder.beginStoreLocal(local[0]);
                             builder.emitLoadArgument(ProtosFrameArguments.SUPPLIED_ARGUMENT_OFFSET);
                             builder.endStoreLocal();
@@ -163,10 +164,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                             builder.endRoot();
                         }).getNode(0);
                 root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        new String[] {"liveName"}, new int[] {local[0].getLocalOffset()},
-                        new boolean[] {false}, new com.oracle.truffle.api.bytecode.LocalAccessor[] {
-                            com.oracle.truffle.api.bytecode.LocalAccessor.constantOf(local[0])
-                        }));
+                        new String[] {"liveName"}, new boolean[] {false}));
                 for (ProtosClosureValue invocation : List.of(reader, receiverReader)) {
                     for (int attempt = 0; attempt < 8; attempt++) {
                         Object expected = attempt % 2 == 0 ? localValue : ProtosNullValue.INSTANCE;
@@ -1137,7 +1135,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             assertEquals(
                     // I112: every semantic root has the EnterRoot prologue and
                     // the EpilogForReturn epilogue.
-                    List.of("c.EnterRoot", "load.constant", "c.CreateLexicalLocal",
+                    List.of("c.EnterRoot", "c.BindLexicalFrameRange", "load.constant", "c.CreateLexicalLocal",
                             "store.local", "load.local", "c.EpilogForReturn", "return"),
                     instructions,
                     "scalar creation checks Context state and retains frame-local storage");
@@ -1195,7 +1193,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             List<String> instructions = instructionNames(scalar);
             assertEquals(
                     List.of(
-                            "c.EnterRoot",
+                            "c.EnterRoot", "c.BindLexicalFrameRange",
                             "load.constant", "c.CreateLexicalLocal", "store.local",
                             "load.constant", "c.CreateLexicalLocal", "store.local",
                             "load.local",
@@ -1359,8 +1357,9 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         countOf(instructions, "load.local"));
                 assertEquals(1, countOf(instructions, "return"));
                 // I112: plus the EnterRoot prologue and EpilogForReturn epilogue.
+                assertEquals(1, countOf(instructions, "c.BindLexicalFrameRange"));
                 assertEquals(
-                        body.created().size() * 3 + 4,
+                        body.created().size() * 3 + 5,
                         instructions.size(),
                         () -> body.characters() + ": " + instructions);
                 List<Object> locals = localNames(scalar);

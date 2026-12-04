@@ -396,26 +396,16 @@ class ProtosLexicalSelectionNodeTest {
                             builder.endRoot();
                         });
                 String[] names = {new String("first"), "middle", "last"};
-                int[] offsets = {0, 1, 2};
                 boolean[] cells = {false, true, false};
-                com.oracle.truffle.api.bytecode.LocalAccessor[] accessors = {
-                    com.oracle.truffle.api.bytecode.LocalAccessor.constantOf(locals[0]),
-                    com.oracle.truffle.api.bytecode.LocalAccessor.constantOf(locals[1]),
-                    com.oracle.truffle.api.bytecode.LocalAccessor.constantOf(locals[2])
-                };
-                var firstAccessor = accessors[0];
-                var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        names, offsets, cells, accessors);
+                var layout = new ProtosBytecodeRootNode.LexicalFrameLayout(names, cells);
                 names[0] = "changed";
-                offsets[0] = 99;
                 cells[0] = true;
-                accessors[0] = accessors[2];
                 assertEquals(3, layout.size());
                 assertEquals("first", layout.name(0));
-                assertEquals(0, layout.offset(0));
+                assertEquals(0, layout.ordinal(0));
                 assertFalse(layout.isCell(0));
                 assertTrue(layout.isCell(1));
-                assertSame(firstAccessor, layout.accessor(0));
+                assertEquals(-1, layout.region());
                 for (int index = 0; index < layout.size(); index++) {
                     String equalName = new String(layout.name(index));
                     assertNotSame(layout.name(index), equalName);
@@ -424,10 +414,18 @@ class ProtosLexicalSelectionNodeTest {
                 assertEquals(-1, layout.indexOf("missing"));
                 assertEquals(-1, layout.indexOf("changed"));
                 var other = new ProtosBytecodeRootNode.LexicalFrameLayout(
-                        new String[] {"other"}, new int[] {0}, new boolean[] {false},
-                        new com.oracle.truffle.api.bytecode.LocalAccessor[] {
-                            com.oracle.truffle.api.bytecode.LocalAccessor.constantOf(locals[3])
-                        });
+                        new String[] {"other"}, new boolean[] {false});
+                boolean[] parameters = {false, true};
+                int[] ordinals = {0, 1};
+                var inline = new ProtosBytecodeRootNode.LexicalFrameLayout(
+                        new String[] {"alpha", "parameter"}, new boolean[2], 7, parameters, ordinals);
+                parameters[0] = true;
+                ordinals[0] = 99;
+                assertFalse(inline.isParameter(0));
+                assertTrue(inline.isParameter(1));
+                assertEquals(0, inline.ordinal(0));
+                assertEquals(1, inline.ordinal(1));
+                assertEquals(7, inline.region());
                 roots.getNode(0).recordLexicalFrameLayout(layout);
                 roots.getNode(1).recordLexicalFrameLayout(other);
                 assertSame(layout, roots.getNode(0).lexicalFrameLayoutOrNull());

@@ -35,6 +35,21 @@
         "ProtosBytecodeRootNode.ResetInlineCallbackLocals.perform(LocalRangeAccessor,VirtualFrame,BytecodeNode)"
       ],
       "rationale": "@ExplodeLoop over the constant-operand LocalRangeAccessor length, following the existing range-access pattern. PE-constant only if the bound folds and the loop is unrolled (not structurally proven by this guard)."
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
+      "class": "ProtosBytecodeLexicalFrameView",
+      "method": "removeBinding(String)",
+      "operation": "clear",
+      "index": "layout.ordinal(index)",
+      "classification": "TRUFFLE_BOUNDARY",
+      "occurrence": 0,
+      "pe_reachability": "BOUNDARY_CUT",
+      "pe_provenance": [],
+      "pe_call_chain": [
+        "ProtosBytecodeLexicalFrameView.removeBinding(String)"
+      ],
+      "rationale": "every PE path is cut by @TruffleBoundary ProtosBytecodeLexicalFrameView.removeBinding"
     }
   ]
 }

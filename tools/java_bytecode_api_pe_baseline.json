@@ -3,13 +3,37 @@
   "description": "Exact topology of every determinate PE-safe Bytecode API PE-argument sink. Risks are never baselined.",
   "entries": [
     {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
+      "class": "ProtosBytecodeLexicalFrameView",
+      "method": "stored(int,BytecodeNode)",
+      "family": "BytecodeNode",
+      "operation": "getLocalValue",
+      "arity": 3,
+      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffsets[index]",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=UNKNOWN",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
+      "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeLexicalFrameView.java",
+      "class": "ProtosBytecodeLexicalFrameView",
+      "method": "putBinding(String,Object)",
+      "family": "BytecodeNode",
+      "operation": "setLocalValue",
+      "arity": 4,
+      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffsets[index]",
+      "occurrence": 0,
+      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=UNKNOWN",
+      "pe_reachability": "BOUNDARY_CUT"
+    },
+    {
       "path": "src/main/java/com/guillermomolina/protos/execution/bytecode/activation/ProtosBytecodeTagTreeNodeExports.java",
       "class": "ProtosBytecodeTagTreeNodeExports",
       "method": "lexicalCreatorForTooling(ProtosActivation)",
       "family": "BytecodeNode",
       "operation": "getLocalValue",
       "arity": 3,
-      "arguments": "BYTECODE_INDEX=bytecodeIndex, LOCAL_OFFSET=layout.offset(local)",
+      "arguments": "BYTECODE_INDEX=bytecodeIndex, LOCAL_OFFSET=localOffsets[local]",
       "occurrence": 0,
       "provenance": "BYTECODE_INDEX=UNKNOWN;LOCAL_OFFSET=UNKNOWN",
       "pe_reachability": "BOUNDARY_CUT"

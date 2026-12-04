@@ -29,6 +29,9 @@ import com.oracle.truffle.api.debug.DebugScope;
 import com.oracle.truffle.api.debug.DebugValue;
 import com.oracle.truffle.api.debug.Debugger;
 import com.oracle.truffle.api.debug.DebuggerSession;
+import com.oracle.truffle.api.debug.SourceElement;
+import com.oracle.truffle.api.debug.StepConfig;
+import com.oracle.truffle.api.debug.SuspendAnchor;
 import com.oracle.truffle.api.debug.SuspendedEvent;
 import com.oracle.truffle.api.source.Source;
 
@@ -52,6 +55,7 @@ import org.graalvm.polyglot.Instrument;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -112,6 +116,98 @@ final class ProtosI026EDebuggerIntegrationTest {
         rethrowCallbackFailure(callbackFailure);
         assertEquals(1, callbacks.get(), "exactly one source breakpoint must suspend");
         assertEquals("single", observedMarker.get());
+    }
+
+    @Test
+    void firstRootSuspensionReadsOriginalLocalsBeforeGeneratedRangePublication() throws Exception {
+        Source definition = source("""
+                run: (argument) => {
+                    earlyLocal: null
+                    saved: context
+                    saved.removeSlot("earlyLocal")
+                    earlyLocal: argument
+                    saved
+                }
+                """, "debugger-first-root-range.protos");
+        ProtosActivation module = new ProtosCoreBootstrap()
+                .bootstrap(Path.of("protos", "lib", "core")).newModuleActivation();
+        ProtosObjectValue outer = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        module.context().createLocalSlot("outerIdentity", outer);
+        AtomicReference<Throwable> callbackFailure = new AtomicReference<>();
+        AtomicReference<ProtosActivation> observed = new AtomicReference<>();
+        AtomicReference<Object> authority = new AtomicReference<>();
+        AtomicInteger before = new AtomicInteger();
+        AtomicInteger after = new AtomicInteger();
+        StepConfig roots = StepConfig.newBuilder().sourceElements(SourceElement.ROOT)
+                .suspendAnchors(SourceElement.ROOT, SuspendAnchor.BEFORE, SuspendAnchor.AFTER).build();
+        try (ProtosPolyglotExecutionContext polyglot = open()) {
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, polyglot.execute(definition, module).state());
+            ProtosClosureValue closure = (ProtosClosureValue) module.context().readLocalSlot("run").orElseThrow();
+            ProtosBytecodeRootNode root = polyglot.callEntered(() ->
+                    closure.executionPlan().orElseThrow().bytecodeActivationRootForTesting());
+            assertNull(root.lexicalFrameRangeOrNull());
+            ProtosActivation invocation = ProtosActivation.forClosureInvocation(
+                    closure, List.of(ProtosNullValue.INSTANCE),
+                    module.prelude().orElseThrow(), module.actorModuleState(),
+                    module.currentModuleKey().orElse(null), module.executionDomain());
+            try (DebuggerSession session = debugger(polyglot).startSession(event -> {
+                try {
+                    if (event.getSourceSection().getSource().equals(definition)) {
+                        DebugScope scope = event.getTopStackFrame().getScope();
+                        assertNotNull(scope);
+                        ProtosActivation activation = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
+                            if (frame.getCallTarget() != root.getCallTarget()) {
+                                return null;
+                            }
+                            return ProtosFrameArguments.activation(frame.getFrame(
+                                    com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_WRITE));
+                        });
+                        assertNotNull(activation);
+                        DebugValue marker = scope.getDeclaredValue("outerIdentity");
+                        assertNotNull(marker);
+                        assertSame(outer, marker.getRawValue(ProtosLanguage.class));
+                        assertFalse(marker.isWritable(), "the early scope provides no mutation route");
+                        for (DebugValue value : scope.getDeclaredValues()) {
+                            assertFalse(value.isWritable());
+                            assertFalse(value.getName().startsWith("inlineCallback"));
+                            assertFalse(value.getName().startsWith("freeCell:"));
+                            assertFalse(value.getName().startsWith("default"));
+                        }
+                        if (event.getSuspendAnchor() == SuspendAnchor.BEFORE) {
+                            before.incrementAndGet();
+                            assertNull(root.lexicalFrameRangeOrNull());
+                            assertNull(scope.getDeclaredValue("argument"));
+                            assertNull(scope.getDeclaredValue("earlyLocal"));
+                            assertNull(scope.getDeclaredValue("saved"));
+                            observed.set(activation);
+                            authority.set(activation.publishedClosureLexicalAuthorityForRuntime());
+                            assertNotNull(authority.get());
+                        } else {
+                            after.incrementAndGet();
+                            assertNotNull(root.lexicalFrameRangeOrNull());
+                            assertSame(observed.get(), activation);
+                            assertSame(authority.get(), activation.publishedClosureLexicalAuthorityForRuntime());
+                            assertTrue(scope.getDeclaredValue("earlyLocal").isNull());
+                            assertSame(activation.context(), activation.context().readLocalSlot("saved").orElseThrow());
+                        }
+                    }
+                } catch (Throwable failure) {
+                    callbackFailure.compareAndSet(null, failure);
+                } finally {
+                    event.prepareStepInto(roots);
+                }
+            }, SourceElement.ROOT)) {
+                session.suspendNextExecution();
+                Object result = polyglot.callEntered(() ->
+                        closure.executionPlan().orElseThrow()
+                                .executeBytecodeActivationForTesting(invocation));
+                assertSame(invocation.context(), result);
+            }
+        }
+        rethrowCallbackFailure(callbackFailure);
+        assertEquals(1, before.get());
+        assertEquals(1, after.get());
+        assertSame(authority.get(), observed.get().publishedClosureLexicalAuthorityForRuntime());
     }
 
     @Test

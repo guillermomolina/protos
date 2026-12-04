@@ -29,6 +29,7 @@ import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -184,6 +185,186 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                 names.stream().filter(name -> name.contains("AssociationEachNext")).count(),
                 () -> "one association step binds both callback formals: " + names);
         System.out.println("PERF025_FRAME_NATIVE_TWO_PARAMETER_EACH_STAYS_LAZY=YES");
+    }
+
+    @Test
+    void nonContiguousInlineBindingsRetainExactLexicalIdentity() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                CarrierProbe probe = new CarrierProbe();
+                ProtosActivation module = probe.module();
+                java.util.concurrent.atomic.AtomicInteger checks =
+                        new java.util.concurrent.atomic.AtomicInteger();
+                module.context().createLocalSlot(
+                        "checkBinding",
+                        ProtosClosureValue.nativeClosure(
+                                (activation, supplied) -> {
+                                    int check = checks.incrementAndGet();
+                                    assertEquals(1, supplied.size());
+                                    assertSame(Boolean.TRUE, supplied.get(0),
+                                            "Inline binding check " + check);
+                                    return ProtosNullValue.INSTANCE;
+                                }));
+                Object result = lowerRoot("""
+                        run: () => {
+                            probe()
+                            m: Map()
+                            m[1] = 10
+                            m[2] = 20
+                            m.each((zKey, yValue) => {
+                                middle: yValue + 1
+                                alpha: zKey + 100
+                                omega: yValue + 2
+                                observe(context)
+                                context.updateSlot("zKey", zKey + 10)
+                                context.createSlot("zKey", context.removeSlot("zKey"))
+                                context.updateSlot("alpha", 300)
+                                checkBinding(alpha == 300)
+                                alpha = 301
+                                checkBinding(alpha == 301)
+                                checkBinding(zKey * 10 == yValue + 100)
+                                context.removeSlot("alpha")
+                                checkBinding(context.hasSlot("alpha") === false)
+                                checkBinding(middle == yValue + 1)
+                                checkBinding(omega == yValue + 2)
+                                context.updateSlot("middle", null)
+                                checkBinding(context.hasSlot("middle"))
+                                checkBinding(middle == null)
+                                checkBinding(middle === null)
+                                context.createSlot("alpha", 400)
+                                checkBinding(alpha == 400)
+                                observe(context)
+                            })
+                            true
+                        }
+                        run()
+                        """).getCallTarget().call(module);
+                assertEquals(20, checks.get(),
+                        "ten binding checks per inline invocation");
+                assertSame(Boolean.TRUE, result,
+                        () -> "Observed bindings: " + probe.observedAtProbe);
+                assertEquals(4, probe.observed.size());
+                java.util.Set<String> expected =
+                        java.util.Set.of("zKey", "yValue", "alpha", "middle", "omega");
+                for (int visit = 0; visit < 2; visit++) {
+                    int before = visit * 2;
+                    var initial = probe.observedAtProbe.get(before);
+                    var after = probe.observedAtProbe.get(before + 1);
+                    // Exact membership excludes the cursor, activation cache and all host locals.
+                    assertEquals(expected, initial.keySet());
+                    assertEquals(expected, after.keySet());
+                    long key = Long.parseLong(
+                            ProtosNumericValueSupport.integerDecimalText(initial.get("zKey")));
+                    assertInteger(key * 10, initial.get("yValue"));
+                    assertInteger(key + 100, initial.get("alpha"));
+                    assertInteger(key * 10 + 1, initial.get("middle"));
+                    assertInteger(key * 10 + 2, initial.get("omega"));
+                    assertInteger(key + 10, after.get("zKey"));
+                    assertInteger(key * 10, after.get("yValue"));
+                    assertInteger(400, after.get("alpha"));
+                    assertSame(ProtosNullValue.INSTANCE, after.get("middle"));
+                    assertInteger(key * 10 + 2, after.get("omega"));
+                    assertSame(probe.observed.get(before), probe.observed.get(before + 1));
+                }
+                ProtosObjectValue first = probe.observed.get(0);
+                ProtosObjectValue second = probe.observed.get(2);
+                assertNotSame(first, second);
+                first.assignLocalSlot("alpha", 500L);
+                assertInteger(500, first.readLocalSlot("alpha").orElseThrow());
+                assertInteger(400, second.readLocalSlot("alpha").orElseThrow());
+                first.removeLocalSlot("middle");
+                assertFalse(first.hasLocalSlot("middle"));
+                assertTrue(second.hasLocalSlot("middle"));
+                assertSame(ProtosNullValue.INSTANCE, second.readLocalSlot("middle").orElseThrow());
+
+                ProtosBytecodeRootNode host = probe.host.get();
+                assertNotNull(host);
+                host.getRootNodes().ensureComplete();
+                List<Instruction> instructions = host.getBytecodeNode().getInstructionsAsList();
+                List<String> names = instructions.stream().map(ProtosInstructionNames::of).toList();
+                assertContains(names, "AssociationEachNext");
+                assertContains(names, MATERIALIZE);
+                assertContains(names, "load.local");
+                assertContains(names, "store.local");
+                assertFalse(names.stream().anyMatch(name -> name.contains(PLAIN_LOAD)));
+                List<Object> formals = constantLocals(instructions, "AssociationEachNext");
+                assertEquals(2, formals.size());
+                var layout = instructions.stream()
+                        .filter(instruction -> ProtosInstructionNames.of(instruction).contains(MATERIALIZE))
+                        .flatMap(instruction -> instruction.getArguments().stream())
+                        .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
+                        .map(Instruction.Argument::asConstant)
+                        .filter(ProtosBytecodeRootNode.LexicalFrameLayout.class::isInstance)
+                        .map(ProtosBytecodeRootNode.LexicalFrameLayout.class::cast)
+                        .findFirst().orElseThrow();
+                assertEquals(expected.size(), layout.size());
+                java.util.Set<String> layoutNames = new java.util.HashSet<>();
+                for (int index = 0; index < layout.size(); index++) {
+                    layoutNames.add(layout.name(index));
+                    assertFalse(layout.isCell(index));
+                }
+                assertEquals(expected, layoutNames);
+                var bytecode = host.getBytecodeNode();
+                int[] offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(bytecode, layout);
+                List<Instruction> publications = instructions.stream()
+                        .filter(instruction -> ProtosInstructionNames.of(instruction).contains(MATERIALIZE)).toList();
+                assertFalse(publications.isEmpty());
+                for (Instruction publication : publications) {
+                    List<Object> constants = publication.getArguments().stream()
+                            .filter(argument -> argument.getKind() == Instruction.Argument.Kind.CONSTANT)
+                            .map(Instruction.Argument::asConstant).toList();
+                    var publishedLayout = constants.stream()
+                            .filter(ProtosBytecodeRootNode.LexicalFrameLayout.class::isInstance)
+                            .map(ProtosBytecodeRootNode.LexicalFrameLayout.class::cast).findFirst().orElseThrow();
+                    assertEquals(layout.region(), publishedLayout.region());
+                    List<LocalRangeAccessor> ranges = constants.stream()
+                            .filter(LocalRangeAccessor.class::isInstance)
+                            .map(LocalRangeAccessor.class::cast).toList();
+                    assertEquals(2, ranges.size());
+                    assertEquals(2, ranges.get(0).getLength());
+                    assertEquals(3, ranges.get(1).getLength());
+                    List<String> parameterNames = List.of("zKey", "yValue");
+                    List<String> ownNames = List.of("alpha", "middle", "omega");
+                    for (int group = 0; group < ranges.size(); group++) {
+                        List<String> rangeNames = group == 0 ? parameterNames : ownNames;
+                        for (int ordinal = 0; ordinal < rangeNames.size(); ordinal++) {
+                            String name = rangeNames.get(ordinal);
+                            assertEquals("inlineCallbackScalar:" + name,
+                                    ranges.get(group).getLocalName(bytecode, ordinal));
+                            int binding = publishedLayout.indexOf(name);
+                            assertTrue(binding >= 0);
+                            assertEquals(group == 0, publishedLayout.isParameter(binding));
+                            assertEquals(ordinal, publishedLayout.ordinal(binding));
+                            assertFalse(publishedLayout.isCell(binding));
+                        }
+                    }
+                    assertEquals(expected.size(), publishedLayout.size());
+                }
+                assertEquals("inlineCallbackScalar:zKey",
+                        ((LocalAccessor) formals.get(0)).getLocalName(bytecode));
+                assertEquals("inlineCallbackScalar:yValue",
+                        ((LocalAccessor) formals.get(1)).getLocalName(bytecode));
+                for (int binding = 0; binding < layout.size(); binding++) {
+                    int offset = offsets[binding];
+                    String physicalName = "inlineCallbackScalar:" + layout.name(binding);
+                    assertTrue(bytecode.getLocals().stream().anyMatch(local ->
+                            local.getLocalOffset() == offset && physicalName.equals(local.getName())
+                                    && Integer.valueOf(layout.region()).equals(local.getInfo())));
+                }
+                int parameterEnd = offsets[layout.indexOf("yValue")];
+                int ownStart = offsets[layout.indexOf("alpha")];
+                assertTrue(layout.indexOf("alpha") < layout.indexOf("zKey"));
+                assertTrue(ownStart > parameterEnd + 1,
+                        "implementation temporaries separate the two generated ranges");
+                assertTrue(host.getBytecodeNode().getLocals().stream().anyMatch(local ->
+                        local.getLocalOffset() > parameterEnd && local.getLocalOffset() < ownStart
+                                && local.getInfo() == null));
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     @Test

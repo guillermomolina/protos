@@ -24,16 +24,20 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeLocation;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
+import com.oracle.truffle.api.bytecode.LocalRangeAccessor;
+import com.oracle.truffle.api.bytecode.LocalVariable;
 import com.oracle.truffle.api.frame.MaterializedFrame;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * I115-S1c-L: the single frame-backed {@link ProtosLexicalBindingAuthority}
+ * The single frame-backed {@link ProtosLexicalBindingAuthority}
  * of one escaped genuine Closure activation.
  *
  * <p>It is a live view of the original frame, never a mirror of it. A LOCAL
@@ -69,6 +73,11 @@ import java.util.Optional;
  */
 final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthority {
     private final MaterializedFrame frame;
+    // Root-scoped local coordinates survive reparse; the BytecodeNode itself is refreshed.
+    private final int[] localOffsets;
+    private final ProtosBytecodeRootNode root;
+    private final LocalRangeAccessor parameters;
+    private final LocalRangeAccessor ownLocals;
     private ProtosBytecodeRootNode.LexicalFrameLayout layout;
     private BytecodeLocation location;
     private LinkedHashMap<String, Object> overflow;
@@ -76,10 +85,78 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
     ProtosBytecodeLexicalFrameView(
             MaterializedFrame frame,
             BytecodeLocation location,
-            ProtosBytecodeRootNode.LexicalFrameLayout layout) {
+            ProtosBytecodeRootNode.LexicalFrameLayout layout,
+            ProtosBytecodeRootNode root) {
+        this(frame, location, layout, Objects.requireNonNull(root, "root"), null, null);
+    }
+
+    ProtosBytecodeLexicalFrameView(
+            MaterializedFrame frame,
+            BytecodeLocation location,
+            ProtosBytecodeRootNode.LexicalFrameLayout layout,
+            LocalRangeAccessor parameters,
+            LocalRangeAccessor ownLocals) {
+        this(frame, location, layout, null,
+                Objects.requireNonNull(parameters, "parameters"),
+                Objects.requireNonNull(ownLocals, "ownLocals"));
+    }
+
+    private ProtosBytecodeLexicalFrameView(
+            MaterializedFrame frame,
+            BytecodeLocation location,
+            ProtosBytecodeRootNode.LexicalFrameLayout layout,
+            ProtosBytecodeRootNode root,
+            LocalRangeAccessor parameters,
+            LocalRangeAccessor ownLocals) {
         this.frame = Objects.requireNonNull(frame, "frame");
         this.location = Objects.requireNonNull(location, "location");
         this.layout = Objects.requireNonNull(layout, "layout");
+        this.root = root;
+        this.parameters = parameters;
+        this.ownLocals = ownLocals;
+        this.localOffsets = resolveLocalOffsets(currentBytecode(), layout);
+    }
+
+    /**
+     * Resolves only declared storage through public, post-construction metadata.
+     * Inline region identity excludes other callbacks with the same spelling;
+     * root binding info excludes free cells and implementation temporaries.
+     * This is deliberately independent of accessor publication at early RootTag.
+     */
+    @TruffleBoundary
+    static int[] resolveLocalOffsets(
+            BytecodeNode bytecode, ProtosBytecodeRootNode.LexicalFrameLayout layout) {
+        boolean inline = layout.region() >= 0;
+        Map<String, Integer> bindings = new HashMap<>();
+        int[] offsets = new int[layout.size()];
+        Arrays.fill(offsets, -1);
+        for (int index = 0; index < layout.size(); index++) {
+            String name = inline
+                    ? CanonicalToBytecodeLowerer.NORMAL_INLINE_CALLBACK_BINDING_LOCAL_PREFIX + layout.name(index)
+                    : layout.name(index);
+            if (bindings.put(name, index) != null) {
+                throw new IllegalStateException("ambiguous lexical binding: " + layout.name(index));
+            }
+        }
+        for (LocalVariable local : bytecode.getLocals()) {
+            Integer index = bindings.get(local.getName());
+            if (index == null) {
+                continue;
+            }
+            Object info = inline ? Integer.valueOf(layout.region()) : Boolean.TRUE;
+            if (info.equals(local.getInfo())) {
+                if (offsets[index] >= 0) {
+                    throw new IllegalStateException("ambiguous lexical local: " + layout.name(index));
+                }
+                offsets[index] = local.getLocalOffset();
+            }
+        }
+        for (int index = 0; index < offsets.length; index++) {
+            if (offsets[index] < 0) {
+                throw new IllegalStateException("missing lexical local: " + layout.name(index));
+            }
+        }
+        return offsets;
     }
 
     /**
@@ -131,10 +208,7 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
 
     @TruffleBoundary
     private Object stored(int index, BytecodeNode bytecode) {
-        if (layout.accessor(index).isCleared(bytecode, frame)) {
-            return null;
-        }
-        return layout.accessor(index).getObject(bytecode, frame);
+        return bytecode.getLocalValue(location.getBytecodeIndex(), frame, localOffsets[index]);
     }
 
     private ProtosLexicalCell cellOrNull(int index, BytecodeNode bytecode) {
@@ -289,7 +363,8 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
             }
             cell.setForRuntime(value);
         } else {
-            layout.accessor(index).setObject(bytecode, frame, value);
+            bytecode.setLocalValue(
+                    location.getBytecodeIndex(), frame, localOffsets[index], value);
         }
     }
 
@@ -313,7 +388,12 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         if (layout.isCell(index)) {
             cellOrNull(index, bytecode).clearForRuntime();
         } else {
-            layout.accessor(index).clear(bytecode, frame);
+            // RootTag tooling is read-only. Guest mutation starts after entry has
+            // published the root range; an early-installed view consults it here.
+            LocalRangeAccessor range = root != null ? root.lexicalFrameRangeOrNull()
+                    : layout.isParameter(index) ? parameters : ownLocals;
+            Objects.requireNonNull(range, "lexical frame range has not been published");
+            range.clear(bytecode, frame, layout.ordinal(index));
         }
         return previous;
     }
