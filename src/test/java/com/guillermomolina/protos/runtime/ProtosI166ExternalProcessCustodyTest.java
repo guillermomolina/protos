@@ -2293,6 +2293,7 @@ final class ProtosI166ExternalProcessCustodyTest {
             start: (grant) => {
                 run: null
                 owner: null
+                readState: { operation: null }
                 command: (mode) => {
                     answer: Commands.command("/bin/sleep", ["30"], Map(), null)
                     if(mode == "ignoresTerm") {
@@ -2305,7 +2306,13 @@ final class ProtosI166ExternalProcessCustodyTest {
                 input: (mode) => {
                     answer: null
                     if(mode == "pendingRead") {
-                        answer = { read: (maxBytes) => { grant.start("/bin/true", ["lib027-block"], Map(), null) } }
+                        answer = {
+                            read: (maxBytes) => {
+                                operation: grant.start("/bin/true", ["lib027-block"], Map(), null)
+                                readState.operation = operation
+                                operation
+                            }
+                        }
                     }
                     answer
                 }
@@ -2316,6 +2323,7 @@ final class ProtosI166ExternalProcessCustodyTest {
                         check("commitment-won", result.cancelledOperations.size() == 0)
                 }
                 behavior: {
+                    heldReadState: readState
                     beginAndStop: () => {
                         run = Commands.run(grant, [command("plain")], null, null, [null])
                         run.stop()
@@ -2426,6 +2434,17 @@ final class ProtosI166ExternalProcessCustodyTest {
             return context.getBindings(ProtosLanguage.ID).getMember("callWith").execute(name, argument);
         }
 
+        com.guillermomolina.protos.runtime.ProtosFutureValue heldReadFuture() {
+            ProtosObjectValue state = assertInstanceOf(
+                    ProtosObjectValue.class,
+                    holder.currentBehavior().orElseThrow()
+                            .readLocalSlot("heldReadState").orElseThrow());
+
+            return assertInstanceOf(
+                    com.guillermomolina.protos.runtime.ProtosFutureValue.class,
+                    state.readLocalSlot("operation").orElseThrow());
+        }
+
         boolean startOwned(String mode) {
             return context.getBindings(ProtosLanguage.ID)
                     .getMember("beginOwned").execute(mode).asBoolean();
@@ -2522,7 +2541,8 @@ final class ProtosI166ExternalProcessCustodyTest {
      * The downstream Task must be suspended on its own source prerequisite.
      */
     private static CleanupObservation suspendedCleanupObservation(
-            com.guillermomolina.protos.runtime.ProtosActor holder) {
+            com.guillermomolina.protos.runtime.ProtosActor holder,
+            com.guillermomolina.protos.runtime.ProtosFutureValue expectedSource) {
         for (var producer : liveTasks(holder)) {
             if (!producer.inCancellationCleanupExtentForRuntime()) {
                 continue;
@@ -2550,7 +2570,9 @@ final class ProtosI166ExternalProcessCustodyTest {
                             + "ProtosStandardFutureProtocol$SourceDependency",
                     "source");
 
-            if (source != null && source.isPending()) {
+            if (source != null
+                    && (expectedSource == null || source == expectedSource)
+                    && source.isPending()) {
                 return new CleanupObservation(observation, destination, source);
             }
         }
@@ -2561,15 +2583,26 @@ final class ProtosI166ExternalProcessCustodyTest {
     private static CleanupObservation awaitCleanupObservation(
             com.guillermomolina.protos.runtime.ProtosActor holder)
             throws InterruptedException {
+        return awaitCleanupObservation(holder, null);
+    }
+
+    private static CleanupObservation awaitCleanupObservation(
+            com.guillermomolina.protos.runtime.ProtosActor holder,
+            com.guillermomolina.protos.runtime.ProtosFutureValue expectedSource)
+            throws InterruptedException {
         var found = new java.util.concurrent.atomic.AtomicReference<
                 CleanupObservation>();
 
         awaitCondition(() -> {
-            found.set(suspendedCleanupObservation(holder));
+            found.set(suspendedCleanupObservation(holder, expectedSource));
             return found.get() != null;
         }, "cleanup producer and downstream Task must have exact pending dependencies");
 
-        return found.get();
+        CleanupObservation observation = found.get();
+        if (expectedSource != null) {
+            assertSame(expectedSource, observation.source());
+        }
+        return observation;
     }
 
     private static void assertCancelledObservation(
@@ -2582,8 +2615,9 @@ final class ProtosI166ExternalProcessCustodyTest {
                 com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
                 observation.destination().state());
 
-        assertTrue(
-                observation.source().isPending(),
+        assertEquals(
+                com.guillermomolina.protos.runtime.ProtosFutureValue.State.PENDING,
+                observation.source().state(),
                 "cancelling the downstream observation must not cancel its held source");
     }
 
@@ -2707,6 +2741,10 @@ final class ProtosI166ExternalProcessCustodyTest {
             assertTrue(x.startOwned("pendingRead"));
             CommandsHandler.await(x.handler.blocked);
             assertTrue(x.call("cancelOwner").asBoolean());
+            var heldRead = x.heldReadFuture();
+            assertTrue(heldRead.isPending(), "the committed read must remain pending");
+            assertEquals(1L, x.handler.blockFinished.getCount(),
+                    "the held read has not finished");
             awaitExited(x.handler.created);
             awaitCondition(() -> x.process.externalChildrenForRuntime().stream().allMatch(child -> {
                 for (ProtosExternalChildValue.Stream stream : ProtosExternalChildValue.Stream.values()) {
@@ -2716,10 +2754,13 @@ final class ProtosI166ExternalProcessCustodyTest {
                 }
                 return true;
             }), "every known endpoint must be closed by the cleanup");
-            var observation = awaitCleanupObservation(x.holder);
+            var observation = awaitCleanupObservation(x.holder, heldRead);
+            assertSame(heldRead, observation.source());
             assertTrue(x.member("halt"));
             assertTrue(x.member("terminated"));
             assertEquals(1L, x.handler.blockRelease.getCount(), "termination completed with the read held");
+            assertEquals(1L, x.handler.blockFinished.getCount(),
+                    "the held read did not finish during termination");
             assertCancelledObservation(observation);
         } finally {
             x.close();
