@@ -119,6 +119,39 @@
     {
       "type": "com.guillermomolina.protos.source.SourceSpan",
       "allDeclaredMethods": true
+    },
+    {
+      "type": "com.guillermomolina.protos.execution.ProtosCompilerFrontend",
+      "fields": [
+        {
+          "name": "state"
+        },
+        {
+          "name": "failure"
+        },
+        {
+          "name": "compiler"
+        },
+        {
+          "name": "initializing"
+        },
+        {
+          "name": "lock"
+        }
+      ]
+    },
+    {
+      "type": "com.guillermomolina.protos.execution.ProtosCompilerFrontend$Compiler",
+      "methods": [
+        {
+          "name": "activation",
+          "parameterTypes": []
+        },
+        {
+          "name": "context",
+          "parameterTypes": []
+        }
+      ]
     }
   ]
 }

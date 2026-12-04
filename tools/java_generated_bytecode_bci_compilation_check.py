@@ -40,6 +40,11 @@ compilation must complete, and no permanent compilation failure may carry the
 partialEvaluationConstant assertion. Other permanent failures are reported
 but belong to the general dynamic-compilation family, not to TEST009-D.
 
+Stable diagnostic names scope immediate compilation to the eval program
+and generated auxiliary roots. The private source frontend is still executed
+normally, without forcing immediate compilation of every semantic frontend
+root. Successful compilation of both root categories is required.
+
 On the JVM the generated roots use CachedBytecodeNode; the
 CachedBytecodeNodeTailCall tier is selected only under TruffleOptions.AOT
 (native image) and is covered by the static guard's identical structural
@@ -66,6 +71,8 @@ ENGINE_OPTIONS = (
     "-Dpolyglot.engine.BackgroundCompilation=false",
     "-Dpolyglot.engine.CompilationFailureAction=Print",
     "-Dpolyglot.engine.TraceCompilation=true",
+    "-Dprotos.diagnostic.stableRootIdentity=true",
+    "-Dpolyglot.engine.CompileOnly=%3Ceval%3E,ProtosBytecodeRootNodeGen@",
 )
 
 PROGRAM = """\
@@ -143,6 +150,16 @@ def evaluate(output: str, exit_code: int) -> "OrderedDict[str, object]":
     compiled_roots = OrderedDict((root, sum(1 for line in output.splitlines()
                                             if "opt done" in line and (" %s@" % root) in line))
                                  for root in GENERATED_ROOTS)
+    semantic_compilations = sum(
+        1 for line in output.splitlines()
+        if line.lstrip().startswith("[engine] opt done")
+        and "protos-root:" in line
+        and "%3Ceval%3E" in line
+    )
+    if semantic_compilations == 0:
+        failures.append(
+            "SEMANTIC_ROOT_NOT_COMPILED no successful compilation of an eval root"
+        )
     for root, count in compiled_roots.items():
         if count == 0:
             failures.append("ROOT_NOT_COMPILED no successful compilation of a %s root" % root)
@@ -151,6 +168,8 @@ def evaluate(output: str, exit_code: int) -> "OrderedDict[str, object]":
             failures.append("%s %s" % (kind, record.splitlines()[0].strip()))
     result = OrderedDict()
     result["COMPILATIONS_DONE"] = compilations
+    result["SEMANTIC_ROOTS_COMPILED"] = semantic_compilations
+    result["AUXILIARY_ROOTS_COMPILED"] = sum(compiled_roots.values())
     for root, count in compiled_roots.items():
         result["COMPILATIONS_DONE_" + root] = count
     result["PERMANENT_COMPILATION_FAILURES"] = len(records)
@@ -174,7 +193,15 @@ def run(root: Path, java: str, timeout: int, report: Optional[Path], out=sys.std
         return 1
     try:
         returncode, output, elapsed = run_cli(root, command, timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        output = (expired.output or b"").decode("utf-8", errors="replace")
+        if report is not None:
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({
+                "elapsed_seconds": timeout,
+                "status": "TIMEOUT",
+                "output": output
+            }, indent=2) + "\\n", encoding="utf-8")
         print("generated-bytecode-bci-compilation-check: FAIL: timed out after %d s" % timeout, file=out)
         return 1
     result = evaluate(output, returncode)

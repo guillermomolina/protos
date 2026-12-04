@@ -157,6 +157,11 @@ final class ProtosCompilerFrontendTest {
         PolyglotException hosted = assertThrows(PolyglotException.class,
                 () -> shared().context().parse(source("x: 1\n1 + )", "named.protos")));
         assertTrue(hosted.getMessage().contains("RPAREN"), hosted.getMessage());
+        assertTrue(hosted.isSyntaxError());
+        assertFalse(hosted.isInternalError());
+        assertFalse(hosted.isIncompleteSource());
+        assertEquals(9, hosted.getSourceLocation().getCharIndex());
+        assertEquals(1, hosted.getSourceLocation().getCharLength());
         assertTrue(shared().isReady(), shared().failure());
     }
 
@@ -165,6 +170,12 @@ final class ProtosCompilerFrontendTest {
         ParseError eof = assertThrows(ParseError.class, () -> shared().recognize("f(1, "));
         assertTrue(eof.isUnexpectedEndOfSource());
         assertTrue(eof.getMessage().contains("EOF"), eof.getMessage());
+
+        PolyglotException hosted = assertThrows(PolyglotException.class,
+                () -> shared().context().parse(source("f(1, ", "incomplete.protos")));
+        assertTrue(hosted.isSyntaxError());
+        assertFalse(hosted.isInternalError());
+        assertTrue(hosted.isIncompleteSource());
     }
 
     @Test
@@ -173,6 +184,13 @@ final class ProtosCompilerFrontendTest {
         assertEquals(2, lexical.offset().orElse(-1));
         assertTrue(lexical.getMessage().startsWith("Unsupported symbolic operator '~~>'"),
                 lexical.getMessage());
+
+        PolyglotException hosted = assertThrows(PolyglotException.class,
+                () -> shared().context().parse(source("a ~~> b", "lexical.protos")));
+        assertTrue(hosted.isSyntaxError());
+        assertFalse(hosted.isInternalError());
+        assertFalse(hosted.isIncompleteSource());
+        assertEquals(2, hosted.getSourceLocation().getCharIndex());
     }
 
     @Test
