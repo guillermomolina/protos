@@ -329,4 +329,196 @@ final class ProtosI166ExternalExecutionCliTest {
         assertEquals(0, result.code(), result.stderr());
         assertEquals("true\ntrue\n", result.stdout());
     }
+
+    /**
+     * LIB027: guest helpers for the std:io/commands CLI scenarios. The sink keeps the exact chunk
+     * references (no per-octet copy) and never closes; `joined` concatenates small outputs.
+     */
+    private static final String COMMANDS =
+            """
+            Commands: import("std:io/commands")
+            sink: () => {
+                state: { chunks: Array(); size: 0; closes: 0 }
+                endpoint: null
+                endpoint = {
+                    write: (value) => {
+                        state.chunks = Array(...state.chunks, value)
+                        state.size = state.size + value.size()
+                        (() => { endpoint }).future()
+                    }
+                    close: () => {
+                        state.closes = state.closes + 1
+                        (() => { null }).future()
+                    }
+                }
+                { endpoint: endpoint; state: state }
+            }
+            joined: (state) => {
+                answer: Encoding.UTF8.encode("")
+                for(chunk in state.chunks) {
+                    for(octet in chunk) { answer.add(octet) }
+                }
+                answer
+            }
+            source: (chunks) => {
+                state: { index: 0 }
+                {
+                    read: (maxBytes) => {
+                        position: state.index
+                        state.index = position + 1
+                        item: null
+                        if(position < chunks.size()) { item = chunks[position] }
+                        (() => { item }).future()
+                    }
+                }
+            }
+            octets: (count) => {
+                answer: Encoding.UTF8.encode("")
+                index: 0
+                while(index < count) {
+                    answer.add(index.mod(256))
+                    index = index + 1
+                }
+                answer
+            }
+            same: (left, right) => {
+                equal: left.size() == right.size()
+                index: 0
+                while(equal && (index < left.size())) {
+                    equal = left[index] == right[index]
+                    index = index + 1
+                }
+                equal
+            }
+            repeated: (chunk, count) => {
+                chunks: Array()
+                index: 0
+                while(index < count) {
+                    chunks = Array(...chunks, chunk)
+                    index = index + 1
+                }
+                chunks
+            }
+            cat: Commands.command("/bin/cat", [], Map(), null)
+            """;
+
+    private static void assumePrograms(String... programs) {
+        for (String program : programs) {
+            assumeTrue(Files.isExecutable(Path.of(program)), program + " is required");
+        }
+    }
+
+    private static void assertCommands(String expected, String... arguments) {
+        Result result = run(arguments);
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals(expected, result.stdout());
+    }
+
+    @Test
+    void commandsLibraryImportsWithoutAGrantAndNeverManufacturesOne() {
+        assertCommands("false\n2\n", "-e", COMMANDS + """
+                print(context.hasSlot("execution"))
+                print(Commands.slotNames().size())
+                """);
+    }
+
+    @Test
+    void commandsLibraryRunsOneCommandThroughTheExplicitGrant() {
+        assumePrograms("/bin/echo");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                one: sink()
+                result: Commands.run(execution, [Commands.command("/bin/echo", ["one"], Map(), null)],
+                    null, one.endpoint, [null]).wait().value()
+                print(result.success && (Encoding.UTF8.decode(joined(one.state)) == "one\\n") &&
+                    (one.state.closes == 0))
+                """);
+    }
+
+    @Test
+    void commandsLibraryCarriesExactBinaryBytesThroughStages() {
+        assumePrograms("/bin/cat");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                payload: octets(4096)
+                binary: sink()
+                result: Commands.run(execution, [cat, cat, cat], source([payload]), binary.endpoint,
+                    [null, null, null]).wait().value()
+                print(result.success && same(joined(binary.state), payload) && (binary.state.closes == 0))
+                """);
+    }
+
+    /** 1 MiB through two stages exceeds every pipe and host buffer; checked by count. */
+    @Test
+    void commandsLibraryTransfersBeyondNativeBufferingSuccessfully() {
+        assumePrograms("/bin/cat");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                large: sink()
+                result: Commands.run(execution, [cat, cat], source(repeated(octets(65536), 16)), large.endpoint,
+                    [null, null]).wait().value()
+                print(result.success && (large.state.size == 16 * 65536))
+                """);
+    }
+
+    @Test
+    void commandsLibrarySeparatesStderrAndReportsANonzeroStatus() {
+        assumePrograms("/bin/ls");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                out: sink()
+                err: sink()
+                result: Commands.run(execution,
+                    [Commands.command("/bin/ls", ["/", "/nonexistent-protos-lib027"], Map(), null)],
+                    null, out.endpoint, [err.endpoint]).wait().value()
+                print(result.statuses[0].exited() && (result.statuses[0].exitCode() != 0) &&
+                    (result.success == false) && (result.failures.size() == 0) && (out.state.size > 0) &&
+                    (err.state.size > 0) && (out.state.closes == 0) && (err.state.closes == 0))
+                """);
+    }
+
+    /**
+     * head exits after 3 octets while 1 MiB is still forwarded to its stdin: the link write must
+     * fail as an ordinary IOError. The amount head printed races with the cleanup.
+     */
+    @Test
+    void commandsLibraryReportsEarlyDownstreamClosureAsABrokenPipe() {
+        assumePrograms("/bin/cat", "/usr/bin/head");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                head: sink()
+                result: Commands.run(execution, [cat, Commands.command("/usr/bin/head", ["-c", "3"], Map(), null)],
+                    source(repeated(octets(65536), 16)), head.endpoint, [null, null]).wait().value()
+                brokenPipe: false
+                for(failure in result.failures) {
+                    if((failure.phase == "transfer") && (failure.stage == 1) && (failure.stream == "stdin")) {
+                        brokenPipe = IOError.handle(() => { failure.error.signal() }, (error) => { true })
+                    }
+                }
+                print(brokenPipe && (result.success == false) && (head.state.size <= 3) && (head.state.closes == 0))
+                """);
+    }
+
+    /**
+     * The run reads its input only after the child was acquired; the stop is requested from a
+     * Task spawned by that first read, whose operation is a genuine pending Future (another
+     * child's wait). The status of the stopped child is not asserted.
+     */
+    @Test
+    void commandsLibraryStopsAnAcquiredChild() {
+        assumePrograms("/bin/sleep");
+        assertCommands("true\n", "--allow-execution", "-e", COMMANDS + """
+                blocker: execution.start("/bin/sleep", ["30"], Map(), null).value()
+                run: null
+                input: {
+                    read: (maxBytes) => {
+                        (() => {
+                            run.stop()
+                            null
+                        }).future()
+                        blocker.wait()
+                    }
+                }
+                run = Commands.run(execution, [Commands.command("/bin/sleep", ["30"], Map(), null)], input, null, [null])
+                stopped: run.wait().value()
+                blocker.terminate().value()
+                blocker.wait().value()
+                print(stopped.stopped && stopped.started[0] && (stopped.success == false))
+                """);
+    }
 }

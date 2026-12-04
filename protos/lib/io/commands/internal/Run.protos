@@ -1,0 +1,490 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! COMMANDS.md §§4-10: run admission, the run coordinator and its live handle.
+//!
+//! One run is one ordinary structured producer (`Closure.future()`) of the
+//! invoking execution. It starts stages from last to first with at most one
+//! start outstanding, and runs every route, every exit observation and the
+//! initial stdin close observation in its own same-Actor child Task. All run
+//! state is Actor-local and mutated only in non-suspending segments.
+//!
+//! Every operation record has exactly one normal observer: the worker Task
+//! that issued it or was created for it, or the coordinator for starts and
+//! for the termination and close requests submitted by a stop. A failed or
+//! genuinely cancelled required operation latches the stop where it is
+//! observed, independently of every other route. A stop submits every
+//! cancellation, termination and close request (each at most once) before
+//! anything awaits them; a synchronous Error of one submission never prevents
+//! the others and is then reported as an unexpected Error.
+//!
+//! An unexpected Error of a worker latches the stop at once and fails that
+//! worker with the exact Error, which the coordinator re-signals: no result is
+//! published. Abnormal unwind of the coordinator (cancellation of its Task or
+//! an unexpected Error) runs under `ensure` and observes outstanding
+//! operations only through fresh downstream continuations, so it is never
+//! stranded on a publication a terminating Actor discards.
+
+Arrays: import("std:collections/array")
+Descriptions: import("./Descriptions.protos")
+Operations: import("./Operations.protos")
+Pumps: import("./Pumps.protos")
+Results: import("./Results.protos")
+
+fail: () => { Error().signal() }
+
+site: (stage, stream, borrowed) => {
+    answer: {
+        stage: stage
+        stream: stream
+        borrowed: borrowed
+    }
+    answer.freeze()
+}
+
+// Runs one independent cleanup submission; a synchronous Error is kept as
+// `failure` (the first one wins) instead of skipping the other submissions.
+attempt: (failure, action) => {
+    Error.handle(() => {
+        action()
+        failure
+    }, (error) => {
+        answer: failure
+        if(failure === null) {
+            answer = error
+        }
+        answer
+    })
+}
+
+// Private per-stage state: the acquired child, its three owned endpoints,
+// close and termination submission flags, and the observed exit status.
+newStage: (index) => {
+    {
+        index: index
+        child: null
+        stdin: null
+        stdout: null
+        stderr: null
+        stdinClose: false
+        stdoutClose: false
+        stderrClose: false
+        terminateSubmitted: false
+        status: null
+    }
+}
+
+/// Validates and snapshots the run arguments synchronously, then answers a
+/// fresh frozen live run handle whose producer has not yet executed.
+run: (execution, commands, stdin, stdout, stderr) => {
+    Array.recognizes(commands).ifFalse(() => { fail() })
+    commandSnapshot: Array(...commands)
+    (commandSnapshot.size() > 0).ifFalse(() => { fail() })
+    Array.recognizes(stderr).ifFalse(() => { fail() })
+    routes: Array(...stderr)
+    (routes.size() == commandSnapshot.size()).ifFalse(() => { fail() })
+    descriptions: Arrays.map(commandSnapshot, (value) => { Descriptions.admit(value) })
+    descriptions.freeze()
+    routes.freeze()
+
+    count: descriptions.size()
+    last: count - 1
+    stages: Arrays.map(descriptions, (ignored) => { null })
+    stageIndex: 0
+    while(stageIndex < count) {
+        stages[stageIndex] = newStage(stageIndex)
+        stageIndex = stageIndex + 1
+    }
+    stages.freeze()
+
+    ledger: Operations.create()
+    stopLatch: false
+    published: false
+    // True once the coordinator unwinds abnormally: records acquired from
+    // then on are observed by that unwind, never by new worker Tasks.
+    unwinding: false
+    // The first unexpected Error of a worker or of a cleanup submission.
+    unexpected: null
+    workers: Array()
+    coordinator: null
+    control: null
+    handle: null
+
+    noteUnexpected: (error) => {
+        if(unexpected === null) {
+            unexpected = error
+        }
+    }
+
+    issueOperation: (stage, phase, stream, operation, future, observer, borrowed) => {
+        Operations.issue(ledger, stage, phase, stream, operation, future, observer, borrowed)
+    }
+
+    // Submits one close of an acquired owned endpoint at most once and
+    // answers its record, or null when there is nothing (left) to submit. The
+    // flag is set first, so a failed submission is never repeated.
+    closeEndpoint: (stage, stream, observer) => {
+        state: stages[stage]
+        record: null
+        if(stream == "stdin") {
+            if((state.stdin !== null) && (state.stdinClose == false)) {
+                state.stdinClose = true
+                record = issueOperation(stage, "close", "stdin", "close", state.stdin.close(), observer, false)
+            }
+        }
+        if(stream == "stdout") {
+            if((state.stdout !== null) && (state.stdoutClose == false)) {
+                state.stdoutClose = true
+                record = issueOperation(stage, "close", "stdout", "close", state.stdout.close(), observer, false)
+            }
+        }
+        if(stream == "stderr") {
+            if((state.stderr !== null) && (state.stderrClose == false)) {
+                state.stderrClose = true
+                record = issueOperation(stage, "close", "stderr", "close", state.stderr.close(), observer, false)
+            }
+        }
+        record
+    }
+
+    terminateChild: (stage) => {
+        state: stages[stage]
+        if((state.child !== null) && (state.terminateSubmitted == false)) {
+            state.terminateSubmitted = true
+            issueOperation(stage, "terminate", null, "terminate", state.child.terminate(), "coordinator", false)
+        }
+    }
+
+    // Termination and close requests for one acquired child; answers the
+    // first synchronous submission Error, or null.
+    cleanupChild: (stage, failure) => {
+        answer: attempt(failure, () => { terminateChild(stage) })
+        for(stream in Array("stdin", "stdout", "stderr")) {
+            answer = attempt(answer, () => { closeEndpoint(stage, stream, "coordinator") })
+        }
+        answer
+    }
+
+    // COMMANDS.md §8: every request is submitted before anything awaits one.
+    // Exit observations are kept; borrowed endpoints are never touched.
+    // Answers the first synchronous submission Error, or null.
+    submitCleanup: () => {
+        failure: null
+        for(record in Operations.pendingRecords(ledger)) {
+            if(((record.phase == "launch") || (record.phase == "transfer")) &&
+                (record.cancelSubmitted == false)) {
+                record.cancelSubmitted = true
+                failure = attempt(failure, () => { record.future.cancel() })
+            }
+        }
+        for(state in stages) {
+            failure = attempt(failure, () => { terminateChild(state.index) })
+        }
+        for(state in stages) {
+            for(stream in Array("stdin", "stdout", "stderr")) {
+                failure = attempt(failure, () => { closeEndpoint(state.index, stream, "coordinator") })
+            }
+        }
+        failure
+    }
+
+    // Latches the stop (first) and submits the cleanup once; answers the
+    // first synchronous submission Error, or null.
+    requestStop: () => {
+        failure: null
+        if((published == false) && (stopLatch == false)) {
+            stopLatch = true
+            failure = submitCleanup()
+        }
+        failure
+    }
+
+    // Latches the stop and re-signals a synchronous cleanup Error after every
+    // submission was attempted; that Error also fails the run.
+    stopOrSignal: () => {
+        failure: requestStop()
+        (failure === null).ifFalse(() => {
+            noteUnexpected(failure)
+            failure.signal()
+        })
+        null
+    }
+
+    // Ordinary observation by the one Task responsible for the record. A
+    // failed or cancelled required operation latches the stop immediately;
+    // verified exit statuses (including nonzero and signal) are data.
+    settleOperation: (record) => {
+        outcome: Operations.observe(ledger, record)
+        if((outcome.kind == "resolved") && (record.phase == "wait")) {
+            stages[record.stage].status = outcome.value
+        }
+        if((outcome.kind == "failed") || (outcome.kind == "cancelled")) {
+            stopOrSignal()
+        }
+        outcome
+    }
+
+    control = {
+        stopped: () => { stopLatch }
+        issue: (stage, phase, stream, operation, future, borrowed) => {
+            issueOperation(stage, phase, stream, operation, future, "worker", borrowed)
+        }
+        settle: (record) => { settleOperation(record) }
+    }
+    control.freeze()
+
+    // Every worker runs under this wrapper. An unexpected ordinary Error
+    // latches the stop at once, is kept for the coordinator and is re-signaled
+    // unchanged, so the worker's own Future fails with it. Structured
+    // cancellation is an unwind, not an Error, and is never intercepted.
+    workerFuture: (body) => {
+        (() => {
+            Error.handle(() => {
+                body()
+                null
+            }, (error) => {
+                noteUnexpected(error)
+                failure: requestStop()
+                (failure === null).ifFalse(() => { noteUnexpected(failure) })
+                error.signal()
+            })
+        }).future()
+    }
+
+    startWorker: (body) => {
+        workers = Array(...workers, workerFuture(body))
+    }
+
+    // A single close needs no additional Task. Multiple independent closes
+    // are observed separately under the route worker's structured scope.
+    settleCloses: (records) => {
+        if(records.size() == 1) {
+            record: records[0]
+            (record === null).ifFalse(() => { settleOperation(record) })
+        } else {
+            observers: Arrays.map(records, (record) => {
+                if(record === null) {
+                    null
+                } else {
+                    workerFuture(() => {
+                        settleOperation(record)
+                        null
+                    })
+                }
+            })
+            for(observer in observers) {
+                (observer === null).ifFalse(() => { observer.value() })
+            }
+        }
+        null
+    }
+
+    // The one normal observer of a record that no other worker observes: an
+    // exit observation or the initial stdin close.
+    observeIndependently: (record) => {
+        startWorker(() => {
+            settleOperation(record)
+            null
+        })
+    }
+
+    startStderr: (stage) => {
+        source: stages[stage].stderr
+        destination: routes[stage]
+        startWorker(() => {
+            ended: Pumps.transfer(control, source, site(stage, "stderr", false), destination,
+                site(stage, "stderr", true))
+            if(ended == "eof") {
+                settleCloses(Array(closeEndpoint(stage, "stderr", "worker")))
+            }
+            null
+        })
+    }
+
+    startFinal: () => {
+        source: stages[last].stdout
+        startWorker(() => {
+            ended: Pumps.transfer(control, source, site(last, "stdout", false), stdout,
+                site(last, "stdout", true))
+            if(ended == "eof") {
+                settleCloses(Array(closeEndpoint(last, "stdout", "worker")))
+            }
+            null
+        })
+    }
+
+    startLink: (stage) => {
+        source: stages[stage].stdout
+        destination: stages[stage + 1].stdin
+        startWorker(() => {
+            ended: Pumps.transfer(control, source, site(stage, "stdout", false), destination,
+                site(stage + 1, "stdin", false))
+            if(ended == "eof") {
+                settleCloses(Array(closeEndpoint(stage, "stdout", "worker"),
+                    closeEndpoint(stage + 1, "stdin", "worker")))
+            }
+            null
+        })
+    }
+
+    startInput: () => {
+        destination: stages[0].stdin
+        startWorker(() => {
+            ended: Pumps.transfer(control, stdin, site(0, "stdin", true), destination,
+                site(0, "stdin", false))
+            if(ended == "eof") {
+                settleCloses(Array(closeEndpoint(0, "stdin", "worker")))
+            }
+            null
+        })
+    }
+
+    // Records an acquired child, its endpoints and its exit observation in
+    // one segment, before any possible suspension. A late child acquired
+    // after a stop is only cleaned up; otherwise its routes begin. Stages are
+    // acquired last to first, so the following stage of a link already
+    // exists. During abnormal unwind no worker is created: that unwind
+    // observes the new records itself.
+    acquire: (stage, child) => {
+        state: stages[stage]
+        state.child = child
+        state.stdin = child.stdin()
+        state.stdout = child.stdout()
+        state.stderr = child.stderr()
+        observer: "worker"
+        if(unwinding) {
+            observer = "coordinator"
+        }
+        waitRecord: issueOperation(stage, "wait", null, "wait", child.wait(), observer, false)
+        if(unwinding == false) {
+            observeIndependently(waitRecord)
+        }
+        if(stopLatch) {
+            failure: cleanupChild(stage, null)
+            (failure === null).ifFalse(() => {
+                noteUnexpected(failure)
+                failure.signal()
+            })
+        } else {
+            startStderr(stage)
+            if(stage == last) {
+                startFinal()
+            } else {
+                startLink(stage)
+            }
+            if(stage == 0) {
+                if(stdin !== null) {
+                    startInput()
+                } else {
+                    observeIndependently(closeEndpoint(0, "stdin", "worker"))
+                }
+            }
+        }
+    }
+
+    launch: () => {
+        stage: last
+        while((stage >= 0) && (stopLatch == false)) {
+            description: descriptions[stage]
+            record: issueOperation(stage, "launch", null, "start", execution.start(
+                description.executable,
+                description.arguments,
+                description.environment,
+                description.workingDirectory
+            ), "coordinator", false)
+            outcome: settleOperation(record)
+            if(outcome.kind == "resolved") {
+                acquire(stage, outcome.value)
+            }
+            stage = stage - 1
+        }
+    }
+
+    // Normal completion. Failures were already reported where they were
+    // observed; the workers are collected in order only now. A worker that
+    // failed unexpectedly re-signals its exact Error here, and an unexpected
+    // cleanup Error fails the run as well. Then every acquired endpoint is
+    // submitted for close, the coordinator's own records are observed, and
+    // the result is built and published in one non-suspending segment.
+    finish: () => {
+        for(worker in workers) {
+            worker.value()
+        }
+        (unexpected === null).ifFalse(() => { unexpected.signal() })
+        failure: null
+        for(state in stages) {
+            for(stream in Array("stdin", "stdout", "stderr")) {
+                failure = attempt(failure, () => { closeEndpoint(state.index, stream, "coordinator") })
+            }
+        }
+        (failure === null).ifFalse(() => { failure.signal() })
+        next: Operations.firstPending(ledger, "coordinator")
+        while(next !== null) {
+            settleOperation(next)
+            next = Operations.firstPending(ledger, "coordinator")
+        }
+        (unexpected === null).ifFalse(() => { unexpected.signal() })
+        started: Arrays.map(stages, (state) => { state.child !== null })
+        statuses: Arrays.map(stages, (state) => { state.status })
+        result: Results.build(started, statuses, ledger, stopLatch)
+        published = true
+        result
+    }
+
+    // COMMANDS.md §10: abnormal unwind. The latch is set and every request is
+    // submitted first; then a start that may have committed late is observed
+    // so its child can be recovered, and every other outstanding operation is
+    // observed, each through a fresh continuation created here. A synchronous
+    // cleanup Error is signaled last, superseding the unwinding transfer.
+    unwind: () => {
+        unwinding = true
+        stopLatch = true
+        failure: submitCleanup()
+        for(record in Operations.pendingRecords(ledger)) {
+            if(record.phase == "launch") {
+                outcome: Operations.observeGuarded(ledger, record)
+                if(outcome.kind == "resolved") {
+                    failure = attempt(failure, () => { acquire(record.stage, outcome.value) })
+                }
+            }
+        }
+        for(record in Operations.pendingRecords(ledger)) {
+            Operations.observeGuarded(ledger, record)
+        }
+        (failure === null).ifFalse(() => { failure.signal() })
+    }
+
+    coordinator = (() => {
+        (() => {
+            launch()
+            finish()
+        }).ensure(() => {
+            if(published == false) {
+                unwind()
+            }
+        })
+    }).future()
+
+    handle = {
+        wait: () => {
+            coordinator.then((result) => { result })
+        }
+        stop: () => {
+            stopOrSignal()
+            handle
+        }
+    }
+    handle.freeze()
+}

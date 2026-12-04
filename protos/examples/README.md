@@ -106,6 +106,8 @@ instead.
 | Make one HTTPS request to a URL (`std:http/url_client`, requires `network` and `resolver`, manual) | `io/http-url-client.protos` |
 | Resolve a hostname without TCP (`--allow-resolver`, manual) | `io/resolver-only.protos` |
 | Launch programs directly, read stdout/stderr as Bytes, feed stdin, terminate and wait (`--allow-execution`, manual) | `io/external-execution.protos` |
+| Run one external command from a frozen description and report its verified exit status (`std:io/commands`, `--allow-execution`, manual) | `io/external-command.protos` |
+| Stream a multi-stage byte pipeline to the raw Process stdout with separate stderr routes (`std:io/commands`, `--allow-execution`, manual) | `io/byte-pipeline.protos` |
 | Resolve a hostname and connect to a chosen address (`std:network/resolvers`, requires `network` and `resolver`, manual) | `io/hostname-resolution.protos` |
 | Authenticate TLS over a TCP connection and send one HTTP request (`std:tls/client`, requires `network` and `resolver`, manual) | `io/tls-client-over-tcp.protos` |
 | Write, append to and list application data under an explicit directory grant (requires `--allow-filesystem`) | `filesystem/cli-confined-data.protos` |
@@ -206,6 +208,18 @@ bin/protos --allow-filesystem=./app-data protos/examples/filesystem/cli-confined
 
 It writes through `std:io/process_streams` rather than `print(...)`, so the
 ungranted print-example sweep does not run it.
+
+`io/external-command.protos` and `io/byte-pipeline.protos` demonstrate
+`std:io/commands` and need the explicit execution grant and host programs:
+
+```sh
+bin/protos --allow-execution protos/examples/io/external-command.protos
+bin/protos --allow-execution protos/examples/io/byte-pipeline.protos
+```
+
+They report through `std:io/process_streams` rather than `print(...)`, so the
+ungranted print-example sweep does not run them. Importing `std:io/commands`
+grants nothing; each run uses only the `execution` grant passed to it.
 
 Execution modes at a glance:
 

@@ -1,0 +1,275 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! COMMANDS.md §7: the per-run operation ledger. Every required operation
+//! Future is registered (stage, phase, stream, operation, exact Future,
+//! issuance order) before anyone suspends on it, is classified exactly once,
+//! and is retired from the pending ledger as soon as it settles, so completed
+//! read/write Futures and their chunks are never accumulated.
+//!
+//! All ledger mutation happens in non-suspending segments of the owning
+//! Actor; no lock or atomic is needed.
+
+Arrays: import("std:collections/array")
+
+// Deterministic record order (COMMANDS.md §9).
+phaseRank: (phase) => {
+    rank: 4
+    if(phase == "launch") { rank = 0 }
+    if(phase == "transfer") { rank = 1 }
+    if(phase == "wait") { rank = 2 }
+    if(phase == "terminate") { rank = 3 }
+    rank
+}
+
+streamRank: (stream) => {
+    rank: 0
+    if(stream !== null) {
+        rank = 3
+        if(stream == "stdin") { rank = 1 }
+        if(stream == "stdout") { rank = 2 }
+    }
+    rank
+}
+
+/// Answers whether `left` precedes `right`: phase, stage, stream, issuance.
+precedes: (left, right) => {
+    answer: false
+    leftPhase: phaseRank(left.phase)
+    rightPhase: phaseRank(right.phase)
+    if(leftPhase != rightPhase) {
+        answer = leftPhase < rightPhase
+    } else {
+        if(left.stage != right.stage) {
+            answer = left.stage < right.stage
+        } else {
+            leftStream: streamRank(left.stream)
+            rightStream: streamRank(right.stream)
+            if(leftStream != rightStream) {
+                answer = leftStream < rightStream
+            } else {
+                answer = left.issuanceOrder < right.issuanceOrder
+            }
+        }
+    }
+    answer
+}
+
+/// Answers a fresh empty ledger.
+create: () => {
+    {
+        pending: Map()
+        nextOrder: 0
+        failures: Array()
+        cancellations: Array()
+    }
+}
+
+// Values that can never be an operation Future. They are rejected before any
+// message reaches them.
+simple: (value) => {
+    (value === null) || (value === true) || (value === false) ||
+        Integer.recognizes(value) || Float.recognizes(value) ||
+        String.recognizes(value) || Array.recognizes(value)
+}
+
+/// Admits the value an operation returned, before it enters the ledger. A
+/// malformed protocol return is an ordinary Error, never an operation
+/// failure. For borrowed application endpoints `Future.all` performs the
+/// existing synchronous admission of genuine Futures of this execution
+/// domain; its aggregate is discarded unobserved and never replaces, cancels
+/// or waits on the original Future. Operations of the supplied execution
+/// capability and its children follow that capability's protocol.
+admit: (value, borrowed) => {
+    simple(value).ifTrue(() => { Error().signal() })
+    if(borrowed) {
+        Future.all(value)
+    }
+    value
+}
+
+/// Admits and registers the exact operation Future and answers its record.
+/// Callers issue the operation and register it in the same non-suspending
+/// segment. `observer` names the one normal observer responsible for the
+/// record: "worker" (the Task that issued it, or a dedicated observer Task)
+/// or "coordinator" (the run producer, after the workers finished).
+issue: (ledger, stage, phase, stream, operation, future, observer, borrowed) => {
+    admitted: admit(future, borrowed)
+    order: ledger.nextOrder
+    ledger.nextOrder = order + 1
+    record: {
+        stage: stage
+        phase: phase
+        stream: stream
+        operation: operation
+        future: admitted
+        observer: observer
+        issuanceOrder: order
+        settled: false
+        cancelSubmitted: false
+    }
+    ledger.pending[order] = record
+    record
+}
+
+// Records one terminal classification exactly once and retires the record.
+// The Future reference is released with it.
+settle: (ledger, record, kind, error) => {
+    if(record.settled == false) {
+        record.settled = true
+        ledger.pending.remove(record.issuanceOrder)
+        record.future = null
+        if(kind == "failed") {
+            ledger.failures = Arrays.append(ledger.failures, {
+                stage: record.stage
+                phase: record.phase
+                stream: record.stream
+                error: error
+                issuanceOrder: record.issuanceOrder
+            })
+        }
+        if(kind == "cancelled") {
+            ledger.cancellations = Arrays.append(ledger.cancellations, {
+                stage: record.stage
+                phase: record.phase
+                stream: record.stream
+                operation: record.operation
+                issuanceOrder: record.issuanceOrder
+            })
+        }
+    }
+    kind
+}
+
+outcome: (kind, value) => {
+    answer: {
+        kind: kind
+        value: value
+    }
+    answer.freeze()
+}
+
+/// Observes the exact operation Future directly and answers an outcome whose
+/// kind is "resolved", "failed" or "cancelled". A Cancelled Error is a genuine
+/// cancellation only when a second observation of the now terminal Future
+/// signals a different occurrence; a failed Future re-signals its stored Error
+/// (FUTURES_AND_TASKS.md §29). Cancellation of the observing Task is an unwind
+/// that no handler here intercepts, so it is never recorded.
+observe: (ledger, record) => {
+    if(record.settled) {
+        ^outcome("settled", null)
+    }
+    future: record.future
+    kind: "resolved"
+    value: null
+    error: null
+    Error.handle(() => {
+        Cancelled.handle(() => {
+            value = future.value()
+            null
+        }, (signaled) => {
+            kind = "cancelled"
+            error = signaled
+            null
+        })
+    }, (signaled) => {
+        kind = "failed"
+        error = signaled
+        null
+    })
+    if(kind == "cancelled") {
+        again: Error.handle(() => {
+            future.value()
+            null
+        }, (signaled) => { signaled })
+        if(again === error) {
+            kind = "failed"
+        }
+    }
+    settle(ledger, record, kind, error)
+    outcome(kind, value)
+}
+
+/// Abnormal-unwind observation (COMMANDS.md §10). The exact operation Future
+/// stays authoritative, but the wait goes through a fresh downstream
+/// continuation created in the current unwind scope: if the Actor begins
+/// termination that continuation is cancelled independently, so this wait
+/// never depends on a publication the terminating Actor may discard. A
+/// genuinely cancelled continuation proves nothing about the operation and is
+/// answered as "unknown" without recording anything; a continuation failed
+/// with the operation's stored Cancelled Error is that operation's failure.
+observeGuarded: (ledger, record) => {
+    if(record.settled) {
+        ^outcome("settled", null)
+    }
+    observation: record.future.then((value) => value)
+    kind: "resolved"
+    value: null
+    error: null
+    Error.handle(() => {
+        Cancelled.handle(() => {
+            value = observation.value()
+            null
+        }, (signaled) => {
+            kind = "unknown"
+            error = signaled
+            null
+        })
+    }, (signaled) => {
+        kind = "failed"
+        error = signaled
+        null
+    })
+    if(kind == "unknown") {
+        // A second observation of the now terminal continuation separates a
+        // stored Cancelled Error (the same occurrence: a failure of the
+        // operation) from a genuinely cancelled continuation (a fresh
+        // occurrence), which says nothing about the original operation.
+        again: Error.handle(() => {
+            observation.value()
+            null
+        }, (signaled) => { signaled })
+        if(again === error) {
+            kind = "failed"
+        } else {
+            error = null
+        }
+    }
+    if(kind != "unknown") {
+        settle(ledger, record, kind, error)
+    }
+    outcome(kind, value)
+}
+
+/// Answers the unsettled records in issuance order, as a fresh Array.
+pendingRecords: (ledger) => {
+    records: Array()
+    ledger.pending.each((order, record) => {
+        records = Arrays.append(records, record)
+    })
+    Arrays.sort(records, (left, right) => { left.issuanceOrder < right.issuanceOrder })
+}
+
+/// Answers the earliest unsettled record whose normal observer is
+/// `observer`, or null.
+firstPending: (ledger, observer) => {
+    first: null
+    ledger.pending.each((order, record) => {
+        if((record.observer == observer) && ((first === null) || (order < first.issuanceOrder))) {
+            first = record
+        }
+    })
+    first
+}

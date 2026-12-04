@@ -1,0 +1,176 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! LIB027 / D274-C1: synchronous run admission (COMMANDS.md §4). Malformed
+//! input fails before any producer, child or operation exists; admitted input
+//! is snapshot; endpoints are never probed; authority is only the argument.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Commands: import("std:io/commands")
+Fixtures: import("./Fixtures.protos")
+
+finished: () => {
+    Fixtures.execution((executable, arguments) => {
+        Fixtures.child(Fixtures.simpleSpec(Array(), Array(), 0))
+    }, null)
+}
+
+tool: Commands.command("tool", Array(), Map(), null)
+
+tests: [
+    Test("all run arguments must be explicitly supplied", () => Fixtures.scoped(() => {
+        fixture: finished()
+        Assertions.signals(Error, () => {
+            Commands.run(fixture.capability, Array(tool), null, null)
+        })
+        Assertions.signals(Error, () => {
+            Commands.run(
+                execution: fixture.capability,
+                commands: Array(tool),
+                stdout: null,
+                stderr: Array(null)
+            )
+        })
+        Assertions.signals(Error, () => {
+            Commands.run(
+                execution: fixture.capability,
+                commands: Array(tool),
+                stdin: null,
+                stderr: Array(null)
+            )
+        })
+        Assertions.signals(Error, () => {
+            Commands.run(
+                commands: Array(tool),
+                stdin: null,
+                stdout: null,
+                stderr: Array(null)
+            )
+        })
+        Fixtures.settle(4)
+        Assertions.require(fixture.log.starts.size() == 0)
+        run: Commands.run(
+            execution: fixture.capability,
+            commands: Array(tool),
+            stdin: null,
+            stdout: null,
+            stderr: Array(null)
+        )
+        Assertions.require(run.wait().value().success)
+        Assertions.require(fixture.log.starts.size() == 1)
+    })),
+    Test("empty commands Array is rejected synchronously", () => Fixtures.scoped(() => {
+        fixture: finished()
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(), null, null, Array()) })
+        Assertions.require(fixture.log.starts.size() == 0)
+    })),
+    Test("wrong collection domains are rejected", () => Fixtures.scoped(() => {
+        fixture: finished()
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, tool, null, null, Array(null)) })
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, %{0: tool}, null, null, Array(null)) })
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(tool), null, null, null) })
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(tool), null, null, %{0: null}) })
+        Assertions.require(fixture.log.starts.size() == 0)
+    })),
+    Test("stderr routes must match the command count", () => Fixtures.scoped(() => {
+        fixture: finished()
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(tool), null, null, Array()) })
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(tool), null, null, Array(null, null)) })
+        Assertions.signals(Error, () => { Commands.run(fixture.capability, Array(tool, tool), null, null, Array(null)) })
+        Assertions.require(fixture.log.starts.size() == 0)
+    })),
+    Test("missing or malformed descriptor fields are rejected", () => Fixtures.scoped(() => {
+        fixture: finished()
+        for(candidate in Array(
+            null, 1, "tool", Array(), Map(),
+            { executable: "tool"; arguments: Array(); environment: Map() },
+            { executable: "tool"; arguments: Array(); environment: Map(); workingDirectory: null; extra: 1 },
+            { executable: 1; arguments: Array(); environment: Map(); workingDirectory: null },
+            { executable: "tool"; arguments: Array(1); environment: Map(); workingDirectory: null },
+            { executable: "tool"; arguments: Array(); environment: IdentityMap(); workingDirectory: null },
+            { executable: "tool"; arguments: Array(); environment: Map(); workingDirectory: 7 }
+        )) {
+            Assertions.signals(Error, () => {
+                Commands.run(fixture.capability, Array(tool, candidate), null, null, Array(null, null))
+            })
+        }
+        Assertions.require(fixture.log.starts.size() == 0)
+    })),
+    Test("caller arrays and descriptor records are snapshot at admission", () => Fixtures.scoped(() => {
+        fixture: finished()
+        record: Fixtures.describe("first", Array("a"))
+        commands: Array(record)
+        routes: Array(null)
+        run: Commands.run(fixture.capability, commands, null, null, routes)
+        record.executable = "changed"
+        record.arguments[0] = "changed"
+        commands[0] = tool
+        routes[0] = Fixtures.writer(null, null, null).endpoint
+        Assertions.require(run.wait().value().success)
+        Assertions.require(fixture.log.starts.size() == 1)
+        Assertions.require(fixture.log.starts[0] == "first")
+        Assertions.require(fixture.log.arguments[0].arguments[0] == "a")
+    })),
+    Test("admission performs no endpoint I/O and no launch before producer progress", () => Fixtures.scoped(() => {
+        fixture: finished()
+        input: Fixtures.reader(Array(), null)
+        output: Fixtures.writer(null, null, null)
+        errors: Fixtures.writer(null, null, null)
+        run: Commands.run(fixture.capability, Array(tool), input.endpoint, output.endpoint, Array(errors.endpoint))
+        Assertions.require(fixture.log.starts.size() == 0)
+        Assertions.require(input.state.reads == 0)
+        Assertions.require(input.state.closes == 0)
+        Assertions.require(output.state.writes == 0)
+        Assertions.require((output.state.closes == 0) && (output.state.flushes == 0))
+        Assertions.require(errors.state.writes == 0)
+        Assertions.require(run.wait().value().success)
+        Assertions.require(fixture.log.starts.size() == 1)
+    })),
+    Test("stop before the first producer execution prevents every start", () => Fixtures.scoped(() => {
+        fixture: finished()
+        run: Commands.run(fixture.capability, Array(tool, tool), null, null, Array(null, null))
+        Assertions.require(run.stop() === run)
+        result: run.wait().value()
+        Assertions.require(fixture.log.starts.size() == 0)
+        Assertions.require(result.stopped)
+        Assertions.require(result.success == false)
+        Assertions.require((result.started[0] == false) && (result.started[1] == false))
+        Assertions.require(result.failures.size() == 0)
+        Assertions.require(result.cancelledOperations.size() == 0)
+    })),
+    Test("execution authority is only the explicit argument", () => Fixtures.scoped(() => {
+        Assertions.require(context.hasSlot("execution") == false)
+        run: Commands.run(null, Array(tool), null, null, Array(null))
+        // Ordinary dispatch on the supplied value fails the producer.
+        Assertions.signals(Error, () => { run.wait().value() })
+    })),
+    Test("execution arguments are forwarded exactly", () => Fixtures.scoped(() => {
+        fixture: finished()
+        description: Commands.command("/opt/tool", Array("", "a b", "ñ"), %{"PATH": "/x"; "EMPTY": ""}, "/work")
+        Assertions.require(Commands.run(fixture.capability, Array(description), null, null, Array(null)).wait().value().success)
+        invocation: fixture.log.arguments[0]
+        Assertions.require(invocation.executable == "/opt/tool")
+        Assertions.require(invocation.arguments.size() == 3)
+        Assertions.require(invocation.arguments[0] == "")
+        Assertions.require(invocation.arguments[1] == "a b")
+        Assertions.require(invocation.arguments[2] == "ñ")
+        Assertions.require(invocation.environment.size() == 2)
+        Assertions.require(invocation.environment["PATH"] == "/x")
+        Assertions.require(invocation.environment["EMPTY"] == "")
+        Assertions.require(invocation.workingDirectory == "/work")
+    }))
+]
+tests.freeze()

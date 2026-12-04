@@ -2179,4 +2179,638 @@ final class ProtosI166ExternalProcessCustodyTest {
             assertEquals(0, grant.admittedChildrenForRuntime());
         }
     }
+
+
+    // ---- LIB027 / D274-C1: the std:io/commands producer over controlled launches ----
+    //
+    // The run and its producer live in a separate holder Actor that receives the execution
+    // grant explicitly at creation (the ProtosTerminationCleanupCloseTest pattern). The
+    // controller (the RootActor) only issues ordinary holder requests from host entries, so it
+    // never needs another of its own Tasks to progress. Native launch commitment, endpoint
+    // transfer publication and termination submission are held by this handler's barriers;
+    // required Task states are established by test-only inspection of the holder's live Tasks.
+    // Host-side waits are bounded safety guards only.
+
+    /** Controlled creation seam; every barrier is bounded and released by {@link #release()}. */
+    private static final class CommandsHandler implements org.graalvm.polyglot.io.ProcessHandler {
+        /** Counted once the run's launch is past its commitment frontier. */
+        final CountDownLatch entered = new CountDownLatch(1);
+        /** Holds the committed launch until the test releases it. */
+        final CountDownLatch proceed = new CountDownLatch(1);
+        /** Counted once a "lib027-block" launch (a pending borrowed read) is committed. */
+        final CountDownLatch blocked = new CountDownLatch(1);
+        final CountDownLatch blockRelease = new CountDownLatch(1);
+        final CountDownLatch blockFinished = new CountDownLatch(1);
+        /** Counted once a gated child's termination request reached its Process. */
+        final CountDownLatch terminateEntered = new CountDownLatch(1);
+        final CountDownLatch terminateRelease = new CountDownLatch(1);
+        final AtomicInteger creations = new AtomicInteger();
+        final java.util.List<Process> created = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile boolean gateTermination;
+        private final ProtosPosixProcessHandler provider;
+
+        CommandsHandler() throws IOException {
+            provider = new ProtosPosixProcessHandler();
+        }
+
+        @Override
+        public Process start(org.graalvm.polyglot.io.ProcessHandler.ProcessCommand command)
+                throws IOException {
+            if (command.getCommand().contains("lib027-block")) {
+                blocked.countDown();
+                try {
+                    await(blockRelease);
+                } finally {
+                    blockFinished.countDown();
+                }
+                throw new IOException("lib027 blocked read released");
+            }
+            // Reached only after the commitment frontier: this launch is irreversible.
+            creations.incrementAndGet();
+            entered.countDown();
+            await(proceed);
+            Process process = provider.start(command);
+            created.add(process);
+            return gateTermination ? new GatedTermination(process, this) : process;
+        }
+
+        void release() {
+            entered.countDown();
+            proceed.countDown();
+            blockRelease.countDown();
+            terminateRelease.countDown();
+        }
+
+        static void await(CountDownLatch latch) throws IOException {
+            try {
+                if (!latch.await(20, TimeUnit.SECONDS)) {
+                    throw new IOException("lib027 fixture barrier timed out");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+        }
+    }
+
+    /** Real child whose ordinary termination request is held until the test releases it. */
+    private static final class GatedTermination extends Process {
+        private final Process delegate;
+        private final CommandsHandler handler;
+
+        GatedTermination(Process delegate, CommandsHandler handler) {
+            this.delegate = delegate;
+            this.handler = handler;
+        }
+
+        @Override public java.io.OutputStream getOutputStream() { return delegate.getOutputStream(); }
+        @Override public java.io.InputStream getInputStream() { return delegate.getInputStream(); }
+        @Override public java.io.InputStream getErrorStream() { return delegate.getErrorStream(); }
+        @Override public int waitFor() throws InterruptedException { return delegate.waitFor(); }
+        @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            return delegate.waitFor(timeout, unit);
+        }
+        @Override public int exitValue() { return delegate.exitValue(); }
+        @Override public long pid() { return delegate.pid(); }
+        @Override public boolean isAlive() { return delegate.isAlive(); }
+        @Override public Process destroyForcibly() { return delegate.destroyForcibly(); }
+
+        @Override
+        public void destroy() {
+            handler.terminateEntered.countDown();
+            try {
+                CommandsHandler.await(handler.terminateRelease);
+            } catch (IOException timedOut) {
+                throw new java.io.UncheckedIOException(timedOut);
+            }
+            delegate.destroy();
+        }
+    }
+
+    private static final String HOLDER =
+            """
+            Commands: import("std:io/commands")
+            start: (grant) => {
+                run: null
+                owner: null
+                command: (mode) => {
+                    answer: Commands.command("/bin/sleep", ["30"], Map(), null)
+                    if(mode == "ignoresTerm") {
+                        answer = Commands.command("/bin/sh", ["-c", "trap '' TERM; exec /bin/sleep 30"], Map(), null)
+                    }
+                    answer
+                }
+                // A borrowed input whose read is a genuine pending operation:
+                // a launch held after commitment by the controlled handler.
+                input: (mode) => {
+                    answer: null
+                    if(mode == "pendingRead") {
+                        answer = { read: (maxBytes) => { grant.start("/bin/true", ["lib027-block"], Map(), null) } }
+                    }
+                    answer
+                }
+                report: (result) => {
+                    check: (name, condition) => { if(condition) { "" } else { name + ";" } }
+                    check("stopped", result.stopped && (result.success == false)) +
+                        check("late-child", result.started[0]) +
+                        check("commitment-won", result.cancelledOperations.size() == 0)
+                }
+                behavior: {
+                    beginAndStop: () => {
+                        run = Commands.run(grant, [command("plain")], null, null, [null])
+                        run.stop()
+                        result: run.wait().value()
+                        result.stopped && (result.started[0] == false) && (result.failures.size() == 0) &&
+                            (result.cancelledOperations.size() == 0)
+                    }
+                    begin: () => {
+                        run = Commands.run(grant, [command("plain")], null, null, [null])
+                        true
+                    }
+                    beginOwned: (mode) => {
+                        source: input(mode)
+                        owner = (() => {
+                            run = Commands.run(grant, [command(mode)], source, null, [null])
+                            run.wait().value()
+                        }).future()
+                        true
+                    }
+                    stop: () => {
+                        run.stop()
+                        true
+                    }
+                    report: () => { report(run.wait().value()) }
+                    cancelOwner: () => {
+                        owner.cancel()
+                        true
+                    }
+                    ownerOutcome: () => {
+                        Cancelled.handle(() => { owner.value(); "completed" }, (error) => { "cancelled" })
+                    }
+                    waitOutcome: () => {
+                        Cancelled.handle(() => { run.wait().value(); "result" }, (error) => { "cancelled" })
+                    }
+                    halt: () => {
+                        Actor.current().stop()
+                        null
+                    }
+                }
+                behavior
+            }
+            """;
+
+    private static final String CONTROLLER =
+            """
+            holder: Actor.spawn("app:holder", "start", execution)
+            pendingBegin: null
+            begin: () => {
+                pendingBegin = holder.request("begin")
+                true
+            }
+            beginOwned: (mode) => {
+                pendingBegin = holder.request("beginOwned", mode)
+                true
+            }
+            began: () => { pendingBegin.value() }
+            call: (name) => { holder.request(name).value() }
+            callWith: (name, argument) => { holder.request(name, argument).value() }
+            halt: () => {
+                holder.send("halt")
+                true
+            }
+            // Resolves only once the holder's Task cleanup completed and it terminated.
+            terminated: () => {
+                holder.termination().value()
+                true
+            }
+            0
+            """;
+
+    /** One controlled Context, its controller, and the holder Actor captured before any stop. */
+    private static final class CommandsFixture implements AutoCloseable {
+        final CommandsHandler handler;
+        final Context context;
+        final ProtosProcessRuntime process;
+        final ProtosExternalExecutionCapabilityValue grant;
+        final com.guillermomolina.protos.runtime.ProtosActor holder;
+
+        CommandsFixture(boolean gateTermination) throws Exception {
+            handler = new CommandsHandler();
+            handler.gateTermination = gateTermination;
+            context = Context.newBuilder(ProtosLanguage.ID)
+                    .option("protos.CoreRoot", CORE)
+                    .option("protos.AllowExecution", "true")
+                    .allowCreateProcess(true)
+                    .allowCreateThread(true)
+                    .allowIO(IOAccess.ALL)
+                    .processHandler(handler)
+                    .build();
+            try {
+                ProtosEmbeddedModules.install(context, java.util.Map.of("app:holder", HOLDER));
+                context.eval(ProtosLanguage.ID, CONTROLLER);
+                process = enteredProcess(context);
+                grant = process.rootExecutionForRuntime().orElseThrow();
+                holder = holderActor(process);
+            } catch (Exception | Error failure) {
+                handler.release();
+                context.close(true);
+                throw failure;
+            }
+        }
+
+        org.graalvm.polyglot.Value call(String name) {
+            return context.getBindings(ProtosLanguage.ID).getMember("call").execute(name);
+        }
+
+        org.graalvm.polyglot.Value call(String name, String argument) {
+            return context.getBindings(ProtosLanguage.ID).getMember("callWith").execute(name, argument);
+        }
+
+        boolean startOwned(String mode) {
+            return context.getBindings(ProtosLanguage.ID)
+                    .getMember("beginOwned").execute(mode).asBoolean();
+        }
+
+        boolean member(String name) {
+            return context.getBindings(ProtosLanguage.ID).getMember(name).execute().asBoolean();
+        }
+
+        @Override
+        public void close() {
+            handler.release();
+            context.close();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static com.guillermomolina.protos.runtime.ProtosActor holderActor(ProtosProcessRuntime process)
+            throws ReflectiveOperationException {
+        java.lang.reflect.Field field = ProtosProcessRuntime.class.getDeclaredField("liveActors");
+        field.setAccessible(true);
+        java.util.List<com.guillermomolina.protos.runtime.ProtosActor> actors;
+        synchronized (process) {
+            actors = new java.util.ArrayList<>(
+                    (java.util.Set<com.guillermomolina.protos.runtime.ProtosActor>) field.get(process));
+        }
+        actors.removeIf(com.guillermomolina.protos.runtime.ProtosActor::isRootActorForRuntime);
+        assertEquals(1, actors.size(), "exactly one holder Actor");
+        return actors.get(0);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.List<com.guillermomolina.protos.runtime.ProtosTask> liveTasks(
+            com.guillermomolina.protos.runtime.ProtosActor actor) {
+        try {
+            com.guillermomolina.protos.runtime.ProtosActorExecutionDomain domain = actor.executionDomain();
+            java.lang.reflect.Field field =
+                    com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.class.getDeclaredField("liveTasks");
+            field.setAccessible(true);
+            synchronized (domain) {
+                return new java.util.ArrayList<>(
+                        (java.util.List<com.guillermomolina.protos.runtime.ProtosTask>) field.get(domain));
+            }
+        } catch (ReflectiveOperationException inaccessible) {
+            throw new AssertionError(inaccessible);
+        }
+    }
+
+    private record CleanupObservation(
+            com.guillermomolina.protos.runtime.ProtosTask task,
+            com.guillermomolina.protos.runtime.ProtosFutureValue destination,
+            com.guillermomolina.protos.runtime.ProtosFutureValue source) {}
+
+    private static Object field(
+            Object receiver, Class<?> owner, String name) {
+        try {
+            java.lang.reflect.Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(receiver);
+        } catch (ReflectiveOperationException inaccessible) {
+            throw new AssertionError(inaccessible);
+        }
+    }
+
+    private static com.guillermomolina.protos.runtime.ProtosFutureValue
+            waitedFuture(
+                    com.guillermomolina.protos.runtime.ProtosTask task,
+                    String dependencyClass,
+                    String futureField) {
+        synchronized (task) {
+            if (task.state() !=
+                    com.guillermomolina.protos.runtime.ProtosTask.State.SUSPENDED) {
+                return null;
+            }
+
+            Object dependency = field(
+                    task,
+                    com.guillermomolina.protos.runtime.ProtosTask.class,
+                    "waitDependency");
+
+            if (dependency == null
+                    || !dependency.getClass().getName().equals(dependencyClass)) {
+                return null;
+            }
+
+            return (com.guillermomolina.protos.runtime.ProtosFutureValue)
+                    field(dependency, dependency.getClass(), futureField);
+        }
+    }
+
+    /**
+     * Establishes both exact dependency edges:
+     * cleanup producer -> destination Future -> source Future.
+     * The downstream Task must be suspended on its own source prerequisite.
+     */
+    private static CleanupObservation suspendedCleanupObservation(
+            com.guillermomolina.protos.runtime.ProtosActor holder) {
+        for (var producer : liveTasks(holder)) {
+            if (!producer.inCancellationCleanupExtentForRuntime()) {
+                continue;
+            }
+
+            var destination = waitedFuture(
+                    producer,
+                    "com.guillermomolina.protos.runtime.ProtosFutureValue$Waiter",
+                    "future");
+
+            if (destination == null || !destination.isPending()) {
+                continue;
+            }
+
+            var observation = destination.producerTask().orElse(null);
+
+            if (observation == null
+                    || observation.parent().orElse(null) != producer) {
+                continue;
+            }
+
+            var source = waitedFuture(
+                    observation,
+                    "com.guillermomolina.protos.execution."
+                            + "ProtosStandardFutureProtocol$SourceDependency",
+                    "source");
+
+            if (source != null && source.isPending()) {
+                return new CleanupObservation(observation, destination, source);
+            }
+        }
+
+        return null;
+    }
+
+    private static CleanupObservation awaitCleanupObservation(
+            com.guillermomolina.protos.runtime.ProtosActor holder)
+            throws InterruptedException {
+        var found = new java.util.concurrent.atomic.AtomicReference<
+                CleanupObservation>();
+
+        awaitCondition(() -> {
+            found.set(suspendedCleanupObservation(holder));
+            return found.get() != null;
+        }, "cleanup producer and downstream Task must have exact pending dependencies");
+
+        return found.get();
+    }
+
+    private static void assertCancelledObservation(
+            CleanupObservation observation) {
+        assertEquals(
+                com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED,
+                observation.task().state());
+
+        assertEquals(
+                com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
+                observation.destination().state());
+
+        assertTrue(
+                observation.source().isPending(),
+                "cancelling the downstream observation must not cancel its held source");
+    }
+
+    private static void awaitExited(java.util.List<Process> processes) throws InterruptedException {
+        for (Process child : processes) {
+            assertTrue(child.waitFor(20, TimeUnit.SECONDS), "a command child was never reclaimed");
+            assertFalse(child.isAlive());
+        }
+    }
+
+    /** A stop requested in the same turn as run(), before the producer executes, creates nothing. */
+    @Test
+    void lib027StopBeforeTheProducerRunsCreatesNoChild() throws Exception {
+        try (CommandsFixture x = new CommandsFixture(false)) {
+            assertTrue(x.call("beginAndStop").asBoolean());
+            assertEquals(0, x.handler.creations.get(), "a stopped run must reach no native creation");
+            assertTrue(x.process.externalChildrenForRuntime().isEmpty());
+        }
+    }
+
+    /**
+     * Explicit stop while the start is held past its commitment frontier in a live holder: the
+     * late child is acquired, terminated, its endpoints closed and its exit observed; no further
+     * stage starts and the commitment is not reported as a cancellation.
+     */
+    @Test
+    void lib027ExplicitStopRecoversALateCommittedChildInALiveActor() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sleep")), "/bin/sleep is required");
+        try (CommandsFixture x = new CommandsFixture(false)) {
+            assertTrue(x.member("begin"));
+            CommandsHandler.await(x.handler.entered);
+            assertTrue(x.call("stop").asBoolean());
+            assertTrue(x.handler.created.isEmpty(), "the committed launch is still held");
+            x.handler.proceed.countDown();
+            assertEquals("", x.call("report").asString());
+            assertTrue(x.member("began"));
+            assertEquals(1, x.handler.creations.get());
+            awaitCondition(() -> x.process.externalChildrenForRuntime().isEmpty(),
+                    "the recovered child must be reclaimed while the holder is live");
+            awaitExited(x.handler.created);
+        }
+    }
+
+    /**
+     * Owner cancellation while the start is held past commitment, released in the live holder:
+     * the producer's ensure suspends on a downstream observation of the original start, the late
+     * child is recovered during that cleanup, and neither the owner nor any wait observation
+     * yields a normal result.
+     */
+    @Test
+    void lib027OwnerCancellationRecoversALateCommittedChildDuringEnsure() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sleep")), "/bin/sleep is required");
+        try (CommandsFixture x = new CommandsFixture(false)) {
+            assertTrue(x.startOwned("plain"));
+            CommandsHandler.await(x.handler.entered);
+            assertTrue(x.call("cancelOwner").asBoolean());
+            awaitCleanupObservation(x.holder);
+            assertTrue(x.handler.created.isEmpty(), "the observed start is still unpublished");
+            x.handler.proceed.countDown();
+            assertEquals("cancelled", x.call("ownerOutcome").asString());
+            assertEquals("cancelled", x.call("waitOutcome").asString(), "no normal result exists");
+            assertTrue(x.member("began"));
+            assertEquals(1, x.handler.creations.get());
+            awaitCondition(() -> x.process.externalChildrenForRuntime().isEmpty(),
+                    "the late child must be recovered and reclaimed during the owner's ensure");
+            awaitExited(x.handler.created);
+        }
+    }
+
+    /**
+     * The holder terminates after its producer suspended on the downstream observation of a
+     * committed, still unpublished start. Termination completes while that publication is held;
+     * the observation is cancelled without ever running its transform, which is not taken as
+     * cancellation of the start. Released afterwards, the native child stays in Process custody
+     * until the Context close discharges it.
+     */
+    @Test
+    void lib027ActorTerminationDuringAPendingStartObservationIsNotStranded() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sleep")), "/bin/sleep is required");
+        CommandsFixture x = new CommandsFixture(false);
+        try {
+            assertTrue(x.startOwned("plain"));
+            CommandsHandler.await(x.handler.entered);
+            assertTrue(x.call("cancelOwner").asBoolean());
+            var observation = awaitCleanupObservation(x.holder);
+            assertTrue(x.member("halt"));
+            assertTrue(x.member("terminated"));
+            assertEquals(com.guillermomolina.protos.runtime.ProtosActor.LifecycleState.TERMINATED,
+                    x.holder.lifecycleState());
+            assertEquals(1L, x.handler.proceed.getCount(), "termination completed with the launch held");
+            assertTrue(x.handler.created.isEmpty(), "the start was never published");
+            assertCancelledObservation(observation);
+            x.handler.proceed.countDown();
+            awaitCondition(() -> x.handler.created.size() == 1, "the held launch completes natively");
+            awaitCondition(() -> x.grant.admittedChildrenForRuntime() == 1,
+                    "the never-published child stays under Process custody");
+        } finally {
+            x.close();
+        }
+        awaitExited(x.handler.created);
+        assertEquals(0, x.grant.admittedChildrenForRuntime());
+        assertTrue(x.grant.hostCustodyDischargedForRuntime());
+    }
+
+    /**
+     * Owner cancellation with an acquired child and a borrowed read held after commitment: the
+     * producer's cleanup terminates the child and closes its three owned endpoints, then
+     * suspends on the observation of the held transfer; the holder terminates while that
+     * transfer publication is still held.
+     */
+    @Test
+    void lib027PendingTransferObservationAfterEndpointClosesIsNotStranded() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sleep")), "/bin/sleep is required");
+        CommandsFixture x = new CommandsFixture(false);
+        try {
+            x.handler.proceed.countDown();
+            assertTrue(x.startOwned("pendingRead"));
+            CommandsHandler.await(x.handler.blocked);
+            assertTrue(x.call("cancelOwner").asBoolean());
+            awaitExited(x.handler.created);
+            awaitCondition(() -> x.process.externalChildrenForRuntime().stream().allMatch(child -> {
+                for (ProtosExternalChildValue.Stream stream : ProtosExternalChildValue.Stream.values()) {
+                    if (child.endpointHandleHeldForRuntime(stream)) {
+                        return false;
+                    }
+                }
+                return true;
+            }), "every known endpoint must be closed by the cleanup");
+            var observation = awaitCleanupObservation(x.holder);
+            assertTrue(x.member("halt"));
+            assertTrue(x.member("terminated"));
+            assertEquals(1L, x.handler.blockRelease.getCount(), "termination completed with the read held");
+            assertCancelledObservation(observation);
+        } finally {
+            x.close();
+        }
+        awaitExited(x.handler.created);
+        assertTrue(x.grant.hostCustodyDischargedForRuntime());
+    }
+
+    /**
+     * Owner cancellation with an acquired child that ignores the termination request: the
+     * cleanup suspends on the observation of the still pending exit, and the holder terminates
+     * while the child is alive. The Context close then reclaims the child.
+     */
+    @Test
+    void lib027PendingWaitObservationIsNotStranded() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required");
+        CommandsFixture x = new CommandsFixture(false);
+        try {
+            x.handler.proceed.countDown();
+            assertTrue(x.startOwned("ignoresTerm"));
+            awaitCondition(() -> x.handler.created.size() == 1
+                    && !x.process.externalChildrenForRuntime().isEmpty(), "the child is acquired");
+            assertTrue(x.call("cancelOwner").asBoolean());
+            var observation = awaitCleanupObservation(x.holder);
+            assertTrue(x.handler.created.get(0).isAlive(), "the exit is still unpublished");
+            assertTrue(x.member("halt"));
+            assertTrue(x.member("terminated"));
+            assertTrue(x.handler.created.get(0).isAlive(), "termination completed before the exit");
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED,
+                    observation.task().state());
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
+                    observation.destination().state());
+
+            // Actor termination may independently cancel the uncommitted
+            // exit observation. The native child remains alive and in
+            // Process custody; cancellation is not a fabricated exit.
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
+                    observation.source().state());
+        } finally {
+            x.close();
+        }
+        awaitExited(x.handler.created);
+        assertTrue(x.grant.hostCustodyDischargedForRuntime());
+    }
+
+    /**
+     * Owner cancellation with a live child whose termination request is held inside its
+     * Process: the cleanup submits that request, suspends on the observation of the child's
+     * still pending exit, and the holder terminates while the termination publication is still
+     * held and the child alive. (The runtime answers a termination request for an already exited
+     * child without reaching its Process, so a held termination implies a pending exit.)
+     */
+    @Test
+    void lib027PendingTerminateObservationIsNotStranded() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.isExecutable(Path.of("/bin/sleep")), "/bin/sleep is required");
+        CommandsFixture x = new CommandsFixture(true);
+        try {
+            x.handler.proceed.countDown();
+            assertTrue(x.startOwned("plain"));
+            awaitCondition(() -> x.handler.created.size() == 1
+                    && !x.process.externalChildrenForRuntime().isEmpty(), "the child is acquired");
+            assertTrue(x.call("cancelOwner").asBoolean());
+            CommandsHandler.await(x.handler.terminateEntered);
+            var observation = awaitCleanupObservation(x.holder);
+            assertTrue(x.member("halt"));
+            assertTrue(x.member("terminated"));
+            assertEquals(1L, x.handler.terminateRelease.getCount(),
+                    "termination completed with the termination request held");
+            assertTrue(x.handler.created.get(0).isAlive());
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosTask.State.CANCELLED,
+                    observation.task().state());
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
+                    observation.destination().state());
+
+            // The first guarded observation is the uncommitted child wait.
+            // Actor termination independently cancels it while the committed
+            // termination request remains held by the native fixture.
+            assertEquals(
+                    com.guillermomolina.protos.runtime.ProtosFutureValue.State.CANCELLED,
+                    observation.source().state());
+        } finally {
+            x.close();
+        }
+        awaitExited(x.handler.created);
+        assertTrue(x.grant.hostCustodyDischargedForRuntime());
+    }
 }

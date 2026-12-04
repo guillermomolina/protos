@@ -97,7 +97,9 @@ Later tutorial directories cover application topics: structured data
 - [CSV](library/csv.md) — `std:csv/csv`, String-field rows and incremental parsing.
 - [URI references](library/uri.md) — `std:uri`, RFC 3986 parse, format and resolve.
 - [I/O helpers](library/io.md) — `std:io/files`, `std:io/process_streams`,
-  `std:io/buffered_reader`, `std:io/buffered_writer`.
+  `std:io/buffered_reader`, `std:io/buffered_writer`, and `std:io/commands`
+  for external commands and streaming byte pipelines over an explicit
+  execution grant.
 - [Markdown](library/markdown.md), [XML](library/xml.md),
   [structured HTML](library/html.md) and [source analysis](library/source.md).
 - [Regular expressions](library/regex.md) — `std:regex/regex`.

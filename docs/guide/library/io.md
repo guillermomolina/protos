@@ -1,14 +1,17 @@
-# I/O helpers: files, Process streams and buffering
+# I/O helpers: files, Process streams, buffering and commands
 
-The Standard Library adds four small modules on top of the Core I/O
+The Standard Library adds five modules on top of the Core I/O
 capabilities. They never create authority: every operation works on a
-Filesystem, Process or byte endpoint that your program already holds. The
+Filesystem, Process, execution grant or byte endpoint that your program
+already holds. The
 semantic contracts (ordering, commitment, lifecycle, borrowing versus owning)
 are explained in the [Process I/O and authority chapter](../11-process-io-filesystems-and-authority.md)
 and owned by [`IO_CORE.md`](../../../spec/io/IO_CORE.md),
 [`TEXT_IO.md`](../../../spec/io/TEXT_IO.md),
-[`FILESYSTEM.md`](../../../spec/io/FILESYSTEM.md) and
-[`PROCESS_IO.md`](../../../spec/io/PROCESS_IO.md). This guide is a practical
+[`FILESYSTEM.md`](../../../spec/io/FILESYSTEM.md),
+[`PROCESS_IO.md`](../../../spec/io/PROCESS_IO.md),
+[`EXTERNAL_PROCESS.md`](../../../spec/io/EXTERNAL_PROCESS.md) and
+[`COMMANDS.md`](../../../spec/io/COMMANDS.md). This guide is a practical
 summary and is non-normative.
 
 There is no universal Stream object: bytes flow through byte endpoints, text
@@ -97,6 +100,175 @@ Close the outermost layer you own, and flush a writer before relying on the
 data having reached its target. Successful writes or flushes do not imply
 durability; file durability is `sync()` on the File.
 
+## External commands and byte pipelines: `std:io/commands`
+
+`std:io/commands` runs external programs, alone or as a pipeline, over the
+[execution grant](../11-process-io-filesystems-and-authority.md#external-os-execution-is-a-separate-authority).
+It is ordinary library code over `execution.start`: it adds no authority, no
+shell and no new runtime facility.
+
+```protos
+Commands.command(executable, arguments, environment, workingDirectory)
+Commands.run(execution, commands, stdin, stdout, stderr)
+run.wait()
+run.stop()
+```
+
+Every argument is required; there are no defaults or overloads.
+
+### Reusable, immutable descriptions
+
+```protos
+Commands: import("std:io/commands")
+
+environment: Map()
+environment["LC_ALL"] = "C"
+sort: Commands.command("/usr/bin/sort", ["-r"], environment, null)
+```
+
+`command` validates and copies its arguments and answers a fresh frozen record
+with exactly `executable`, `arguments`, `environment` and `workingDirectory`.
+The Array and Map you passed are copied, not frozen, so you can keep changing
+them without affecting the description. The executable is used as written:
+there is no shell, no command-string splitting, no quoting, globbing or
+`$VARIABLE` expansion. The environment Map is the **complete** environment of
+the child; an empty Map means an empty environment, and nothing is inherited.
+To pass entries through, copy them deliberately from `process.environment()`.
+`workingDirectory` is `null` for the grant's default directory.
+
+A description is only data. It carries no authority and can be reused by any
+number of runs, including concurrent ones. Problems that only the operating
+system can judge (a NUL inside an argument, an unknown program, a missing
+directory) are reported when a run starts that command, as a `"launch"` failure.
+
+### Running one command
+
+```protos
+echo: Commands.command("/bin/echo", ["hello"], Map(), null)
+run: Commands.run(execution, [echo], null, process.stdout(), [process.stderr()])
+result: run.wait().value()
+```
+
+The authority is the `execution` argument. Importing the module gives you no
+grant, and the module never finds one on its own; only the initial RootActor
+module of a program started with `--allow-execution` (or an Actor it delegated
+the grant to) has one to pass.
+
+### Pipelines and routes
+
+```protos
+cat: Commands.command("/bin/cat", [], Map(), null)
+gzip: Commands.command("/usr/bin/gzip", ["-c"], Map(), null)
+
+run: Commands.run(execution, [cat, gzip], input, output, [null, errors])
+```
+
+Stage `i`'s stdout feeds stage `i + 1`'s stdin. Stages start one at a time from
+the last to the first, and each connection begins as soon as both of its
+children exist. The routes carry raw Bytes:
+
+| Argument | Type | `null` means |
+|---|---|---|
+| `stdin` | `ByteReadable` | the first child gets EOF immediately |
+| `stdout` | `ByteWritable` | the last stage's output is drained and discarded |
+| `stderr` | `Array`, one entry per command | that stage's stderr is drained and discarded |
+
+Every route keeps exactly one read or write in flight and forwards the exact
+Bytes it read, so memory per route is bounded by one chunk and a slow consumer
+slows the producer instead of growing a buffer. Nothing is decoded. A
+`TextReader` or `TextWriter` is not a byte endpoint and cannot be passed as a
+route: keep text encoding and decoding at an explicit boundary of your
+application, for example by decoding the Bytes a conforming byte sink
+collected, or by writing a small `ByteWritable` that forwards decoded text to a
+`TextWriter` you own.
+stderr is never merged into stdout; you can still pass the same writer for
+several routes, and each route then writes its own bytes in order.
+
+### Borrowed endpoints
+
+The `stdin`, `stdout` and `stderr` endpoints you pass are **borrowed**. The run
+reads and writes them but never closes, flushes or shuts them down, and it does
+not touch them at all until it starts. The children's own endpoints belong to
+the run, which closes them at EOF or when it stops. A `null` from your `stdin`
+ends the input for that run even if your reader could produce more later.
+
+### Waiting and the result
+
+`run.wait()` answers a **fresh** Future every time. Cancelling one of them stops
+only that observation: the run, the children and other observers continue.
+Every successful observation answers the same frozen result:
+
+| Slot | Content |
+|---|---|
+| `started` | Array of Booleans: whether each stage's child was started |
+| `statuses` | Array of `ExitStatus` values, or `null` for a stage without a verified status |
+| `failures` | Array of `{stage, phase, stream, error}` records |
+| `cancelledOperations` | Array of `{stage, phase, stream, operation}` records |
+| `error` | the first failure's Error, or `null` |
+| `stopped` | whether the run was stopped |
+| `success` | every stage started and exited normally with code 0, nothing failed or was cancelled, and the run was not stopped |
+
+`phase` is `"launch"`, `"transfer"`, `"wait"`, `"terminate"` or `"close"`;
+`stream` is `null`, `"stdin"`, `"stdout"` or `"stderr"`. Records are always in
+the same order (phase, then stage, then stream, then the order the run issued
+them), regardless of which problem happened first, and each Error is the exact
+object the operation failed with.
+
+A **nonzero exit** or a **signal** is data in `statuses`, not a failure:
+`success` is `false`, but nothing stops. A failure, by contrast, stops the run.
+When a downstream program exits early (for example `head`), the next write to
+its stdin fails with an ordinary `IOError`, recorded as a `"transfer"` failure;
+there is no shell-style `pipefail` and no guessing about `SIGPIPE`.
+
+Each required operation is watched on its own: a failed exit observation, a
+failed close or a failed transfer stops the run at once, even while another
+route is still waiting. A failed Future carrying a `Cancelled` Error is a
+failure with that exact Error, not a cancellation. A value that breaks the
+byte protocol (an endpoint operation that does not return a Future, or a read
+answering something other than nonempty Bytes within the requested size) is
+not an operation failure: like any other unexpected Error, it stops the run
+and the Future from `wait()` fails with that exact Error.
+
+A child's **exit is not EOF**: output written before the exit is still read, and
+a descendant that inherited a pipe can keep a run waiting. A run publishes its
+result only after every route ended, every child endpoint was closed and every
+exit was observed.
+
+### Stopping
+
+`run.stop()` returns the same run immediately. It never waits; it cancels pending
+starts and transfers, asks every started child to terminate, and closes the
+run's child endpoints, all before awaiting any of them. Calling it again, or
+after the result was published, does nothing. A stop may terminate a child
+before it would have exited by itself, and a failed or stopped pipeline does not
+promise to deliver every byte a child wrote before the cleanup. An early-closing
+consumer races with the upstream writes, so repeated runs can report different
+outcomes; the record order is deterministic only for the outcomes actually
+observed. A child whose start had already
+committed is still cleaned up. Stopping is a request: it does not promise that
+a child or its descendants exit, or that the run completes by any deadline.
+
+If the Task that started a run is cancelled, the run is cleaned up the same way
+during the cancellation and its Futures end `cancelled`; there is no result.
+That cleanup watches pending operations through fresh continuations; if the
+Actor terminates meanwhile, their cancellation does not mean the operation
+itself was cancelled, and nothing is invented about it.
+Children that cannot be reclaimed in time stay under the Process custody
+described in the
+[execution chapter](../11-process-io-filesystems-and-authority.md#external-os-execution-is-a-separate-authority).
+
+### Platform limits
+
+Verified exit statuses come from the execution backend. The CLI host on Linux
+reports them; an embedder-supplied process provider cannot be verified, so every
+wait fails with `IOError` there and appears as a `"wait"` failure. Filesystem
+confinement never sandboxes an external program.
+
+Examples: [`external-command.protos`](../../../protos/examples/io/external-command.protos),
+[`byte-pipeline.protos`](../../../protos/examples/io/byte-pipeline.protos) and the
+[external commands lesson](../../../protos/tutorials/12-system-resources/09-external-commands.protos)
+(all need `--allow-execution`).
+
 ## Composing layers
 
 A typical text pipeline chains explicit layers, each with a clear owner:
@@ -116,3 +288,4 @@ what it opened, typically in `ensure`.
 
 - [Process I/O, filesystems and authority](../11-process-io-filesystems-and-authority.md)
 - [Command line authority flags](../tools/cli.md)
+- [`COMMANDS.md`](../../../spec/io/COMMANDS.md) for the normative command and pipeline contract

@@ -161,6 +161,9 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                             "conformance/library/markdown/Fixtures.protos",
                             "auxiliary fixture construction for the markdown suite sources"),
                     Map.entry(
+                            "conformance/library/io/commands/Fixtures.protos",
+                            "auxiliary execution and byte-endpoint fixtures for the io/commands suite sources"),
+                    Map.entry(
                             "conformance/library/markdown/official/suite/commonmark/Harness.protos",
                             "auxiliary harness of the markdown-official suite sources"),
                     Map.entry(
@@ -193,7 +196,21 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
      * Tests is JUnit-owned when one of {@code owners} (a test source, or a directory of them)
      * names it.
      */
-    private record JUnitBoundary(String directory, List<Path> owners) {}
+    private record JUnitBoundary(
+            String directory, List<Path> owners, boolean recursive) {
+
+        JUnitBoundary(String directory, List<Path> owners) {
+            this(directory, owners, true);
+        }
+
+        boolean contains(String path) {
+            if (!path.startsWith(directory)) {
+                return false;
+            }
+            return recursive
+                    || path.indexOf('/', directory.length()) < 0;
+        }
+    }
 
     private static final List<JUnitBoundary> JUNIT_BOUNDARIES =
             List.of(
@@ -202,7 +219,8 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                             List.of(
                                     TEST_SOURCES.resolve(
                                             "conformance/ProtosFilesystemLibraryConformanceTest.java"),
-                                    PROCESS_CONFORMANCE_OWNER)),
+                                    PROCESS_CONFORMANCE_OWNER),
+                            false),
                     new JUnitBoundary(
                             "conformance/maturity/process/", List.of(PROCESS_CONFORMANCE_OWNER)),
                     new JUnitBoundary(
@@ -262,11 +280,12 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
-    /** The JUnit-owned directories whose sources need host-specific configuration. */
-    static List<String> hostConfiguredJUnitDirectories() {
-        return JUNIT_BOUNDARIES.stream()
-                .map(JUnitBoundary::directory)
-                .filter(directory -> directory.startsWith("conformance/"))
+    /** The sources whose JUnit ownership requires host-specific configuration. */
+    static List<String> hostConfiguredJUnitSources(List<String> physical) {
+        return physical.stream()
+                .filter(path -> JUNIT_BOUNDARIES.stream()
+                        .filter(boundary -> boundary.directory().startsWith("conformance/"))
+                        .anyMatch(boundary -> boundary.contains(path)))
                 .toList();
     }
 
@@ -354,7 +373,7 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
         }
         String fileName = path.substring(path.lastIndexOf('/') + 1);
         for (JUnitBoundary boundary : JUNIT_BOUNDARIES) {
-            if (path.startsWith(boundary.directory())) {
+            if (boundary.contains(path)) {
                 String owner = namingOwner(boundary, fileName);
                 if (owner != null) {
                     return "JUnit-owned by " + owner;

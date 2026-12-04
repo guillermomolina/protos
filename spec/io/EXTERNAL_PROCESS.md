@@ -442,3 +442,7 @@ operation, globbing, a pipeline or general pipe facility, raw signals, PID
 enumeration, force-kill, process trees or groups, PTY/TTY, interactive jobs,
 daemon detach, cross-Process child authority transfer, distributed execution,
 a public signal number, or an OS sandbox promise.
+
+Ordinary Standard Library composition of this capability into command
+descriptions and byte pipelines is owned by `COMMANDS.md`; it adds no
+capability, child operation or Core pipe facility to this document.

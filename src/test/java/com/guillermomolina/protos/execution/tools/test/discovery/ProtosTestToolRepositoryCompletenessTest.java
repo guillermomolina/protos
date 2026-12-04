@@ -116,19 +116,47 @@ final class ProtosTestToolRepositoryCompletenessTest {
         for (String module : AUXILIARY_MODULES.keySet()) {
             assertTrue(excluded.containsKey(module), () -> module + " is not auxiliary");
         }
-        for (String directory :
-                ProtosTestToolRepositoryCompletenessSupport.hostConfiguredJUnitDirectories()) {
-            for (String path : inventory.physical()) {
-                if (path.startsWith(directory)) {
-                    assertTrue(excluded.containsKey(path), () -> path + " left JUnit ownership");
-                }
-            }
+        for (String path :
+                ProtosTestToolRepositoryCompletenessSupport.hostConfiguredJUnitSources(
+                        inventory.physical())) {
+            assertTrue(excluded.containsKey(path), () -> path + " left JUnit ownership");
+        }
+
+        assertTrue(evidence.libraryOwners().contains("io/commands"));
+
+        for (String suite : List.of(
+                "admission", "descriptions", "streaming", "results", "cancellation")) {
+            String path = "conformance/library/io/commands/" + suite + ".protos";
+            assertTrue(inventory.intended().contains(path), () -> path + " is not corpus-owned");
+            assertFalse(excluded.containsKey(path), () -> path + " was incorrectly excluded");
         }
 
         assertEquals("", diagnostics(evidence.report(), OWNERSHIP_CODES));
         assertEquals(
                 inventory.physical().size(),
                 evidence.registeredSourceCount() + inventory.exclusions().size());
+    }
+
+    @Test
+    void hostConfiguredIoOwnershipDoesNotAbsorbNestedLibrarySuites() {
+        String io = "conformance/library/io/";
+        String maturity = "conformance/maturity/process/";
+
+        assertEquals(
+                List.of(
+                        io + "read-all-bytes-empty.protos",
+                        io + "process-streams-fresh-wrappers.protos",
+                        io + "unregistered-fixture.protos",
+                        maturity + "nested/fixture.protos"),
+                ProtosTestToolRepositoryCompletenessSupport.hostConfiguredJUnitSources(
+                        List.of(
+                                io + "read-all-bytes-empty.protos",
+                                io + "process-streams-fresh-wrappers.protos",
+                                io + "unregistered-fixture.protos",
+                                io + "commands/admission.protos",
+                                io + "commands/Fixtures.protos",
+                                io + "another-library/suite.protos",
+                                maturity + "nested/fixture.protos")));
     }
 
     @Test

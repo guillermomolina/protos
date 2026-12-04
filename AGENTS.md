@@ -217,6 +217,9 @@ Domain owners:
 - spec/io/EXTERNAL_PROCESS.md — independently granted external OS
   execution capability, direct child launch, byte endpoints,
   child lifecycle, cancellation, custody and cleanup semantics.
+- spec/io/COMMANDS.md — ordinary std:io/commands Standard Library
+  external command descriptions and ordered byte pipelines over an
+  explicitly supplied execution capability.
 - spec/io/TIMING.md — independently granted monotonic Timing capability,
   one-shot timers, Future deadline observation, lifecycle and delegation.
 - spec/io/NETWORK.md — network I/O semantics.

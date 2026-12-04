@@ -52,7 +52,8 @@ canonicalOwners: Array(
     "ffi",
     "markdown",
     "html",
-    "source"
+    "source",
+    "io/commands"
 )
 canonicalOwners.freeze()
 coreCorpora: Array(

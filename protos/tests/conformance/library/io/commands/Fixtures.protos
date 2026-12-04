@@ -1,0 +1,513 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Auxiliary authority-free fixtures for the std:io/commands suite sources.
+//! They implement the public execution, child and byte protocols with ordinary
+//! objects and Task-backed Futures and record every invocation. They declare
+//! no Tests.
+//!
+//! These are protocol test doubles for the library's composition logic only.
+//! Their ExitStatus-shaped values prove nothing about native status
+//! verification, and their Task-backed start Futures prove nothing about native
+//! launch commitment: both belong to the hosted JVM regressions.
+//!
+//! Held progress never polls. A gate is a pair of mutually waiting Tasks:
+//! nothing becomes ready until `open()` cancels the first one, which releases
+//! every holder. Every gate created inside `scoped(...)` is opened when that
+//! scope ends, so no fixture Task outlives its Test. Mutual waiting is not a
+//! Future adoption cycle; this relies on Core not failing such a wait.
+
+Arrays: import("std:collections/array")
+
+registry: { gates: Array() }
+
+/// A one-shot gate. `hold()` suspends until `open()`; opening is idempotent.
+/// The pair of mutually waiting Tasks is created lazily by the first holder,
+/// so it is a structured child of that holder: a holder that is cancelled
+/// takes the pair with it, and opening before any hold creates no Task.
+gate: () => {
+    state: {
+        opened: false
+        first: null
+        released: null
+    }
+    answer: {
+        open: () => {
+            state.opened = true
+            (state.first === null).ifFalse(() => { state.first.cancel() })
+            null
+        }
+        hold: () => {
+            if(state.opened == false) {
+                if(state.released === null) {
+                    state.first = (() => {
+                        state.released.value()
+                        null
+                    }).future()
+                    state.released = (() => {
+                        Cancelled.handle(() => {
+                            state.first.value()
+                            null
+                        }, (signaled) => { null })
+                    }).future()
+                }
+                state.released.value()
+            }
+            null
+        }
+    }
+    registry.gates = Arrays.append(registry.gates, answer)
+    answer
+}
+
+/// Runs `body`, then opens every gate created meanwhile, also on failure.
+scoped: (body) => {
+    (() => {
+        body()
+        null
+    }).ensure(() => {
+        for(created in registry.gates) {
+            created.open()
+        }
+        registry.gates = Array()
+    })
+}
+
+// Yields `count` times: finite controlled progress for the other Tasks.
+settle: (count) => {
+    index: 0
+    while(index < count) {
+        (() => { null }).future().value()
+        index = index + 1
+    }
+    null
+}
+
+/// A fresh Bytes value with exactly `octets`.
+bytes: (octets) => {
+    answer: Encoding.UTF8.encode("")
+    for(octet in octets) {
+        answer.add(octet)
+    }
+    answer
+}
+
+/// A fresh Bytes value with `count` octets cycling from `offset`.
+pattern: (count, offset) => {
+    answer: Encoding.UTF8.encode("")
+    index: 0
+    while(index < count) {
+        answer.add((index + offset).mod(256))
+        index = index + 1
+    }
+    answer
+}
+
+/// The octets of `value` as a fresh Array of Integers.
+octets: (value) => {
+    answer: Array()
+    for(octet in value) {
+        answer = Arrays.append(answer, octet)
+    }
+    answer
+}
+
+sameOctets: (left, right) => {
+    same: left.size() == right.size()
+    index: 0
+    while(same && (index < left.size())) {
+        same = left[index] == right[index]
+        index = index + 1
+    }
+    same
+}
+
+/// A marker item: a read or start planned with it fails with the exact
+/// `error`.
+failure: (error) => {
+    marker: { failure: error }
+    marker.freeze()
+}
+
+isFailure: (value) => {
+    (value !== null) && value.hasSlot("failure")
+}
+
+// An operation Future: optionally held by `holdGate`, then answering `value`
+// or failing with the exact `error`.
+operation: (holdGate, error, value) => {
+    (() => {
+        (holdGate === null).ifFalse(() => { holdGate.hold() })
+        (error === null).ifFalse(() => { error.signal() })
+        value
+    }).future()
+}
+
+/// A ByteReadable over `items` (Bytes values, or `failure(error)` markers that
+/// fail that read), then EOF. Counts reads, the largest request, overlapping
+/// reads and closes; `state.readIssued` opens at the first read call,
+/// `state.holding` once a read Task is held, and `state.eof` once a read
+/// answers EOF; `state.abandoned` counts held reads ended by cancellation.
+/// `holdGate` (or null) holds every read.
+reader: (items, holdGate) => {
+    state: {
+        index: 0
+        reads: 0
+        maxRequest: 0
+        outstanding: 0
+        maxOutstanding: 0
+        closes: 0
+        flushes: 0
+        readIssued: gate()
+        eof: gate()
+        holding: gate()
+        abandoned: 0
+    }
+    endpoint: {
+        read: (maxBytes) => {
+            state.reads = state.reads + 1
+            state.readIssued.open()
+            if(maxBytes > state.maxRequest) { state.maxRequest = maxBytes }
+            state.outstanding = state.outstanding + 1
+            if(state.outstanding > state.maxOutstanding) { state.maxOutstanding = state.outstanding }
+            position: state.index
+            state.index = position + 1
+            item: null
+            if(position < items.size()) { item = items[position] }
+            (() => {
+                (holdGate === null).ifFalse(() => {
+                    released: false
+                    (() => {
+                        state.holding.open()
+                        holdGate.hold()
+                        released = true
+                    }).ensure(() => {
+                        // Counts a held read abandoned by cancellation.
+                        released.ifFalse(() => { state.abandoned = state.abandoned + 1 })
+                    })
+                })
+                state.outstanding = state.outstanding - 1
+                answer: item
+                if(isFailure(item)) {
+                    answer = null
+                    item.failure.signal()
+                }
+                if(answer === null) {
+                    state.eof.open()
+                }
+                answer
+            }).future()
+        }
+        close: () => {
+            state.closes = state.closes + 1
+            operation(null, null, null)
+        }
+        flush: () => {
+            state.flushes = state.flushes + 1
+            operation(null, null, null)
+        }
+    }
+    {
+        endpoint: endpoint
+        state: state
+    }
+}
+
+/// A ByteWritable that snapshots every written octet. Write `failAt` (or
+/// null) fails with `failure`; `holdGate` (or null) holds every write.
+/// `state.written` opens at the first write call and `state.closed` at the
+/// first close call.
+writer: (failAt, failure, holdGate) => {
+    state: {
+        received: Encoding.UTF8.encode("")
+        writes: 0
+        outstanding: 0
+        maxOutstanding: 0
+        closes: 0
+        flushes: 0
+        written: gate()
+        closed: gate()
+    }
+    endpoint: null
+    endpoint = {
+        write: (value) => {
+            position: state.writes
+            state.writes = position + 1
+            state.written.open()
+            failing: (failAt !== null) && (failAt == position)
+            failing.ifFalse(() => {
+                for(octet in value) { state.received.add(octet) }
+            })
+            state.outstanding = state.outstanding + 1
+            if(state.outstanding > state.maxOutstanding) { state.maxOutstanding = state.outstanding }
+            (() => {
+                (holdGate === null).ifFalse(() => { holdGate.hold() })
+                state.outstanding = state.outstanding - 1
+                failing.ifTrue(() => { failure.signal() })
+                endpoint
+            }).future()
+        }
+        close: () => {
+            state.closes = state.closes + 1
+            state.closed.open()
+            operation(null, null, null)
+        }
+        flush: () => {
+            state.flushes = state.flushes + 1
+            operation(null, null, null)
+        }
+    }
+    {
+        endpoint: endpoint
+        state: state
+    }
+}
+
+/// An in-memory child pipe: bytes written to `input` become readable from
+/// `output` in order; closing `input` is EOF after the queued bytes. A read
+/// with nothing queued waits for the next write or close, without polling.
+pipe: () => {
+    state: {
+        queue: Array()
+        closed: false
+        closes: 0
+        readerCloses: 0
+        waiting: null
+        closedGate: gate()
+    }
+    wake: () => {
+        (state.waiting === null).ifFalse(() => {
+            state.waiting.open()
+            state.waiting = null
+        })
+    }
+    take: (maxBytes) => {
+        answer: null
+        if(state.queue.size() > 0) {
+            head: state.queue[0]
+            if(head.size() <= maxBytes) {
+                answer = head
+                state.queue = Arrays.drop(state.queue, 1)
+            } else {
+                answer = Encoding.UTF8.encode("")
+                rest: Encoding.UTF8.encode("")
+                index: 0
+                for(octet in head) {
+                    if(index < maxBytes) { answer.add(octet) } else { rest.add(octet) }
+                    index = index + 1
+                }
+                state.queue[0] = rest
+            }
+        }
+        answer
+    }
+    input: null
+    input = {
+        write: (value) => {
+            copy: Encoding.UTF8.encode("")
+            for(octet in value) { copy.add(octet) }
+            state.queue = Arrays.append(state.queue, copy)
+            wake()
+            operation(null, null, input)
+        }
+        close: () => {
+            state.closed = true
+            state.closes = state.closes + 1
+            state.closedGate.open()
+            wake()
+            operation(null, null, null)
+        }
+    }
+    output: {
+        read: (maxBytes) => {
+            ready: state.closed || (state.queue.size() > 0)
+            arrival: null
+            ready.ifFalse(() => {
+                arrival = gate()
+                state.waiting = arrival
+            })
+            (() => {
+                (arrival === null).ifFalse(() => { arrival.hold() })
+                take(maxBytes)
+            }).future()
+        }
+        close: () => {
+            state.readerCloses = state.readerCloses + 1
+            operation(null, null, null)
+        }
+    }
+    {
+        input: input
+        output: output
+        state: state
+    }
+}
+
+/// ExitStatus-shaped protocol doubles for result composition only.
+exitStatus: (code) => {
+    {
+        exited: () => { true }
+        exitCode: () => { code }
+        signaled: () => { false }
+    }
+}
+
+signalStatus: () => {
+    {
+        exited: () => { false }
+        exitCode: () => { null }
+        signaled: () => { true }
+    }
+}
+
+/// A fixture child. `spec` is an ordinary record with `stdin`, `stdout` and
+/// `stderr` endpoints, `status` (a status double), `waitError` (null or the
+/// exact Error the wait fails with), `waitGate` (null or a gate that holds
+/// the wait), and `terminateError` (null or an Error).
+child: (spec) => {
+    state: {
+        terminations: 0
+        waits: 0
+        endpointRequests: 0
+    }
+    process: {
+        stdin: () => {
+            state.endpointRequests = state.endpointRequests + 1
+            spec.stdin
+        }
+        stdout: () => {
+            state.endpointRequests = state.endpointRequests + 1
+            spec.stdout
+        }
+        stderr: () => {
+            state.endpointRequests = state.endpointRequests + 1
+            spec.stderr
+        }
+        wait: () => {
+            state.waits = state.waits + 1
+            operation(spec.waitGate, spec.waitError, spec.status)
+        }
+        terminate: () => {
+            state.terminations = state.terminations + 1
+            operation(null, spec.terminateError, null)
+        }
+    }
+    {
+        process: process
+        state: state
+    }
+}
+
+/// A simple finished child: empty stdin sink, fixed stdout and stderr items,
+/// exit `code`.
+simpleSpec: (outItems, errItems, code) => {
+    {
+        stdin: writer(null, null, null).endpoint
+        stdout: reader(outItems, null).endpoint
+        stderr: reader(errItems, null).endpoint
+        status: exitStatus(code)
+        waitError: null
+        waitGate: null
+        terminateError: null
+    }
+}
+
+/// A fixture execution capability. `plan(executable, arguments)` answers the
+/// child fixture, or a `failure(error)` marker the start fails with.
+/// `startGate` (or null) holds every start; `log.started` opens at the first
+/// start call. Every invocation is recorded in order.
+execution: (plan, startGate) => {
+    log: {
+        starts: Array()
+        arguments: Array()
+        children: Array()
+        started: gate()
+    }
+    capability: {
+        start: (executable, arguments, environment, workingDirectory) => {
+            invocation: {
+                executable: executable
+                arguments: arguments
+                environment: environment
+                workingDirectory: workingDirectory
+            }
+            log.starts = Arrays.append(log.starts, executable)
+            log.arguments = Arrays.append(log.arguments, invocation)
+            log.started.open()
+            planned: plan(executable, arguments)
+            answer: null
+            failure: null
+            holdGate: startGate
+            if(planned.hasSlot("startGate")) {
+                holdGate = planned.startGate
+            }
+            if(isFailure(planned)) {
+                failure = planned.failure
+            } else {
+                log.children = Arrays.append(log.children, planned)
+                answer = planned.process
+            }
+            operation(holdGate, failure, answer)
+        }
+    }
+    {
+        capability: capability
+        log: log
+    }
+}
+
+/// A start plan whose start is held by `holdGate` and then answers
+/// `planned` (a child fixture or a `failure(error)` marker).
+held: (holdGate, planned) => {
+    answer: null
+    if(isFailure(planned)) {
+        answer = {
+            startGate: holdGate
+            failure: planned.failure
+        }
+    } else {
+        answer = {
+            startGate: holdGate
+            process: planned.process
+            state: planned.state
+        }
+    }
+    answer
+}
+
+/// A "cat" child over an in-memory pipe: stdout echoes stdin, stderr is
+/// empty, and the exit status (code 0) is available once stdin is closed.
+cat: () => {
+    channel: pipe()
+    child({
+        stdin: channel.input
+        stdout: channel.output
+        stderr: reader(Array(), null).endpoint
+        status: exitStatus(0)
+        waitError: null
+        waitGate: channel.state.closedGate
+        terminateError: null
+    })
+}
+
+/// A description with an empty environment and default directory.
+describe: (executable, arguments) => {
+    {
+        executable: executable
+        arguments: arguments
+        environment: Map()
+        workingDirectory: null
+    }
+}

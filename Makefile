@@ -137,7 +137,8 @@ JAVA_LIBRARY_TEST_CLASSES := \
 	ProtosCommandLineModuleTest \
 	ProtosCommandLineSpecModuleTest \
 	ProtosCommandLineResultModelTest \
-	ProtosLib029SqliteLifecycleTest
+	ProtosLib029SqliteLifecycleTest \
+	ProtosLib027CommandsIntegrationTest
 
 JAVA_TEST_EMPTY :=
 JAVA_TEST_SPACE := $(JAVA_TEST_EMPTY) $(JAVA_TEST_EMPTY)

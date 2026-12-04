@@ -1,0 +1,279 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! LIB027 / D274-C1: launch order, routes and bounded byte transfer
+//! (COMMANDS.md §§5-6) over deterministic in-memory fixtures. Boundedness is
+//! asserted through operation counters and held progress, never timings.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Commands: import("std:io/commands")
+Fixtures: import("./Fixtures.protos")
+
+catCommand: (name) => Commands.command(name, Array(), Map(), null)
+
+catExecution: () => {
+    Fixtures.execution((executable, arguments) => { Fixtures.cat() }, null)
+}
+
+concat: (chunks) => {
+    answer: Fixtures.bytes(Array())
+    for(chunk in chunks) {
+        for(octet in chunk) { answer.add(octet) }
+    }
+    answer
+}
+
+binaryChunks: () => {
+    Array(
+        Fixtures.bytes(Array(0, 255, 10, 13, 0)),
+        Fixtures.pattern(300, 7),
+        Fixtures.bytes(Array(128)),
+        Fixtures.pattern(4096, 200)
+    )
+}
+
+tests: [
+    Test("single command routes stdout and stderr separately", () => Fixtures.scoped(() => {
+        out: Fixtures.bytes(Array(1, 2, 3))
+        err: Fixtures.bytes(Array(9, 8))
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(Fixtures.simpleSpec(Array(out), Array(err), 0))
+        }, null)
+        output: Fixtures.writer(null, null, null)
+        errors: Fixtures.writer(null, null, null)
+        result: Commands.run(fixture.capability, Array(catCommand("one")), null, output.endpoint,
+            Array(errors.endpoint)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(Fixtures.sameOctets(output.state.received, out))
+        Assertions.require(Fixtures.sameOctets(errors.state.received, err))
+    })),
+    Test("two stages carry exact binary bytes from stdin to stdout", () => Fixtures.scoped(() => {
+        chunks: binaryChunks()
+        input: Fixtures.reader(chunks, null)
+        output: Fixtures.writer(null, null, null)
+        fixture: catExecution()
+        result: Commands.run(fixture.capability, Array(catCommand("a"), catCommand("b")),
+            input.endpoint, output.endpoint, Array(null, null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(Fixtures.sameOctets(output.state.received, concat(chunks)))
+    })),
+    Test("three or more stages preserve order through short reads", () => Fixtures.scoped(() => {
+        chunks: Arrays.map(Array(1, 2, 3, 4, 5, 6, 7, 8), (seed) => { Fixtures.pattern(seed * 37, seed) })
+        input: Fixtures.reader(chunks, null)
+        output: Fixtures.writer(null, null, null)
+        fixture: catExecution()
+        commands: Array(catCommand("a"), catCommand("b"), catCommand("c"), catCommand("d"))
+        result: Commands.run(fixture.capability, commands, input.endpoint, output.endpoint,
+            Array(null, null, null, null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(Fixtures.sameOctets(output.state.received, concat(chunks)))
+        Assertions.require(result.started.size() == 4)
+    })),
+    Test("stages start from the last toward the first", () => Fixtures.scoped(() => {
+        fixture: catExecution()
+        commands: Array(catCommand("first"), catCommand("second"), catCommand("third"))
+        Commands.run(fixture.capability, commands, null, null, Array(null, null, null)).wait().value()
+        Assertions.require(fixture.log.starts.size() == 3)
+        Assertions.require(fixture.log.starts[0] == "third")
+        Assertions.require(fixture.log.starts[1] == "second")
+        Assertions.require(fixture.log.starts[2] == "first")
+    })),
+    Test("routes of an acquired stage begin before earlier stages start", () => Fixtures.scoped(() => {
+        release: Fixtures.gate()
+        lastErrors: Fixtures.writer(null, null, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            if(executable == "first") {
+                Fixtures.held(release, Fixtures.cat())
+            } else {
+                Fixtures.child(Fixtures.simpleSpec(Array(), Array(Fixtures.bytes(Array(42))), 0))
+            }
+        }, null)
+        run: Commands.run(fixture.capability, Array(catCommand("first"), catCommand("last")),
+            null, null, Array(null, lastErrors.endpoint))
+        lastErrors.state.written.hold()
+        Assertions.require(fixture.log.starts.size() == 2)
+        release.open()
+        Assertions.require(run.wait().value().success)
+    })),
+    Test("stdout and stderr are drained simultaneously", () => Fixtures.scoped(() => {
+        stdoutGate: Fixtures.gate()
+        outItems: Arrays.map(Array(1, 2, 3, 4), (seed) => { Fixtures.pattern(1000, seed) })
+        errItems: Arrays.map(Array(5, 6, 7), (seed) => { Fixtures.pattern(900, seed) })
+        out: Fixtures.reader(outItems, stdoutGate)
+        err: Fixtures.reader(errItems, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child({
+                stdin: Fixtures.writer(null, null, null).endpoint
+                stdout: out.endpoint
+                stderr: err.endpoint
+                status: Fixtures.exitStatus(0)
+                waitError: null
+                waitGate: null
+                terminateError: null
+            })
+        }, null)
+        output: Fixtures.writer(null, null, null)
+        errors: Fixtures.writer(null, null, null)
+        run: Commands.run(fixture.capability, Array(catCommand("both")), null, output.endpoint,
+            Array(errors.endpoint))
+        // stderr reaches EOF while stdout is still held.
+        err.state.eof.hold()
+        Assertions.require(output.state.writes == 0)
+        stdoutGate.open()
+        Assertions.require(run.wait().value().success)
+        Assertions.require(Fixtures.sameOctets(output.state.received, concat(outItems)))
+        Assertions.require(Fixtures.sameOctets(errors.state.received, concat(errItems)))
+    })),
+    Test("null routes drain and discard to EOF", () => Fixtures.scoped(() => {
+        out: Fixtures.reader(Array(Fixtures.pattern(10, 0), Fixtures.pattern(20, 1)), null)
+        err: Fixtures.reader(Array(Fixtures.pattern(5, 2)), null)
+        stdinSink: Fixtures.writer(null, null, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child({
+                stdin: stdinSink.endpoint
+                stdout: out.endpoint
+                stderr: err.endpoint
+                status: Fixtures.exitStatus(0)
+                waitError: null
+                waitGate: null
+                terminateError: null
+            })
+        }, null)
+        result: Commands.run(fixture.capability, Array(catCommand("x")), null, null, Array(null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(out.state.reads == 3)
+        Assertions.require(err.state.reads == 2)
+        Assertions.require((out.state.closes == 1) && (err.state.closes == 1))
+        // Null stdin: the child's stdin is closed for EOF and never written.
+        Assertions.require(stdinSink.state.closes == 1)
+        Assertions.require(stdinSink.state.writes == 0)
+    })),
+    Test("each route keeps one bounded operation outstanding", () => Fixtures.scoped(() => {
+        chunks: Arrays.map(Array(1, 2, 3, 4, 5, 6), (seed) => { Fixtures.pattern(500, seed) })
+        input: Fixtures.reader(chunks, null)
+        output: Fixtures.writer(null, null, null)
+        fixture: catExecution()
+        result: Commands.run(fixture.capability, Array(catCommand("a"), catCommand("b")),
+            input.endpoint, output.endpoint, Array(null, null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(input.state.maxOutstanding == 1)
+        Assertions.require(output.state.maxOutstanding == 1)
+        Assertions.require((input.state.maxRequest > 0) && (input.state.maxRequest <= 65536))
+    })),
+    Test("a slow sink holds the source back", () => Fixtures.scoped(() => {
+        sinkGate: Fixtures.gate()
+        chunks: Arrays.map(Array(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), (seed) => { Fixtures.pattern(64, seed) })
+        out: Fixtures.reader(chunks, null)
+        output: Fixtures.writer(null, null, sinkGate)
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child({
+                stdin: Fixtures.writer(null, null, null).endpoint
+                stdout: out.endpoint
+                stderr: Fixtures.reader(Array(), null).endpoint
+                status: Fixtures.exitStatus(0)
+                waitError: null
+                waitGate: null
+                terminateError: null
+            })
+        }, null)
+        run: Commands.run(fixture.capability, Array(catCommand("x")), null, output.endpoint, Array(null))
+        output.state.written.hold()
+        Fixtures.settle(50)
+        // One read was satisfied and its write is held: no further read.
+        Assertions.require(out.state.reads == 1)
+        Assertions.require(output.state.writes == 1)
+        sinkGate.open()
+        Assertions.require(run.wait().value().success)
+        Assertions.require(out.state.reads == chunks.size() + 1)
+        Assertions.require(Fixtures.sameOctets(output.state.received, concat(chunks)))
+    })),
+    Test("a large stream flows without retaining more than a chunk per route", () => Fixtures.scoped(() => {
+        chunks: Arrays.map(Array(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), (seed) => {
+            Fixtures.pattern(8192, seed)
+        })
+        input: Fixtures.reader(chunks, null)
+        output: Fixtures.writer(null, null, null)
+        fixture: catExecution()
+        result: Commands.run(fixture.capability, Array(catCommand("a"), catCommand("b"), catCommand("c")),
+            input.endpoint, output.endpoint, Array(null, null, null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(output.state.received.size() == 16 * 8192)
+        Assertions.require(input.state.maxOutstanding == 1)
+        Assertions.require(output.state.maxOutstanding == 1)
+    })),
+    Test("routes may share one borrowed destination", () => Fixtures.scoped(() => {
+        shared: Fixtures.writer(null, null, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            octet: 1
+            if(executable == "b") { octet = 2 }
+            Fixtures.child(Fixtures.simpleSpec(
+                Array(Fixtures.bytes(Array(octet, octet))),
+                Array(Fixtures.bytes(Array(octet + 10))), 0))
+        }, null)
+        result: Commands.run(fixture.capability, Array(catCommand("a"), catCommand("b")),
+            null, shared.endpoint, Array(shared.endpoint, shared.endpoint)).wait().value()
+        Assertions.require(result.success)
+        received: Fixtures.octets(shared.state.received)
+        // Stage a's stdout feeds stage b; b's stdout and both stderr routes
+        // share the destination, each route keeping its own bytes intact.
+        Assertions.require(received.size() == 4)
+        Assertions.require(Arrays.filter(received, (octet) => { octet == 2 }).size() == 2)
+        Assertions.require(Arrays.filter(received, (octet) => { octet == 11 }).size() == 1)
+        Assertions.require(Arrays.filter(received, (octet) => { octet == 12 }).size() == 1)
+        Assertions.require(shared.state.closes == 0)
+    })),
+    Test("borrowed endpoints are never closed or flushed", () => Fixtures.scoped(() => {
+        input: Fixtures.reader(Array(Fixtures.pattern(10, 3)), null)
+        output: Fixtures.writer(null, null, null)
+        errors: Fixtures.writer(null, null, null)
+        fixture: catExecution()
+        result: Commands.run(fixture.capability, Array(catCommand("a")), input.endpoint,
+            output.endpoint, Array(errors.endpoint)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require((input.state.closes == 0) && (input.state.flushes == 0))
+        Assertions.require((output.state.closes == 0) && (output.state.flushes == 0))
+        Assertions.require((errors.state.closes == 0) && (errors.state.flushes == 0))
+    })),
+    Test("child exit does not end output and EOF does not end the wait", () => Fixtures.scoped(() => {
+        outputGate: Fixtures.gate()
+        waitGate: Fixtures.gate()
+        out: Fixtures.reader(Array(Fixtures.bytes(Array(5, 6, 7))), outputGate)
+        child: Fixtures.child({
+            stdin: Fixtures.writer(null, null, null).endpoint
+            stdout: out.endpoint
+            stderr: Fixtures.reader(Array(), null).endpoint
+            status: Fixtures.exitStatus(0)
+            waitError: null
+            waitGate: waitGate
+            terminateError: null
+        })
+        fixture: Fixtures.execution((executable, arguments) => { child }, null)
+        output: Fixtures.writer(null, null, null)
+        run: Commands.run(fixture.capability, Array(catCommand("x")), null, output.endpoint, Array(null))
+        observation: run.wait()
+        // Output first: the exit is still held, so no result yet.
+        outputGate.open()
+        out.state.eof.hold()
+        Fixtures.settle(20)
+        Assertions.require(output.state.writes == 1)
+        waitGate.open()
+        result: observation.value()
+        Assertions.require(result.success)
+        Assertions.require(Fixtures.sameOctets(output.state.received, Fixtures.bytes(Array(5, 6, 7))))
+    }))
+]
+tests.freeze()

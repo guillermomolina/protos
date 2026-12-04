@@ -1,0 +1,352 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! LIB027 / D274-C1: the frozen run result, failure records and ordering,
+//! and independent wait observations (COMMANDS.md §§7, 9). Exit statuses here
+//! are ExitStatus-shaped fixtures; verified statuses are covered by the hosted
+//! JVM integration tests.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Commands: import("std:io/commands")
+Fixtures: import("./Fixtures.protos")
+
+named: (name) => Commands.command(name, Array(), Map(), null)
+
+spec: (stdout, stderr, status, waitError, terminateError) => {
+    {
+        stdin: Fixtures.writer(null, null, null).endpoint
+        stdout: stdout
+        stderr: stderr
+        status: status
+        waitError: waitError
+        waitGate: null
+        terminateError: terminateError
+    }
+}
+
+empty: () => Fixtures.reader(Array(), null).endpoint
+
+// A child output endpoint whose reads stay pending until it is closed and
+// then fail with IOLifecycleError, as a closed real endpoint does.
+closingEndpoint: () => {
+    state: {
+        closed: Fixtures.gate()
+        readIssued: Fixtures.gate()
+    }
+    endpoint: {
+        read: (maxBytes) => {
+            state.readIssued.open()
+            (() => {
+                state.closed.hold()
+                IOLifecycleError().signal()
+            }).future()
+        }
+        close: () => {
+            state.closed.open()
+            Fixtures.operation(null, null, null)
+        }
+    }
+    {
+        endpoint: endpoint
+        state: state
+    }
+}
+
+failingClose: (error) => {
+    {
+        read: (maxBytes) => { Fixtures.operation(null, null, null) }
+        close: () => { Fixtures.operation(null, error, null) }
+    }
+}
+
+requireFrozenResult: (result) => {
+    Assertions.require(result.slotNames().size() == 7)
+    for(name in Array("started", "statuses", "failures", "cancelledOperations", "error", "stopped", "success")) {
+        Assertions.require(result.hasSlot(name))
+    }
+    Assertions.signals(Error, () => { result.success = true })
+    Assertions.signals(Error, () => { result.started[0] = false })
+    Assertions.signals(Error, () => { result.statuses[0] = null })
+    Assertions.signals(Error, () => { result.failures = Array() })
+    for(record in result.failures) {
+        Assertions.require(record.slotNames().size() == 4)
+        Assertions.signals(Error, () => { record.stage = 99 })
+    }
+    for(record in result.cancelledOperations) {
+        Assertions.require(record.slotNames().size() == 4)
+        Assertions.signals(Error, () => { record.stage = 99 })
+    }
+}
+
+tests: [
+    Test("successful zero-status run", () => Fixtures.scoped(() => {
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(empty(), empty(), Fixtures.exitStatus(0), null, null))
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a"), named("b")), null, null,
+            Array(null, null)).wait().value()
+        requireFrozenResult(result)
+        Assertions.require(result.success)
+        Assertions.require(result.stopped == false)
+        Assertions.require(result.error === null)
+        Assertions.require(result.started[0] && result.started[1])
+        Assertions.require(result.statuses[0].exitCode() == 0)
+        Assertions.require(result.statuses[1].exitCode() == 0)
+        Assertions.require(result.failures.size() == 0)
+        Assertions.require(result.cancelledOperations.size() == 0)
+    })),
+    Test("nonzero exit is data and does not stop the run", () => Fixtures.scoped(() => {
+        fixture: Fixtures.execution((executable, arguments) => {
+            code: 0
+            if(executable == "b") { code = 3 }
+            Fixtures.child(spec(empty(), empty(), Fixtures.exitStatus(code), null, null))
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a"), named("b")), null, null,
+            Array(null, null)).wait().value()
+        requireFrozenResult(result)
+        Assertions.require(result.success == false)
+        Assertions.require(result.stopped == false)
+        Assertions.require(result.failures.size() == 0)
+        Assertions.require(result.statuses[1].exitCode() == 3)
+        Assertions.require(fixture.log.children[0].state.terminations == 0)
+    })),
+    Test("signal exit is data and does not stop the run", () => Fixtures.scoped(() => {
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(empty(), empty(), Fixtures.signalStatus(), null, null))
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null)).wait().value()
+        Assertions.require(result.success == false)
+        Assertions.require(result.stopped == false)
+        Assertions.require(result.statuses[0].signaled())
+        Assertions.require(result.failures.size() == 0)
+    })),
+    Test("unknown exit classification is a wait failure with the exact IOError", () => Fixtures.scoped(() => {
+        unknown: IOError()
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(empty(), empty(), null, unknown, null))
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null)).wait().value()
+        requireFrozenResult(result)
+        Assertions.require(result.success == false)
+        Assertions.require(result.statuses[0] === null)
+        Assertions.require(result.failures.size() == 1)
+        failure: result.failures[0]
+        Assertions.require((failure.stage == 0) && (failure.phase == "wait") && (failure.stream === null))
+        Assertions.require(failure.error === unknown)
+        Assertions.require(result.error === unknown)
+        Assertions.require(result.stopped)
+    })),
+    Test("partial launch failure at every position", () => Fixtures.scoped(() => {
+        for(position in Array(0, 1, 2)) {
+            refusal: IOError()
+            fixture: Fixtures.execution((executable, arguments) => {
+                if(executable == Array("s0", "s1", "s2")[position]) {
+                    Fixtures.failure(refusal)
+                } else {
+                    Fixtures.child(spec(empty(), empty(), Fixtures.exitStatus(0), null, null))
+                }
+            }, null)
+            result: Commands.run(fixture.capability, Array(named("s0"), named("s1"), named("s2")),
+                null, null, Array(null, null, null)).wait().value()
+            requireFrozenResult(result)
+            Assertions.require(result.success == false)
+            Assertions.require(result.stopped)
+            Assertions.require(result.error === refusal)
+            Assertions.require(result.failures[0].phase == "launch")
+            Assertions.require(result.failures[0].stage == position)
+            index: 0
+            while(index < 3) {
+                Assertions.require(result.started[index] == (index > position))
+                index = index + 1
+            }
+            // Stages after the failed one were started and are terminated.
+            Assertions.require(fixture.log.starts.size() == 3 - position)
+            for(started in fixture.log.children) {
+                Assertions.require(started.state.terminations == 1)
+            }
+        }
+    })),
+    Test("transfer failure is recorded on the reading stream", () => Fixtures.scoped(() => {
+        broken: IOError()
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(Fixtures.reader(Array(Fixtures.failure(broken)), null).endpoint, empty(),
+                Fixtures.exitStatus(0), null, null))
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null)).wait().value()
+        Assertions.require(result.success == false)
+        Assertions.require(result.failures[0].phase == "transfer")
+        Assertions.require(result.failures[0].stream == "stdout")
+        Assertions.require(result.failures[0].error === broken)
+    })),
+    Test("generic broken pipe on a link write is not retried", () => Fixtures.scoped(() => {
+        brokenPipe: IOError()
+        downstreamInput: Fixtures.writer(0, brokenPipe, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            if(executable == "b") {
+                Fixtures.child({
+                    stdin: downstreamInput.endpoint
+                    stdout: empty()
+                    stderr: empty()
+                    status: Fixtures.exitStatus(0)
+                    waitError: null
+                    waitGate: null
+                    terminateError: null
+                })
+            } else {
+                Fixtures.child(spec(Fixtures.reader(Array(Fixtures.pattern(10, 0), Fixtures.pattern(10, 1)), null).endpoint,
+                    empty(), Fixtures.exitStatus(0), null, null))
+            }
+        }, null)
+        result: Commands.run(fixture.capability, Array(named("a"), named("b")), null, null,
+            Array(null, null)).wait().value()
+        Assertions.require(result.success == false)
+        Assertions.require(result.failures[0].phase == "transfer")
+        Assertions.require(result.failures[0].stage == 1)
+        Assertions.require(result.failures[0].stream == "stdin")
+        Assertions.require(result.failures[0].error === brokenPipe)
+        Assertions.require(downstreamInput.state.writes == 1)
+    })),
+    Test("termination and close failures are recorded", () => Fixtures.scoped(() => {
+        refusedTermination: IOError()
+        refusedClose: IOError()
+        holdOutput: Fixtures.gate()
+        out: Fixtures.reader(Array(Fixtures.pattern(4, 0)), holdOutput)
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(out.endpoint, failingClose(refusedClose), Fixtures.exitStatus(0), null,
+                refusedTermination))
+        }, null)
+        run: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null))
+        out.state.readIssued.hold()
+        run.stop()
+        result: run.wait().value()
+        phases: Arrays.map(result.failures, (record) => { record.phase })
+        Assertions.require(Arrays.contains(phases, "terminate"))
+        Assertions.require(Arrays.contains(phases, "close"))
+        Assertions.require(Arrays.find(result.failures, (record) => { record.phase == "terminate" }).error === refusedTermination)
+        Assertions.require(Arrays.find(result.failures, (record) => { record.phase == "close" }).error === refusedClose)
+        Assertions.require(result.stopped)
+        Assertions.require(result.success == false)
+    })),
+    Test("stop-induced cancellations are reported, not suppressed", () => Fixtures.scoped(() => {
+        ending: closingEndpoint()
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(ending.endpoint, empty(), Fixtures.exitStatus(0), null, null))
+        }, null)
+        run: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null))
+        ending.state.readIssued.hold()
+        run.stop()
+        result: run.wait().value()
+        Assertions.require(result.stopped)
+        // The pending read was cancelled by the stop; its cancellation is reported.
+        Assertions.require(result.cancelledOperations.size() >= 1)
+        Assertions.require(result.cancelledOperations[0].operation == "read")
+    })),
+    Test("records are ordered by phase, stage and stream, not by trigger", () => Fixtures.scoped(() => {
+        early: IOError()
+        late: IOError()
+        unknown: IOError()
+        releaseWait: Fixtures.gate()
+        failingErr: Fixtures.reader(Array(Fixtures.failure(early)), null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            // Stage b starts first; stage a's stderr failure then stops the
+            // run, so b's termination failure and its held exit failure are
+            // observed later.
+            if(executable == "a") {
+                Fixtures.child(spec(empty(), failingErr.endpoint, Fixtures.exitStatus(0), null, null))
+            } else {
+                Fixtures.child({
+                    stdin: Fixtures.writer(null, null, null).endpoint
+                    stdout: empty()
+                    stderr: empty()
+                    status: null
+                    waitError: unknown
+                    waitGate: releaseWait
+                    terminateError: late
+                })
+            }
+        }, null)
+        run: Commands.run(fixture.capability, Array(named("a"), named("b")), null, null, Array(null, null))
+        failingErr.state.readIssued.hold()
+        releaseWait.open()
+        result: run.wait().value()
+        requireFrozenResult(result)
+        ordered: Arrays.map(result.failures, (record) => { record.phase })
+        Assertions.require(ordered[0] == "transfer")
+        Assertions.require((result.failures[0].stage == 0) && (result.failures[0].stream == "stderr"))
+        Assertions.require(result.failures[0].error === early)
+        waitIndex: Arrays.findIndex(result.failures, (record) => { record.error === unknown })
+        terminateIndex: Arrays.findIndex(result.failures, (record) => { record.error === late })
+        Assertions.require((waitIndex !== null) && (terminateIndex !== null))
+        Assertions.require(waitIndex < terminateIndex)
+        Assertions.require(result.error === early)
+    })),
+    Test("supplied Errors keep identity and are never frozen", () => Fixtures.scoped(() => {
+        original: IOError { note: "original" }
+        fixture: Fixtures.execution((executable, arguments) => { Fixtures.failure(original) }, null)
+        result: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null)).wait().value()
+        Assertions.require(result.error === original)
+        original.note = "changed"
+        Assertions.require(result.failures[0].error.note == "changed")
+    })),
+    Test("wait answers fresh Futures and the identical result", () => Fixtures.scoped(() => {
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(empty(), empty(), Fixtures.exitStatus(0), null, null))
+        }, null)
+        run: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null))
+        first: run.wait()
+        second: run.wait()
+        Assertions.require(first !== second)
+        Assertions.require(first.value() === second.value())
+        Assertions.require(run.wait().value() === first.value())
+    })),
+    Test("cancelling one wait leaves the run and other waits intact", () => Fixtures.scoped(() => {
+        holdWait: Fixtures.gate()
+        child: Fixtures.child({
+            stdin: Fixtures.writer(null, null, null).endpoint
+            stdout: empty()
+            stderr: empty()
+            status: Fixtures.exitStatus(0)
+            waitError: null
+            waitGate: holdWait
+            terminateError: null
+        })
+        fixture: Fixtures.execution((executable, arguments) => { child }, null)
+        run: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null))
+        cancelled: run.wait()
+        kept: run.wait()
+        cancelled.cancel()
+        Assertions.signals(Cancelled, () => { cancelled.value() })
+        holdWait.open()
+        result: kept.value()
+        Assertions.require(result.success)
+        Assertions.require(result.stopped == false)
+        Assertions.require(child.state.terminations == 0)
+    })),
+    Test("stop after publication has no effect", () => Fixtures.scoped(() => {
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(spec(empty(), empty(), Fixtures.exitStatus(0), null, null))
+        }, null)
+        run: Commands.run(fixture.capability, Array(named("a")), null, null, Array(null))
+        result: run.wait().value()
+        Assertions.require(run.stop() === run)
+        Assertions.require(run.wait().value() === result)
+        Assertions.require(result.stopped == false)
+        Assertions.require(result.success)
+        Assertions.require(fixture.log.children[0].state.terminations == 0)
+    }))
+]
+tests.freeze()

@@ -373,6 +373,43 @@ tests: Array(
         coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
         Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
     }),
+    // LIB027: std:io/commands conformance sources belong to the io/commands
+    // owner only; no io family alias exists and existing I/O paths keep their
+    // classification.
+    Test("io/commands library ownership and scope membership", () => {
+        for(name in Array("descriptions", "admission", "streaming", "results", "cancellation")) {
+            path: "library/io/commands/" + name + ".protos"
+            Assertions.require(Ownership.classify(conformance, path) == "io/commands")
+            for(scope in Array("all", "libraries", "library:io/commands")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+            }
+            for(scope in Array("core", "library:html", "library:text", "library:network")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path) == false)
+            }
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") == libraryGroup("io/commands"))
+        }
+        Assertions.require(Ownership.knownOwner("io/commands"))
+        Assertions.require(Ownership.knownOwner("io") == false)
+        Assertions.signals(Error, () => Ownership.normalizeScope("library:io"))
+        // Similarly named and unregistered I/O paths acquire no ownership.
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/io/commandsx/a.protos"))
+        Assertions.signals(Error, () => Ownership.classify(conformance, "library/io/read-all-bytes-empty.protos"))
+        html: source("library/html/construction.protos")
+        commands: source("library/io/commands/streaming.protos")
+        core: source("boolean/if-true-if-false.protos")
+        plan: Array(Array(core, commands, html))
+        only: Manifest.planCases(Ownership.selectPlan("library:io/commands", conformance, plan))
+        Assertions.require((only.size() == 1) && (only[0] === commands))
+        htmlOnly: Manifest.planCases(Ownership.selectPlan("library:html", conformance, plan))
+        Assertions.require((htmlOnly.size() == 1) && (htmlOnly[0] === html))
+        libraries: Manifest.planCases(Ownership.selectPlan("libraries", conformance, plan))
+        Assertions.require((libraries.size() == 2) && (libraries[0] === commands) && (libraries[1] === html))
+        everything: Manifest.planCases(Ownership.selectPlan("all", conformance, plan))
+        Assertions.require(everything.size() == 3)
+        Assertions.require(Arrays.filter(everything, (entry) => { entry === commands }).size() == 1)
+        coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
+        Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
+    }),
     Test("every canonical ordinary owner derives its progress group name", () => {
         // Direct sources only, so the official TOML, Markdown and XML
         // subdivisions never apply; future owners are covered automatically.

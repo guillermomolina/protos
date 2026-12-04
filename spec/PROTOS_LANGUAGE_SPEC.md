@@ -30,6 +30,12 @@ The independently importable ordinary Standard Library MODULE `std:html` is
 normatively owned by [`semantics/HTML.md`](semantics/HTML.md); it introduces
 neither a Core type nor a Prelude binding nor external authority.
 
+The independently importable ordinary Standard Library MODULE
+`std:io/commands` (reusable external command descriptions and ordered byte
+pipelines over an explicitly supplied execution capability) is normatively
+owned by [`io/COMMANDS.md`](io/COMMANDS.md); it introduces neither a Core type
+nor a Prelude binding nor execution authority.
+
 Normative concurrency-domain semantics are defined by the modular specifications
 under `concurrency/`. Non-normative unresolved concurrency design notes live in
 `../docs/design/CONCURRENCY_DESIGN.md` and are not a source of observable behavior.

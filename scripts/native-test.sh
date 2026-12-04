@@ -487,6 +487,135 @@ print((killed.exited() == false) && (killed.exitCode() === null) && killed.signa
 if [[ -x /bin/sh ]]; then
     run_execution_case EXIT_STATUS 0 $'true\ntrue\ntrue' --allow-execution -e "${execution_status}"
 fi
+# LIB027: the source-backed std:io/commands library over the Native POSIX provider,
+# one independently diagnosable case per property. Importing grants nothing. The
+# sinks keep chunk references and never close; outputs after a failure-triggered
+# cleanup and statuses of stopped children are not asserted exactly.
+execution_commands_helpers='Commands: import("std:io/commands")
+sink: () => {
+    state: { chunks: Array(); size: 0; closes: 0 }
+    endpoint: null
+    endpoint = {
+        write: (value) => {
+            state.chunks = Array(...state.chunks, value)
+            state.size = state.size + value.size()
+            (() => { endpoint }).future()
+        }
+        close: () => {
+            state.closes = state.closes + 1
+            (() => { null }).future()
+        }
+    }
+    { endpoint: endpoint; state: state }
+}
+joined: (state) => {
+    answer: Encoding.UTF8.encode("")
+    for(chunk in state.chunks) {
+        for(octet in chunk) { answer.add(octet) }
+    }
+    answer
+}
+source: (chunks) => {
+    state: { index: 0 }
+    {
+        read: (maxBytes) => {
+            position: state.index
+            state.index = position + 1
+            item: null
+            if(position < chunks.size()) { item = chunks[position] }
+            (() => { item }).future()
+        }
+    }
+}
+octets: (count) => {
+    answer: Encoding.UTF8.encode("")
+    index: 0
+    while(index < count) {
+        answer.add(index.mod(256))
+        index = index + 1
+    }
+    answer
+}
+repeated: (chunk, count) => {
+    chunks: Array()
+    index: 0
+    while(index < count) {
+        chunks = Array(...chunks, chunk)
+        index = index + 1
+    }
+    chunks
+}
+cat: Commands.command("/bin/cat", [], Map(), null)
+'
+run_execution_case COMMANDS_IMPORT_DENIED 0 $'false\n2' -e "${execution_commands_helpers}
+print(context.hasSlot(\"execution\"))
+print(Commands.slotNames().size())"
+if [[ -x /bin/echo ]]; then
+    run_execution_case COMMANDS_SINGLE 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+one: sink()
+result: Commands.run(execution, [Commands.command("/bin/echo", ["one"], Map(), null)], null, one.endpoint, [null]).wait().value()
+print(result.success && (Encoding.UTF8.decode(joined(one.state)) == "one\n") && (one.state.closes == 0))'
+fi
+if [[ -x /bin/cat ]]; then
+    run_execution_case COMMANDS_BINARY_PIPELINE 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+payload: octets(4096)
+binary: sink()
+result: Commands.run(execution, [cat, cat, cat], source([payload]), binary.endpoint, [null, null, null]).wait().value()
+received: joined(binary.state)
+equal: received.size() == payload.size()
+index: 0
+while(equal && (index < payload.size())) {
+    equal = received[index] == payload[index]
+    index = index + 1
+}
+print(result.success && equal)'
+    run_execution_case COMMANDS_LARGE_TRANSFER 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+large: sink()
+result: Commands.run(execution, [cat, cat], source(repeated(octets(65536), 16)), large.endpoint, [null, null]).wait().value()
+print(result.success && (large.state.size == 16 * 65536))'
+fi
+if [[ -x /bin/ls ]]; then
+    run_execution_case COMMANDS_STDERR_NONZERO 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+out: sink()
+err: sink()
+result: Commands.run(execution, [Commands.command("/bin/ls", ["/", "/nonexistent-protos-lib027"], Map(), null)],
+    null, out.endpoint, [err.endpoint]).wait().value()
+print(result.statuses[0].exited() && (result.statuses[0].exitCode() != 0) && (result.success == false) &&
+    (result.failures.size() == 0) && (out.state.size > 0) && (err.state.size > 0) &&
+    (out.state.closes == 0) && (err.state.closes == 0))'
+fi
+if [[ -x /bin/cat && -x /usr/bin/head ]]; then
+    run_execution_case COMMANDS_EARLY_DOWNSTREAM_CLOSE 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+head: sink()
+result: Commands.run(execution, [cat, Commands.command("/usr/bin/head", ["-c", "3"], Map(), null)],
+    source(repeated(octets(65536), 16)), head.endpoint, [null, null]).wait().value()
+brokenPipe: false
+for(failure in result.failures) {
+    if((failure.phase == "transfer") && (failure.stage == 1) && (failure.stream == "stdin")) {
+        brokenPipe = IOError.handle(() => { failure.error.signal() }, (error) => { true })
+    }
+}
+print(brokenPipe && (result.success == false) && (head.state.size <= 3) && (head.state.closes == 0))'
+fi
+if [[ -x /bin/sleep ]]; then
+    run_execution_case COMMANDS_STOP_ACQUIRED 0 'true' --allow-execution -e "${execution_commands_helpers}"'
+blocker: execution.start("/bin/sleep", ["30"], Map(), null).value()
+run: null
+input: {
+    read: (maxBytes) => {
+        (() => {
+            run.stop()
+            null
+        }).future()
+        blocker.wait()
+    }
+}
+run = Commands.run(execution, [Commands.command("/bin/sleep", ["30"], Map(), null)], input, null, [null])
+stopped: run.wait().value()
+blocker.terminate().value()
+blocker.wait().value()
+print(stopped.stopped && stopped.started[0] && (stopped.success == false))'
+fi
 # Execution is independent of the guest Filesystem capability.
 run_execution_case NO_FILESYSTEM 0 'false' --allow-execution \
     -e 'print(context.hasSlot("filesystem"))'

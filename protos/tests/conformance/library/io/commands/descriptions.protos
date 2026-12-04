@@ -1,0 +1,167 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! LIB027 / D274-C1: std:io/commands public surface and command descriptions
+//! (COMMANDS.md §§1-3). Authority-free: no execution capability exists here.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Commands: import("std:io/commands")
+Fixtures: import("./Fixtures.protos")
+
+entryCount: (map) => {
+    count: 0
+    map.each((name, value) => { count = count + 1 })
+    count
+}
+
+tests: [
+    Test("exact public module export surface", () => Fixtures.scoped(() => {
+        names: Commands.slotNames()
+        Assertions.require(names.size() == 2)
+        Assertions.require(Commands.hasSlot("command"))
+        Assertions.require(Commands.hasSlot("run"))
+    })),
+    Test("import grants no execution authority and starts nothing", () => Fixtures.scoped(() => {
+        Assertions.require(context.hasSlot("execution") == false)
+        again: import("std:io/commands")
+        Assertions.require(again === Commands)
+        Assertions.require(again.slotNames().size() == 2)
+    })),
+    Test("description has exactly four frozen data slots", () => Fixtures.scoped(() => {
+        description: Commands.command("/bin/echo", Array("a"), %{"K": "V"}, "/tmp")
+        Assertions.require(description.slotNames().size() == 4)
+        for(name in Array("executable", "arguments", "environment", "workingDirectory")) {
+            Assertions.require(description.hasSlot(name))
+        }
+        Assertions.require(description.executable == "/bin/echo")
+        Assertions.require(description.workingDirectory == "/tmp")
+        Assertions.signals(Error, () => { description.executable = "/bin/cat" })
+        Assertions.signals(Error, () => { description.arguments[0] = "b" })
+        Assertions.signals(Error, () => { description.environment["K"] = "W" })
+        Assertions.signals(Error, () => { description.environment["L"] = "W" })
+    })),
+    Test("arguments are exact Strings including empty, spaces and Unicode", () => Fixtures.scoped(() => {
+        arguments: Array("", "a b", "ñ漢🙂", "$HOME", "*", "--flag=x y")
+        description: Commands.command("tool", arguments, Map(), null)
+        Assertions.require(description.arguments.size() == arguments.size())
+        index: 0
+        for(argument in arguments) {
+            Assertions.require(description.arguments[index] == argument)
+            index = index + 1
+        }
+        Assertions.require(description.workingDirectory === null)
+    })),
+    Test("empty environment stays empty without inheritance", () => Fixtures.scoped(() => {
+        description: Commands.command("tool", Array(), Map(), null)
+        Assertions.require(entryCount(description.environment) == 0)
+        complete: Commands.command("tool", Array(), %{"A": "1"; "B": ""}, null)
+        Assertions.require(entryCount(complete.environment) == 2)
+        Assertions.require(complete.environment["A"] == "1")
+        Assertions.require(complete.environment["B"] == "")
+    })),
+    Test("snapshots are independent of later caller mutation", () => Fixtures.scoped(() => {
+        arguments: Array("first")
+        environment: %{"NAME": "value"}
+        description: Commands.command("tool", arguments, environment, null)
+        arguments[0] = "changed"
+        environment["NAME"] = "changed"
+        environment["LATER"] = "added"
+        Assertions.require(description.arguments[0] == "first")
+        Assertions.require(description.environment["NAME"] == "value")
+        Assertions.require(description.environment.containsKey("LATER") == false)
+        Assertions.require(description.arguments !== arguments)
+        Assertions.require(description.environment !== environment)
+    })),
+    Test("caller-owned inputs remain mutable", () => Fixtures.scoped(() => {
+        arguments: Array("first")
+        environment: %{"NAME": "value"}
+        Commands.command("tool", arguments, environment, null)
+        arguments[0] = "second"
+        environment["OTHER"] = "x"
+        Assertions.require(arguments[0] == "second")
+        Assertions.require(environment["OTHER"] == "x")
+    })),
+    Test("invalid executable, arguments, environment and directory signal Error", () => Fixtures.scoped(() => {
+        Assertions.signals(Error, () => { Commands.command(1, Array(), Map(), null) })
+        Assertions.signals(Error, () => { Commands.command(null, Array(), Map(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", "a", Map(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", %{"a": "b"}, Map(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array("a", 1), Map(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(null), Map(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), Array(), null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), null, null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), %{1: "v"}, null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), %{"K": 1}, null) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), Map(), 1) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), Map(), false) })
+    })),
+    Test("IdentityMap environment is rejected", () => Fixtures.scoped(() => {
+        environment: IdentityMap()
+        environment["K"] = "V"
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), environment, null) })
+    })),
+    Test("every argument is required", () => Fixtures.scoped(() => {
+        Assertions.signals(Error, () => { Commands.command() })
+        Assertions.signals(Error, () => { Commands.command("tool") })
+        Assertions.signals(Error, () => { Commands.command("tool", Array()) })
+        Assertions.signals(Error, () => { Commands.command("tool", Array(), Map()) })
+        Assertions.signals(Error, () => {
+            Commands.command(executable: "tool", arguments: Array(), workingDirectory: null)
+        })
+        explicit: Commands.command("tool", Array(), Map(), null)
+        Assertions.require(explicit.workingDirectory === null)
+        named: Commands.command(
+            executable: "tool",
+            arguments: Array(),
+            environment: Map(),
+            workingDirectory: null
+        )
+        Assertions.require(named.workingDirectory === null)
+    })),
+    Test("native representability is not checked at construction", () => Fixtures.scoped(() => {
+        description: Commands.command("/bin/echo", Array("a\u{0}b"), %{"K\u{0}": "v"}, "\u{0}")
+        Assertions.require(description.arguments[0].size() == 3)
+        Assertions.require(description.workingDirectory == "\u{0}")
+    })),
+    Test("descriptions are reusable across runs", () => Fixtures.scoped(() => {
+        description: Commands.command("tool", Array("x"), %{"K": "V"}, null)
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(Fixtures.simpleSpec(Array(), Array(), 0))
+        }, null)
+        first: Commands.run(fixture.capability, Array(description), null, null, Array(null))
+        second: Commands.run(fixture.capability, Array(description, description), null, null, Array(null, null))
+        Assertions.require(first.wait().value().success)
+        Assertions.require(second.wait().value().success)
+        Assertions.require(fixture.log.starts.size() == 3)
+        for(invocation in fixture.log.arguments) {
+            Assertions.require(invocation.executable == "tool")
+            Assertions.require(invocation.arguments[0] == "x")
+            Assertions.require(invocation.environment["K"] == "V")
+            Assertions.require(invocation.workingDirectory === null)
+        }
+        Assertions.require(description.arguments[0] == "x")
+    })),
+    Test("structurally reconstructed descriptions are admitted", () => Fixtures.scoped(() => {
+        record: Fixtures.describe("tool", Array("y"))
+        fixture: Fixtures.execution((executable, arguments) => {
+            Fixtures.child(Fixtures.simpleSpec(Array(), Array(), 0))
+        }, null)
+        result: Commands.run(fixture.capability, Array(record), null, null, Array(null)).wait().value()
+        Assertions.require(result.success)
+        Assertions.require(fixture.log.arguments[0].arguments[0] == "y")
+    }))
+]
+tests.freeze()

@@ -421,6 +421,55 @@ refusal handling is a current, partial implementation measure; in a Java
 embedding that owns its `Context`, a close cannot be retried at all (see the
 Java embedding guide).
 
+## Composing commands and byte pipelines with `std:io/commands`
+
+`execution.start` is the low-level capability: one child, three raw byte
+endpoints, and your code decides who reads what. The Standard Library module
+`std:io/commands` is an ordinary composition layer above it. It does not
+replace the capability and adds no authority: you pass `execution` to it
+explicitly, and importing the module grants or starts nothing.
+
+```protos
+Commands: import("std:io/commands")
+
+sort: Commands.command("/usr/bin/sort", [], Map(), null)
+unique: Commands.command("/usr/bin/uniq", ["-c"], Map(), null)
+
+run: Commands.run(execution, [sort, unique], null, process.stdout(), [null, process.stderr()])
+result: run.wait().value()
+```
+
+A **command description** is a frozen data record (executable, argument Array,
+complete environment Map, working directory). It holds no authority and can be
+reused for many runs. `Commands.run` starts the stages from last to first,
+connects stdout of each stage to stdin of the next, and streams raw Bytes with
+one bounded chunk in flight per route; it never captures whole output and never
+converts bytes to text. There is no shell and no command-string parsing.
+
+The routes are **byte** routes. `stdin` is a `ByteReadable` (or `null` for an
+immediate EOF), `stdout` and each `stderr` entry are `ByteWritable`s (or `null`
+to drain and discard). Raw `process.stdout()` fits directly. A
+[TextReader/TextWriter](#textreader-and-textwriter-are-explicit-layers) is not a
+byte endpoint and cannot be a route; encode or decode text at an explicit
+boundary of your application, around conforming byte endpoints. The pipeline
+never decodes. The endpoints you pass
+are **borrowed**: the run never closes, flushes or shuts them down. The child
+endpoints are owned by the run and closed by it.
+
+`run.wait()` answers a fresh Future of one frozen result (`started`,
+`statuses`, `failures`, `cancelledOperations`, `error`, `stopped`, `success`);
+cancelling that Future only stops observing. `run.stop()` asks every child to
+terminate and closes the run's child endpoints without waiting. A nonzero exit
+or a signal is reported as data in `statuses`. Every required operation is
+watched on its own, so any failure stops the run without waiting for an
+unrelated route; an unexpected Error (including a value that breaks the byte
+protocol) fails the run instead of producing a result. A stopped or failed
+pipeline may not deliver every byte already written. A child's exit is not EOF, and a
+descendant that keeps a pipe open can delay completion. The children stay under
+the Process custody described above. See the
+[I/O helpers guide](library/io.md#external-commands-and-byte-pipelines-stdiocommands)
+and [`COMMANDS.md`](../../spec/io/COMMANDS.md).
+
 ## Process authority can be delegated to another Actor
 
 Creating another Actor does not implicitly inherit the Process capability.

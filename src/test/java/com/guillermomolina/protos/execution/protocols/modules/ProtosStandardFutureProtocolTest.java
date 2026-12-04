@@ -187,6 +187,111 @@ class ProtosStandardFutureProtocolTest {
                 "cancelling the waiter must not cancel its observed dependency");
     }
 
+    @Test
+    void thenCreatedDuringTerminationCleanupNeverRunsTransform() throws Exception {
+        ProtosPrelude prelude = core();
+        ProtosActor actor =
+                new ProtosActor(new ProtosObjectValue(ProtosObjectValue.rootObject()));
+        assertTrue(actor.markReady());
+
+        ProtosActorExecutionDomain domain = actor.executionDomain();
+        ProtosActivation activation =
+                prelude.newModuleActivation(
+                        actor.moduleState(),
+                        null,
+                        prelude.newExecutionContext(),
+                        domain);
+
+        ProtosFutureValue pending =
+                new ProtosFutureValue(prelude.futurePrototype(), domain);
+        ProtosFutureValue ready =
+                new ProtosFutureValue(prelude.futurePrototype(), domain);
+        ready.resolve(ProtosNullValue.INSTANCE, activation);
+
+        activation.context().createLocalSlot("pending", pending);
+        activation.context().createLocalSlot("ready", ready);
+
+        ProtosFutureValue producer = assertInstanceOf(
+                ProtosFutureValue.class,
+                eval(prelude, activation, """
+                        transforms: 0
+                        observed: 0
+                        destinations: { first: null; second: null }
+
+                        (() => {
+                            (() => {
+                                pending.value()
+                            }).ensure(() => {
+                                destinations.first = pending.then((value) => {
+                                    transforms = transforms + 1
+                                    value
+                                })
+                                Cancelled.handle(() => {
+                                    destinations.first.value()
+                                }, (error) => {
+                                    observed = observed + 1
+                                    null
+                                })
+
+                                destinations.second = ready.then((value) => {
+                                    transforms = transforms + 1
+                                    value
+                                })
+                                Cancelled.handle(() => {
+                                    destinations.second.value()
+                                }, (error) => {
+                                    observed = observed + 1
+                                    null
+                                })
+                                null
+                            })
+                        }).future()
+                        """));
+
+        assertTrue(ProtosTestExecutionSupport.dispatchOne(domain));
+        assertEquals(
+                ProtosTask.State.SUSPENDED,
+                producer.producerTask().orElseThrow().state());
+
+        actor.requestTerminationForRuntime();
+        assertEquals(
+                ProtosActor.LifecycleState.TERMINATING,
+                actor.lifecycleState());
+
+        for (int step = 0;
+                step < 32 && actor.lifecycleState() != ProtosActor.LifecycleState.TERMINATED;
+                step++) {
+            assertTrue(ProtosTestExecutionSupport.dispatchOne(domain));
+        }
+
+        assertEquals(ProtosActor.LifecycleState.TERMINATED, actor.lifecycleState());
+        assertEquals(ProtosFutureValue.State.CANCELLED, producer.state());
+
+        ProtosObjectValue destinations = assertInstanceOf(
+                ProtosObjectValue.class,
+                activation.context().readLocalSlot("destinations").orElseThrow());
+
+        for (String name : java.util.List.of("first", "second")) {
+            ProtosFutureValue destination = assertInstanceOf(
+                    ProtosFutureValue.class,
+                    destinations.readLocalSlot(name).orElseThrow());
+            assertEquals(ProtosFutureValue.State.CANCELLED, destination.state());
+        }
+
+        assertEquals(ProtosFutureValue.State.PENDING, pending.state());
+        assertEquals(ProtosFutureValue.State.RESOLVED, ready.state());
+        assertEquals(
+                "0",
+                com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(
+                        activation.context().readLocalSlot("transforms").orElseThrow()));
+        assertEquals(
+                "2",
+                com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(
+                        activation.context().readLocalSlot("observed").orElseThrow()));
+        assertEquals(0, domain.liveTaskCount());
+        assertFalse(ProtosTestExecutionSupport.dispatchOne(domain));
+    }
+
     // Success ordering and empty-input behavior already have executable Protos
     // conformance. Retain only deterministic failure-frontier and exact Error identity.
     @Test

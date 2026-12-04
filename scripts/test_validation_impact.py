@@ -390,6 +390,18 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual("SELECTIVE", data["validation_impact"])
         self.assertEqual(["html", "http", "uri"], data["library_validation"])
 
+    def test_io_commands_library_ownership(self):
+        for path in ("protos/lib/io/commands/module.protos",
+                     "protos/lib/io/commands/internal/Run.protos",
+                     "protos/tests/conformance/library/io/commands/streaming.protos"):
+            self.assertEqual("io/commands", IMPACT.library_owner(path))
+            data = IMPACT.classify_paths([path], top_level_closure=True).to_dict()
+            self.assertEqual("SELECTIVE", data["validation_impact"])
+            self.assertEqual(["io/commands"], data["library_validation"])
+            IMPACT.validate_requirements(data)
+        self.assertIsNone(IMPACT.library_owner("protos/lib/io/files/module.protos"))
+        self.assertIsNone(IMPACT.library_owner("protos/lib/io/commandsx/module.protos"))
+
     def test_core_closure_does_not_require_unrelated_libraries(self):
         data = IMPACT.classify_paths(["protos/lib/core/Object.protos"], top_level_closure=True).to_dict()
         self.assertEqual("CORE", data["validation_impact"])

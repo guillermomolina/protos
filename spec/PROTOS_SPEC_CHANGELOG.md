@@ -23,6 +23,19 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.525] - 2026-12-03
+
+### D274-C1 / LIB027 — Standard Library external commands and byte pipelines
+
+- Establish `io/COMMANDS.md` as the primary normative owner of the ordinary `std:io/commands` MODULE: exactly `command` and `run`, and a live run handle with exactly `wait` and `stop`.
+- Require explicit execution authority: importing creates no capability, child, Task or pending operation, and a run uses only the execution capability passed to it.
+- Define immutable, reusable command descriptions: frozen data records snapshotting the executable, a String argument Array, a complete String-to-String environment Map without inheritance and a nullable working directory; native admission stays with `execution.start`.
+- Define ordered streaming pipelines: reverse sequential launch, one outstanding operation per route, bounded chunk retention, exact Bytes forwarding, EOF closes of owned child endpoints, and child exit distinct from EOF.
+- Define borrowed endpoint ownership: supplied stdin, stdout and stderr endpoints are never probed, closed, flushed or shut down.
+- Define independent wait observations and an explicit, idempotent, non-waiting stop that cancels pending starts and transfers, requests termination and closes acquired endpoints before awaiting outcomes, including recovery of a late committed child.
+- Define the deterministic frozen result (`started`, `statuses`, `failures`, `cancelledOperations`, `error`, `stopped`, `success`), failure versus genuine cancellation, and record ordering independent of the triggering failure.
+- Define structured cancellation under `ensure` with abnormal observation through downstream continuations, preserving ordinary unwind semantics and existing Process custody; add the normative owner reference in `PROTOS_LANGUAGE_SPEC.md` and a navigation cross-reference in `io/EXTERNAL_PROCESS.md` §10 without changing its semantics.
+
 ## [0.1.524] - 2026-12-03
 
 ### D273-C2-R1 / I192 — Safe social metadata admission in std:html

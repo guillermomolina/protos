@@ -62,7 +62,7 @@ is not a module; import `std:datetime/date`, `std:datetime/instant`, and so on.
 | [TOML](toml.md) | `std:toml/toml` | TOML 1.1 (default) and 1.0 semantic parsing, temporal nodes and canonical encoding |
 | [CSV](csv.md) | `std:csv/csv` | String-field rows, quoting, incremental row parsing and borrowed text adapters |
 | [URI references](uri.md) | `std:uri` | RFC 3986 parsing, formatting and reference resolution without network access |
-| [I/O helpers](io.md) | `std:io/files`, `std:io/process_streams`, `std:io/buffered_reader`, `std:io/buffered_writer` | Whole-file helpers over a granted Filesystem, borrowing Process text streams, and buffered byte wrappers |
+| [I/O helpers](io.md) | `std:io/files`, `std:io/process_streams`, `std:io/buffered_reader`, `std:io/buffered_writer`, `std:io/commands` | Whole-file helpers over a granted Filesystem, borrowing Process text streams, buffered byte wrappers, and external commands and byte pipelines over an explicitly passed execution grant |
 | [Tests and assertions](../tools/test-tool.md#writing-tests-with-stdtesttest-and-stdtestassertions) | `std:test/test`, `std:test/assertions` | `Test(name, body)` values, `Assertions.require`, `Assertions.signals` and `AssertionFailure` |
 | [Array algorithms](../05-values-identity-equality-and-collections.md#core-collections-and-standard-library-algorithms-are-different-layers) | `std:collections/array` | Copy/edit operations `append`, `concat`, `slice`, `insertAt`, `removeAt`, `reverse` that answer new Arrays, and `sort` with a default `<` comparator |
 | [Directed Integer ranges](../05-values-identity-equality-and-collections.md#directed-integer-ranges) | `std:collections/range` | Compatibility module re-exporting the Core Prelude `Range` and `InvertedRange` prototypes, with `each`, `eachStep`, `invert`, and `reverse` over unbounded Integers |
@@ -115,8 +115,8 @@ The guides describe the **current `main` source**. The most recent published
 distribution is 0.4.252. Everything listed above is in that distribution
 except the following, which were added on `main` afterwards and will first ship
 in the next distribution: `std:xml/xml`, `std:html` (including its social
-metadata vocabulary), and the `std:source/lexer`, `std:source/highlight` and
-`std:source/parser` modules. Source analysis initially existed in later
+metadata vocabulary), `std:io/commands`, and the `std:source/lexer`,
+`std:source/highlight` and `std:source/parser` modules. Source analysis initially existed in later
 main revisions as the former first-party `protos-source` package before
 moving into the Standard Library. The core Timing
 capability (`--allow-timing`) is likewise newer than 0.4.252.

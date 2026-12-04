@@ -336,6 +336,11 @@ library/html/uri-admission.protos	suite-native	-
 library/html/social-metadata.protos	suite-native	-
 library/html/limits.protos	suite-native	-
 library/html/stress.protos	suite-native	-
+library/io/commands/descriptions.protos	suite-native	-
+library/io/commands/admission.protos	suite-native	-
+library/io/commands/streaming.protos	suite-native	-
+library/io/commands/results.protos	suite-native	-
+library/io/commands/cancellation.protos	suite-native	-
 library/source/LexerContract.protos	suite-native	-
 library/source/LexerRecognition.protos	suite-native	-
 library/source/LexerRecovery.protos	suite-native	-

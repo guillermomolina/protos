@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.273-SNAPSHOT
+
+- **LIB027.** Implement D274-C1 `std:io/commands` entirely in Protos: frozen reusable command descriptions (`command`) and ordered byte pipelines (`run`) over an explicitly supplied external-execution capability, started last to first, with borrowed stdin/stdout/per-stage stderr endpoints, bounded validated byte pumps, independent exit and initial stdin-close observation, an operation ledger, explicit `stop()`, guarded cleanup on cancellation and a frozen result (started, statuses, failures, cancelled operations, error, stopped, success). No shell, no inherited environment, no text conversion and no production Java changes.
+- Add `spec/io/COMMANDS.md` (specification 0.1.525) and cross-reference it from `EXTERNAL_PROCESS.md`; add the I/O library guide section, guide chapter 11 text, tutorial `12-system-resources/09-external-commands.protos` and the `external-command`/`byte-pipeline` examples.
+- Add command-library conformance (descriptions, admission, streaming, results, cancellation), JVM integration, custody, CLI and Native regressions, and register the `io/commands` test owner in repository test selection and validation impact.
+
 ## 0.4.272-SNAPSHOT
 
 - **PERF052.** Rewrite `std:crypto/sha256` compression in ordinary Protos with scalar `while` loops, scalar chaining and working variables, one message schedule per digest and inline sigma/choose/majority bitwise expressions, removing the per-block schedule allocation, recursive block traversal and per-round helper closures while preserving validation, snapshot, padding, result ownership and digests.
