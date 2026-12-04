@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -445,6 +446,8 @@ final class ProtosI115BytesDirectOperationTest {
                     index = index + 1
                 }
                 ok = ok && (hits == 16) && (a.size() == 32) && (b.size() == 48)
+                a.add = (value) => { hits = hits + 1; value + 4000 }
+                ok = ok && (send(a, 1) == 4001) && (composed(a, 2) == 4002)
                 a.removeSlot("add")
                 ok = ok && (send(a, 0) == 0) && (composed(a, 255) == 255)
                 factory.add: (value) => { hits = hits + 1; value + 2000 }
@@ -453,13 +456,20 @@ final class ProtosI115BytesDirectOperationTest {
                 factory.removeSlot("add")
                 ordinary: { add: (value) => { value + 3000 } }
                 ok = ok && (send(ordinary, 1) == 3001) && (composed(ordinary, 2) == 3002)
-                ok && (send(a, 1) == 1) && (composed(b, 2) == 2) && (hits == 18)
+                ok && (send(a, 1) == 1) && (composed(b, 2) == 2) && (hits == 20)
                 """));
     }
 
     @Test
     void appendSelectionFollowsArgumentEvaluationAndExtractedMethodsKeepTheirSelection() {
         assertTrue(evalBoolean(SOURCE + """
+                send: (b, argument) => { b.add(argument()) }
+                ordinaryArgument: () => { 1 }
+                index: 0
+                while(index < 32) {
+                    send(source, ordinaryArgument)
+                    index = index + 1
+                }
                 saved: source.add
                 hits: 0
                 argument: () => {
@@ -467,12 +477,12 @@ final class ProtosI115BytesDirectOperationTest {
                     7
                 }
                 // D237 ordinary sends evaluate their arguments before selection.
-                result: source.add(argument())
-                ok: (result == 1007) && (hits == 1) && (source.size() == 4)
+                result: send(source, argument)
+                ok: (result == 1007) && (hits == 1) && (source.size() == 36)
                 // The extracted method was selected before this argument runs.
-                ok = ok && (saved(8) == 8) && (source[4] == 8)
+                ok = ok && (saved(8) == 8) && (source[36] == 8)
                 source.removeSlot("add")
-                ok && (source.add(9) == 9) && (source[5] == 9)
+                ok && (source.add(9) == 9) && (source[37] == 9)
                 """));
     }
 
@@ -480,6 +490,11 @@ final class ProtosI115BytesDirectOperationTest {
     void redefinedAppendCanSuspendAndKeepsItsEffectsAndReturnHome() {
         assertTrue(evalBoolean(SOURCE + """
                 send: (receiver, value) => { receiver.add(value) }
+                index: 0
+                while(index < 32) {
+                    send(source, 1)
+                    index = index + 1
+                }
                 hits: 0
                 source.add: (value) => {
                     hits = hits + 1
@@ -488,9 +503,9 @@ final class ProtosI115BytesDirectOperationTest {
                     0
                 }
                 result: (() => { send(source, 7) }).future().value()
-                ok: (result == 107) && (hits == 1) && (source.size() == 4)
+                ok: (result == 107) && (hits == 1) && (source.size() == 36)
                 source.removeSlot("add")
-                ok && (send(source, 255) == 255) && (source[4] == 255)
+                ok && (send(source, 255) == 255) && (source[36] == 255)
                 """));
     }
 
@@ -533,6 +548,27 @@ final class ProtosI115BytesDirectOperationTest {
                 }
                 assertTrue(root == session.prepareTopLevel(function)
                         .hostExecutableForTesting().target.getRootNode());
+
+                var selections = root.getBytecodeNode().getInstructionsAsList().stream()
+                        .filter(i -> i.getName().startsWith("c.GetMethod"))
+                        .toList();
+                assertEquals(1, selections.size(), function);
+                Object selectionNode = null;
+                for (var argument : selections.get(0).getArguments()) {
+                    if (argument.getKind().name().equals("NODE_PROFILE")) {
+                        selectionNode = argument.asCachedNode();
+                        break;
+                    }
+                }
+                assertTrue(selectionNode != null, function);
+                var cacheField = selectionNode.getClass().getDeclaredField("bytesInherited_cache");
+                cacheField.setAccessible(true);
+                Object entry = cacheField.get(selectionNode);
+                assertTrue(entry != null, function + ": cached Bytes inherited selection installed");
+                var selectionField = entry.getClass().getDeclaredField("selection_");
+                selectionField.setAccessible(true);
+                var selection = (ProtosValueLookup.StructuralSelection) selectionField.get(entry);
+                assertTrue(selection.isValid(), function);
 
                 boolean binary = function.equals("send");
                 String operation = binary

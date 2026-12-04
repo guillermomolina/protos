@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosFloatValue;
@@ -74,6 +75,9 @@ import com.oracle.truffle.api.strings.TruffleString;
  *       selector. One structural selection from the receiver's direct parent
  *       is shared by every receiver with this Shape and that exact parent;
  *       its home is the real owner.
+ *   <li>{@link #doBytesOwn}, {@link #doBytesInherited}: Shape-backed Bytes
+ *       receivers, with independent caches and the same own-slot reads,
+ *       parent identity checks and binding as the ordinary receiver entries.
  *   <li>{@link #doLong}, {@link #doDouble}, {@link #doFloatValue},
  *       {@link #doString}: a SmallInteger, Float or String receiver, selected from the prototype of the
  *       observing Prelude's FROZEN binding, cached per Prelude identity and
@@ -92,7 +96,7 @@ import com.oracle.truffle.api.strings.TruffleString;
  * <p>The complete ordinary selection ({@link #select}) is reached through
  * one general entry per receiver family, each delimited by the same
  * representation guard as its cached entries: Shape-backed ordinary objects
- * ({@link #doObjectGeneral}), Long-backed SmallInteger ({@link #doLongGeneral}), Double-backed Float
+ * ({@link #doObjectGeneral}), Shape-backed Bytes ({@link #doBytesGeneral}), Long-backed SmallInteger ({@link #doLongGeneral}), Double-backed Float
  * ({@link #doDoubleGeneral}), represented Float
  * ({@link #doFloatValueGeneral}), String ({@link #doStringGeneral}),
  * Boolean and null ({@link #doRootDelegatedGeneral}), and every remaining
@@ -190,6 +194,58 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
         return bindSelected(
                 frame, cachedSelector, receiver, root, selection,
                 frozen ? frozenSelected : selection.read());
+    }
+
+    /* Bytes owns independent caches while sharing ordinary selection and binding. */
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "receiver.usesObjectStorageForRuntime()",
+                "cachedShape.check(receiver)",
+                "getter != null",
+                "getter.accepts(receiver)"
+            },
+            limit = "3")
+    @ForceQuickening
+    static Object doBytesOwn(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosBytesValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("receiver.getShape()") Shape cachedShape,
+            @Cached("ownGetter(cachedShape, cachedSelector)") PropertyGetter getter) {
+        return doOwn(frame, selector, direct, receiver, root, cachedSelector, cachedShape, getter);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "receiver.usesObjectStorageForRuntime()",
+                "receiverShape.check(receiver)",
+                "selection != null",
+                "hasSelectionParent(receiver, selection)",
+                "frozen || selection.isValid()"
+            },
+            limit = "3")
+    @ForceQuickening
+    static Object doBytesInherited(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosBytesValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("receiver.getShape()") Shape receiverShape,
+            @Cached("selectInherited(receiver, cachedSelector)") StructuralSelection selection,
+            @Cached("allOwnersFrozen(selection)") boolean frozen,
+            @Cached("frozenValue(frozen, selection)")
+                    Object frozenSelected) {
+        return doInherited(frame, selector, direct, receiver, root, cachedSelector,
+                receiverShape, selection, frozen, frozenSelected);
     }
 
     /*
@@ -373,6 +429,18 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
         return selectComplete(frame, selector, receiver, root);
     }
 
+    /* A Shape-backed Bytes receiver no cached entry admits. */
+    @Specialization(guards = "receiver.usesObjectStorageForRuntime()")
+    @InliningCutoff
+    static Object doBytesGeneral(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosBytesValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root) {
+        return selectComplete(frame, selector, receiver, root);
+    }
+
     /* A SmallInteger receiver no cached entry admits. */
     @Specialization(guards = "isLong(receiver)")
     @ForceQuickening
@@ -496,7 +564,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
 
     /*
      * Classifies only which general entry owns the receiver: true for every
-     * receiver outside the Shape-backed ordinary, SmallInteger, Float,
+     * receiver outside the Shape-backed ordinary and Bytes, SmallInteger, Float,
      * String and root-delegated families. It decides no delegation.
      */
     static boolean isOtherRepresentation(Object receiver) {
@@ -507,7 +575,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
                 || isRootDelegated(receiver)) {
             return false;
         }
-        return !(isOrdinaryObject(receiver)
+        return !((isOrdinaryObject(receiver) || receiver instanceof ProtosBytesValue)
                 && ((ProtosObjectValue) receiver).usesObjectStorageForRuntime());
     }
 
@@ -546,6 +614,10 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     /* Specialization time only: null when the receiver owns the selector. */
     @TruffleBoundary
     static StructuralSelection selectInherited(Object receiver, TruffleString selector) {
+        if (receiver instanceof ProtosBytesValue bytes) {
+            return ProtosBytecodeRootNode.StandardIndexedSelectionNode.selectInherited(
+                    bytes, bytes.getShape(), selectorName(selector));
+        }
         return ProtosValueLookup.selectInheritedStructural(receiver, selectorName(selector));
     }
 

@@ -1046,6 +1046,93 @@ final class ProtosPerf038ITerminalMethodSendTest {
         System.out.println("PERF044_A8_R1_GENERAL_FIRST_OBJECTS=PASS");
     }
 
+    /** Bytes shares structural selection by Shape and parent, while keeping receiver-owned storage. */
+    @Test
+    void bytesInheritedSelectionSharesShapeAndGuardsParentAndMutableOwners() throws Exception {
+        withCore(module -> {
+            evaluate("""
+                    standardFactory: Encoding.UTF8.encode("").parent()
+                    factory: standardFactory {}
+                    otherFactory: standardFactory { add: (value) => { value + 1000 } }
+                    left: factory()
+                    right: factory()
+                    stranger: otherFactory()
+                    run: (r, n) => { r.add(n) }
+                    """, "bytes-selection-define.protos", module);
+            enterCachedTier("run", module);
+            assertSame(object("left", module).getShape(), object("right", module).getShape());
+            assertSame(object("left", module).getShape(), object("stranger", module).getShape());
+            for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                assertInteger(i, evaluate("run(left, " + i + ")", "bytes-left.protos", module));
+                assertInteger(i + 1, evaluate("run(right, " + (i + 1) + ")", "bytes-right.protos", module));
+                assertInteger(i + 1000, evaluate("run(stranger, " + i + ")", "bytes-stranger.protos", module));
+            }
+            List<Object> entries = getMethodEntries("run", module, "doBytesInherited");
+            assertEquals(2, entries.size(), "one entry per exact parent, shared by compatible receivers");
+            for (Object entry : entries) {
+                var selection = inheritedSelection(entry);
+                if (selection.origin() == object("factory", module)) {
+                    assertNotSame(object("factory", module), selection.home(),
+                            "the inherited standard behavior keeps its actual owner");
+                } else {
+                    assertSame(object("otherFactory", module), selection.origin());
+                    assertSame(object("otherFactory", module), selection.home());
+                }
+                assertEquals(false, field(entry, "frozen_"), "mutable parent cannot cache a value");
+            }
+            assertSame(Boolean.TRUE, evaluate("""
+                    (left.size() == right.size()) && (left[0] == 0) &&
+                        (right[0] == 1) && (stranger.size() == 0)
+                    """, "bytes-independent-storage.protos", module));
+            evaluate("otherFactory.add = (value) => { value + 2000 }",
+                    "bytes-parent-replace.protos", module);
+            assertInteger(2001, evaluate("run(stranger, 1)", "bytes-parent-current.protos", module));
+            evaluate("factory.add: (value) => { value + 3000 }", "bytes-parent-shadow.protos", module);
+            assertInteger(3001, evaluate("run(right, 1)", "bytes-parent-shadowed.protos", module));
+            evaluate("factory.add = (value) => { value + 4000 }", "bytes-parent-update.protos", module);
+            assertInteger(4001, evaluate("run(left, 1)", "bytes-parent-updated.protos", module));
+            evaluate("factory.removeSlot(\"add\")", "bytes-parent-remove.protos", module);
+            assertInteger(2, evaluate("run(right, 2)", "bytes-parent-restored.protos", module));
+            evaluate("left.add: (value) => { value + 5000 }", "bytes-own-define.protos", module);
+            assertInteger(5001, evaluate("run(left, 1)", "bytes-own-selected.protos", module));
+            assertFalse(getMethodEntries("run", module, "doBytesOwn").isEmpty());
+            evaluate("left.add = (value) => { value + 6000 }", "bytes-own-replace.protos", module);
+            assertInteger(6001, evaluate("run(left, 1)", "bytes-own-current.protos", module));
+            evaluate("left.removeSlot(\"add\")", "bytes-own-remove.protos", module);
+            assertInteger(3, evaluate("run(left, 3)", "bytes-own-restored.protos", module));
+        });
+    }
+
+    /** General and ordinary traffic cannot consume another receiver family's cache budget. */
+    @Test
+    void bytesAndOrdinarySelectionFamiliesInstallIndependently() throws Exception {
+        for (boolean bytesFirst : List.of(false, true)) {
+            withCore(module -> {
+                evaluate("""
+                        bytes: Encoding.UTF8.encode("")
+                        ordinary: { add: (value) => { value + 1000 } }
+                        base: { add: (value) => { value + 2000 } }
+                        heir: base {}
+                        run: (r, n) => { r.add(n) }
+                        """, "bytes-families-define.protos", module);
+                enterCachedTier("run", module);
+                if (bytesFirst) {
+                    assertInteger(1, evaluate("run(bytes, 1)", "bytes-family-first.protos", module));
+                }
+                assertSame(errorPrototype("SlotNotFound", module), errorParent(
+                        () -> evaluate("run(" + BIG + ", 1)", "bytes-family-general.protos", module)));
+                for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                    assertInteger(1001, evaluate("run(ordinary, 1)", "bytes-family-own.protos", module));
+                    assertInteger(2001, evaluate("run(heir, 1)", "bytes-family-inherited.protos", module));
+                    assertInteger(1, evaluate("run(bytes, 1)", "bytes-family-bytes.protos", module));
+                }
+                assertEquals(1, getMethodEntries("run", module, "doBytesInherited").size());
+                assertEquals(1, getMethodEntries("run", module, "doOwn").size());
+                assertEquals(1, getMethodEntries("run", module, "doInherited").size());
+            });
+        }
+    }
+
     /** An installed entry stays installed and authoritative across another family's complete selection. */
     @Test
     void installedEntrySurvivesAnotherFamilyCompleteSelection() throws Exception {

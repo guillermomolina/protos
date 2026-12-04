@@ -8,6 +8,13 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.282-SNAPSHOT
+
+- Add independent own-slot and inherited method-selection caches for Shape-backed Bytes receivers, reusing ordinary selection and binding while guarding exact parent identity and mutable owners.
+- Extend Bytes dispatch regressions for shared Shapes, distinct parents, independent receiver storage, slot replacement and removal, argument-before-selection ordering, extracted methods, suspension and independent cache budgets across receiver families.
+- Refresh the generated cached-dispatch BCI partial-evaluation topology baseline for Bytes method specializations, updated instruction lengths and the structured ErrorHandler operation, preserving strict rejection of risky and unknown transitions.
+- Remove the explicit 256 MiB limit from the development container's `/tmp` tmpfs mount.
+
 ## 0.4.281-SNAPSHOT
 
 - **PERF050.** Optimize existing isolated value-transfer representations across Actor, isolated parallel execution and detached execution: copy logical Bytes directly into independent storage and transfer primitive Arrays through distinct published generations sharing protected primitive backing with existing copy-on-write detachment.
