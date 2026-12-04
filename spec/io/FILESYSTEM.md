@@ -771,6 +771,160 @@ hashes, package stores, VCS behavior, registry acquisition, archive formats, or
 implicit network access. Whether Protos should later offer a guest-visible
 capture facility is outside Core v0.1 and requires a new design decision.
 
+### 20.5 Standard Library file and tree operations (`std:io/files`, D276-L2-R1)
+
+`std:io/files` is a Standard Library module, not Core. It adds no Filesystem
+selector, Prelude binding, Error category, permission flag or authority model,
+and importing it acquires no Filesystem, Process or other grant. Every
+operation receives each Filesystem capability and Path explicitly. Its module
+surface is exactly the four whole-file operations `readAllBytes`,
+`writeAllBytes`, `readAllText` and `writeAllText`, whose contracts are
+unchanged, and the fourteen operations of this section.
+
+**Argument admission.** A Filesystem argument must be a genuine
+host-provisioned Filesystem capability and a Path argument a genuine Path
+(§20.2); an object that delegates to or imitates either is not admitted.
+Boolean options must be exactly `true` or `false`; `maxDepth`, `maxEntries`
+and a non-null `maxBytes` must be nonnegative exact Integers. Every operation
+answers a fresh Future; an inadmissible argument fails it with a fresh
+`InvalidIOArgument` before any Filesystem observation or effect. As for
+`writeAllBytes` and `writeAllText`, the Bytes snapshot of `writeNewBytes` and
+the encoding of `writeNewText` happen synchronously, before the Future is
+created, so an `EncodingError` or invalid Bytes value signals before any
+effect and no default Encoding exists.
+
+**Provider guarantees.** Beyond the Core surface, these operations require
+the capability's own provider to guarantee: metadata of the exact entry
+selected by confined no-follow resolution, distinguishing proven absence from
+failure; strict regular-file reads that never follow or substitute a final
+link; exclusive creation of one directory or one regular file; and confined
+removal of one exact entry. Observation operations (`metadata`, the
+predicates, `walk`, `glob`, the source side of `copy` and `copyTree`) require
+the first two; mutating operations additionally require the others. When the
+provider of an otherwise admitted capability cannot guarantee a required
+contract, the operation fails with a fresh `IOError` before any effect; no
+weaker lexical, pathname or host-path fallback is used. A provider's ability
+is a property of its implementation and is never inferred from an incidental
+host flag. In this revision the kernel-confined read-write grant (§20.1)
+provides every guarantee, a host-provisioned captured Filesystem (§20.4)
+provides only the observation guarantees, and other providers provide none.
+
+**Metadata.** `metadata(fs, path)` answers `null` only when the entry is proven
+absent at the exact final name. Otherwise it answers a fresh frozen ordinary
+object with exactly the slots `kind`, `size`, `modifiedEpochNanoseconds` and
+`accessedEpochNanoseconds`. `kind` is `"regular"`, `"directory"`, `"link"` or
+`"other"`, describing the entry itself: a final link is never followed. `size`
+is the nonnegative byte size of a regular file and `null` for every other
+kind. Each timestamp is the exact Integer `seconds * 1000000000 + nanoseconds`
+of the provider's native timestamp, which may be negative or exceed the range
+of a 64-bit integer, or `null` when the provider has none. An intermediate
+component that is not a directory, a link anywhere in the Path, a confinement
+or permission refusal, an invalid name, revocation and every other failure
+that does not prove absence fail the Future with `IOError`; they never answer
+`null`. An observation describes the entry selected at that moment; a later
+rename does not change what was observed, and no later operation may assume
+it selects the same entry.
+
+`exists`, `isFile`, `isDirectory` and `isLink` answer canonical Booleans
+computed from one `metadata` observation and propagate its failures. A link
+to a directory is a link, not a directory.
+
+**Exclusive creation.** `createDirectory(fs, path, existOk: false)` creates
+exactly one directory at a non-empty `path` and answers `fs`; parents are
+never created and the grant root is never created. When the name is already
+occupied by an entry of any kind, it fails with `IOError` unless `existOk` is
+`true` and a fresh `metadata` observation then finds an actual directory; any
+other failure is never reinterpreted as an occupied name.
+`createDirectories(fs, path)` applies `createDirectory` with `existOk: true` to
+each non-empty component prefix of `path` in order, starting from
+`Path.relative()`, and answers `fs`; for the empty Path it only requires the
+root to be a directory. `writeNewBytes(fs, path, bytes)` and
+`writeNewText(fs, path, text, encoding)` create a new regular file exclusively
+and write the snapshot sequentially in bounded chunks, each awaited before the
+next and never retried, and answer `fs`. An existing entry of any kind fails
+the operation unchanged.
+
+**Copying.** `copy(sourceFs, source, targetFs, target, maxBytes: null)` reads
+the existing regular file `source` strictly and writes a regular file created
+exclusively at `target`, sequentially in bounded chunks, and answers the exact
+Integer number of bytes copied. A source whose content would exceed `maxBytes`
+fails the operation with `IOError`; no byte beyond the budget is written.
+`copyTree(sourceFs, source, targetFs, target, maxDepth: 256,
+maxEntries: 1000000, maxBytes: null)` requires `source` to be a directory and,
+when both capabilities are the same, rejects with `InvalidIOArgument` a
+`target` equal to `source` or below it by exact components. Before any
+destination effect it builds a bounded plan of the source tree, admitting only
+directories and regular files and recording relative component sequences; a
+link or other entry fails the plan with `IOError`. It then creates `target`
+and every planned directory exclusively, parents before children, and copies
+every planned regular file as by `copy` against the remaining aggregate
+`maxBytes`, decreased by the bytes actually copied, and answers `targetFs`. An
+existing destination is never merged. Neither operation copies metadata,
+overwrites, deletes, rolls back or retries.
+
+**Traversal.** `removeTree(fs, path, maxDepth: 256, maxEntries: 1000000)`,
+`walk(fs, root, visit, maxDepth: 256, maxEntries: 1000000)` and
+`glob(fs, root, pattern, maxDepth: 256, maxEntries: 1000000)` traverse with
+exact Integer budgets: the root has depth zero, each directory child one more
+than its parent, and the root and every encountered entry count against
+`maxEntries`. An entry deeper than `maxDepth` or a count above `maxEntries`
+fails the operation with `IOError`; a traversal is never silently truncated.
+Only entries observed as directories are descended into, through a confined
+`entries` observation of their exact Path; links and other entries are never
+followed. Child Paths are built from exact listed component names. A missing
+entry during traversal is a failure, not a skip.
+
+`removeTree` refuses the grant root, removes every entry below `path` before
+its directory, each exact entry through the confined `remove` of §20.3 (a link
+is removed as itself), and answers `fs`. It has no force, missing-ok or
+rollback mode. `walk` calls `visit(path, kind)` directly in the same Task for
+the root and then every descendant in preorder and answers `fs`. Before
+traversal, `visit` must satisfy the ordinary callability inspection contract
+in `../semantics/CALLABLES.md`; a non-invokable argument fails with
+`InvalidIOArgument`. Each visited entry is observed before invoking the
+callback. `visit` must answer exactly `true` to continue or `false` to stop
+at once successfully; any
+other result, including a Future, fails the operation with
+`InvalidIOArgument`, and an Error signalled by `visit` propagates unchanged.
+
+`glob` answers a fresh Array of every descendant Path of the directory `root`
+matched by `pattern`, each exactly once, never `root` itself, in no specified
+order. `pattern` must be a nonempty String of `/`-separated components, each
+nonempty and neither `.` nor `..`, without backslash, colon or NUL; any other
+value fails with `InvalidIOArgument`. Inside one component `*` matches zero or
+more Unicode scalars and `?` exactly one; a component that is exactly `**`
+matches zero or more whole components. Every other scalar, including `[`,
+`]` and a leading `.`, is literal: there are no bracket expressions, escapes,
+case folding, hidden-name rules or regular expressions. Matching one component
+costs at most the product of the pattern and name lengths, never exponential
+backtracking, and a directory below which no remaining pattern position could
+match is not read.
+
+**Partial progress and custody.** Multi-step operations are not atomic: after
+a failure or cancellation, completed directory creations, written chunks,
+copied files and removals remain, and nothing is rolled back, retried or
+deleted by pathname. Every File acquired by an operation is closed by it; when
+cancellation or failure wins while an acquisition is pending, the operation
+retains and observes that acquisition and closes a late File. These
+operations observe a live namespace: they provide no tree snapshot, no stable
+entry identity across observations, no alias detection across capabilities
+and no transaction; concurrent namespace changes may affect later steps.
+
+**Captured Filesystems.** A captured Filesystem (§20.4) reports the captured
+byte extent of a regular file as its `size` and no timestamps, since the
+capture does not preserve source timestamps; nothing of the implementation
+backing is observable. It supports the observation operations and strict
+reads only.
+
+**Lexical subtree versus authority.** A Path selected below `root` is a
+lexical subtree of one capability; the authority boundary is the capability
+itself (§20.1). These operations never widen it: they never follow links,
+cross mounts or reach entries outside the capability.
+
+The temporary-entry and timestamp-setting operations of D276-L2-R1
+(`createTemporaryFile`, `createTemporaryDirectory` and `setTimes`) are not part
+of this revision.
+
 ---
 ## 21. URL and Path
 

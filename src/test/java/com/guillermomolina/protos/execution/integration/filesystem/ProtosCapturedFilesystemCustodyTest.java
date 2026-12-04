@@ -199,6 +199,78 @@ final class ProtosCapturedFilesystemCustodyTest {
         assertThrows(IllegalStateException.class, () -> custody.materialize(firstActivation));
     }
 
+    @Test
+    void capturedViewsObserveCapturedSizeButNoTimestampsOrMutations() throws Exception {
+        Files.writeString(selectedRoot.resolve("five.txt"), "12345", StandardCharsets.UTF_8);
+        Path nested = Files.createDirectory(selectedRoot.resolve("nested"));
+        Files.writeString(nested.resolve("empty.txt"), "", StandardCharsets.UTF_8);
+        try (ProtosNioReadOnlyTreeFilesystemBackend probe =
+                new ProtosNioReadOnlyTreeFilesystemBackend(selectedRoot)) {
+            assumeTrue(
+                    probe.secureConfinementAvailable(),
+                    "host provider has no SecureDirectoryStream");
+        }
+        ProtosPrelude prelude = core();
+        ProtosActivation activation = prelude.newModuleActivation();
+        try (ProtosCapturedFilesystemCustody custody =
+                ProtosCapturedFilesystemCustody.captureSelectedRoot(selectedRoot)) {
+            // Growth of the source after capture is never observed.
+            Files.writeString(selectedRoot.resolve("five.txt"), "123456789", StandardCharsets.UTF_8);
+            ProtosFilesystemValue view = custody.materialize(activation);
+            ProtosFilesystemValue.LibraryBinding binding = view.libraryBindingForRuntime();
+            assertTrue(binding.strictReads());
+            assertFalse(binding.mutations(), "a captured tree never supports mutations");
+            assertEquals(
+                    Set.of("open", "replace", "remove", "entries"),
+                    view.localSlotsSnapshot().keySet(),
+                    "no public Filesystem surface is added");
+
+            List<Object> file = rawMetadata(binding, activation, prelude, "five.txt");
+            assertEquals(6, file.size());
+            assertEquals("regular", ((com.guillermomolina.protos.runtime.ProtosStringValue) file.get(0)).value());
+            assertEquals(5L, file.get(1));
+            for (int index = 2; index < 6; index++) {
+                assertSame(Boolean.FALSE, file.get(index), "captured timestamps are unavailable");
+            }
+            assertEquals(0L, rawMetadata(binding, activation, prelude, "nested", "empty.txt").get(1));
+            List<Object> directory = rawMetadata(binding, activation, prelude, "nested");
+            assertEquals("directory", ((com.guillermomolina.protos.runtime.ProtosStringValue) directory.get(0)).value());
+            assertSame(Boolean.FALSE, directory.get(1));
+            assertEquals("directory", ((com.guillermomolina.protos.runtime.ProtosStringValue) rawMetadata(binding, activation, prelude).get(0)).value());
+            assertTrue(rawMetadata(binding, activation, prelude, "missing").isEmpty());
+
+            // A regular file used as an intermediate component is a failure, not absence.
+            ProtosFutureValue throughFile =
+                    binding.observationFlow()
+                            .metadata(
+                                    activation,
+                                    new ProtosPathValue(
+                                            prelude.pathPrototype(), List.of("five.txt", "x")));
+            assertEquals(ProtosFutureValue.State.FAILED, throughFile.state());
+        }
+    }
+
+    private static List<Object> rawMetadata(
+            ProtosFilesystemValue.LibraryBinding binding,
+            ProtosActivation activation,
+            ProtosPrelude prelude,
+            String... components) {
+        ProtosFutureValue future =
+                binding.observationFlow()
+                        .metadata(
+                                activation,
+                                new ProtosPathValue(prelude.pathPrototype(), List.of(components)));
+        com.guillermomolina.protos.runtime.ProtosArrayValue array =
+                assertInstanceOf(
+                        com.guillermomolina.protos.runtime.ProtosArrayValue.class,
+                        assertResolved(future).resolvedValue().orElseThrow());
+        java.util.ArrayList<Object> values = new java.util.ArrayList<>();
+        for (int index = 0; index < array.indexedSize(); index++) {
+            values.add(array.indexedAt(index));
+        }
+        return values;
+    }
+
     private static ProtosPrelude core() throws Exception {
         return new ProtosCoreBootstrap().bootstrap(CORE);
     }

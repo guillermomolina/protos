@@ -342,6 +342,7 @@ library/io/commands/streaming.protos	suite-native	-
 library/io/commands/results.protos	suite-native	-
 library/io/commands/cancellation.protos	suite-native	-
 library/io/paths/paths.protos	suite-native	-
+library/io/files/files.protos	suite-native	-
 library/source/LexerContract.protos	suite-native	-
 library/source/LexerRecognition.protos	suite-native	-
 library/source/LexerRecovery.protos	suite-native	-

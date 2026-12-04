@@ -63,6 +63,60 @@ public final class ProtosFilesystemTreeObservationFlow {
         }
     }
 
+    /**
+     * Inert no-follow metadata of one selected entry. Unavailable optional fields are {@code
+     * null}; a size is present only for a regular file and is nonnegative; each timestamp is the
+     * exact pair of signed native seconds and a nanosecond fraction in {@code [0, 999999999]},
+     * never combined here. It carries no authority.
+     */
+    public record Metadata(
+            EntryKind kind,
+            Long size,
+            Long accessedSeconds,
+            Long accessedNanoseconds,
+            Long modifiedSeconds,
+            Long modifiedNanoseconds) {
+        public Metadata {
+            Objects.requireNonNull(kind, "kind");
+            if (size != null && (size < 0 || kind != EntryKind.REGULAR)) {
+                throw new IllegalArgumentException("size is only a nonnegative regular-file size");
+            }
+            requireTimestamp(accessedSeconds, accessedNanoseconds);
+            requireTimestamp(modifiedSeconds, modifiedNanoseconds);
+        }
+
+        private static void requireTimestamp(Long seconds, Long nanoseconds) {
+            if ((seconds == null) != (nanoseconds == null)) {
+                throw new IllegalArgumentException("timestamp components must be paired");
+            }
+            if (nanoseconds != null && (nanoseconds < 0 || nanoseconds > 999_999_999L)) {
+                throw new IllegalArgumentException("invalid timestamp nanosecond fraction");
+            }
+        }
+    }
+
+    public interface MetadataCompletion {
+        /** The selected entry exists; its inert metadata is supplied. */
+        void succeeded(Metadata metadata);
+
+        /** The platform proved that no entry exists at the exact final name. */
+        void absent();
+
+        /** Any other outcome: the observation failed and absence is not claimed. */
+        void failed();
+    }
+
+    @FunctionalInterface
+    public interface MetadataBackend {
+        Cancellation metadata(ProtosPathComponents path, MetadataCompletion completion);
+    }
+
+    /** Owner-side materialization of one metadata observation; {@code null} denotes absence. */
+    @FunctionalInterface
+    public interface MetadataMaterializer {
+        ProtosObjectValue metadata(Metadata metadata);
+    }
+
     public interface EntriesCompletion {
         void succeeded(List<Entry> entries);
 
@@ -89,12 +143,39 @@ public final class ProtosFilesystemTreeObservationFlow {
     private final ProtosObjectValue futurePrototype;
     private final EntriesBackend entriesBackend;
     private final ResultMaterializer materializer;
+    private final MetadataBackend metadataBackend;
+    private final MetadataMaterializer metadataMaterializer;
 
     public ProtosFilesystemTreeObservationFlow(
             ProtosObjectValue filesystemCapability,
             ProtosActivation bootstrapActivation,
             EntriesBackend entriesBackend,
             ResultMaterializer materializer) {
+        this(
+                filesystemCapability,
+                bootstrapActivation,
+                entriesBackend,
+                materializer,
+                (path, completion) -> {
+                    // No metadata backend: fail closed; absence is never inferred.
+                    completion.failed();
+                    return () -> {};
+                },
+                metadata -> {
+                    throw new IllegalStateException("no metadata materializer is installed");
+                });
+    }
+
+    public ProtosFilesystemTreeObservationFlow(
+            ProtosObjectValue filesystemCapability,
+            ProtosActivation bootstrapActivation,
+            EntriesBackend entriesBackend,
+            ResultMaterializer materializer,
+            MetadataBackend metadataBackend,
+            MetadataMaterializer metadataMaterializer) {
+        this.metadataBackend = Objects.requireNonNull(metadataBackend, "metadataBackend");
+        this.metadataMaterializer =
+                Objects.requireNonNull(metadataMaterializer, "metadataMaterializer");
         this.filesystemCapability =
                 Objects.requireNonNull(filesystemCapability, "filesystemCapability");
         Objects.requireNonNull(bootstrapActivation, "bootstrapActivation");
@@ -151,6 +232,81 @@ public final class ProtosFilesystemTreeObservationFlow {
             invocation.exitBackendCall();
         }
         return invocation.future();
+    }
+
+    /**
+     * Private no-follow metadata observation of the exact entry selected by a genuine Path. The
+     * Future resolves with the owner-side materialization of the observation, or of {@code null}
+     * for proven absence; every other outcome fails. This is library machinery, not a public
+     * Filesystem operation.
+     */
+    public ProtosFutureValue metadata(ProtosActivation activation, Object pathValue) {
+        Objects.requireNonNull(activation, "activation");
+        requireDomain(activation);
+        if (!(pathValue instanceof ProtosPathValue path)) {
+            return failedFuture(
+                    activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
+        }
+        ProtosPathComponents capturedPath = new ProtosPathComponents(path.components());
+
+        Invocation invocation = begin(activation);
+        if (invocation.terminal()) {
+            return invocation.future();
+        }
+
+        invocation.enterBackendCall();
+        try {
+            invocation.install(
+                    metadataBackend.metadata(
+                            capturedPath,
+                            new MetadataCompletion() {
+                                @Override
+                                public void succeeded(Metadata metadata) {
+                                    if (metadata == null) {
+                                        invocation.deliver(invocation::fail);
+                                        return;
+                                    }
+                                    deliverMetadata(invocation, metadata);
+                                }
+
+                                @Override
+                                public void absent() {
+                                    deliverMetadata(invocation, null);
+                                }
+
+                                @Override
+                                public void failed() {
+                                    invocation.deliver(invocation::fail);
+                                }
+                            }));
+        } catch (RuntimeException backendFailure) {
+            invocation.fail();
+        } finally {
+            invocation.exitBackendCall();
+        }
+        return invocation.future();
+    }
+
+    private void deliverMetadata(Invocation invocation, Metadata metadata) {
+        if (invocation.terminal()) {
+            return;
+        }
+        invocation.deliver(
+                () -> {
+                    if (invocation.terminal()) {
+                        return false;
+                    }
+                    ProtosObjectValue value;
+                    try {
+                        value =
+                                Objects.requireNonNull(
+                                        metadataMaterializer.metadata(metadata),
+                                        "metadata materializer result");
+                    } catch (RuntimeException invalidBackendResult) {
+                        return invocation.fail();
+                    }
+                    return invocation.succeed(value);
+                });
     }
 
     /** Owning-domain construction of the guest entries Array, only while it can be accepted. */

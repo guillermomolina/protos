@@ -37,6 +37,7 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -353,6 +354,121 @@ final class ProtosFilesystemTreeObservationFlowTest {
     private static void dispatch(Fixture x) {
         while (x.activation.executionDomain().dispatchOne()) {
             // Owner-domain delivery of host completions.
+        }
+    }
+
+    @Test
+    void metadataDistinguishesPresenceAbsenceAndFailure() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation activation = prelude.newModuleActivation();
+        ProtosFilesystemValue filesystem = new ProtosFilesystemValue();
+        ProtosObjectValue absentResult = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosObjectValue presentResult = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        List<ProtosFilesystemTreeObservationFlow.Metadata> materialized = new ArrayList<>();
+        List<ProtosFilesystemTreeObservationFlow.MetadataCompletion> completions =
+                new ArrayList<>();
+        List<ProtosPathComponents> paths = new ArrayList<>();
+        ProtosFilesystemTreeObservationFlow flow =
+                new ProtosFilesystemTreeObservationFlow(
+                        filesystem,
+                        activation,
+                        (path, completion) -> {
+                            completion.failed();
+                            return () -> {};
+                        },
+                        entries -> presentResult,
+                        (path, completion) -> {
+                            paths.add(path);
+                            completions.add(completion);
+                            return () -> {};
+                        },
+                        metadata -> {
+                            materialized.add(metadata);
+                            return metadata == null ? absentResult : presentResult;
+                        });
+
+        Fixture x =
+                new Fixture(prelude, activation, filesystem, null, null, null, flow);
+
+        assertInvalid(
+                x,
+                flow.metadata(activation, new ProtosStringValue("x")));
+        assertTrue(completions.isEmpty());
+
+        ProtosFutureValue present = flow.metadata(activation, path(prelude, "file"));
+        ProtosFilesystemTreeObservationFlow.Metadata observed =
+                new ProtosFilesystemTreeObservationFlow.Metadata(
+                        ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR,
+                        3L,
+                        -5L,
+                        0L,
+                        Long.MAX_VALUE,
+                        999_999_999L);
+        onHostThread(() -> completions.get(0).succeeded(observed));
+        assertEquals(ProtosFutureValue.State.PENDING, present.state());
+        assertTrue(materialized.isEmpty());
+
+        dispatch(x);
+
+        assertEquals(ProtosFutureValue.State.RESOLVED, present.state());
+        assertSame(presentResult, present.resolvedValue().orElseThrow());
+        assertSame(observed, materialized.get(0));
+        assertEquals(new ProtosPathComponents(List.of("file")), paths.get(0));
+
+        ProtosFutureValue absent = flow.metadata(activation, path(prelude, "missing"));
+        onHostThread(completions.get(1)::absent);
+        assertEquals(ProtosFutureValue.State.PENDING, absent.state());
+        assertEquals(1, materialized.size());
+
+        dispatch(x);
+
+        assertEquals(ProtosFutureValue.State.RESOLVED, absent.state());
+        assertSame(absentResult, absent.resolvedValue().orElseThrow());
+        assertEquals(null, materialized.get(1));
+
+        ProtosFutureValue failed = flow.metadata(activation, path(prelude, "denied"));
+        onHostThread(completions.get(2)::failed);
+        assertEquals(ProtosFutureValue.State.PENDING, failed.state());
+
+        dispatch(x);
+
+        assertEquals(ProtosFutureValue.State.FAILED, failed.state());
+        assertSame(
+                prelude.bindings().readLocalSlot("IOError").orElseThrow(),
+                failed.failedError().orElseThrow().parent().orElseThrow());
+        assertEquals(2, materialized.size());
+    }
+
+    @Test
+    void metadataFailsClosedWithoutBackendAndRejectsInvalidCarriers() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue refused = x.flow.metadata(x.activation, path(x.prelude, "a"));
+        assertEquals(ProtosFutureValue.State.FAILED, refused.state());
+
+        for (Runnable invalid :
+                List.<Runnable>of(
+                        () ->
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY,
+                                        1L, null, null, null, null),
+                        () ->
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR,
+                                        -1L, null, null, null, null),
+                        () ->
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        ProtosFilesystemTreeObservationFlow.EntryKind.LINK,
+                                        null, 1L, null, null, null),
+                        () ->
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        ProtosFilesystemTreeObservationFlow.EntryKind.LINK,
+                                        null, 1L, 1_000_000_000L, null, null),
+                        () ->
+                                new ProtosFilesystemTreeObservationFlow.Metadata(
+                                        ProtosFilesystemTreeObservationFlow.EntryKind.OTHER,
+                                        null, null, null, 1L, -1L))) {
+            assertThrows(
+                    IllegalArgumentException.class, invalid::run);
         }
     }
 

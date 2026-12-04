@@ -54,7 +54,8 @@ canonicalOwners: Array(
     "html",
     "source",
     "io/commands",
-    "io/paths"
+    "io/paths",
+    "io/files"
 )
 canonicalOwners.freeze()
 coreCorpora: Array(

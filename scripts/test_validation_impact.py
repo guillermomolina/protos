@@ -399,7 +399,6 @@ class ValidationImpactTest(unittest.TestCase):
             self.assertEqual("SELECTIVE", data["validation_impact"])
             self.assertEqual(["io/commands"], data["library_validation"])
             IMPACT.validate_requirements(data)
-        self.assertIsNone(IMPACT.library_owner("protos/lib/io/files/module.protos"))
         self.assertIsNone(IMPACT.library_owner("protos/lib/io/commandsx/module.protos"))
 
     def test_io_paths_library_ownership(self):
@@ -412,10 +411,30 @@ class ValidationImpactTest(unittest.TestCase):
                 [path], top_level_closure=True
             ).to_dict()
             self.assertEqual("SELECTIVE", data["validation_impact"])
-            self.assertEqual(["io/paths"], data["library_validation"])
+            # std:io/files imports std:io/paths, so its library is selected too.
+            self.assertEqual(["io/files", "io/paths"], data["library_validation"])
             IMPACT.validate_requirements(data)
         self.assertIsNone(
             IMPACT.library_owner("protos/lib/io/paths-extra/module.protos")
+        )
+
+    def test_io_files_library_ownership(self):
+        for path in (
+            "protos/lib/io/files/module.protos",
+            "protos/lib/io/files/internal/Traversal.protos",
+            "protos/lib/io/files/internal/Glob.protos",
+            "protos/tests/conformance/library/io/files/files.protos",
+        ):
+            self.assertEqual("io/files", IMPACT.library_owner(path))
+            data = IMPACT.classify_paths(
+                [path], top_level_closure=True
+            ).to_dict()
+            self.assertEqual("SELECTIVE", data["validation_impact"])
+            self.assertEqual(["io/files"], data["library_validation"])
+            IMPACT.validate_requirements(data)
+        self.assertEqual(["io/files", "io/paths"], IMPACT.library_closure(["io/paths"]))
+        self.assertIsNone(
+            IMPACT.library_owner("protos/lib/io/files-extra/module.protos")
         )
 
     def test_core_closure_does_not_require_unrelated_libraries(self):

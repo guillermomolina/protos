@@ -65,9 +65,10 @@ final class ProtosLinuxConfinedFilesystemLandlock {
      *
      * <p>Landlock models a rename as removal from the source plus creation of an entry of the
      * same kind in the target, so {@code replace} of a directory, link or special entry
-     * (FILESYSTEM.md §20.3) requires the matching {@code MAKE_*} right. The backend only ever
-     * creates regular files ({@code O_CREAT}); it never issues {@code mkdirat}, {@code symlinkat}
-     * or {@code mknodat}, so these rights add no Protos-visible operation. Execution and device
+     * (FILESYSTEM.md §20.3) requires the matching {@code MAKE_*} right. The backend creates
+     * regular files ({@code O_CREAT}) and, for the {@code std:io/files} library, single
+     * directories ({@code mkdirat}); it never issues {@code symlinkat} or {@code mknodat}, so the
+     * remaining rights add no Protos-visible operation. Execution and device
      * ioctl are never granted, and nothing outside the root is.
      */
     static final long GRANT_ACCESS =

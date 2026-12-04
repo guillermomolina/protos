@@ -79,7 +79,8 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     /** Namespace operation reaching its effect, for the private test synchronization point. */
     enum NamespaceOperation {
         REPLACE,
-        REMOVE
+        REMOVE,
+        CREATE_DIRECTORY
     }
 
     /**
@@ -166,6 +167,16 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     @Override
     public ProtosLinuxConfinedFilesystemWorker worker() {
         return worker;
+    }
+
+    /**
+     * Every selection is a confined no-follow {@code openat2} and every namespace effect names an
+     * exact parent descriptor, so this provider satisfies the strict reads and exclusive mutations
+     * of the {@code std:io/files} library.
+     */
+    @Override
+    public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+        return ProtosStandardFilesystemProtocol.LibrarySupport.MUTATIONS;
     }
 
     // ----- operation admission -----
@@ -577,6 +588,159 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
         }
     }
 
+    // ----- exclusive directory creation -----
+
+    /**
+     * Creates exactly one directory with one {@code mkdirat} relative to the selected parent
+     * descriptor. It never creates parents, never retries, and never follows or replaces an
+     * existing final entry: only {@code EEXIST} reports an occupied name; every other failure,
+     * including a parent that is not a confined directory, fails. The empty Path names the root,
+     * which is never created.
+     */
+    @Override
+    public ProtosFilesystemNamespaceMutationFlow.Cancellation createDirectory(
+            ProtosPathComponents path,
+            ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(completion, "completion");
+        List<String> components = entryComponents(path);
+        if (components == null) {
+            completion.failed();
+            return NO_MUTATION_CANCELLATION;
+        }
+        Runnable withdraw =
+                submit(() -> createDirectoryOnWorker(components, completion), completion::failed);
+        return withdraw::run;
+    }
+
+    private void createDirectoryOnWorker(
+            List<String> components,
+            ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+        int parent = -1;
+        try {
+            if (!isOpen()) {
+                throw new IOException("the Filesystem capability was revoked");
+            }
+            parent = openParent(components);
+            int directory = parent;
+            String name = lastName(components);
+            namespaceEffectBarrier.reached(NamespaceOperation.CREATE_DIRECTORY);
+            completion.commitDirectoryCreation(
+                    () -> {
+                        requireOpen();
+                        try {
+                            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, name);
+                            return true;
+                        } catch (ProtosLinuxConfinedFilesystemNative.NativeException failure) {
+                            if (failure.errno() == ProtosLinuxConfinedFilesystemNative.EEXIST) {
+                                return false;
+                            }
+                            throw failure;
+                        }
+                    });
+        } catch (IOException | RuntimeException failure) {
+            completion.failed();
+        } finally {
+            closeParent(parent);
+        }
+    }
+
+    // ----- metadata -----
+
+    /**
+     * Observes the exact entry selected by one confined {@code openat2(O_PATH | O_NOFOLLOW)}: a
+     * final link is described as itself and never followed. Only {@code ENOENT} from that confined
+     * selection proves absence; every other failure fails the observation. The selected entry
+     * stays the target if it is renamed afterwards; no stable snapshot is claimed.
+     */
+    @Override
+    public ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+            ProtosPathComponents path,
+            ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(completion, "completion");
+        List<String> components = directoryComponents(path);
+        if (components == null) {
+            completion.failed();
+            return NO_ENTRIES_CANCELLATION;
+        }
+        Runnable withdraw =
+                submit(() -> metadataOnWorker(components, completion), completion::failed);
+        return withdraw::run;
+    }
+
+    private void metadataOnWorker(
+            List<String> components,
+            ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+        ProtosFilesystemTreeObservationFlow.Metadata metadata;
+        try {
+            if (!isOpen()) {
+                throw new IOException("the Filesystem capability was revoked");
+            }
+            int selected;
+            try {
+                selected =
+                        ProtosLinuxConfinedFilesystemNative.openBeneath(
+                                rootFd,
+                                ProtosLinuxConfinedFilesystemNames.relativePath(components),
+                                ProtosLinuxConfinedFilesystemNative.O_PATH,
+                                0);
+            } catch (ProtosLinuxConfinedFilesystemNative.NativeException failure) {
+                if (failure.errno() == ProtosLinuxConfinedFilesystemNative.ENOENT
+                        && !failure.unavailable()) {
+                    completion.absent();
+                    return;
+                }
+                throw failure;
+            }
+            try {
+                metadata = describe(ProtosLinuxConfinedFilesystemNative.fstat(selected));
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(selected);
+            }
+        } catch (IOException | RuntimeException failure) {
+            completion.failed();
+            return;
+        }
+        completion.succeeded(metadata);
+    }
+
+    /** Converts one native observation; invalid native fields fail instead of being repaired. */
+    private static ProtosFilesystemTreeObservationFlow.Metadata describe(
+            ProtosLinuxConfinedFilesystemNative.Stat stat) throws IOException {
+        ProtosFilesystemTreeObservationFlow.EntryKind kind;
+        if (stat.regular()) {
+            kind = ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR;
+        } else if (stat.directory()) {
+            kind = ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY;
+        } else if (stat.link()) {
+            kind = ProtosFilesystemTreeObservationFlow.EntryKind.LINK;
+        } else {
+            kind = ProtosFilesystemTreeObservationFlow.EntryKind.OTHER;
+        }
+        Long size = null;
+        if (stat.regular()) {
+            if (stat.size() < 0) {
+                throw new IOException("native regular-file size is invalid");
+            }
+            size = stat.size();
+        }
+        if (!validFraction(stat.accessNanoseconds()) || !validFraction(stat.modifiedNanoseconds())) {
+            throw new IOException("native timestamp fraction is invalid");
+        }
+        return new ProtosFilesystemTreeObservationFlow.Metadata(
+                kind,
+                size,
+                stat.accessSeconds(),
+                stat.accessNanoseconds(),
+                stat.modifiedSeconds(),
+                stat.modifiedNanoseconds());
+    }
+
+    private static boolean validFraction(long nanoseconds) {
+        return nanoseconds >= 0 && nanoseconds <= 999_999_999L;
+    }
+
     /**
      * The exact parent directory descriptor of a final entry: the pinned root for a top-level
      * entry, otherwise one confined {@code openat2} of the parent components.
@@ -673,6 +837,11 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     }
 
     // ----- test support -----
+
+    static ProtosFilesystemTreeObservationFlow.Metadata describeForTesting(
+            ProtosLinuxConfinedFilesystemNative.Stat stat) throws IOException {
+        return describe(stat);
+    }
 
     static List<ProtosFilesystemTreeObservationFlow.Entry> observeForTesting(
             List<ProtosLinuxConfinedFilesystemNative.DirectoryEntry> records) throws IOException {

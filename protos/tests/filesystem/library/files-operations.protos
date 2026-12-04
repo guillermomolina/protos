@@ -1,0 +1,345 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// std:io/files (D276-L2-R1) over the real kernel-confined grant. The host
+// prepares: existing.txt ("kept"), and outside-link, a symbolic link to a
+// directory outside the grant that holds secret.txt. Prints "ok".
+
+Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+
+fs: filesystem
+
+p: (text) => { Paths.parse(text) }
+
+requireIoError: (body) => {
+    failure: Assertions.signals(IOError, body)
+    Assertions.require(failure.parent() === IOError)
+    null
+}
+
+requireInvalid: (body) => {
+    Assertions.signals(InvalidIOArgument, body)
+    null
+}
+
+bytesOf: (text) => { Encoding.UTF8.encode(text) }
+textOf: (path) => { Files.readAllText(fs, path, Encoding.UTF8).value() }
+
+sizedBytes: (size) => {
+    result: Encoding.UTF8.encode("")
+    index: 0
+    while(index < size) {
+        result.add(index % 251)
+        index = index + 1
+    }
+    result
+}
+
+// ----- createDirectory / createDirectories -----
+
+Assertions.require(Files.createDirectory(fs, p("made")).value() === fs)
+requireIoError(() => { Files.createDirectory(fs, p("made")).value() })
+Assertions.require(Files.createDirectory(fs, p("made"), existOk: true).value() === fs)
+requireIoError(() => { Files.createDirectory(fs, p("existing.txt"), existOk: true).value() })
+requireIoError(() => { Files.createDirectory(fs, p("outside-link"), existOk: true).value() })
+requireIoError(() => { Files.createDirectory(fs, p("absent/child")).value() })
+requireIoError(() => { Files.createDirectory(fs, Path.relative(), existOk: true).value() })
+requireInvalid(() => { Files.createDirectory(fs, p("x"), existOk: 1).value() })
+requireInvalid(() => { Files.createDirectory(fs, "x").value() })
+
+Assertions.require(Files.createDirectories(fs, p("deep/er/est")).value() === fs)
+Assertions.require(Files.createDirectories(fs, p("deep/er/est")).value() === fs)
+Assertions.require(Files.isDirectory(fs, p("deep/er/est")).value())
+Assertions.require(Files.createDirectories(fs, Path.relative()).value() === fs)
+requireIoError(() => { Files.createDirectories(fs, p("existing.txt/below")).value() })
+// The link is never treated as a directory and nothing is created through it.
+requireIoError(() => { Files.createDirectories(fs, p("outside-link/escape")).value() })
+// Completed prefixes remain after a later native-name failure.
+// The opaque component is a genuine Path component but cannot
+// denote one Linux directory entry.
+requireIoError(() => {
+    Files.createDirectories(
+        fs,
+        p("deep/fresh").child("not/a/name")
+    ).value()
+})
+Assertions.require(Files.isDirectory(fs, p("deep/fresh")).value())
+
+// ----- metadata and predicates -----
+
+file: Files.metadata(
+    fs: fs,
+    path: p("existing.txt")
+).value()
+Assertions.signals(Error, () => { file.kind = "directory" })
+Assertions.require(file.slotNames().size() == 4)
+Assertions.require(file.kind == "regular")
+Assertions.require(file.size == 4)
+Assertions.require(Integer.recognizes(file.modifiedEpochNanoseconds))
+Assertions.require(Integer.recognizes(file.accessedEpochNanoseconds))
+directory: Files.metadata(fs, p("made")).value()
+Assertions.require(directory.kind == "directory")
+Assertions.require(directory.size === null)
+Assertions.require(Files.metadata(fs, Path.relative()).value().kind == "directory")
+link: Files.metadata(fs, p("outside-link")).value()
+Assertions.require(link.kind == "link")
+Assertions.require(link.size === null)
+Assertions.require(Files.metadata(fs, p("missing")).value() === null)
+Assertions.require(Files.metadata(fs, p("made/missing")).value() === null)
+// Invalid intermediates and link traversal are failures, never absence.
+requireIoError(() => { Files.metadata(fs, p("existing.txt/child")).value() })
+requireIoError(() => { Files.exists(fs, p("outside-link/secret.txt")).value() })
+requireInvalid(() => { Files.metadata(fs, "existing.txt").value() })
+
+Assertions.require(Files.exists(fs, p("existing.txt")).value() === true)
+Assertions.require(Files.exists(fs, p("missing")).value() === false)
+Assertions.require(Files.isFile(fs, p("existing.txt")).value() === true)
+Assertions.require(Files.isFile(fs, p("made")).value() === false)
+Assertions.require(Files.isDirectory(fs, p("made")).value() === true)
+Assertions.require(Files.isDirectory(fs, p("outside-link")).value() === false)
+Assertions.require(Files.isLink(fs, p("outside-link")).value() === true)
+Assertions.require(Files.isLink(fs, p("missing")).value() === false)
+
+// ----- exclusive writing -----
+
+Assertions.require(Files.writeNewBytes(fs, p("new.bin"), bytesOf("abc")).value() === fs)
+Assertions.require(textOf(p("new.bin")) == "abc")
+requireIoError(() => { Files.writeNewBytes(fs, p("existing.txt"), bytesOf("x")).value() })
+Assertions.require(textOf(p("existing.txt")) == "kept")
+requireIoError(() => { Files.writeNewBytes(fs, p("outside-link"), bytesOf("x")).value() })
+mutable: bytesOf("snap")
+pending: Files.writeNewBytes(fs, p("snapshot.bin"), mutable)
+mutable.add(33)
+pending.value()
+Assertions.require(textOf(p("snapshot.bin")) == "snap")
+Assertions.require(Files.writeNewText(fs, p("text.txt"), "héllo", Encoding.UTF8).value() === fs)
+Assertions.require(textOf(p("text.txt")) == "héllo")
+Assertions.signals(Error, () => {
+    Files.writeNewText(fs, p("never.txt"), "\u{1F600}", Encoding.Latin1)
+})
+Assertions.require(Files.exists(fs, p("never.txt")).value() === false)
+Files.writeNewBytes(fs, p("empty.bin"), bytesOf("")).value()
+Assertions.require(Files.metadata(fs, p("empty.bin")).value().size == 0)
+
+// ----- copy -----
+
+Assertions.require(Files.copy(
+    sourceFs: fs,
+    source: p("empty.bin"),
+    targetFs: fs,
+    target: p("empty-copy.bin")
+).value() == 0)
+big: sizedBytes(150001)
+Files.writeNewBytes(fs, p("big.bin"), big).value()
+Assertions.require(Files.copy(fs, p("big.bin"), fs, p("big-copy.bin")).value() == 150001)
+copied: Files.readAllBytes(fs, p("big-copy.bin")).value()
+Assertions.require(copied.size() == 150001)
+Assertions.require(copied[150000] == (150000 % 251))
+Assertions.require(copied[65536] == (65536 % 251))
+Assertions.require(Files.copy(fs, p("new.bin"), fs, p("exact.bin"), maxBytes: 3).value() == 3)
+requireIoError(() => { Files.copy(fs, p("big.bin"), fs, p("over.bin"), maxBytes: 65536).value() })
+// The budget is never exceeded: only whole chunks within it were written.
+Assertions.require(Files.metadata(fs, p("over.bin")).value().size <= 65536)
+requireIoError(() => { Files.copy(fs, p("new.bin"), fs, p("existing.txt")).value() })
+Assertions.require(textOf(p("existing.txt")) == "kept")
+requireIoError(() => { Files.copy(fs, p("made"), fs, p("dir-copy")).value() })
+requireIoError(() => { Files.copy(fs, p("outside-link"), fs, p("link-copy")).value() })
+requireInvalid(() => { Files.copy(fs, p("new.bin"), fs, p("n.bin"), maxBytes: -1).value() })
+requireInvalid(() => { Files.copy(fs, p("new.bin"), fs, p("n.bin"), maxBytes: 1.5).value() })
+Assertions.require(Files.exists(fs, p("n.bin")).value() === false)
+// Both Files were closed after the failures above: the copied targets can be removed.
+Files.removeTree(fs, p("over.bin")).value()
+
+// ----- copyTree -----
+
+Files.createDirectories(fs, p("src/a/b")).value()
+Files.writeNewText(fs, p("src/top.txt"), "top", Encoding.UTF8).value()
+Files.writeNewText(fs, p("src/a/b/leaf.txt"), "leaf", Encoding.UTF8).value()
+Assertions.require(Files.copyTree(fs, p("src"), fs, p("dst")).value() === fs)
+Assertions.require(textOf(p("dst/top.txt")) == "top")
+Assertions.require(textOf(p("dst/a/b/leaf.txt")) == "leaf")
+requireIoError(() => { Files.copyTree(fs, p("src"), fs, p("dst")).value() })
+requireInvalid(() => { Files.copyTree(fs, p("src"), fs, p("src")).value() })
+requireInvalid(() => { Files.copyTree(fs, p("src"), fs, p("src/a/inside")).value() })
+Assertions.require(Files.exists(fs, p("src/a/inside")).value() === false)
+requireIoError(() => { Files.copyTree(fs, p("src"), fs, p("small"), maxBytes: 5).value() })
+Assertions.require(Files.copyTree(fs, p("src"), fs, p("fits"), maxBytes: 7).value() === fs)
+requireIoError(() => { Files.copyTree(fs, p("existing.txt"), fs, p("nope")).value() })
+requireIoError(() => { Files.copyTree(fs, p("src"), fs, p("shallow"), maxDepth: 1).value() })
+requireIoError(() => { Files.copyTree(fs, p("src"), fs, p("narrow"), maxEntries: 3).value() })
+// A link in the source fails the plan before any destination effect.
+Files.createDirectories(fs, p("linked-src")).value()
+fs.replace(p("outside-link"), p("linked-src/escape")).value()
+requireIoError(() => { Files.copyTree(fs, p("linked-src"), fs, p("linked-dst")).value() })
+Assertions.require(Files.exists(fs, p("linked-dst")).value() === false)
+
+// ----- removeTree -----
+
+Assertions.require(Files.removeTree(fs, p("linked-src")).value() === fs)
+Assertions.require(Files.exists(fs, p("linked-src")).value() === false)
+Assertions.require(Files.removeTree(fs, p("dst")).value() === fs)
+Assertions.require(Files.exists(fs, p("dst")).value() === false)
+requireIoError(() => { Files.removeTree(fs, Path.relative()).value() })
+requireIoError(() => { Files.removeTree(fs, p("dst")).value() })
+requireIoError(() => { Files.removeTree(fs, p("fits"), maxEntries: 2).value() })
+requireInvalid(() => { Files.removeTree(fs, p("fits"), maxDepth: -1).value() })
+
+// ----- walk -----
+
+first: null
+visits: 0
+seenB: false
+leafAfterB: false
+Files.walk(fs, p("src"), (path, kind) => {
+    text: Paths.format(path)
+    if(first === null) {
+        first = text + ":" + kind
+    }
+    if(text == "src/a/b") {
+        seenB = true
+    }
+    if(text == "src/a/b/leaf.txt") {
+        leafAfterB = seenB
+    }
+    visits = visits + 1
+    true
+}).value()
+// Preorder: the root first, every directory before its own descendants.
+Assertions.require(first == "src:directory")
+Assertions.require(visits == 5)
+Assertions.require(leafAfterB)
+count: 0
+Assertions.require(Files.walk(fs, p("src"), (path, kind) => {
+    count = count + 1
+    false
+}).value() === fs)
+Assertions.require(count == 1)
+requireInvalid(() => {
+    Files.walk(fs, p("src"), (path, kind) => { (() => { true }).future() }).value()
+})
+requireInvalid(() => { Files.walk(fs, p("src"), (path, kind) => { 1 }).value() })
+Probe: Error {}
+Assertions.signals(Probe, () => {
+    Files.walk(fs, p("src"), (path, kind) => {
+        failure: Probe {}
+        failure.signal()
+    }).value()
+})
+requireIoError(() => { Files.walk(fs, p("missing"), (path, kind) => { true }).value() })
+requireIoError(() => { Files.walk(fs, p("src"), (path, kind) => { true }, maxEntries: 2).value() })
+
+// A non-invokable callback is rejected before traversal.
+invalidVisit: { call: null }
+requireInvalid(() => {
+    Files.walk(fs, p("src"), invalidVisit).value()
+})
+
+// The callback may mutate the namespace. A previously listed
+// sibling that disappears before its visit must not be reported
+// using stale metadata. This test assumes no sibling order.
+Files.createDirectory(fs, p("walk-mutation")).value()
+Files.writeNewText(
+    fs, p("walk-mutation/a"), "a", Encoding.UTF8
+).value()
+Files.writeNewText(
+    fs, p("walk-mutation/b"), "b", Encoding.UTF8
+).value()
+
+childVisits: 0
+
+requireIoError(() => {
+    Files.walk(fs, p("walk-mutation"), (path, kind) => {
+        if(path != p("walk-mutation")) {
+            childVisits = childVisits + 1
+            if(path == p("walk-mutation/a")) {
+                Files.removeTree(fs, p("walk-mutation/b")).value()
+            } else {
+                Files.removeTree(fs, p("walk-mutation/a")).value()
+            }
+        }
+        true
+    }).value()
+})
+
+Assertions.require(childVisits == 1)
+Files.removeTree(fs, p("walk-mutation")).value()
+
+// ----- glob -----
+
+names: (paths) => {
+    result: ""
+    for(path in paths) {
+        result = result + "[" + Paths.format(path) + "]"
+    }
+    result
+}
+globCount: (pattern) => { Files.glob(fs, p("src"), pattern).value().size() }
+Assertions.require(globCount("*.txt") == 1)
+Assertions.require(globCount("**/*.txt") == 2)
+Assertions.require(globCount("**/**/*.txt") == 2)
+Assertions.require(globCount("**") == 4)
+Assertions.require(globCount("a/?/leaf.txt") == 1)
+Assertions.require(globCount("a/*") == 1)
+Assertions.require(globCount("nothing/**") == 0)
+Assertions.require(names(Files.glob(fs, p("src"), "a/b/leaf.txt").value()) == "[src/a/b/leaf.txt]")
+Files.createDirectories(fs, p("uni")).value()
+for(name in Array("ñandú.txt", "[x].txt", ".hidden", "a😀b")) {
+    Files.writeNewText(fs, Path.relative().child("uni").child(name), "u", Encoding.UTF8).value()
+}
+unicode: (pattern) => { Files.glob(fs, p("uni"), pattern).value().size() }
+Assertions.require(unicode("?andú.txt") == 1)
+Assertions.require(unicode("a?b") == 1)
+Assertions.require(unicode("[x].txt") == 1)
+Assertions.require(unicode("[*") == 1)
+Assertions.require(unicode(".*") == 1)
+Assertions.require(unicode("*") == 4)
+for(bad in Array("", "/abs", "a//b", "a/", "./a", "a/../b", "a\\b", "c:x", "a\u{0}b", 3)) {
+    requireInvalid(() => { Files.glob(fs, p("src"), bad).value() })
+}
+requireIoError(() => { Files.glob(fs, p("src"), "**", maxDepth: 1).value() })
+
+// ----- deep and wide trees -----
+
+deep: Path.relative().child("deep-tree")
+level: 0
+while(level < 40) {
+    deep = deep.child("d")
+    level = level + 1
+}
+Files.createDirectories(fs, deep).value()
+Files.createDirectories(fs, p("wide")).value()
+digits: Array("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+decimal: (value) => {
+    text: digits[value % 10]
+    rest: value.div(10)
+    while(rest > 0) {
+        text = digits[rest % 10] + text
+        rest = rest.div(10)
+    }
+    text
+}
+index: 0
+while(index < 300) {
+    Files.writeNewText(fs, Path.relative().child("wide").child("f" + decimal(index)), "", Encoding.UTF8).value()
+    index = index + 1
+}
+Assertions.require(Files.glob(fs, p("deep-tree"), "**/d").value().size() == 40)
+Assertions.require(Files.glob(fs, p("wide"), "f1*").value().size() == 111)
+Files.removeTree(fs, p("deep-tree")).value()
+Files.removeTree(fs, p("wide")).value()
+
+print("ok")

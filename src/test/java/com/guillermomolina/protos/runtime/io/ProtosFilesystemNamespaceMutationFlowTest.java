@@ -233,15 +233,178 @@ final class ProtosFilesystemNamespaceMutationFlowTest {
         assertSame(x.filesystem, second.resolvedValue().orElseThrow());
     }
 
+    @Test
+    void createDirectoryRejectsNonPathBeforeBackendAndFailsClosedWithoutBackend()
+            throws Exception {
+        Fixture x = fixture();
+        assertInvalid(x, x.flow.createDirectory(x.activation, new ProtosStringValue("d")));
+        assertTrue(x.directories.isEmpty());
+
+        // The delegating constructor installs a fail-closed directory backend.
+        ProtosFilesystemNamespaceMutationFlow legacy =
+                new ProtosFilesystemNamespaceMutationFlow(
+                        x.filesystem, x.activation, x.backend::replace, x.backend::remove);
+        ProtosFutureValue refused = legacy.createDirectory(x.activation, path(x.prelude, "d"));
+        assertEquals(ProtosFutureValue.State.FAILED, refused.state());
+        assertSame(
+                x.prelude.bindings().readLocalSlot("IOError").orElseThrow(),
+                refused.failedError().orElseThrow().parent().orElseThrow());
+    }
+
+    @Test
+    void createdDirectoryResolvesPrivateTrueAfterCommitment() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue future = x.flow.createDirectory(x.activation, path(x.prelude, "d"));
+        DirectoryInvocation invocation = x.directories.remove();
+        assertEquals(new ProtosPathComponents(List.of("d")), invocation.path);
+
+        assertTrue(invocation.completion.commitDirectoryCreation(() -> true));
+        assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+        assertSame(Boolean.TRUE, future.resolvedValue().orElseThrow());
+        assertFalse(future.cancelRequest());
+    }
+
+    @Test
+    void occupiedNameResolvesPrivateFalseAndOtherFailuresAreIoErrors() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue occupied = x.flow.createDirectory(x.activation, path(x.prelude, "d"));
+        assertTrue(x.directories.remove().completion.commitDirectoryCreation(() -> false));
+        assertSame(Boolean.FALSE, occupied.resolvedValue().orElseThrow());
+
+        ProtosFutureValue failed = x.flow.createDirectory(x.activation, path(x.prelude, "e"));
+        assertFalse(
+                x.directories
+                        .remove()
+                        .completion
+                        .commitDirectoryCreation(
+                                () -> {
+                                    throw new IOException("not a collision");
+                                }));
+        assertEquals(ProtosFutureValue.State.FAILED, failed.state());
+        assertSame(
+                x.prelude.bindings().readLocalSlot("IOError").orElseThrow(),
+                failed.failedError().orElseThrow().parent().orElseThrow());
+    }
+
+    @Test
+    void cancellationBeforeDirectoryEffectPreventsIt() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue future = x.flow.createDirectory(x.activation, path(x.prelude, "d"));
+        DirectoryInvocation invocation = x.directories.remove();
+
+        assertTrue(future.cancelRequest());
+        assertEquals(1, invocation.cancellations.get());
+        AtomicInteger effects = new AtomicInteger();
+        assertFalse(
+                invocation.completion.commitDirectoryCreation(
+                        () -> {
+                            effects.incrementAndGet();
+                            return true;
+                        }));
+        assertEquals(0, effects.get());
+        assertEquals(ProtosFutureValue.State.CANCELLED, future.state());
+    }
+
+    @Test
+    void committedDirectoryCreationCannotLoseToLateCancellation() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue future =
+                x.flow.createDirectory(x.activation, path(x.prelude, "d"));
+        DirectoryInvocation invocation = x.directories.remove();
+
+        CountDownLatch effectEntered = new CountDownLatch(1);
+        CountDownLatch releaseEffect = new CountDownLatch(1);
+        AtomicBoolean commitResult = new AtomicBoolean();
+        AtomicBoolean cancelResult = new AtomicBoolean();
+        AtomicReference<Throwable> workerFailure = new AtomicReference<>();
+
+        Thread effectThread =
+                new Thread(
+                        () -> {
+                            try {
+                                commitResult.set(
+                                        invocation.completion.commitDirectoryCreation(
+                                                () -> {
+                                                    effectEntered.countDown();
+                                                    assertTrue(
+                                                            releaseEffect.await(
+                                                                    5, TimeUnit.SECONDS));
+                                                    return true;
+                                                }));
+                            } catch (Throwable failure) {
+                                workerFailure.set(failure);
+                            }
+                        });
+
+        Thread cancellationThread =
+                new Thread(() -> cancelResult.set(future.cancelRequest()));
+
+        effectThread.start();
+
+        try {
+            assertTrue(effectEntered.await(5, TimeUnit.SECONDS));
+            cancellationThread.start();
+
+            long cancellationDeadline =
+                    System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+
+            while (cancellationThread.getState() != Thread.State.BLOCKED
+                    && System.nanoTime() < cancellationDeadline) {
+                Thread.sleep(1);
+            }
+
+            assertEquals(
+                    Thread.State.BLOCKED,
+                    cancellationThread.getState(),
+                    "cancellation did not reach the lifecycle commitment monitor");
+        } finally {
+            releaseEffect.countDown();
+            effectThread.join(5000);
+            cancellationThread.join(5000);
+        }
+
+        assertFalse(effectThread.isAlive());
+        assertFalse(cancellationThread.isAlive());
+
+        if (workerFailure.get() != null) {
+            throw new AssertionError(workerFailure.get());
+        }
+
+        assertTrue(commitResult.get());
+        assertTrue(cancelResult.get());
+        assertEquals(0, invocation.cancellations.get());
+        assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+        assertSame(Boolean.TRUE, future.resolvedValue().orElseThrow());
+        assertFalse(future.cancelRequest());
+    }
+
+    @Test
+    void replaceAndRemoveStillResolveTheFilesystemAfterRefactoring() throws Exception {
+        Fixture x = fixture();
+        ProtosFutureValue removed = x.flow.remove(x.activation, path(x.prelude, "r"));
+        assertTrue(x.backend.invocations.remove().completion.commitPortableEffect(() -> {}));
+        assertSame(x.filesystem, removed.resolvedValue().orElseThrow());
+    }
+
     private static Fixture fixture() throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosFilesystemValue filesystem = new ProtosFilesystemValue();
         RecordingBackend backend = new RecordingBackend();
+        ArrayDeque<DirectoryInvocation> directories = new ArrayDeque<>();
         ProtosFilesystemNamespaceMutationFlow flow =
                 new ProtosFilesystemNamespaceMutationFlow(
-                        filesystem, activation, backend::replace, backend::remove);
-        return new Fixture(prelude, activation, filesystem, backend, flow);
+                        filesystem,
+                        activation,
+                        backend::replace,
+                        backend::remove,
+                        (path, completion) -> {
+                            DirectoryInvocation invocation =
+                                    new DirectoryInvocation(path, completion);
+                            directories.add(invocation);
+                            return invocation.cancellations::incrementAndGet;
+                        });
+        return new Fixture(prelude, activation, filesystem, backend, flow, directories);
     }
 
     private static ProtosPathValue path(ProtosPrelude prelude, String name) {
@@ -261,7 +424,21 @@ final class ProtosFilesystemNamespaceMutationFlowTest {
             ProtosActivation activation,
             ProtosFilesystemValue filesystem,
             RecordingBackend backend,
-            ProtosFilesystemNamespaceMutationFlow flow) {}
+            ProtosFilesystemNamespaceMutationFlow flow,
+            ArrayDeque<DirectoryInvocation> directories) {}
+
+    private static final class DirectoryInvocation {
+        private final ProtosPathComponents path;
+        private final ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion;
+        private final AtomicInteger cancellations = new AtomicInteger();
+
+        private DirectoryInvocation(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+            this.path = path;
+            this.completion = completion;
+        }
+    }
 
     private static final class RecordingBackend {
         private final AtomicInteger replaceCalls = new AtomicInteger();

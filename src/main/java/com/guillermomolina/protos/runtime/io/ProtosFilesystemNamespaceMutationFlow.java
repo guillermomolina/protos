@@ -84,9 +84,46 @@ public final class ProtosFilesystemNamespaceMutationFlow {
         Cancellation remove(ProtosPathComponents path, MutationCompletion completion);
     }
 
+    /**
+     * One exclusive single-directory creation effect. It answers {@code true} when the directory
+     * was created and {@code false} only when the platform authoritatively reported that the exact
+     * name is already occupied; every other failure throws.
+     */
+    @FunctionalInterface
+    public interface DirectoryCreationEffect {
+        boolean create() throws Exception;
+    }
+
+    public interface DirectoryCreationCompletion {
+        /**
+         * Executes the creation effect under the same per-operation commitment section as {@link
+         * MutationCompletion#commitPortableEffect}. A created directory resolves the private result
+         * {@code true}; an occupied name resolves {@code false} without claiming any namespace
+         * effect; a thrown effect fails the operation with an uncommitted {@code IOError}. A false
+         * result means cancellation or another terminal outcome won before the effect ran, or the
+         * effect threw.
+         */
+        boolean commitDirectoryCreation(DirectoryCreationEffect effect);
+
+        /** Reports an ordinary uncommitted backend/namespace failure. */
+        void failed();
+    }
+
+    @FunctionalInterface
+    public interface CreateDirectoryBackend {
+        Cancellation createDirectory(
+                ProtosPathComponents path, DirectoryCreationCompletion completion);
+    }
+
+    /** Produces the value a committed operation resolves with; it may throw before commitment. */
+    @FunctionalInterface
+    private interface CommittedResult {
+        Object run() throws Exception;
+    }
+
     @FunctionalInterface
     private interface BackendInvocation {
-        Cancellation start(MutationCompletion completion);
+        Cancellation start(Publication publication);
     }
 
     private final ProtosObjectValue filesystemCapability;
@@ -94,12 +131,31 @@ public final class ProtosFilesystemNamespaceMutationFlow {
     private final ProtosObjectValue futurePrototype;
     private final ReplaceBackend replaceBackend;
     private final RemoveBackend removeBackend;
+    private final CreateDirectoryBackend createDirectoryBackend;
 
     public ProtosFilesystemNamespaceMutationFlow(
             ProtosObjectValue filesystemCapability,
             ProtosActivation bootstrapActivation,
             ReplaceBackend replaceBackend,
             RemoveBackend removeBackend) {
+        this(
+                filesystemCapability,
+                bootstrapActivation,
+                replaceBackend,
+                removeBackend,
+                (path, completion) -> {
+                    // No directory-creation backend: fail closed before any effect.
+                    completion.failed();
+                    return () -> {};
+                });
+    }
+
+    public ProtosFilesystemNamespaceMutationFlow(
+            ProtosObjectValue filesystemCapability,
+            ProtosActivation bootstrapActivation,
+            ReplaceBackend replaceBackend,
+            RemoveBackend removeBackend,
+            CreateDirectoryBackend createDirectoryBackend) {
         this.filesystemCapability =
                 Objects.requireNonNull(filesystemCapability, "filesystemCapability");
         Objects.requireNonNull(bootstrapActivation, "bootstrapActivation");
@@ -107,6 +163,8 @@ public final class ProtosFilesystemNamespaceMutationFlow {
         this.futurePrototype = bootstrapActivation.prelude().orElseThrow().futurePrototype();
         this.replaceBackend = Objects.requireNonNull(replaceBackend, "replaceBackend");
         this.removeBackend = Objects.requireNonNull(removeBackend, "removeBackend");
+        this.createDirectoryBackend =
+                Objects.requireNonNull(createDirectoryBackend, "createDirectoryBackend");
     }
 
     public ProtosFutureValue replace(
@@ -122,8 +180,9 @@ public final class ProtosFilesystemNamespaceMutationFlow {
         ProtosPathComponents capturedTarget = new ProtosPathComponents(targetPath.components());
         return invoke(
                 activation,
-                completion ->
-                        replaceBackend.replace(capturedSource, capturedTarget, completion));
+                publication ->
+                        replaceBackend.replace(
+                                capturedSource, capturedTarget, publication.mutation()));
     }
 
     public ProtosFutureValue remove(ProtosActivation activation, Object pathValue) {
@@ -134,7 +193,29 @@ public final class ProtosFilesystemNamespaceMutationFlow {
                     activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
         }
         ProtosPathComponents capturedPath = new ProtosPathComponents(path.components());
-        return invoke(activation, completion -> removeBackend.remove(capturedPath, completion));
+        return invoke(
+                activation,
+                publication -> removeBackend.remove(capturedPath, publication.mutation()));
+    }
+
+    /**
+     * Private exclusive creation of one directory. The Future resolves {@code true} when the
+     * directory was created and {@code false} when the exact name was authoritatively occupied; it
+     * fails for every other outcome. This is library machinery, not a Filesystem operation.
+     */
+    public ProtosFutureValue createDirectory(ProtosActivation activation, Object pathValue) {
+        Objects.requireNonNull(activation, "activation");
+        requireDomain(activation);
+        if (!(pathValue instanceof ProtosPathValue path)) {
+            return failedFuture(
+                    activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
+        }
+        ProtosPathComponents capturedPath = new ProtosPathComponents(path.components());
+        return invoke(
+                activation,
+                publication ->
+                        createDirectoryBackend.createDirectory(
+                                capturedPath, publication.directoryCreation()));
     }
 
     private ProtosFutureValue invoke(
@@ -157,94 +238,142 @@ public final class ProtosFilesystemNamespaceMutationFlow {
 
         CancellationBridge cancellationBridge = new CancellationBridge();
         operation.onCancellation(cancellationBridge::requestCancellation);
-        OwnerDelivery delivery = new OwnerDelivery(operation);
-
-        MutationCompletion completion =
-                new MutationCompletion() {
-                    @Override
-                    public boolean commitPortableEffect(NamespaceEffect effect) {
-                        Objects.requireNonNull(effect, "effect");
-                        boolean committed;
-                        /*
-                         * The effect runs on the backend's thread (for I156 the restricted grant
-                         * worker) under this operation-private lifecycle monitor; only the guest
-                         * outcome is delivered to the owning Actor afterwards.
-                         */
-                        synchronized (lifecycle) {
-                            if (operation.terminal() || operation.committed()) {
-                                return false;
-                            }
-                            try {
-                                effect.run();
-                                committed = true;
-                            } catch (Exception failure) {
-                                if (failure instanceof InterruptedException) {
-                                    Thread.currentThread().interrupt();
-                                }
-                                committed = false;
-                            }
-
-                            /*
-                             * Cancellation uses this same lifecycle monitor. Because this lifecycle
-                             * is private to this operation and never enters a close lifecycle, a
-                             * successful effect cannot lose the immediately following commit.
-                             */
-                            if (committed && !operation.commit()) {
-                                throw new AssertionError(
-                                        "namespace effect completed without a commit cutover");
-                            }
-                            if (!ProtosHostCompletionThread.isCurrent()) {
-                                // Direct publication stays under the commitment monitor, so a
-                                // racing cancellation observes the terminal outcome.
-                                if (committed) {
-                                    if (!operation.resolve(filesystemCapability)) {
-                                        throw new AssertionError(
-                                                "committed namespace effect did not resolve its"
-                                                        + " Future");
-                                    }
-                                } else {
-                                    failUncommitted(operation, activation);
-                                }
-                                return committed;
-                            }
-                        }
-                        if (committed) {
-                            // A committed operation can only resolve; late cancellation cannot win.
-                            delivery.deliver(() -> operation.resolve(filesystemCapability));
-                        } else {
-                            delivery.deliver(() -> failUncommitted(operation, activation));
-                        }
-                        return committed;
-                    }
-
-                    @Override
-                    public void succeeded() {
-                        delivery.deliver(
-                                () -> {
-                                    synchronized (lifecycle) {
-                                        if (operation.terminal()) {
-                                            return false;
-                                        }
-                                        if (!operation.committed() && !operation.commit()) {
-                                            return false;
-                                        }
-                                    }
-                                    return operation.resolve(filesystemCapability);
-                                });
-                    }
-
-                    @Override
-                    public void failed() {
-                        delivery.deliver(() -> failUncommitted(operation, activation));
-                    }
-                };
+        Publication publication = new Publication(activation, lifecycle, operation);
 
         try {
-            cancellationBridge.install(backendInvocation.start(completion));
+            cancellationBridge.install(backendInvocation.start(publication));
         } catch (RuntimeException backendFailure) {
             failUncommitted(operation, activation);
         }
         return operation.future();
+    }
+
+    /** The operation-private outcome publication shared by every namespace operation kind. */
+    private final class Publication {
+        private final ProtosActivation activation;
+        private final ProtosIoLifecycle lifecycle;
+        private final ProtosIoOperation operation;
+        private final OwnerDelivery delivery;
+
+        Publication(
+                ProtosActivation activation,
+                ProtosIoLifecycle lifecycle,
+                ProtosIoOperation operation) {
+            this.activation = activation;
+            this.lifecycle = lifecycle;
+            this.operation = operation;
+            this.delivery = new OwnerDelivery(operation);
+        }
+
+        MutationCompletion mutation() {
+            return new MutationCompletion() {
+                @Override
+                public boolean commitPortableEffect(NamespaceEffect effect) {
+                    Objects.requireNonNull(effect, "effect");
+                    return commitEffect(
+                            () -> {
+                                effect.run();
+                                return filesystemCapability;
+                            });
+                }
+
+                @Override
+                public void succeeded() {
+                    delivery.deliver(
+                            () -> {
+                                synchronized (lifecycle) {
+                                    if (operation.terminal()) {
+                                        return false;
+                                    }
+                                    if (!operation.committed() && !operation.commit()) {
+                                        return false;
+                                    }
+                                }
+                                return operation.resolve(filesystemCapability);
+                            });
+                }
+
+                @Override
+                public void failed() {
+                    delivery.deliver(() -> failUncommitted(operation, activation));
+                }
+            };
+        }
+
+        DirectoryCreationCompletion directoryCreation() {
+            return new DirectoryCreationCompletion() {
+                @Override
+                public boolean commitDirectoryCreation(DirectoryCreationEffect effect) {
+                    Objects.requireNonNull(effect, "effect");
+                    // An occupied name settles the operation without any namespace effect.
+                    return commitEffect(() -> effect.create() ? Boolean.TRUE : Boolean.FALSE);
+                }
+
+                @Override
+                public void failed() {
+                    delivery.deliver(() -> failUncommitted(operation, activation));
+                }
+            };
+        }
+
+        /**
+         * Runs one effect and its commitment as one cancellation cutover, then publishes the
+         * produced value (or an uncommitted {@code IOError} when the effect threw).
+         */
+        private boolean commitEffect(CommittedResult effect) {
+            boolean committed;
+            Object result = null;
+            /*
+             * The effect runs on the backend's thread (for I156 the restricted grant worker) under
+             * this operation-private lifecycle monitor; only the guest outcome is delivered to the
+             * owning Actor afterwards.
+             */
+            synchronized (lifecycle) {
+                if (operation.terminal() || operation.committed()) {
+                    return false;
+                }
+                try {
+                    result = Objects.requireNonNull(effect.run(), "committed result");
+                    committed = true;
+                } catch (Exception failure) {
+                    if (failure instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                    committed = false;
+                }
+
+                /*
+                 * Cancellation uses this same lifecycle monitor. Because this lifecycle is private
+                 * to this operation and never enters a close lifecycle, a successful effect cannot
+                 * lose the immediately following commit.
+                 */
+                if (committed && !operation.commit()) {
+                    throw new AssertionError(
+                            "namespace effect completed without a commit cutover");
+                }
+                if (!ProtosHostCompletionThread.isCurrent()) {
+                    // Direct publication stays under the commitment monitor, so a racing
+                    // cancellation observes the terminal outcome.
+                    if (committed) {
+                        if (!operation.resolve(result)) {
+                            throw new AssertionError(
+                                    "committed namespace effect did not resolve its Future");
+                        }
+                    } else {
+                        failUncommitted(operation, activation);
+                    }
+                    return committed;
+                }
+            }
+            if (committed) {
+                // A committed operation can only resolve; late cancellation cannot win.
+                Object published = result;
+                delivery.deliver(() -> operation.resolve(published));
+            } else {
+                delivery.deliver(() -> failUncommitted(operation, activation));
+            }
+            return committed;
+        }
     }
 
     private boolean failUncommitted(ProtosIoOperation operation, ProtosActivation activation) {

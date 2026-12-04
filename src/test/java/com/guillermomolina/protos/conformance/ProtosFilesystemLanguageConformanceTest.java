@@ -23,8 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.guillermomolina.protos.cli.ProtosCli;
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import com.guillermomolina.protos.execution.ProtosNioConfinedFilesystemBackend;
+import com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver;
 import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -33,17 +35,23 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 final class ProtosFilesystemLanguageConformanceTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+    private static final Path STANDARD_LIBRARY = Path.of("protos", "lib");
     private static final Path CASE_ROOT =
             Path.of("protos", "tests", "filesystem");
 
@@ -186,12 +194,115 @@ final class ProtosFilesystemLanguageConformanceTest {
         }
     }
 
+    // ----- std:io/files (D276-L2-R1) through actual Protos source -----
+
+    @Test
+    void filesLibraryRefusesProvidersWithoutStrongerGuaranteesBeforeAnyEffect() throws Exception {
+        Files.writeString(authorityRoot.resolve("existing.txt"), "kept", StandardCharsets.UTF_8);
+        try (Fixture fixture = fixture(
+                Set.of("existing.txt"),
+                Set.of("new.bin", "new.txt", "copy.txt"),
+                Set.of("existing.txt", "made", "new.bin", "new.txt", "copy.txt", "tree"))) {
+            assertSame(
+                    Boolean.TRUE,
+                    ProtosTestExecutionSupport.executeFileValue(
+                            CASE_ROOT.resolve("library/files-unsupported-provider.protos"),
+                            fixture.activation()));
+        }
+        assertEquals("kept", Files.readString(authorityRoot.resolve("existing.txt")));
+        for (String absent : List.of("made", "new.bin", "new.txt", "copy.txt", "tree")) {
+            assertTrue(Files.notExists(authorityRoot.resolve(absent), LinkOption.NOFOLLOW_LINKS));
+        }
+    }
+
+    @Test
+    void filesLibraryOperationsOverTheConfinedGrant() throws Exception {
+        Path root = Files.createDirectories(authorityRoot.resolve("grant"));
+        Files.writeString(root.resolve("existing.txt"), "kept", StandardCharsets.UTF_8);
+        Path outside = Files.createDirectories(authorityRoot.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "secret", StandardCharsets.UTF_8);
+        createSymlinkOrSkip(root.resolve("outside-link"), outside);
+        CliResult result = runGranted(root, "files-operations.protos");
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("ok\n", result.stdout());
+        assertEquals("secret", Files.readString(outside.resolve("secret.txt")));
+        try (Stream<Path> entries = Files.list(outside)) {
+            assertEquals(List.of(outside.resolve("secret.txt")), entries.toList());
+        }
+        assertEquals("kept", Files.readString(root.resolve("existing.txt")));
+    }
+
+    @Test
+    void decodedArchiveExtractionUsesNestedAndExclusiveCreation() throws Exception {
+        Path root = Files.createDirectories(authorityRoot.resolve("grant"));
+        Path outside = Files.createDirectories(authorityRoot.resolve("outside"));
+        createSymlinkOrSkip(root.resolve("outside-link"), outside);
+        CliResult result = runGranted(root, "files-zip-extraction.protos");
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("ok\n", result.stdout());
+        try (Stream<Path> entries = Files.list(outside)) {
+            assertEquals(0, entries.count(), "nothing was extracted through the link");
+        }
+        assertTrue(Files.notExists(authorityRoot.resolve("escape.txt")));
+        assertEquals("hello", Files.readString(root.resolve("out/readme.txt")));
+    }
+
+    private record CliResult(int code, String stdout, String stderr) {}
+
+    /** Runs one library fixture under the kernel-confined grant, or reports an admission skip. */
+    private static CliResult runGranted(Path root, String file) {
+        CliResult probe = runCli("--allow-filesystem=" + root, "-e", "null");
+        assumeTrue(
+                probe.code() == 0,
+                "ADMISSION: host cannot provide the confinement primitives: " + probe.stderr());
+        return runCli(
+                "--allow-filesystem=" + root,
+                CASE_ROOT.resolve("library").resolve(file).toAbsolutePath().toString());
+    }
+
+    private static CliResult runCli(String... arguments) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code =
+                new ProtosCli()
+                        .run(
+                                arguments,
+                                new ByteArrayInputStream(new byte[0]),
+                                new PrintStream(out),
+                                new PrintStream(err));
+        return new CliResult(
+                code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    private static void createSymlinkOrSkip(Path link, Path target) {
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
+            assumeTrue(false, "host cannot create symlink fixture");
+        }
+    }
+
     private Fixture fixture(Set<String> mutableDirectChildren) throws Exception {
-        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        return fixture(Set.of(), Set.of(), mutableDirectChildren);
+    }
+
+    private Fixture fixture(
+            Set<String> readableDirectChildren,
+            Set<String> writableDirectChildren,
+            Set<String> mutableDirectChildren) throws Exception {
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap()
+                        .bootstrap(
+                                CORE,
+                                new ProtosStandardLibraryModuleResolver(
+                                        STANDARD_LIBRARY));
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosNioConfinedFilesystemBackend backend =
                 new ProtosNioConfinedFilesystemBackend(
-                        authorityRoot, Set.of(), mutableDirectChildren);
+                        authorityRoot,
+                        readableDirectChildren,
+                        writableDirectChildren,
+                        mutableDirectChildren);
         if (!backend.secureNamespaceConfinementAvailable()) {
             backend.close();
             assumeTrue(false, "host provider has no SecureDirectoryStream");

@@ -8,6 +8,12 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.278-SNAPSHOT
+
+- **LIB033-B.** Extend `std:io/files` with fourteen Protos-first confined file and tree operations: exact metadata and predicates, exclusive file and directory creation, streaming copies, planned tree copies, bounded removal and traversal, and portable glob matching.
+- Reuse capability-local observation, acquisition and mutation flows through one private library bridge; add Linux confined metadata and exclusive directory creation, captured-filesystem observations and provider admission without public Core selectors or ambient filesystem fallback.
+- Add source-level and backend conformance, custody, cancellation, namespace-race and confinement regressions, test ownership and validation-impact registration, and filesystem guides and examples.
+
 ## 0.4.277-SNAPSHOT
 
 - **LIB033-A.** Add eight synchronous, authority-free `std:io/paths` utilities in Protos: component inspection, parent, name, extension, stem, join, portable relative-text parsing and formatting, preserving exact component spellings without host-native interpretation.

@@ -390,6 +390,27 @@ tests: Array(
             Ownership.classify(conformance, "library/io/paths-extra/a.protos")
         })
     }),
+    Test("io/files library ownership and scope membership", () => {
+        path: "library/io/files/files.protos"
+        Assertions.require(Ownership.knownOwner("io/files"))
+        Assertions.require(Ownership.classify(conformance, path) == "io/files")
+        Assertions.require(Ownership.normalizeScope("library:io/files") == "library:io/files")
+        for(scope in Array("all", "libraries", "library:io/files")) {
+            Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+        }
+        for(scope in Array("core", "library:io/paths", "library:io/commands")) {
+            Assertions.require(!Ownership.sourceInScope(scope, conformance, path))
+        }
+        Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") ==
+            libraryGroup("io/files"))
+        Assertions.signals(Error, () => {
+            Ownership.classify(conformance, "library/io/files-extra/a.protos")
+        })
+        // The existing whole-file sources keep their established classification.
+        Assertions.signals(Error, () => {
+            Ownership.classify(conformance, "library/io/read-all-bytes-empty.protos")
+        })
+    }),
     // LIB027: std:io/commands conformance sources belong to the io/commands
     // owner only; no io family alias exists and existing I/O paths keep their
     // classification.

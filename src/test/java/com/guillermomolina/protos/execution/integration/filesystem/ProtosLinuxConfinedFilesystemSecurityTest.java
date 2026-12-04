@@ -288,6 +288,92 @@ final class ProtosLinuxConfinedFilesystemSecurityTest {
         assertTrue(Files.notExists(root.resolve("d/f")));
     }
 
+    // ----- std:io/files: exclusive directory creation after a parent moved outside -----
+
+    @Test
+    void createDirectoryAfterParentMovedOutsideCreatesNothingOutside() throws Exception {
+        Path root = temporary.resolve("root");
+        Files.createDirectories(root.resolve("d"));
+        Path moved = temporary.resolve("moved-out");
+        try (var backend = provision(root)) {
+            DirectoryCreation creation =
+                    directoryPausedAtEffect(
+                            backend,
+                            () -> move(root.resolve("d"), moved),
+                            completion -> backend.createDirectory(path("d", "new"), completion));
+            assertTrue(creation.failed, "Landlock must refuse mkdirat outside the root");
+            assertFalse(creation.created);
+            assertFalse(creation.occupied, "a refusal is never an occupied name");
+        }
+        assertTrue(Files.notExists(moved.resolve("new")), "nothing outside was created");
+    }
+
+    /** Control: the same paused creation, without the move, creates the directory. */
+    @Test
+    void createDirectoryPausedAtEffectWithoutSubstitutionCreates() throws Exception {
+        Path root = temporary.resolve("root");
+        Files.createDirectories(root.resolve("d"));
+        try (var backend = provision(root)) {
+            DirectoryCreation creation =
+                    directoryPausedAtEffect(
+                            backend,
+                            () -> {},
+                            completion -> backend.createDirectory(path("d", "new"), completion));
+            assertTrue(creation.created);
+        }
+        assertTrue(Files.isDirectory(root.resolve("d/new")));
+    }
+
+    // ----- std:io/files: metadata selection versus later renames -----
+
+    @Test
+    void metadataNeverObservesAParentMovedOutsideBeforeSelection() throws Exception {
+        Path root = temporary.resolve("root");
+        Files.createDirectories(root.resolve("d"));
+        Files.writeString(root.resolve("d/f"), "outside-after-move");
+        Path moved = temporary.resolve("moved-out");
+        boolean linked;
+        try (var backend = provision(root)) {
+            move(root.resolve("d"), moved);
+            // The name is now absent inside the grant; the moved entry is never described.
+            assertTrue(metadata(backend, "d", "f").absent());
+            linked = tryCreateSymlink(root.resolve("d"), moved);
+            if (linked) {
+                Observed throughLink = metadata(backend, "d", "f");
+                assertTrue(throughLink.failed());
+                assertFalse(throughLink.absent());
+            }
+        }
+        assertEquals("outside-after-move", Files.readString(moved.resolve("f")));
+    }
+
+    @Test
+    void anAlreadySelectedEntryStaysTheObservationTargetAfterARename() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = temporary.resolve("root");
+        Files.createDirectories(root.resolve("d"));
+        Files.writeString(root.resolve("d/f"), "12345");
+        int rootFd = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            int selected =
+                    ProtosLinuxConfinedFilesystemNative.openBeneath(
+                            rootFd, "d/f", ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+            try {
+                long inode = ProtosLinuxConfinedFilesystemNative.fstat(selected).inode();
+                // The parent leaves the grant after selection: the descriptor still names it.
+                move(root.resolve("d"), temporary.resolve("moved-out"));
+                ProtosLinuxConfinedFilesystemNative.Stat after =
+                        ProtosLinuxConfinedFilesystemNative.fstat(selected);
+                assertEquals(inode, after.inode());
+                assertEquals(5L, after.size());
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.close(selected);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(rootFd);
+        }
+    }
+
     // ----- T05: renameat2 after a parent moved outside the root (security blocker) -----
 
     @Test
@@ -443,6 +529,32 @@ final class ProtosLinuxConfinedFilesystemSecurityTest {
             proceed.countDown();
         }
         return mutation.awaited();
+    }
+
+    private static DirectoryCreation directoryPausedAtEffect(
+            ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend,
+            Runnable substitution,
+            java.util.function.Consumer<DirectoryCreation> start) {
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        backend.setNamespaceEffectBarrierForTesting(
+                operation -> {
+                    assertEquals(
+                            ProtosLinuxConfinedReadWriteTreeFilesystemBackend.NamespaceOperation
+                                    .CREATE_DIRECTORY,
+                            operation);
+                    reached.countDown();
+                    await(proceed);
+                });
+        DirectoryCreation creation = new DirectoryCreation();
+        start.accept(creation);
+        await(reached);
+        try {
+            substitution.run();
+        } finally {
+            proceed.countDown();
+        }
+        return creation.awaited();
     }
 
     private static void move(Path from, Path to) {

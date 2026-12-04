@@ -121,6 +121,8 @@ final class ProtosNioCapturedTreeFilesystemBackend
         private final Path directory;
         private long nextBlob;
         private boolean transferred;
+        /* Exact captured byte extent of every completed blob, by blob identifier. */
+        private final Map<String, Long> blobSizes = new LinkedHashMap<>();
 
         Builder() throws IOException {
             directory = Files.createTempDirectory("protos-captured-tree-");
@@ -168,6 +170,7 @@ final class ProtosNioCapturedTreeFilesystemBackend
                     Files.deleteIfExists(targetPath);
                 }
             }
+            blobSizes.put(blobId, size);
             return blobId;
         }
 
@@ -175,7 +178,7 @@ final class ProtosNioCapturedTreeFilesystemBackend
             if (transferred) {
                 throw new IllegalStateException("capture builder already transferred");
             }
-            SharedBacking backing = new SharedBacking(directory);
+            SharedBacking backing = new SharedBacking(directory, blobSizes);
             ProtosNioCapturedTreeFilesystemBackend backend =
                     new ProtosNioCapturedTreeFilesystemBackend(backing, root);
             transferred = true;
@@ -192,11 +195,18 @@ final class ProtosNioCapturedTreeFilesystemBackend
 
     private static final class SharedBacking {
         private final Path directory;
+        /* Immutable captured extents; never derived from the temporary backing files. */
+        private final Map<String, Long> blobSizes;
         private int leases;
         private boolean deleted;
 
-        SharedBacking(Path directory) {
+        SharedBacking(Path directory, Map<String, Long> blobSizes) {
             this.directory = Objects.requireNonNull(directory, "directory");
+            this.blobSizes = Map.copyOf(Objects.requireNonNull(blobSizes, "blobSizes"));
+        }
+
+        Long capturedSize(String blobId) {
+            return blobSizes.get(blobId);
         }
 
         synchronized Lease retain() {
@@ -299,6 +309,15 @@ final class ProtosNioCapturedTreeFilesystemBackend
         cleanable.clean();
     }
 
+    /**
+     * Selection walks only the immutable captured structure, so strict existing-file reads and
+     * captured metadata are available; a captured tree never supports mutations.
+     */
+    @Override
+    public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+        return ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS;
+    }
+
     @Override
     public ProtosFilesystemOpenFlow.Cancellation open(
             ProtosPathComponents path,
@@ -358,6 +377,69 @@ final class ProtosNioCapturedTreeFilesystemBackend
                             child.getKey(), child.getValue().kind()));
         }
         completion.succeeded(List.copyOf(result));
+        return () -> {};
+    }
+
+    /**
+     * Metadata from the immutable captured structure only. The empty Path is the captured root
+     * directory; a missing final child is proven absence; a non-directory intermediate entry, an
+     * invalid Path or released backing fails. Regular files report their captured byte extent.
+     * The capture does not preserve source timestamps, so none are reported, and nothing of the
+     * temporary backing is ever observed.
+     */
+    @Override
+    public ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+            ProtosPathComponents path,
+            ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+        Objects.requireNonNull(path, "path");
+        Objects.requireNonNull(completion, "completion");
+        List<String> components = normalRelativeComponents(path, true);
+        if (!backendLease.active() || components == null) {
+            completion.failed();
+            return () -> {};
+        }
+        DirectoryNode current = root;
+        EntryNode selected = null;
+        for (int index = 0; index < components.size(); index++) {
+            if (current == null) {
+                // A previous component selected a regular file, link or other entry.
+                completion.failed();
+                return () -> {};
+            }
+            selected = current.children().get(components.get(index));
+            if (selected == null) {
+                completion.absent();
+                return () -> {};
+            }
+            current =
+                    selected.kind() == ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY
+                            ? selected.directory()
+                            : null;
+        }
+        ProtosFilesystemTreeObservationFlow.Metadata metadata;
+        if (selected == null) {
+            metadata =
+                    new ProtosFilesystemTreeObservationFlow.Metadata(
+                            ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null);
+        } else {
+            Long size = null;
+            if (selected.kind() == ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR) {
+                size = backing.capturedSize(selected.blobId());
+                if (size == null) {
+                    completion.failed();
+                    return () -> {};
+                }
+            }
+            metadata =
+                    new ProtosFilesystemTreeObservationFlow.Metadata(
+                            selected.kind(), size, null, null, null, null);
+        }
+        completion.succeeded(metadata);
         return () -> {};
     }
 

@@ -495,6 +495,207 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         }
     }
 
+    // ----- std:io/files: exclusive directory creation -----
+
+    @Test
+    void createDirectoryCreatesExactlyOneDirectoryAndReportsOccupiedNames() throws Exception {
+        Path root = rootWith("a");
+        Files.writeString(root.resolve("file"), "f");
+        Path outside = Files.createDirectories(temporary.resolve("outside-dir"));
+        boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        try (var backend = provision(root)) {
+            assertEquals(
+                    ProtosStandardFilesystemProtocol.LibrarySupport.MUTATIONS,
+                    backend.librarySupport());
+            assertTrue(createDirectory(backend, path("a", "b")).created);
+            assertTrue(Files.isDirectory(root.resolve("a/b"), LinkOption.NOFOLLOW_LINKS));
+            // Existing directory, regular file and link all occupy the name; none is changed.
+            assertTrue(createDirectory(backend, path("a", "b")).occupied);
+            assertTrue(createDirectory(backend, path("file")).occupied);
+            if (linked) {
+                assertTrue(createDirectory(backend, path("link")).occupied);
+                assertTrue(Files.isSymbolicLink(root.resolve("link")));
+            }
+            assertEquals("f", Files.readString(root.resolve("file")));
+        }
+        assertEquals(0, Files.list(outside).count(), "nothing is created through a link");
+    }
+
+    @Test
+    void createDirectoryFailsWithoutParentsRootOrConfinedParent() throws Exception {
+        Path root = rootWith("d");
+        Files.writeString(root.resolve("file"), "f");
+        Path outside = Files.createDirectories(temporary.resolve("outside-parent"));
+        boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        try (var backend = provision(root)) {
+            DirectoryCreation missingParent = createDirectory(backend, path("absent", "child"));
+            assertTrue(missingParent.failed);
+            assertFalse(missingParent.occupied, "only EEXIST is an occupied name");
+            assertTrue(createDirectory(backend, path()).failed, "the root is never created");
+            assertTrue(createDirectory(backend, path("file", "child")).failed);
+            if (linked) {
+                assertTrue(createDirectory(backend, path("link", "child")).failed);
+            }
+            assertTrue(createDirectory(backend, path("d", "..")).failed);
+        }
+        assertTrue(Files.notExists(root.resolve("absent")));
+        assertEquals(0, Files.list(outside).count());
+    }
+
+    @Test
+    void concurrentDirectoryCreatorsHaveExactlyOneCreator() throws Exception {
+        Path root = rootWith("p");
+        try (var backend = provision(root)) {
+            ExecutorService executor = Executors.newFixedThreadPool(8);
+            try {
+                CyclicBarrier start = new CyclicBarrier(8);
+                List<Future<DirectoryCreation>> outcomes = new ArrayList<>();
+                for (int contender = 0; contender < 8; contender++) {
+                    outcomes.add(
+                            executor.submit(
+                                    () -> {
+                                        start.await(5, TimeUnit.SECONDS);
+                                        return createDirectory(backend, path("p", "same"));
+                                    }));
+                }
+                int created = 0;
+                int occupied = 0;
+                for (Future<DirectoryCreation> outcome : outcomes) {
+                    DirectoryCreation creation = outcome.get(10, TimeUnit.SECONDS);
+                    created += creation.created ? 1 : 0;
+                    occupied += creation.occupied ? 1 : 0;
+                }
+                assertEquals(1, created);
+                assertEquals(7, occupied);
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void createDirectoryAfterRevocationHasNoEffect() throws Exception {
+        Path root = rootWith("d");
+        var backend = provision(root);
+        backend.close();
+        assertTrue(createDirectory(backend, path("d", "late")).failed);
+        assertTrue(Files.notExists(root.resolve("d/late")));
+    }
+
+    // ----- std:io/files: metadata -----
+
+    @Test
+    void metadataDescribesEntriesWithoutFollowingAFinalLink() throws Exception {
+        Path root = rootWith("dir");
+        Files.writeString(root.resolve("dir/file"), "12345");
+        Path outside = Files.writeString(temporary.resolve("referent"), "outside-bytes");
+        boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        boolean haveFifo = mkfifo(root.resolve("fifo"));
+        try (var backend = provision(root)) {
+            Observed rootObserved = metadata(backend);
+            assertEquals(
+                    ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY,
+                    rootObserved.metadata().kind());
+            assertNull(rootObserved.metadata().size());
+
+            Observed file = metadata(backend, "dir", "file");
+            assertEquals(
+                    ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR, file.metadata().kind());
+            assertEquals(5L, file.metadata().size());
+            assertEquals(
+                    Files.getLastModifiedTime(root.resolve("dir/file")).toInstant().getEpochSecond(),
+                    file.metadata().modifiedSeconds());
+            assertTrue(file.metadata().modifiedNanoseconds() >= 0);
+            assertTrue(file.metadata().accessedNanoseconds() <= 999_999_999L);
+
+            if (linked) {
+                Observed link = metadata(backend, "link");
+                assertEquals(
+                        ProtosFilesystemTreeObservationFlow.EntryKind.LINK,
+                        link.metadata().kind());
+                assertNull(link.metadata().size(), "the link referent is never observed");
+            }
+            if (haveFifo) {
+                assertEquals(
+                        ProtosFilesystemTreeObservationFlow.EntryKind.OTHER,
+                        metadata(backend, "fifo").metadata().kind());
+            }
+        }
+    }
+
+    @Test
+    void metadataSeparatesProvenAbsenceFromFailedObservations() throws Exception {
+        Path root = rootWith("dir");
+        Files.writeString(root.resolve("file"), "f");
+        Path outside = Files.createDirectories(temporary.resolve("outside"));
+        Files.writeString(outside.resolve("secret"), "s");
+        boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        try (var backend = provision(root)) {
+            assertTrue(metadata(backend, "dir", "missing").absent());
+            assertTrue(metadata(backend, "missing").absent());
+            // ENOTDIR, ELOOP and invalid names are failures, never absence.
+            Observed throughFile = metadata(backend, "file", "child");
+            assertTrue(throughFile.failed());
+            assertFalse(throughFile.absent());
+            if (linked) {
+                Observed throughLink = metadata(backend, "link", "secret");
+                assertTrue(throughLink.failed());
+                assertFalse(throughLink.absent());
+            }
+            assertTrue(metadata(backend, "..").failed());
+            assertTrue(metadata(backend, "a/b").failed());
+        }
+    }
+
+    @Test
+    void metadataAfterRevocationFails() throws Exception {
+        Path root = rootWith("d");
+        var backend = provision(root);
+        backend.close();
+        Observed revoked = metadata(backend, "d");
+        assertTrue(revoked.failed());
+        assertFalse(revoked.absent());
+    }
+
+    @Test
+    void nativeMetadataConversionKeepsExactTimestampComponents() throws Exception {
+        ProtosFilesystemTreeObservationFlow.Metadata described =
+                ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
+                        new ProtosLinuxConfinedFilesystemNative.Stat(
+                                ProtosLinuxConfinedFilesystemNative.S_IFREG,
+                                7,
+                                1,
+                                2,
+                                Long.MIN_VALUE,
+                                1,
+                                Long.MAX_VALUE,
+                                999_999_999L));
+        assertEquals(Long.MIN_VALUE, described.accessedSeconds());
+        assertEquals(1L, described.accessedNanoseconds());
+        assertEquals(Long.MAX_VALUE, described.modifiedSeconds());
+        assertEquals(999_999_999L, described.modifiedNanoseconds());
+        assertThrows(
+                IOException.class,
+                () ->
+                        ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
+                                new ProtosLinuxConfinedFilesystemNative.Stat(
+                                        ProtosLinuxConfinedFilesystemNative.S_IFREG,
+                                        7, 1, 2, 0, 1_000_000_000L, 0, 0)));
+        assertThrows(
+                IOException.class,
+                () ->
+                        ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
+                                new ProtosLinuxConfinedFilesystemNative.Stat(
+                                        ProtosLinuxConfinedFilesystemNative.S_IFREG,
+                                        -1, 1, 2, 0, 0, 0, 0)));
+        assertNull(
+                ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
+                                new ProtosLinuxConfinedFilesystemNative.Stat(
+                                        ProtosLinuxConfinedFilesystemNative.S_IFLNK,
+                                        12, 1, 2, -3, 0, -3, 0))
+                        .size());
+    }
+
     // ----- T09: replace -----
 
     @Test

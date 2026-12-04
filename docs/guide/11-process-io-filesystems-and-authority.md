@@ -228,6 +228,39 @@ revoked with the capability. Neither `write`, `close` nor `replace` promises
 crash durability; only an explicit `sync()` on a File that offers it requests
 that.
 
+### Confined tree operations with `std:io/files`
+
+`std:io/files` builds directory trees, exclusive writes, streaming copies,
+tree copies, traversal and glob on top of the grant, entirely in Protos
+source. It needs no extra authority: every call names `filesystem`
+explicitly. What it relies on is the provider's stronger guarantees (no-follow
+metadata, strict reads, exclusive creation, confined removal), which the
+`--allow-filesystem` grant provides and other providers refuse with `IOError`
+rather than approximating.
+
+```protos
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+
+Files.createDirectories(filesystem, Paths.parse("logs/2026")).value()
+Files.writeNewText(filesystem, Paths.parse("logs/2026/first.txt"), "one", Encoding.UTF8).value()
+Files.copy(filesystem, Paths.parse("logs/2026/first.txt"), filesystem, Paths.parse("logs/copy.txt")).value()
+Files.glob(filesystem, Paths.parse("logs"), "**/*.txt").value()
+```
+
+A Path below some `root` is only a **lexical subtree** of the capability: it
+names entries by components, nothing more. The **authority boundary** is the
+capability itself. Operating on `Paths.parse("logs")` does not create a
+smaller capability, and a link inside `logs` that points elsewhere is neither
+followed nor treated as a directory; traversal, copying and removal stop at
+it. Conversely, nothing confines an operation to `logs` except the Paths you
+pass: hand a narrower authority to other code only by granting a different
+capability, not by choosing a subdirectory Path. These operations are not
+atomic and see a live namespace: completed steps remain after a failure, and
+concurrent changes may affect later steps. See
+[`examples/filesystem/library-files.protos`](../../protos/examples/filesystem/library-files.protos)
+and the [`std:io/files` reference](library/io.md#confined-file-and-tree-operations).
+
 Because the grant belongs to the Process, a future Protos shell running many
 commands inside one authorized session can hand the same capability to each
 in-Process command explicitly, without prompting per operation. Child Protos

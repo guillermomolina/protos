@@ -160,6 +160,118 @@ final class ProtosI156LinuxFfmAbiTest {
     }
 
     @Test
+    void statTimespecsKeepTheExistingLayoutAndOffsets() {
+        assertEquals(144, ProtosLinuxConfinedFilesystemNative.STAT_X86_64.byteSize());
+        long times = offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_times");
+        // st_atim, st_mtim and st_ctim follow st_blocks (offset 64) on x86_64.
+        assertEquals(72, times);
+        assertEquals(0, ProtosLinuxConfinedFilesystemNative.STAT_ACCESS_SECONDS);
+        assertEquals(1, ProtosLinuxConfinedFilesystemNative.STAT_ACCESS_NANOSECONDS);
+        assertEquals(2, ProtosLinuxConfinedFilesystemNative.STAT_MODIFIED_SECONDS);
+        assertEquals(3, ProtosLinuxConfinedFilesystemNative.STAT_MODIFIED_NANOSECONDS);
+        assertEquals(010000000, ProtosLinuxConfinedFilesystemNative.O_PATH);
+        assertEquals(0120000, ProtosLinuxConfinedFilesystemNative.S_IFLNK);
+        assertEquals(0777, ProtosLinuxConfinedFilesystemNative.DIRECTORY_CREATE_MODE);
+    }
+
+    @Test
+    void fstatReadsAccessAndModifiedTimespecsOfAPathDescriptor() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = temporary.resolve("times");
+        Files.createDirectories(root);
+        Path file = Files.writeString(root.resolve("f"), "x");
+        var attributes = Files.getFileAttributeView(
+                file, java.nio.file.attribute.BasicFileAttributeView.class);
+
+        attributes.setTimes(
+                java.nio.file.attribute.FileTime.from(
+                        java.time.Instant.ofEpochSecond(1700000000L, 123456789)),
+                java.nio.file.attribute.FileTime.from(
+                        java.time.Instant.ofEpochSecond(1600000000L, 987654321)),
+                null);
+        Files.createSymbolicLink(root.resolve("l"), file);
+        int fd = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            int selected =
+                    ProtosLinuxConfinedFilesystemNative.openBeneath(
+                            fd, "f", ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+            try {
+                ProtosLinuxConfinedFilesystemNative.Stat stat =
+                        ProtosLinuxConfinedFilesystemNative.fstat(selected);
+                assertTrue(stat.regular());
+                var expected = attributes.readAttributes();
+                var modified = expected.lastModifiedTime().toInstant();
+                var accessed = expected.lastAccessTime().toInstant();
+
+                assertTrue(modified.getEpochSecond() > 0);
+                assertTrue(accessed.getEpochSecond() > 0);
+                assertTrue(modified.getEpochSecond() != accessed.getEpochSecond());
+
+                assertEquals(modified.getEpochSecond(), stat.modifiedSeconds());
+                assertEquals(modified.getNano(), stat.modifiedNanoseconds());
+                assertEquals(accessed.getEpochSecond(), stat.accessSeconds());
+                assertEquals(accessed.getNano(), stat.accessNanoseconds());
+
+                // Verify signed timestamps against the actual stored values.
+                // Some filesystem providers cannot preserve pre-epoch times.
+                attributes.setTimes(
+                        java.nio.file.attribute.FileTime.from(
+                                java.time.Instant.ofEpochSecond(-86400L, 5)),
+                        java.nio.file.attribute.FileTime.from(
+                                java.time.Instant.ofEpochSecond(-172800L, 123456789)),
+                        null);
+
+                expected = attributes.readAttributes();
+                modified = expected.lastModifiedTime().toInstant();
+                accessed = expected.lastAccessTime().toInstant();
+
+                stat = ProtosLinuxConfinedFilesystemNative.fstat(selected);
+
+                assertEquals(modified.getEpochSecond(), stat.modifiedSeconds());
+                assertEquals(modified.getNano(), stat.modifiedNanoseconds());
+                assertEquals(accessed.getEpochSecond(), stat.accessSeconds());
+                assertEquals(accessed.getNano(), stat.accessNanoseconds());
+
+                System.out.println(
+                        "Stored pre-epoch fixture: modified=" + modified
+                                + ", accessed=" + accessed);
+
+                if (modified.getEpochSecond() >= 0
+                        || accessed.getEpochSecond() >= 0) {
+                    System.out.println(
+                            "Filesystem did not preserve all negative timestamps.");
+                }
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.close(selected);
+            }
+            int link =
+                    ProtosLinuxConfinedFilesystemNative.openBeneath(
+                            fd, "l", ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+            try {
+                assertTrue(ProtosLinuxConfinedFilesystemNative.fstat(link).link());
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.close(link);
+            }
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(fd, "made");
+            assertTrue(Files.isDirectory(root.resolve("made")));
+            assertErrno(
+                    ProtosLinuxConfinedFilesystemNative.EEXIST,
+                    () -> {
+                        ProtosLinuxConfinedFilesystemNative.mkdirAt(fd, "made");
+                        return 0;
+                    });
+            assertErrno(
+                    ProtosLinuxConfinedFilesystemNative.EEXIST,
+                    () -> {
+                        ProtosLinuxConfinedFilesystemNative.mkdirAt(fd, "l");
+                        return 0;
+                    });
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+        }
+    }
+
+    @Test
     void invalidUtf8AndNulNamesAreRejected() {
         assertFalse(ProtosLinuxConfinedFilesystemNames.isEntryName("a\0b"));
         assertFalse(ProtosLinuxConfinedFilesystemNames.isEntryName("x\uDC00"));

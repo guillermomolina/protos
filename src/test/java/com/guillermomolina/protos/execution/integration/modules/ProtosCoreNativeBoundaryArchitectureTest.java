@@ -55,8 +55,9 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                     Map.entry("execution/protocols/values/ProtosStandardHashSupport.java", 3),
                     Map.entry("execution/protocols/io/ProtosStandardFileProtocol.java", 10),
                     // D241-B: per-capability replace/remove/entries plus the private open bridge;
-                    // the public open is source-backed.
-                    Map.entry("execution/protocols/io/ProtosStandardFilesystemProtocol.java", 2),
+                    // the public open is source-backed. D276-L2-R1 adds the private std:io/files
+                    // library bridge, whose policy stays in Protos source.
+                    Map.entry("execution/protocols/io/ProtosStandardFilesystemProtocol.java", 3),
                     Map.entry("execution/protocols/io/ProtosStandardPathProtocol.java", 3),
                     Map.entry("execution/protocols/io/ProtosStandardIpAddressProtocol.java", 1),
                     Map.entry("execution/protocols/io/ProtosStandardIpEndpointProtocol.java", 1),
@@ -256,7 +257,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
 
         assertEquals(EXPECTED_NATIVE_PROVIDERS, actualCore);
         assertEquals(39, actualCore.size());
-        assertEquals(157, actualCore.values().stream().mapToInt(Integer::intValue).sum());
+        assertEquals(158, actualCore.values().stream().mapToInt(Integer::intValue).sum());
         assertEquals(EXPECTED_NON_CORE_NATIVE_PROVIDERS, actualNonCore);
 
     }
@@ -273,6 +274,7 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                 List.of(
                         "_coreFilesystemOpenMethod",
                         "_coreFilesystemOpenBridge",
+                        "_filesystemLibraryBridge",
                         "_coreNetworkListenBridge",
                         "_coreNetworkListenMissing")) {
             assertTrue(

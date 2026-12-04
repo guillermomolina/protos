@@ -312,6 +312,207 @@ class ProtosStandardFilesystemProtocolTest {
     }
 
     @Test
+    void libraryBridgeIsFrozenPrivateAndAdmitsOnlyGenuineCapabilities() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        assertTrue(bridge.isFrozen());
+        assertEquals(
+                Set.of(
+                        "support",
+                        "isPath",
+                        "metadata",
+                        "entries",
+                        "openExisting",
+                        "createDirectory",
+                        "openNew",
+                        "remove"),
+                bridge.localSlotsSnapshot().keySet());
+        assertEquals(
+                Set.of("open", "replace", "remove", "entries"),
+                x.filesystem.localSlotsSnapshot().keySet(),
+                "no public Filesystem operation is added");
+        assertFalse(x.prelude.bindings().hasLocalSlot(
+                ProtosStandardFilesystemProtocol.LIBRARY_BRIDGE_SLOT));
+
+        for (Object nonCapability :
+                List.of(
+                        new ProtosObjectValue(ProtosObjectValue.rootObject()),
+                        new ProtosObjectValue(x.filesystem),
+                        new ProtosFilesystemValue(),
+                        path(x.prelude, "a"))) {
+            assertEquals(-1L, invoke(x, bridge, "support", nonCapability));
+            for (String operation :
+                    List.of("metadata", "entries", "openExisting", "createDirectory", "openNew", "remove")) {
+                assertInvalid(
+                        x,
+                        (ProtosFutureValue)
+                                invoke(x, bridge, operation, nonCapability, path(x.prelude, "a")));
+            }
+        }
+        assertSame(Boolean.TRUE, invoke(x, bridge, "isPath", path(x.prelude, "a")));
+        assertSame(Boolean.FALSE, invoke(x, bridge, "isPath", new ProtosStringValue("a")));
+        // Arity and receiver are validated before anything else.
+        assertInvalid(x, (ProtosFutureValue) invoke(x, bridge, "metadata", x.filesystem));
+        assertInvalid(
+                x,
+                (ProtosFutureValue)
+                        ProtosInvocation.invokeMessage(
+                                new ProtosObjectValue(bridge),
+                                "metadata",
+                                List.of(x.filesystem, path(x.prelude, "a")),
+                                x.activation));
+        assertTrue(x.backend.invocations.isEmpty());
+    }
+
+    @Test
+    void libraryBridgeRefusesProvidersWithoutStrongerContractsBeforeTheBackend() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        assertEquals(0L, invoke(x, bridge, "support", x.filesystem));
+        for (String operation :
+                List.of("metadata", "entries", "openExisting", "createDirectory", "openNew", "remove")) {
+            assertIoError(
+                    x,
+                    (ProtosFutureValue)
+                            invoke(x, bridge, operation, x.filesystem, path(x.prelude, "a")));
+        }
+        assertTrue(x.backend.invocations.isEmpty());
+        assertTrue(x.backend.entriesCompletions.isEmpty());
+
+        // A strict-read provider still cannot reach a mutation.
+        LibraryBackend reads = new LibraryBackend(ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS);
+        ProtosObjectValue readOnly =
+                ProtosStandardFilesystemProtocol.createCapability(
+                        x.prelude.bytesPrototypeForRuntime(), x.activation, reads);
+        assertEquals(1L, invoke(x, bridge, "support", readOnly));
+        for (String operation : List.of("createDirectory", "openNew", "remove")) {
+            assertIoError(
+                    x, (ProtosFutureValue) invoke(x, bridge, operation, readOnly, path(x.prelude, "a")));
+        }
+        assertEquals(0, reads.directories.get());
+        assertTrue(reads.opens.isEmpty());
+    }
+
+    @Test
+    void libraryBridgeReusesTheCapabilityFlowsWithStrictOptionTuples() throws Exception {
+        Fixture x = fixture();
+        ProtosObjectValue bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        LibraryBackend backend = new LibraryBackend(ProtosStandardFilesystemProtocol.LibrarySupport.MUTATIONS);
+        ProtosFilesystemValue filesystem =
+                (ProtosFilesystemValue)
+                        ProtosStandardFilesystemProtocol.createCapability(
+                                x.prelude.bytesPrototypeForRuntime(), x.activation, backend);
+        assertEquals(2L, invoke(x, bridge, "support", filesystem));
+        assertThrows(
+                IllegalStateException.class,
+                () -> filesystem.bindLibraryForRuntime(filesystem.libraryBindingForRuntime()),
+                "the library binding is bound exactly once");
+
+        invoke(x, bridge, "openExisting", filesystem, path(x.prelude, "r"));
+        ProtosFilesystemOpenOptions read = backend.opens.remove();
+        assertTrue(read.readAccess());
+        assertFalse(read.writeAccess());
+        assertEquals(ProtosFilesystemOpenOptions.Creation.EXISTING, read.creation());
+        assertFalse(read.truncateInitialContent());
+
+        invoke(x, bridge, "openNew", filesystem, path(x.prelude, "w"));
+        ProtosFilesystemOpenOptions exclusive = backend.opens.remove();
+        assertFalse(exclusive.readAccess());
+        assertTrue(exclusive.writeAccess());
+        assertEquals(ProtosFilesystemOpenOptions.Creation.CREATE_NEW, exclusive.creation());
+        assertFalse(exclusive.truncateInitialContent());
+
+        ProtosFutureValue created =
+                (ProtosFutureValue) invoke(x, bridge, "createDirectory", filesystem, path(x.prelude, "d"));
+        assertSame(Boolean.TRUE, created.resolvedValue().orElseThrow());
+        assertEquals(1, backend.directories.get());
+
+        ProtosFutureValue present =
+                (ProtosFutureValue) invoke(x, bridge, "metadata", filesystem, path(x.prelude, "f"));
+        ProtosArrayValue raw =
+                assertInstanceOf(ProtosArrayValue.class, present.resolvedValue().orElseThrow());
+        assertEquals(6, raw.indexedSize());
+        assertEquals("regular", ((ProtosStringValue) raw.indexedAt(0)).value());
+        assertEquals(9L, raw.indexedAt(1));
+        assertEquals(-2L, raw.indexedAt(2));
+        assertEquals(3L, raw.indexedAt(3));
+        assertSame(Boolean.FALSE, raw.indexedAt(4));
+        assertSame(Boolean.FALSE, raw.indexedAt(5));
+
+        ProtosFutureValue absent =
+                (ProtosFutureValue) invoke(x, bridge, "metadata", filesystem, path(x.prelude, "none"));
+        assertEquals(
+                0,
+                assertInstanceOf(ProtosArrayValue.class, absent.resolvedValue().orElseThrow())
+                        .indexedSize());
+        assertInvalid(
+                x,
+                (ProtosFutureValue)
+                        invoke(x, bridge, "metadata", filesystem, new ProtosStringValue("f")));
+    }
+
+    private static Object invoke(
+            Fixture x, ProtosObjectValue bridge, String operation, Object... arguments) {
+        return ProtosInvocation.invokeMessage(bridge, operation, List.of(arguments), x.activation);
+    }
+
+    /** Backend declaring one stronger library level; records only what reaches it. */
+    private static final class LibraryBackend implements ProtosStandardFilesystemProtocol.Backend {
+        private final ProtosStandardFilesystemProtocol.LibrarySupport support;
+        private final ArrayDeque<ProtosFilesystemOpenOptions> opens = new ArrayDeque<>();
+        private final AtomicInteger directories = new AtomicInteger();
+
+        LibraryBackend(ProtosStandardFilesystemProtocol.LibrarySupport support) {
+            this.support = support;
+        }
+
+        @Override
+        public ProtosFilesystemOpenFlow.Cancellation open(
+                ProtosPathComponents path,
+                ProtosFilesystemOpenOptions options,
+                ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+            opens.add(options);
+            return () -> {};
+        }
+
+        @Override
+        public com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.Cancellation
+                createDirectory(
+                        ProtosPathComponents path,
+                        com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow
+                                        .DirectoryCreationCompletion
+                                completion) {
+            directories.incrementAndGet();
+            completion.commitDirectoryCreation(() -> true);
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+                ProtosPathComponents path,
+                ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+            if (path.components().equals(List.of("none"))) {
+                completion.absent();
+            } else {
+                completion.succeeded(
+                        new ProtosFilesystemTreeObservationFlow.Metadata(
+                                ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR,
+                                9L,
+                                null,
+                                null,
+                                -2L,
+                                3L));
+            }
+            return () -> {};
+        }
+
+        @Override
+        public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+            return support;
+        }
+    }
+
+    @Test
     void validNamespaceMutationOnUnsupportedBackendFailsAsIoError() throws Exception {
         Fixture x = fixture();
 

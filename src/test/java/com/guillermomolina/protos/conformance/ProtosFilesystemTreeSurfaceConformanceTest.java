@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import com.guillermomolina.protos.execution.ProtosNioConfinedFilesystemBackend;
+import com.guillermomolina.protos.execution.ProtosStandardLibraryModuleResolver;
 import com.guillermomolina.protos.execution.ProtosTestExecutionSupport;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 final class ProtosFilesystemTreeSurfaceConformanceTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+    private static final Path STANDARD_LIBRARY = Path.of("protos", "lib");
     private static final Path CASE_ROOT = Path.of("protos", "tests", "filesystem");
 
     @TempDir Path authorityRoot;
@@ -63,8 +65,24 @@ final class ProtosFilesystemTreeSurfaceConformanceTest {
         }
     }
 
+    @Test
+    void filesLibraryImportLeavesTheFilesystemSurfaceUnchanged() throws Exception {
+        try (Fixture fixture = fixture()) {
+            assertSame(
+                    Boolean.TRUE,
+                    ProtosTestExecutionSupport.executeFileValue(
+                            CASE_ROOT.resolve("library/files-surface-unchanged.protos"),
+                            fixture.activation()));
+        }
+    }
+
     private Fixture fixture() throws Exception {
-        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap()
+                        .bootstrap(
+                                CORE,
+                                new ProtosStandardLibraryModuleResolver(
+                                        STANDARD_LIBRARY));
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosNioConfinedFilesystemBackend backend =
                 new ProtosNioConfinedFilesystemBackend(authorityRoot, Set.of(), Set.of());

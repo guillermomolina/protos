@@ -86,9 +86,14 @@ final class ProtosLinuxConfinedFilesystemNative {
     static final int O_DIRECTORY = 0200000;
     static final int O_NOFOLLOW = 0400000;
     static final int O_CLOEXEC = 02000000;
+    /** Selects an entry without opening it for I/O; combined with no-follow, a link itself. */
+    static final int O_PATH = 010000000;
 
     /** Creation mode of a new File resource; the process umask still applies. */
     static final int CREATE_MODE = 0666;
+
+    /** Creation mode of a new directory; the process umask still applies. */
+    static final int DIRECTORY_CREATE_MODE = 0777;
 
     // openat2(2) resolve flags.
     static final long RESOLVE_NO_XDEV = 0x01;
@@ -111,6 +116,7 @@ final class ProtosLinuxConfinedFilesystemNative {
     private static final int S_IFMT = 0170000;
     static final int S_IFDIR = 0040000;
     static final int S_IFREG = 0100000;
+    static final int S_IFLNK = 0120000;
     static final int DT_UNKNOWN = 0;
     static final int DT_DIR = 4;
     static final int DT_REG = 8;
@@ -147,7 +153,10 @@ final class ProtosLinuxConfinedFilesystemNative {
                     ValueLayout.JAVA_LONG.withName("allowed_access"),
                     ValueLayout.JAVA_INT.withName("parent_fd"));
 
-    /** x86_64 {@code struct stat} as filled by {@code fstat}; only mode, size and identity used. */
+    /**
+     * x86_64 {@code struct stat} as filled by {@code fstat}; mode, size, identity and the access
+     * and modification timespecs ({@code st_times} indexes 0-3) are used.
+     */
     static final StructLayout STAT_X86_64 =
             MemoryLayout.structLayout(
                     ValueLayout.JAVA_LONG.withName("st_dev"),
@@ -165,6 +174,12 @@ final class ProtosLinuxConfinedFilesystemNative {
                     MemoryLayout.sequenceLayout(3, ValueLayout.JAVA_LONG).withName("__unused"));
 
     /** {@code linux_dirent64}: d_ino(8) d_off(8) d_reclen(2) d_type(1) d_name[]. */
+    /** {@code st_times} indexes of {@code st_atim} and {@code st_mtim} (seconds, nanoseconds). */
+    static final int STAT_ACCESS_SECONDS = 0;
+    static final int STAT_ACCESS_NANOSECONDS = 1;
+    static final int STAT_MODIFIED_SECONDS = 2;
+    static final int STAT_MODIFIED_NANOSECONDS = 3;
+
     private static final long DIRENT_RECLEN_OFFSET = 16;
     private static final long DIRENT_TYPE_OFFSET = 18;
     private static final long DIRENT_NAME_OFFSET = 19;
@@ -214,14 +229,29 @@ final class ProtosLinuxConfinedFilesystemNative {
         }
     }
 
-    /** Result of one {@code fstat}: file type and size plus device/inode identity. */
-    record Stat(int mode, long size, long device, long inode) {
+    /**
+     * Result of one {@code fstat}: file type and size, device/inode identity and the exact native
+     * access/modification {@code timespec} components, never combined or converted here.
+     */
+    record Stat(
+            int mode,
+            long size,
+            long device,
+            long inode,
+            long accessSeconds,
+            long accessNanoseconds,
+            long modifiedSeconds,
+            long modifiedNanoseconds) {
         boolean regular() {
             return (mode & S_IFMT) == S_IFREG;
         }
 
         boolean directory() {
             return (mode & S_IFMT) == S_IFDIR;
+        }
+
+        boolean link() {
+            return (mode & S_IFMT) == S_IFLNK;
         }
     }
 
@@ -241,12 +271,14 @@ final class ProtosLinuxConfinedFilesystemNative {
             long getdents64,
             long renameat2,
             long unlinkat,
+            long mkdirat,
             long prctl,
             long landlockCreateRuleset,
             long landlockAddRule,
             long landlockRestrictSelf) {
         static final SyscallTable X86_64 =
-                new SyscallTable(257, 437, 3, 17, 18, 5, 77, 74, 217, 316, 263, 157, 444, 445, 446);
+                new SyscallTable(
+                        257, 437, 3, 17, 18, 5, 77, 74, 217, 316, 263, 258, 157, 444, 445, 446);
 
         static SyscallTable forHost() throws NativeException {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -499,11 +531,18 @@ final class ProtosLinuxConfinedFilesystemNative {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment stat = arena.allocate(STAT_X86_64);
             syscallRestartable("fstat", table().fstat(), fd, stat.address(), 0, 0, 0, 0);
+            long times = field(STAT_X86_64, "st_times");
             return new Stat(
                     stat.get(ValueLayout.JAVA_INT, field(STAT_X86_64, "st_mode")),
                     stat.get(ValueLayout.JAVA_LONG, field(STAT_X86_64, "st_size")),
                     stat.get(ValueLayout.JAVA_LONG, field(STAT_X86_64, "st_dev")),
-                    stat.get(ValueLayout.JAVA_LONG, field(STAT_X86_64, "st_ino")));
+                    stat.get(ValueLayout.JAVA_LONG, field(STAT_X86_64, "st_ino")),
+                    stat.get(ValueLayout.JAVA_LONG, times + STAT_ACCESS_SECONDS * Long.BYTES),
+                    stat.get(ValueLayout.JAVA_LONG, times + STAT_ACCESS_NANOSECONDS * Long.BYTES),
+                    stat.get(ValueLayout.JAVA_LONG, times + STAT_MODIFIED_SECONDS * Long.BYTES),
+                    stat.get(
+                            ValueLayout.JAVA_LONG,
+                            times + STAT_MODIFIED_NANOSECONDS * Long.BYTES));
         }
     }
 
@@ -645,6 +684,25 @@ final class ProtosLinuxConfinedFilesystemNative {
         }
     }
 
+    /**
+     * One {@code mkdirat} of the exact entry name relative to a selected parent descriptor. It is
+     * never retried: an interrupted or failed creation is reported to the caller unchanged.
+     */
+    static void mkdirAt(int directoryFd, String name) throws NativeException {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment entry = ProtosLinuxConfinedFilesystemNames.cString(arena, name);
+            syscall(
+                    "mkdirat",
+                    table().mkdirat(),
+                    directoryFd,
+                    entry.address(),
+                    DIRECTORY_CREATE_MODE,
+                    0,
+                    0,
+                    0);
+        }
+    }
+
     // ----- Landlock and thread privileges -----
 
     /**
@@ -740,7 +798,7 @@ final class ProtosLinuxConfinedFilesystemNative {
      */
     static void preloadForRestrictedThread() throws NativeException {
         Bridge.require();
-        new Stat(0, 0, 0, 0).regular();
+        new Stat(0, 0, 0, 0, 0, 0, 0, 0).link();
         ProtosLinuxConfinedFilesystemNames.relativePath(List.of());
         new DirectoryEntry(".", DT_UNKNOWN).name();
         new NativeException("preload", 0).errno();

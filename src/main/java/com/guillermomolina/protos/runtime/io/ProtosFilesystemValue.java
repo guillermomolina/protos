@@ -56,4 +56,45 @@ public final class ProtosFilesystemValue extends ProtosObjectValue {
     public synchronized ProtosFilesystemOpenFlow openFlowForRuntime() {
         return openFlow;
     }
+
+    /**
+     * The namespace and observation flows of this one capability, plus whether its backend can
+     * satisfy the stronger {@code std:io/files} contracts: confined no-follow metadata, strict
+     * existing-file reads and entry observation ({@code strictReads}), and exclusive directory and
+     * file creation and confined removal ({@code mutations}). These are internal backend facts, not
+     * guest permission flags.
+     */
+    public record LibraryBinding(
+            ProtosFilesystemNamespaceMutationFlow namespaceFlow,
+            ProtosFilesystemTreeObservationFlow observationFlow,
+            boolean strictReads,
+            boolean mutations) {
+        public LibraryBinding {
+            Objects.requireNonNull(namespaceFlow, "namespaceFlow");
+            Objects.requireNonNull(observationFlow, "observationFlow");
+            if (mutations && !strictReads) {
+                throw new IllegalArgumentException("library mutations require strict reads");
+            }
+        }
+    }
+
+    /*
+     * The library binding of this one capability, bound once with the open flow during capability
+     * construction and consulted only by the private std:io/files bridge.
+     */
+    private LibraryBinding libraryBinding;
+
+    /** Runtime-only, one-time binding of this capability's library flows. */
+    public synchronized void bindLibraryForRuntime(LibraryBinding binding) {
+        Objects.requireNonNull(binding, "binding");
+        if (libraryBinding != null) {
+            throw new IllegalStateException("Filesystem library binding is already bound");
+        }
+        libraryBinding = binding;
+    }
+
+    /** Runtime-only read of the library binding; {@code null} when none was installed. */
+    public synchronized LibraryBinding libraryBindingForRuntime() {
+        return libraryBinding;
+    }
 }

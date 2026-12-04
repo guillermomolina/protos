@@ -13,7 +13,284 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Whole-file convenience operations over an explicit Filesystem capability.
+//! Capability-confined file and tree operations over an explicit Filesystem
+//! capability (D276-L2-R1).
+//!
+//! Every operation names its Filesystem capability and genuine Path
+//! arguments explicitly; importing this module acquires no authority. The
+//! whole-file operations use only the Core Filesystem surface. The remaining
+//! operations require the stronger confinement of the capability's own
+//! provider: no-follow metadata, strict existing-file reads, exclusive
+//! creation and confined removal. A genuine Filesystem whose provider cannot
+//! guarantee them fails with a fresh IOError before any effect; there is no
+//! weaker fallback. Invalid arguments fail with a fresh InvalidIOArgument.
+//! Multi-step operations keep completed steps after a failure or
+//! cancellation: nothing is rolled back, retried or claimed to be atomic, and
+//! no tree snapshot or stable entry identity is promised.
+
+Paths: import("std:io/paths")
+Traversal: import("./internal/Traversal.protos")
+Glob: import("./internal/Glob.protos")
+
+// The runtime-provisioned private library bridge is captured here and is not
+// module surface. It confers no authority: every operation still needs a
+// genuine Filesystem capability supplied by the caller.
+bridge: _filesystemLibraryBridge
+context.removeSlot("_filesystemLibraryBridge")
+
+chunkLimit: 65536
+strictReads: 1
+mutations: 2
+
+failed: () => {
+    failure: IOError {}
+    failure.signal()
+}
+
+invalid: () => {
+    failure: InvalidIOArgument {}
+    failure.signal()
+}
+
+// Admits a genuine Filesystem capability, then requires the provider level.
+// Argument validation always completes before the provider is refused.
+requireFilesystem: (filesystem) => {
+    if(bridge.support(filesystem) < 0) {
+        invalid()
+    }
+}
+
+requireProvider: (filesystem, level) => {
+    if(bridge.support(filesystem) < level) {
+        failed()
+    }
+}
+
+requirePath: (path) => {
+    bridge.isPath(path).ifFalse(() => {
+        invalid()
+    })
+}
+
+requireBoolean: (value) => {
+    ((value === true) || (value === false)).ifFalse(() => {
+        invalid()
+    })
+}
+
+// Standard Array.each validates ordinary callability even for
+// an empty Array, without invoking the supplied callback.
+requireVisit: (visit) => {
+    Error.handle(
+        () => {
+            Array().each(visit)
+            null
+        },
+        (ignored) => { invalid() }
+    )
+}
+
+requireCount: (value) => {
+    (Integer.recognizes(value) && (value >= 0)).ifFalse(() => {
+        invalid()
+    })
+}
+
+requireOptionalCount: (value) => {
+    (value === null).ifFalse(() => {
+        requireCount(value)
+    })
+}
+
+// Converts an unavailable private field (`false`) to null.
+optional: (value) => {
+    result: value
+    if(value === false) {
+        result = null
+    }
+    result
+}
+
+// Exact Integer epoch nanoseconds of one native seconds/fraction pair.
+epochNanoseconds: (seconds, nanoseconds) => {
+    result: null
+    if(seconds !== false) {
+        result = (seconds * 1000000000) + nanoseconds
+    }
+    result
+}
+
+// Awaits one strict no-follow observation: null for proven absence,
+// otherwise the frozen public metadata record.
+metadataOf: (filesystem, path) => {
+    raw: bridge.metadata(filesystem, path).value()
+    result: null
+    if(raw.size() > 0) {
+        record: {
+            kind: raw[0]
+            size: optional(raw[1])
+            modifiedEpochNanoseconds: epochNanoseconds(raw[2], raw[3])
+            accessedEpochNanoseconds: epochNanoseconds(raw[4], raw[5])
+        }
+        result = record.freeze()
+    }
+    result
+}
+
+kindOf: (filesystem, path) => {
+    metadata: metadataOf(filesystem, path)
+    result: null
+    (metadata === null).ifFalse(() => {
+        result = metadata.kind
+    })
+    result
+}
+
+entriesOf: (filesystem, path) => {
+    bridge.entries(filesystem, path).value()
+}
+
+removeOf: (filesystem, path) => {
+    bridge.remove(filesystem, path).value()
+}
+
+// Exclusive creation of one directory. Only the private occupied-name result
+// of the exclusive operation, never a generic IOError, selects the existOk
+// check, which then requires a fresh observation of an actual directory.
+createDirectoryOf: (filesystem, path, existOk) => {
+    if(Paths.components(path).size() == 0) {
+        // The grant root is never created.
+        failed()
+    }
+    created: bridge.createDirectory(filesystem, path).value()
+    if(!created) {
+        if(!existOk) {
+            failed()
+        }
+        if(kindOf(filesystem, path) != "directory") {
+            failed()
+        }
+    }
+    filesystem
+}
+
+// Closes an owned File, or retains and observes a pending acquisition so a
+// late successful File cannot be orphaned (the LIB004-A custody pattern).
+release: (future, file) => {
+    if(file === null) {
+        (future === null).ifFalse(() => {
+            future.cancel()
+            lateFile: Error.handle(
+                () => future.value(),
+                (ignored) => null
+            )
+            (lateFile === null).ifFalse(() => {
+                lateFile.close().value()
+            })
+        })
+    }
+
+    (file === null).ifFalse(() => {
+        file.close().value()
+    })
+}
+
+// Writes the private snapshot to one exclusively created regular file.
+writeNewOf: (filesystem, path, snapshot) => {
+    openFuture: null
+    file: null
+
+    (() => {
+        openFuture = bridge.openNew(filesystem, path)
+        file = openFuture.value()
+
+        offset: 0
+        snapshotSize: snapshot.size()
+        while(offset < snapshotSize) {
+            remaining: snapshotSize - offset
+            chunkSize: chunkLimit
+            if(remaining < chunkSize) {
+                chunkSize = remaining
+            }
+
+            chunk: Encoding.UTF8.encode("")
+            chunkIndex: 0
+            while(chunkIndex < chunkSize) {
+                chunk.add(snapshot[offset + chunkIndex])
+                chunkIndex = chunkIndex + 1
+            }
+
+            // Awaited before the next chunk and never retried: a failed
+            // write may already have contributed a committed prefix.
+            file.write(chunk).value()
+            offset = offset + chunkSize
+        }
+
+        filesystem
+    }).ensure(() => {
+        release(openFuture, file)
+    })
+}
+
+// Streams one strictly selected existing regular file into one exclusively
+// created regular file and answers the exact number of bytes copied. Bytes
+// beyond `limit` are never written. Each resource has its own ensure scope,
+// so a failure closing one never skips cleanup of the other.
+copyFileOf: (sourceFilesystem, source, targetFilesystem, target, limit) => {
+    sourceFuture: null
+    sourceFile: null
+    targetFuture: null
+    targetFile: null
+    total: 0
+
+    (() => {
+        sourceFuture = bridge.openExisting(sourceFilesystem, source)
+        sourceFile = sourceFuture.value()
+
+        (() => {
+            targetFuture = bridge.openNew(targetFilesystem, target)
+            targetFile = targetFuture.value()
+
+            done: false
+            while(!done) {
+                chunk: sourceFile.read(chunkLimit).value()
+                if(chunk === null) {
+                    done = true
+                } else {
+                    size: chunk.size()
+                    if((limit !== null) && ((total + size) > limit)) {
+                        failed()
+                    }
+                    targetFile.write(chunk).value()
+                    total = total + size
+                }
+            }
+        }).ensure(() => {
+            release(targetFuture, targetFile)
+        })
+    }).ensure(() => {
+        release(sourceFuture, sourceFile)
+    })
+    total
+}
+
+// True when `inner` is `outer` or one of its descendants by exact components.
+within: (outer, inner) => {
+    outerComponents: Paths.components(outer)
+    innerComponents: Paths.components(inner)
+    result: false
+    if(innerComponents.size() >= outerComponents.size()) {
+        result = true
+        index: 0
+        while(index < outerComponents.size()) {
+            if(outerComponents[index] != innerComponents[index]) {
+                result = false
+            }
+            index = index + 1
+        }
+    }
+    result
+}
 
 /// Answers a Future of a fresh Bytes value with the complete contents of the file
 /// at `path` in `filesystem`. The file is opened and always closed by the
@@ -189,4 +466,265 @@ this.writeAllText: (filesystem, path, text, encoding) => {
     // partially rewrite the destination. No ambient/default Encoding exists.
     bytes: encoding.encode(text)
     writeAllBytes(filesystem, path, bytes)
+}
+
+/// Answers a Future of a frozen metadata record of the exact entry at `path`,
+/// observed without following a final link, or of `null` when the entry is
+/// proven absent. The record has exactly `kind` (`"regular"`, `"directory"`,
+/// `"link"` or `"other"`), `size` (a regular file's byte size, otherwise
+/// `null`), `modifiedEpochNanoseconds` and `accessedEpochNanoseconds` (exact
+/// Integers, possibly negative, or `null` when unavailable). Any failure that
+/// does not prove absence, including confinement, permission and provider
+/// failures, fails the Future.
+this.metadata: (fs, path) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireProvider(fs, strictReads)
+        metadataOf(fs, path)
+    }).future()
+}
+
+/// Answers a Future of whether an entry of any kind exists at `path`, as
+/// observed by `metadata`. Failures propagate; they never mean `false`.
+this.exists: (fs, path) => {
+    (() => {
+        metadata(fs, path).value() !== null
+    }).future()
+}
+
+/// Answers a Future of whether `path` is a regular file, without following a
+/// final link.
+this.isFile: (fs, path) => {
+    (() => {
+        found: metadata(fs, path).value()
+        (found !== null) && (found.kind == "regular")
+    }).future()
+}
+
+/// Answers a Future of whether `path` is a directory, without following a
+/// final link.
+this.isDirectory: (fs, path) => {
+    (() => {
+        found: metadata(fs, path).value()
+        (found !== null) && (found.kind == "directory")
+    }).future()
+}
+
+/// Answers a Future of whether `path` is itself a link. The link is never
+/// followed.
+this.isLink: (fs, path) => {
+    (() => {
+        found: metadata(fs, path).value()
+        (found !== null) && (found.kind == "link")
+    }).future()
+}
+
+/// Answers a Future that exclusively creates one directory at `path` and
+/// answers `filesystem`. Parents are never created. When the name is already
+/// occupied, the Future fails with IOError unless `existOk` is `true` and a
+/// fresh no-follow observation finds an actual directory there; a link to a
+/// directory is not a directory. The grant root is never created.
+this.createDirectory: (fs, path, existOk: false) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireBoolean(existOk)
+        requireProvider(fs, mutations)
+        createDirectoryOf(fs, path, existOk)
+    }).future()
+}
+
+/// Answers a Future that creates every missing directory of `path`, one exact
+/// component prefix at a time from `Path.relative()`, as by `createDirectory`
+/// with `existOk: true`, and answers `filesystem`. The empty Path only
+/// requires the root to be a directory. Completed prefixes remain after a
+/// failure or cancellation.
+this.createDirectories: (fs, path) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireProvider(fs, mutations)
+        components: Paths.components(path)
+        if(components.size() == 0) {
+            if(kindOf(fs, path) != "directory") {
+                failed()
+            }
+        }
+        prefix: Path.relative()
+        for(name in components) {
+            prefix = prefix.child(name)
+            createDirectoryOf(fs, prefix, true)
+        }
+        fs
+    }).future()
+}
+
+/// Answers a Future that writes a snapshot of `bytes` to a regular file
+/// exclusively created at `path` and answers `filesystem`. An existing entry
+/// of any kind fails the Future and is never changed. The snapshot is taken
+/// synchronously; writes are sequential and never retried; the File is always
+/// closed; a partially written file is not deleted.
+this.writeNewBytes: (fs, path, bytes) => {
+    // Synchronous exact private snapshot, as by writeAllBytes.
+    snapshot: Encoding.Latin1.encode(Encoding.Latin1.decode(bytes))
+
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireProvider(fs, mutations)
+        writeNewOf(fs, path, snapshot)
+    }).future()
+}
+
+/// Encodes `text` with `encoding` synchronously and then writes it as by
+/// `writeNewBytes`; an encoding failure signals before any Filesystem effect.
+this.writeNewText: (fs, path, text, encoding) => {
+    bytes: encoding.encode(text)
+    writeNewBytes(fs, path, bytes)
+}
+
+/// Answers a Future that streams the existing regular file `source` of
+/// `sourceFilesystem` into a regular file exclusively created at `target` of
+/// `targetFilesystem` and answers the exact Integer number of bytes copied.
+/// `maxBytes` is `null` or a nonnegative Integer; a source longer than it
+/// fails the Future and no byte beyond it is written. Both Files are always
+/// closed. Nothing is overwritten, retried, rolled back or deleted, and no
+/// metadata is copied.
+this.copy: (sourceFs, source, targetFs, target, maxBytes: null) => {
+    (() => {
+        requireFilesystem(sourceFs)
+        requirePath(source)
+        requireFilesystem(targetFs)
+        requirePath(target)
+        requireOptionalCount(maxBytes)
+        requireProvider(sourceFs, strictReads)
+        requireProvider(targetFs, mutations)
+        copyFileOf(sourceFs, source, targetFs, target, maxBytes)
+    }).future()
+}
+
+/// Answers a Future that copies the directory tree `source` of
+/// `sourceFilesystem` to a new directory `target` of `targetFilesystem` and
+/// answers `targetFilesystem`. Before any destination effect the source must
+/// be a directory, the target must not be the source or one of its
+/// descendants within the same capability, and a bounded plan of directories
+/// and regular files is built; any link or other entry fails the plan. The
+/// destination root and every directory are then created exclusively, parents
+/// before children, and every regular file is copied as by `copy` against the
+/// remaining aggregate `maxBytes`. An existing destination is never merged.
+/// Completed steps remain after a failure; no snapshot, alias detection across
+/// capabilities or transaction is provided.
+this.copyTree: (
+    sourceFs,
+    source,
+    targetFs,
+    target,
+    maxDepth: 256,
+    maxEntries: 1000000,
+    maxBytes: null
+) => {
+    (() => {
+        requireFilesystem(sourceFs)
+        requirePath(source)
+        requireFilesystem(targetFs)
+        requirePath(target)
+        requireCount(maxDepth)
+        requireCount(maxEntries)
+        requireOptionalCount(maxBytes)
+        if((sourceFs === targetFs) && within(source, target)) {
+            invalid()
+        }
+        requireProvider(sourceFs, strictReads)
+        requireProvider(targetFs, mutations)
+
+        if(kindOf(sourceFs, source) != "directory") {
+            failed()
+        }
+        plan: Traversal.plan(entriesOf, sourceFs, source, maxDepth, maxEntries)
+
+        createDirectoryOf(targetFs, target, false)
+        remaining: maxBytes
+        for(item in plan) {
+            from: Paths.join(source, item.relative)
+            to: Paths.join(target, item.relative)
+            if(item.kind == "directory") {
+                createDirectoryOf(targetFs, to, false)
+            } else {
+                copied: copyFileOf(sourceFs, from, targetFs, to, remaining)
+                if(remaining !== null) {
+                    remaining = remaining - copied
+                }
+            }
+        }
+        targetFs
+    }).future()
+}
+
+/// Answers a Future that removes `path` and everything below it, children
+/// before their directory, one exact entry at a time through the confined
+/// `remove`, and answers `filesystem`. Links are removed as themselves and
+/// never followed. The grant root is refused. A missing entry, a directory
+/// that is not empty when removed, revocation or exhausted budgets fail the
+/// Future; completed removals remain.
+this.removeTree: (fs, path, maxDepth: 256, maxEntries: 1000000) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireCount(maxDepth)
+        requireCount(maxEntries)
+        requireProvider(fs, mutations)
+        if(Paths.components(path).size() == 0) {
+            failed()
+        }
+        Traversal.removeTree(
+            metadataOf,
+            entriesOf,
+            removeOf,
+            fs,
+            path,
+            maxDepth,
+            maxEntries
+        )
+        fs
+    }).future()
+}
+
+/// Answers a Future that visits `root` and its descendants in preorder by
+/// calling `visit(path, kind)` directly in the same Task, and answers
+/// `filesystem`. `visit` must answer exactly `true` to continue or `false` to
+/// stop at once successfully; any other result, including a Future, fails the
+/// Future with InvalidIOArgument, and an Error of `visit` propagates. Only
+/// directories are descended into; links are never followed.
+this.walk: (fs, root, visit, maxDepth: 256, maxEntries: 1000000) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(root)
+        requireVisit(visit)
+        requireCount(maxDepth)
+        requireCount(maxEntries)
+        requireProvider(fs, strictReads)
+        Traversal.walk(metadataOf, entriesOf, fs, root, visit, maxDepth, maxEntries)
+        fs
+    }).future()
+}
+
+/// Answers a Future of a fresh Array of every descendant Path of the
+/// directory `root` matched by `pattern`, each exactly once and never `root`
+/// itself, in no specified order. `pattern` is portable relative text of
+/// nonempty `/`-separated components, never `.` or `..`, without backslash,
+/// colon or NUL. In one component `*` matches zero or more Unicode scalars and
+/// `?` exactly one; a component that is exactly `**` matches zero or more
+/// whole components. Every other scalar is literal; hidden names get no
+/// special treatment. Directories that cannot contain a match are not read.
+this.glob: (fs, root, pattern, maxDepth: 256, maxEntries: 1000000) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(root)
+        compiled: Glob.compile(pattern)
+        requireCount(maxDepth)
+        requireCount(maxEntries)
+        requireProvider(fs, strictReads)
+        Traversal.glob(Glob, entriesOf, fs, root, compiled, maxDepth, maxEntries)
+    }).future()
 }

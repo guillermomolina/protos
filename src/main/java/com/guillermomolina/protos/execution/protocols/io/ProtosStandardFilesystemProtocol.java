@@ -28,6 +28,7 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosPathValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
@@ -142,7 +143,47 @@ public final class ProtosStandardFilesystemProtocol {
             completion.failed();
             return () -> {};
         }
+
+        /** Exclusive creation of one directory for the {@code std:io/files} library. */
+        default ProtosFilesystemNamespaceMutationFlow.Cancellation createDirectory(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        /** No-follow metadata of one exact entry for the {@code std:io/files} library. */
+        default ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+                ProtosPathComponents path,
+                ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        /**
+         * Which stronger {@code std:io/files} contracts this backend itself implements. Nothing is
+         * inferred: a backend that does not declare support gets none.
+         */
+        default LibrarySupport librarySupport() {
+            return LibrarySupport.NONE;
+        }
     }
+
+    /**
+     * Internal recognition of a backend able to satisfy the stronger {@code std:io/files}
+     * operation contracts. It is not a guest permission flag or a new authority model.
+     */
+    public enum LibrarySupport {
+        /** Only the existing Core Filesystem operations. */
+        NONE,
+        /** Confined no-follow metadata, strict existing-file reads and entry observation. */
+        STRICT_READS,
+        /** Strict reads plus exclusive directory/file creation and confined removal. */
+        MUTATIONS
+    }
+
+    /** Private bootstrap member of the {@code std:io/files} library bridge. */
+    public static final String LIBRARY_BRIDGE_SLOT = "_filesystemLibraryBridge";
 
     /** Private bootstrap-local anchor of the Core Filesystem open bridge (D241-B). */
     public static final String OPEN_BRIDGE_SLOT = "_coreFilesystemOpenBridge";
@@ -227,14 +268,17 @@ public final class ProtosStandardFilesystemProtocol {
                         filesystem,
                         constructionActivation,
                         backend::replace,
-                        backend::remove);
+                        backend::remove,
+                        backend::createDirectory);
 
         ProtosFilesystemTreeObservationFlow treeObservationFlow =
                 new ProtosFilesystemTreeObservationFlow(
                         filesystem,
                         constructionActivation,
                         backend::entries,
-                        entries -> materializeEntries(constructionActivation, entries));
+                        entries -> materializeEntries(constructionActivation, entries),
+                        backend::metadata,
+                        metadata -> materializeMetadata(constructionActivation, metadata));
 
         // D241-B: the public open is the Prelude-retained source Closure bound to this one
         // capability; the private Core bridge reaches this capability's own flow only.
@@ -247,6 +291,13 @@ public final class ProtosStandardFilesystemProtocol {
                                                 "Filesystem capability construction requires a Core prelude"))
                         .filesystemOpenMethodForRuntime();
         filesystem.bindOpenFlowForRuntime(flow);
+        LibrarySupport support = Objects.requireNonNull(backend.librarySupport(), "support");
+        filesystem.bindLibraryForRuntime(
+                new ProtosFilesystemValue.LibraryBinding(
+                        namespaceMutationFlow,
+                        treeObservationFlow,
+                        support != LibrarySupport.NONE,
+                        support == LibrarySupport.MUTATIONS));
 
         filesystem.createLocalSlot("open", openMethod.bindMethod(filesystem, filesystem));
         filesystem.createLocalSlot(
@@ -321,6 +372,126 @@ public final class ProtosStandardFilesystemProtocol {
         return bridge.freeze();
     }
 
+    /** Operations of the private {@code std:io/files} library bridge. */
+    private enum LibraryOperation {
+        SUPPORT(1),
+        IS_PATH(1),
+        METADATA(2),
+        ENTRIES(2),
+        OPEN_EXISTING(2),
+        CREATE_DIRECTORY(2),
+        OPEN_NEW(2),
+        REMOVE(2);
+
+        private final int arity;
+
+        LibraryOperation(int arity) {
+            this.arity = arity;
+        }
+    }
+
+    /**
+     * Creates the frozen private {@code std:io/files} library bridge.
+     *
+     * <p>Like {@link #createOpenBridge()}, it is a lexical anchor captured once by the library
+     * module, never a Prelude binding, public module member or capability slot, and it confers no
+     * authority. Each operation admits only a genuine Filesystem capability whose library binding
+     * was installed, refuses a backend that does not implement the required stronger contract
+     * before reaching it, and delegates to that capability's own Actor-local flows. Library policy
+     * stays in Protos source:
+     *
+     * <ul>
+     *   <li>{@code support(filesystem)}: {@code -1} for a non-capability, {@code 0} for Core
+     *       operations only, {@code 1} for strict reads, {@code 2} for strict reads and
+     *       mutations;
+     *   <li>{@code isPath(value)}: whether {@code value} is a genuine Path;
+     *   <li>{@code metadata}, {@code entries}, {@code openExisting} (strict reads);
+     *   <li>{@code createDirectory}, {@code openNew}, {@code remove} (mutations).
+     * </ul>
+     */
+    public static ProtosObjectValue createLibraryBridge() {
+        ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        for (LibraryOperation operation : LibraryOperation.values()) {
+            bridge.createLocalSlot(
+                    librarySelector(operation),
+                    ProtosClosureValue.nativeClosure(
+                            (activation, arguments) -> {
+                                if (activation.receiver() != bridge
+                                        || arguments.size() != operation.arity) {
+                                    return invalid(activation);
+                                }
+                                return libraryOperation(activation, operation, arguments);
+                            }));
+        }
+        return bridge.freeze();
+    }
+
+    private static String librarySelector(LibraryOperation operation) {
+        return switch (operation) {
+            case SUPPORT -> "support";
+            case IS_PATH -> "isPath";
+            case METADATA -> "metadata";
+            case ENTRIES -> "entries";
+            case OPEN_EXISTING -> "openExisting";
+            case CREATE_DIRECTORY -> "createDirectory";
+            case OPEN_NEW -> "openNew";
+            case REMOVE -> "remove";
+        };
+    }
+
+    private static Object libraryOperation(
+            ProtosActivation activation, LibraryOperation operation, List<?> arguments) {
+        if (operation == LibraryOperation.IS_PATH) {
+            return arguments.get(0) instanceof ProtosPathValue;
+        }
+        ProtosFilesystemValue.LibraryBinding binding =
+                arguments.get(0) instanceof ProtosFilesystemValue filesystem
+                        ? filesystem.libraryBindingForRuntime()
+                        : null;
+        ProtosFilesystemOpenFlow openFlow =
+                arguments.get(0) instanceof ProtosFilesystemValue filesystem
+                        ? filesystem.openFlowForRuntime()
+                        : null;
+        if (operation == LibraryOperation.SUPPORT) {
+            if (binding == null || openFlow == null) {
+                return -1L;
+            }
+            return binding.mutations() ? 2L : binding.strictReads() ? 1L : 0L;
+        }
+        if (binding == null || openFlow == null) {
+            return invalid(activation);
+        }
+        boolean mutation =
+                operation == LibraryOperation.CREATE_DIRECTORY
+                        || operation == LibraryOperation.OPEN_NEW
+                        || operation == LibraryOperation.REMOVE;
+        if (!binding.strictReads() || (mutation && !binding.mutations())) {
+            return unsupported(activation);
+        }
+        Object path = arguments.get(1);
+        return switch (operation) {
+            case METADATA -> binding.observationFlow().metadata(activation, path);
+            case ENTRIES -> binding.observationFlow().entries(activation, path);
+            // The default option tuple is exactly read, existing, no truncation.
+            case OPEN_EXISTING -> openFlow.open(activation, path);
+            case CREATE_DIRECTORY -> binding.namespaceFlow().createDirectory(activation, path);
+            case OPEN_NEW -> openFlow.open(activation, path, exclusiveWriteOptions());
+            case REMOVE -> binding.namespaceFlow().remove(activation, path);
+            case SUPPORT, IS_PATH -> throw new AssertionError(operation);
+        };
+    }
+
+    /** The ordinary option tuple of one exclusive, write-only regular-file creation. */
+    private static ProtosObjectValue exclusiveWriteOptions() {
+        ProtosObjectValue options = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        options.createLocalSlot("read", Boolean.FALSE);
+        options.createLocalSlot("write", Boolean.TRUE);
+        options.createLocalSlot("create", Boolean.FALSE);
+        options.createLocalSlot("createNew", Boolean.TRUE);
+        options.createLocalSlot("truncate", Boolean.FALSE);
+        return options.freeze();
+    }
+
     private static ProtosClosureValue operationClosure(
             ProtosObjectValue filesystem,
             ProtosFilesystemNamespaceMutationFlow namespaceMutationFlow,
@@ -371,6 +542,32 @@ public final class ProtosStandardFilesystemProtocol {
         return prelude.newArray(descriptors);
     }
 
+    /**
+     * Owner-side raw metadata: an empty Array for proven absence, otherwise {@code kind, size,
+     * modifiedSeconds, modifiedNanoseconds, accessedSeconds, accessedNanoseconds} with {@code
+     * false} marking an unavailable field. The library composes the public record.
+     */
+    private static ProtosObjectValue materializeMetadata(
+            ProtosActivation constructionActivation,
+            ProtosFilesystemTreeObservationFlow.Metadata metadata) {
+        ProtosPrelude prelude = constructionActivation.prelude().orElseThrow();
+        if (metadata == null) {
+            return prelude.newArray(List.of());
+        }
+        return prelude.newArray(
+                List.of(
+                        new ProtosStringValue(semanticKind(metadata.kind())),
+                        orFalse(metadata.size()),
+                        orFalse(metadata.modifiedSeconds()),
+                        orFalse(metadata.modifiedNanoseconds()),
+                        orFalse(metadata.accessedSeconds()),
+                        orFalse(metadata.accessedNanoseconds())));
+    }
+
+    private static Object orFalse(Long value) {
+        return value == null ? Boolean.FALSE : value;
+    }
+
     private static String semanticKind(ProtosFilesystemTreeObservationFlow.EntryKind kind) {
         return switch (Objects.requireNonNull(kind, "kind")) {
             case REGULAR -> "regular";
@@ -400,6 +597,21 @@ public final class ProtosStandardFilesystemProtocol {
                     ProtosPathComponents path,
                     ProtosFilesystemTreeObservationFlow.EntriesCompletion completion) {
                 return capturedBackend.entries(path, completion);
+            }
+
+            @Override
+            public ProtosFilesystemTreeObservationFlow.Cancellation metadata(
+                    ProtosPathComponents path,
+                    ProtosFilesystemTreeObservationFlow.MetadataCompletion completion) {
+                return capturedBackend.metadata(path, completion);
+            }
+
+            /** A captured tree never gains mutations, whatever its backend declares. */
+            @Override
+            public LibrarySupport librarySupport() {
+                return capturedBackend.librarySupport() == LibrarySupport.NONE
+                        ? LibrarySupport.NONE
+                        : LibrarySupport.STRICT_READS;
             }
         };
     }
@@ -454,6 +666,17 @@ public final class ProtosStandardFilesystemProtocol {
         } catch (RuntimeException ignored) {
             // Invalid backend descriptors are never exposed as standard Files.
         }
+    }
+
+    private static ProtosFutureValue unsupported(ProtosActivation activation) {
+        ProtosFutureValue future =
+                new ProtosFutureValue(
+                        activation.prelude().orElseThrow().futurePrototype(),
+                        activation.executionDomain());
+        future.fail(
+                ProtosCoreErrors.newOccurrence(
+                        activation, ProtosCoreErrors.StandardError.I_O_ERROR));
+        return future;
     }
 
     private static ProtosFutureValue invalid(ProtosActivation activation) {

@@ -511,4 +511,84 @@ final class ProtosLinuxConfinedFilesystemTestSupport {
         backend.remove(path, mutation);
         return mutation.awaited();
     }
+
+    /** Directory-creation completion that runs the effect like the flow and records it. */
+    static class DirectoryCreation
+            implements ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion {
+        final CountDownLatch done = new CountDownLatch(1);
+        volatile boolean created;
+        volatile boolean occupied;
+        volatile boolean failed;
+
+        @Override
+        public boolean commitDirectoryCreation(
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationEffect effect) {
+            try {
+                if (effect.create()) {
+                    created = true;
+                } else {
+                    occupied = true;
+                }
+                return true;
+            } catch (Exception effectFailure) {
+                failed = true;
+                return false;
+            } finally {
+                done.countDown();
+            }
+        }
+
+        @Override
+        public void failed() {
+            failed = true;
+            done.countDown();
+        }
+
+        DirectoryCreation awaited() {
+            await(done);
+            return this;
+        }
+    }
+
+    static DirectoryCreation createDirectory(
+            ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend, ProtosPathComponents path) {
+        DirectoryCreation creation = new DirectoryCreation();
+        backend.createDirectory(path, creation);
+        return creation.awaited();
+    }
+
+    /** One metadata observation: exactly one of present metadata, absence or failure. */
+    record Observed(
+            ProtosFilesystemTreeObservationFlow.Metadata metadata, boolean absent, boolean failed) {}
+
+    static Observed metadata(
+            ProtosStandardFilesystemProtocol.Backend backend, String... components) {
+        ProtosFilesystemTreeObservationFlow.Metadata[] observed =
+                new ProtosFilesystemTreeObservationFlow.Metadata[1];
+        boolean[] outcome = new boolean[2];
+        CountDownLatch done = new CountDownLatch(1);
+        backend.metadata(
+                path(components),
+                new ProtosFilesystemTreeObservationFlow.MetadataCompletion() {
+                    @Override
+                    public void succeeded(ProtosFilesystemTreeObservationFlow.Metadata metadata) {
+                        observed[0] = metadata;
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void absent() {
+                        outcome[0] = true;
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void failed() {
+                        outcome[1] = true;
+                        done.countDown();
+                    }
+                });
+        await(done);
+        return new Observed(observed[0], outcome[0], outcome[1]);
+    }
 }

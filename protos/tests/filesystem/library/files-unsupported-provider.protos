@@ -1,0 +1,52 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A genuine Filesystem whose provider cannot guarantee the stronger
+// std:io/files contracts refuses every such operation with IOError before
+// any effect, while the whole-file operations keep working. The host
+// prepares existing.txt ("kept"). Answers true.
+
+Files: import("std:io/files")
+
+p: (name) => { Path.relative().child(name) }
+
+refused: (future) => {
+    failure: Error.handle(() => { future.value() }, (error) => { error })
+    (failure !== null) && (failure.parent() === IOError)
+}
+
+checks: Array(
+    refused(Files.metadata(filesystem, p("existing.txt"))),
+    refused(Files.exists(filesystem, p("existing.txt"))),
+    refused(Files.isFile(filesystem, p("existing.txt"))),
+    refused(Files.isDirectory(filesystem, p("existing.txt"))),
+    refused(Files.isLink(filesystem, p("existing.txt"))),
+    refused(Files.createDirectory(filesystem, p("made"))),
+    refused(Files.createDirectories(filesystem, p("made"))),
+    refused(Files.writeNewBytes(filesystem, p("new.bin"), Encoding.UTF8.encode("x"))),
+    refused(Files.writeNewText(filesystem, p("new.txt"), "x", Encoding.UTF8)),
+    refused(Files.copy(filesystem, p("existing.txt"), filesystem, p("copy.txt"))),
+    refused(Files.copyTree(filesystem, p("existing.txt"), filesystem, p("tree"))),
+    refused(Files.removeTree(filesystem, p("existing.txt"))),
+    refused(Files.walk(filesystem, Path.relative(), (path, kind) => { true })),
+    refused(Files.glob(filesystem, Path.relative(), "*"))
+)
+allRefused: true
+for(check in checks) {
+    if(check !== true) {
+        allRefused = false
+    }
+}
+allRefused && (Files.readAllText(filesystem, p("existing.txt"), Encoding.UTF8).value() == "kept")

@@ -919,6 +919,13 @@ public final class ProtosCoreBootstrap {
                 Map.entry(
                         ProtosModuleKey.module("std:io/paths"),
                         Map.of("_pathKernel", pathKernel)),
+                // The frozen private library bridge; std:io/files captures and removes it. It
+                // holds no Filesystem and provisions no authority.
+                Map.entry(
+                        ProtosModuleKey.module("std:io/files"),
+                        Map.of(
+                                ProtosStandardFilesystemProtocol.LIBRARY_BRIDGE_SLOT,
+                                ProtosStandardFilesystemProtocol.createLibraryBridge())),
                 Map.entry(
                         ProtosPrelude.RESOLVERS_MODULE_KEY,
                         Map.of(

@@ -42,6 +42,44 @@ final class ProtosNioReadOnlyTreeFilesystemBackendTest {
     @TempDir Path authorityRoot;
 
     @Test
+    void liveNioTreeGainsNoLibraryGuaranteesFromNoFollowLookup() throws Exception {
+        Files.writeString(authorityRoot.resolve("file"), "x", StandardCharsets.UTF_8);
+        try (ProtosNioReadOnlyTreeFilesystemBackend backend =
+                new ProtosNioReadOnlyTreeFilesystemBackend(authorityRoot)) {
+            // SecureDirectoryStream NOFOLLOW_LINKS alone does not establish moved-directory
+            // confinement, so no stronger std:io/files contract is advertised.
+            assertSame(
+                    ProtosStandardFilesystemProtocol.LibrarySupport.NONE,
+                    backend.librarySupport());
+            boolean[] failed = new boolean[1];
+            backend.metadata(
+                    new com.guillermomolina.protos.runtime.io.ProtosPathComponents(
+                            java.util.List.of("file")),
+                    new com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow
+                            .MetadataCompletion() {
+                        @Override
+                        public void succeeded(
+                                com.guillermomolina.protos.runtime.io
+                                                .ProtosFilesystemTreeObservationFlow.Metadata
+                                        metadata) {
+                            throw new AssertionError("no live NIO metadata is provided");
+                        }
+
+                        @Override
+                        public void absent() {
+                            throw new AssertionError("absence is never inferred");
+                        }
+
+                        @Override
+                        public void failed() {
+                            failed[0] = true;
+                        }
+                    });
+            assertSame(Boolean.TRUE, failed[0]);
+        }
+    }
+
+    @Test
     void nestedRelativeFilesAreReadableInsidePinnedTree() throws Exception {
         Files.createDirectories(authorityRoot.resolve("nested"));
         Files.writeString(

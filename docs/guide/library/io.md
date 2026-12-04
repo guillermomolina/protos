@@ -88,7 +88,7 @@ safeEntry("docs/../../etc")    // null: `..` is rejected
 
 Example: [`library-paths.protos`](../../../protos/examples/paths/library-paths.protos).
 
-## Whole-file helpers: `std:io/files`
+## File and tree operations: `std:io/files`
 
 ```protos
 Files: import("std:io/files")
@@ -119,6 +119,52 @@ Files.readAllText(filesystem, path, Encoding.UTF8).value()   // "hello"
 
 See [`12-system-resources/02-filesystem-text-roundtrip.protos`](../../../protos/tutorials/12-system-resources/02-filesystem-text-roundtrip.protos)
 and [`examples/filesystem/cli-confined-data.protos`](../../../protos/examples/filesystem/cli-confined-data.protos).
+
+### Confined file and tree operations
+
+These operations need more than the Core Filesystem surface: no-follow
+metadata, strict reads, exclusive creation and confined removal. The
+`--allow-filesystem` grant provides all of them; a host-provisioned captured
+Filesystem provides only the observations; other providers refuse with
+`IOError` before any effect instead of falling back to something weaker.
+
+| Operation | Future of |
+|---|---|
+| `Files.metadata(fs, path)` | frozen `{ kind, size, modifiedEpochNanoseconds, accessedEpochNanoseconds }`, or `null` when proven absent |
+| `Files.exists` / `isFile` / `isDirectory` / `isLink(fs, path)` | canonical Boolean from one metadata observation |
+| `Files.createDirectory(fs, path, existOk: false)` | `fs`; creates exactly one directory |
+| `Files.createDirectories(fs, path)` | `fs`; creates every missing prefix |
+| `Files.writeNewBytes(fs, path, bytes)` / `writeNewText(fs, path, text, encoding)` | `fs`; the file must not exist |
+| `Files.copy(sourceFs, source, targetFs, target, maxBytes: null)` | exact Integer bytes copied into a new file |
+| `Files.copyTree(sourceFs, source, targetFs, target, maxDepth: 256, maxEntries: 1000000, maxBytes: null)` | `targetFs`; plans first, never merges |
+| `Files.removeTree(fs, path, maxDepth: 256, maxEntries: 1000000)` | `fs`; children before directories |
+| `Files.walk(fs, root, visit, maxDepth: 256, maxEntries: 1000000)` | `fs`; `visit(path, kind)` answers `true` or `false` |
+| `Files.glob(fs, root, pattern, maxDepth: 256, maxEntries: 1000000)` | fresh Array of matching descendant Paths |
+
+- **Links are entries, not detours.** `metadata` describes a link itself;
+  traversal never follows one; a link to a directory is not a directory.
+- **Absence is proven, never guessed.** `metadata` answers `null` only for a
+  missing final name; a file used as a directory, a link in the Path or a
+  permission refusal fail with `IOError`.
+- **Exclusive means exclusive.** `createDirectory`, `writeNew*`, `copy` and
+  `copyTree` never replace, merge or overwrite an existing entry.
+- **Budgets fail, they do not truncate.** Exceeding `maxDepth`, `maxEntries`
+  or `maxBytes` fails the Future with `IOError`.
+- **Glob is small and literal.** `*` and `?` match Unicode scalars inside one
+  component, a whole `**` component matches any number of components; `[`,
+  `]` and leading dots are ordinary characters.
+- **Not atomic.** Completed steps stay after a failure or cancellation; there
+  is no rollback, retry, snapshot or alias detection.
+
+```protos
+site: Paths.parse("site/pages")
+Files.createDirectories(filesystem, site).value()
+Files.writeNewText(filesystem, Paths.join(site, Paths.parse("index.html")), "<h1>Home</h1>", Encoding.UTF8).value()
+Files.copyTree(filesystem, Paths.parse("site"), filesystem, Paths.parse("backup")).value()
+Files.glob(filesystem, Paths.parse("backup"), "**/*.html").value()   // [backup/pages/index.html]
+```
+
+Example: [`examples/filesystem/library-files.protos`](../../../protos/examples/filesystem/library-files.protos).
 
 ## Process text streams: `std:io/process_streams`
 
