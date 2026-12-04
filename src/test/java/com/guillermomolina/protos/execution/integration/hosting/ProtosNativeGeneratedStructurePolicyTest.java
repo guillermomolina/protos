@@ -114,11 +114,12 @@ final class ProtosNativeGeneratedStructurePolicyTest {
                                 .substring(prefix.length())
                                 .split(","));
 
-        // Package-prefix initialization of exactly the two implementation packages.
+        // Package-prefix initialization of runtime implementation and lexical metadata.
         assertEquals(
                 List.of(
                         "com.guillermomolina.protos.execution",
-                        "com.guillermomolina.protos.runtime"),
+                        "com.guillermomolina.protos.runtime",
+                        "com.guillermomolina.protos.lexer"),
                 initialized,
                 "generator output:\n" + generatorLog);
 
