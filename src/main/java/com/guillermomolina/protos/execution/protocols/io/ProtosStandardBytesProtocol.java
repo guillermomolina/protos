@@ -50,7 +50,26 @@ public final class ProtosStandardBytesProtocol {
     private static final ProtosClosureValue STANDARD_AT_PUT =
             ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::atPut);
 
+    private static final ProtosClosureValue STANDARD_ADD =
+            ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::add);
+
     private ProtosStandardBytesProtocol() {}
+
+    public static boolean isStandardAddBehavior(Object behavior) {
+        return behavior == STANDARD_ADD;
+    }
+
+    private static Object add(ProtosActivation activation, List<?> supplied) {
+        ProtosBytesValue bytes = requireBytesReceiver(activation);
+        if (!bytes.isOpen()) {
+            return fail(activation);
+        }
+        if (supplied.size() != 1) {
+            return fail(activation);
+        }
+        requireOctet(supplied.get(0), activation);
+        return bytes.indexedAdd(supplied.get(0));
+    }
 
     /**
      * I115: whether {@code behavior} is the standard Bytes behavior of the
@@ -153,20 +172,7 @@ public final class ProtosStandardBytesProtocol {
 
         bytesFactory.createLocalSlot("each", STANDARD_EACH);
 
-        bytesFactory.createLocalSlot(
-                "add",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosBytesValue bytes = requireBytesReceiver(activation);
-                            if (!bytes.isOpen()) {
-                                return fail(activation);
-                            }
-                            if (supplied.size() != 1) {
-                                return fail(activation);
-                            }
-                            requireOctet(supplied.get(0), activation);
-                            return bytes.indexedAdd(supplied.get(0));
-                        }));
+        bytesFactory.createLocalSlot("add", STANDARD_ADD);
 
         bytesFactory.createLocalSlot(
                 "removeAt",

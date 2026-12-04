@@ -21,6 +21,7 @@
 
 MessageHead: import("./MessageHead.protos")
 MessageBody: import("./MessageBody.protos")
+MessageSyntax: import("./MessageSyntax.protos")
 BufferedReader: import("std:io/buffered_reader").BufferedReader
 
 /// Establishes the private state of one admitted session and answers its
@@ -44,22 +45,16 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
     // which a failed write cannot reveal; it only forbids a second attempt.
     finalResponseAttempted: false
     lateFailure: null
-    leftover: Encoding.UTF8.encode("")
+    // Lower reads provide independent Bytes; this block never escapes the session.
+    emptyInput: Encoding.UTF8.encode("")
+    leftover: emptyInput
+    leftoverOffset: 0
+    leftoverEnd: 0
     physicalEof: false
     pendingLower: null
     framer: null
 
     // ------------------------------------------------------------ helpers
-
-    sliceFrom: (bytes, start) => {
-        copy: Encoding.UTF8.encode("")
-        index: start
-        while(index < bytes.size()) {
-            copy.add(bytes[index])
-            index = index + 1
-        }
-        copy
-    }
 
     httpError: (errorKind, errorStatus) => {
         occurrence: HttpError {
@@ -117,7 +112,7 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
         parser: MessageHead.requestHeadParser(limits)
         outcome: null
         while(outcome === null) {
-            if(leftover.size() == 0) {
+            if(leftoverOffset == leftoverEnd) {
                 received: duplex.read(readSize).value()
                 if(received === null) {
                     physicalEof = true
@@ -131,11 +126,16 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
                     }
                 } else {
                     leftover = received
+                    leftoverOffset = 0
+                    leftoverEnd = received.size()
                 }
             }
-            if((outcome === null) && (leftover.size() > 0)) {
-                result: parser.feed(leftover, 0, leftover.size())
-                leftover = sliceFrom(leftover, result.consumed)
+            if((outcome === null) && (leftoverOffset < leftoverEnd)) {
+                result: parser.feed(leftover, leftoverOffset, leftoverEnd - leftoverOffset)
+                leftoverOffset = leftoverOffset + result.consumed
+                if(leftoverOffset == leftoverEnd) {
+                    leftover = emptyInput
+                }
                 if(result.state != "NEED_MORE") {
                     outcome = result
                 }
@@ -156,12 +156,15 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
         done: false
         while(!done) {
             result: null
-            if(leftover.size() > 0) {
-                result = framer.feed(leftover, 0, leftover.size(), maxBytes)
-                leftover = sliceFrom(leftover, result.consumed)
+            if(leftoverOffset < leftoverEnd) {
+                result = framer.feed(leftover, leftoverOffset, leftoverEnd - leftoverOffset, maxBytes)
+                leftoverOffset = leftoverOffset + result.consumed
+                if(leftoverOffset == leftoverEnd) {
+                    leftover = emptyInput
+                }
             } else {
                 if(framer.state() != "OPEN") {
-                    result = framer.feed(leftover, 0, 0, maxBytes)
+                    result = framer.feed(emptyInput, 0, 0, maxBytes)
                 } else {
                     if(physicalEof) {
                         result = framer.endOfInput()
@@ -187,6 +190,8 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
                             physicalEof = true
                         } else {
                             leftover = received
+                            leftoverOffset = 0
+                            leftoverEnd = received.size()
                         }
                     }
                 }
@@ -326,7 +331,7 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
         bodyReader: BufferedReader(framedSource)
         requestHeaders: []
         for(pair in head.headers) {
-            requestHeaders = Array(...requestHeaders, [pair[0], sliceFrom(pair[1], 0)])
+            requestHeaders = Array(...requestHeaders, [pair[0], MessageSyntax.copyRange(pair[1], 0, pair[1].size())])
         }
         publicBody: {
             read: (maxBytes) => {
@@ -341,7 +346,7 @@ serviceBody: (facility, HttpError, duplex, handler, limits, owning) => {
         }
         request: {
             method: head.method
-            target: sliceFrom(head.target, 0)
+            target: MessageSyntax.copyRange(head.target, 0, head.target.size())
             version: "1.1"
             headers: requestHeaders
             body: publicBody

@@ -16,6 +16,8 @@
  */
 package com.guillermomolina.protos.execution;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -43,6 +45,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -274,7 +277,7 @@ final class ProtosHttpUrlClientIntegrationTest {
     void cancellationWhileWaitingClosesAnAcquiredConnectionOnce() {
         Run run =
                 run(
-                        null,
+                        (String) null,
                         """
                         service: requestOne("https://service.protos.test/")
                         canceller: (() => {
@@ -299,6 +302,10 @@ final class ProtosHttpUrlClientIntegrationTest {
     }
 
     private static Run run(String response, String body) {
+        return run(response == null ? null : response.getBytes(StandardCharsets.ISO_8859_1), body);
+    }
+
+    private static Run run(byte[] response, String body) {
         Duplex duplex = new Duplex(ProtosTlsTestPeer.server("service-leaf", TLS13), response);
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosObjectValue context = activation.context();
@@ -361,12 +368,12 @@ final class ProtosHttpUrlClientIntegrationTest {
         final ProtosObjectValue object = new ProtosObjectValue(ProtosObjectValue.rootObject());
         final ProtosTlsTestPeer peer;
         final ByteArrayOutputStream serverReceived = new ByteArrayOutputStream();
-        String response;
+        byte[] response;
         ProtosFutureValue pendingRead;
         int pendingMax;
         int closes;
 
-        Duplex(ProtosTlsTestPeer peer, String response) {
+        Duplex(ProtosTlsTestPeer peer, byte[] response) {
             this.peer = peer;
             this.response = response;
             slot("read", (a, x) -> read(a, ProtosNumericValueSupport.exactInt(x.get(0))));
@@ -376,7 +383,7 @@ final class ProtosHttpUrlClientIntegrationTest {
                         peer.receive(((ProtosBytesValue) x.get(0)).octetSnapshot());
                         serverReceived.writeBytes(peer.takeReceived());
                         if (this.response != null && serverText().contains("\r\n\r\n")) {
-                            peer.write(this.response.getBytes(StandardCharsets.ISO_8859_1));
+                            peer.write(this.response);
                             peer.send(0);
                             this.response = null;
                         }
@@ -515,6 +522,12 @@ final class ProtosHttpUrlClientIntegrationTest {
             }
             call: (url, method) => {
                 outcomeOf(http.UrlClient.requestOne(url, requestOf(method), null, network: network, resolver: null, trust: null))
+            }
+            callBinary: (url) => {
+                tls: import("std:tls/client")
+                trust: tls.Trust.anchors([rootCa])
+                http.UrlClient.requestOne(url, requestOf("GET"), null,
+                    network: network, resolver: null, trust: trust).value()
             }
             callLimited: (url, maxBody) => {
                 limits: {
@@ -658,6 +671,77 @@ final class ProtosHttpUrlClientIntegrationTest {
         }
     }
 
+    private static byte[] largeBinaryBody() {
+        byte[] body = new byte[1_425_139];
+        for (int index = 0; index < body.length; index++) {
+            body[index] = (byte) (31 * index + 17 * (index >>> 8) + 13 * (index >>> 16));
+        }
+        return body;
+    }
+
+    private static byte[] binaryResponse(byte[] body) {
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        wire.writeBytes(("HTTP/1.1 200 OK\r\nContent-Length: " + body.length + "\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        wire.writeBytes(body);
+        return wire.toByteArray();
+    }
+
+    private static void assertBinaryResponse(Value response, byte[] expected) {
+        assertEquals(200L, response.getMember("status").asLong());
+        Value body = response.getMember("body");
+        assertEquals(expected.length, body.getArraySize());
+        byte[] actual = new byte[expected.length];
+        for (int index = 0; index < actual.length; index++) {
+            actual[index] = (byte) body.getArrayElement(index).asInt();
+        }
+        assertArrayEquals(expected, actual);
+    }
+
+    @Test
+    void largeBinaryHttpBodyIsBufferedExactlyAndTheTransportCloses() throws Exception {
+        byte[] body = largeBinaryBody();
+        try (Peer peer = new Peer()) {
+            Origin origin = new Origin(binaryResponse(body), true, null);
+            assertBinaryResponse(peer.execute("callBinary", url(origin)), body);
+            assertEquals("", origin.afterResponse());
+        }
+    }
+
+    @Test
+    void largeBinaryHttpsBodyThroughTheTlsPeerIsBufferedExactlyAndCloses() {
+        byte[] body = largeBinaryBody();
+        Run run = run(binaryResponse(body), """
+                response: requestOne("https://service.protos.test/").value()
+                Assertions.require(response.status == 200)
+                Assertions.require(response.body.size() == 1425139)
+                Assertions.require(dx.closeCount() == 1)
+                response.body
+                """);
+        assertEquals(ProtosExecutionOutcome.State.COMPLETED, run.outcome.state(),
+                () -> "snippet failed: " + describe(run.outcome.error()));
+        assertArrayEquals(body, assertInstanceOf(ProtosBytesValue.class, run.outcome.value()).octetSnapshot());
+        assertEquals(1, run.duplex.closes);
+        assertTrue(run.duplex.peer.server.isInboundDone());
+        assertEquals(List.of(new SNIHostName("service.protos.test")), run.duplex.sni());
+        assertEquals(TLS13, run.duplex.peer.server.getSession().getProtocol());
+    }
+
+    @Test
+    void largeBinaryHttpsBodyOverLoopbackPreservesContentAndVerifiedTls() throws Exception {
+        byte[] body = largeBinaryBody();
+        ProtosTlsTestPeer tls = ProtosTlsTestPeer.server("service-leaf", TLS13);
+        try (Peer peer = new Peer()) {
+            Origin origin = new Origin(binaryResponse(body), true, tls);
+            assertBinaryResponse(peer.execute("callBinary", "https://127.0.0.1:" + origin.port() + "/"), body);
+            assertEquals("", origin.afterResponse());
+            assertTrue(origin.request().startsWith("GET / HTTP/1.1\r\n"));
+            assertEquals(TLS13, tls.server.getSession().getProtocol());
+            assertEquals("http/1.1", tls.server.getApplicationProtocol());
+            assertTrue(tls.server.isInboundDone());
+        }
+    }
+
     private static String url(Origin origin) {
         return "http://127.0.0.1:" + origin.port() + "/";
     }
@@ -673,7 +757,12 @@ final class ProtosHttpUrlClientIntegrationTest {
                             .allowIO(IOAccess.newBuilder().allowHostSocketAccess(true).build())
                             .allowCreateThread(true)
                             .build();
-            context.eval(ProtosLanguage.ID, PROGRAM);
+            StringBuilder certificate = new StringBuilder("rootCa: Encoding.Latin1.encode(\"");
+            for (byte octet : ProtosTlsTestPeer.der("root-ca.pem")) {
+                certificate.append("\\u{").append(Integer.toHexString(octet & 255)).append('}');
+            }
+            certificate.append("\")\n");
+            context.eval(ProtosLanguage.ID, certificate + PROGRAM);
         }
 
         String call(String name, Object... arguments) {
@@ -718,6 +807,10 @@ final class ProtosHttpUrlClientIntegrationTest {
         final CompletableFuture<String> after = new CompletableFuture<>();
 
         Origin(String response, boolean collect) throws IOException {
+            this(response == null ? null : response.getBytes(StandardCharsets.ISO_8859_1), collect, null);
+        }
+
+        Origin(byte[] response, boolean collect, ProtosTlsTestPeer tls) throws IOException {
             listener = new ServerSocket();
             listener.bind(
                     new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0));
@@ -734,12 +827,16 @@ final class ProtosHttpUrlClientIntegrationTest {
                                         request.complete(readToEnd(in));
                                         return;
                                     }
-                                    request.complete(readRequest(in));
-                                    out.write(response.getBytes(StandardCharsets.ISO_8859_1));
-                                    out.flush();
-                                    if (collect) {
-                                        socket.shutdownOutput();
-                                        after.complete(readToEnd(in));
+                                    if (tls == null) {
+                                        request.complete(readRequest(in));
+                                        out.write(response);
+                                        out.flush();
+                                        if (collect) {
+                                            socket.shutdownOutput();
+                                            after.complete(readToEnd(in));
+                                        }
+                                    } else {
+                                        serveTls(in, out, tls, response);
                                     }
                                 } catch (Throwable failure) {
                                     request.completeExceptionally(failure);
@@ -772,6 +869,50 @@ final class ProtosHttpUrlClientIntegrationTest {
                 request.get(SAFETY_MILLIS * 2L, TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.ExecutionException noConnection) {
                 // A cancellation before the connect completed leaves nothing to close.
+            }
+        }
+
+        // Reuse the same verified JSSE engine peer as the in-memory TLS fixture,
+        // with real loopback ciphertext transport and bounded socket waits.
+        private void serveTls(InputStream in, OutputStream out, ProtosTlsTestPeer tls, byte[] response)
+                throws IOException {
+            ByteArrayOutputStream head = new ByteArrayOutputStream();
+            byte[] incoming = new byte[16384];
+            while (!head.toString(StandardCharsets.ISO_8859_1).endsWith("\r\n\r\n")) {
+                int count = in.read(incoming);
+                if (count < 0) {
+                    throw new IOException("incomplete TLS request");
+                }
+                tls.receive(Arrays.copyOf(incoming, count));
+                head.writeBytes(tls.takeReceived());
+                flushTls(out, tls);
+            }
+            request.complete(head.toString(StandardCharsets.ISO_8859_1));
+            tls.write(response);
+            flushTls(out, tls);
+            // An owning UrlClient closes TLS and the underlying TCP connection.
+            while (true) {
+                int count = in.read(incoming);
+                if (count < 0) {
+                    break;
+                }
+                tls.receive(Arrays.copyOf(incoming, count));
+            }
+            if (tls.failure() != null) {
+                throw tls.failure();
+            }
+            assertTrue(tls.server.isInboundDone(), "client sent close_notify");
+            after.complete("");
+        }
+
+        private static void flushTls(OutputStream out, ProtosTlsTestPeer tls) throws IOException {
+            byte[] ciphertext;
+            while ((ciphertext = tls.send(16384)).length > 0) {
+                out.write(ciphertext);
+            }
+            out.flush();
+            if (tls.failure() != null) {
+                throw tls.failure();
             }
         }
 

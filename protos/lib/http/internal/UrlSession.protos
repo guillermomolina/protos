@@ -169,8 +169,11 @@ serviceBody: (facility, prepared, limits) => {
             if(chunk === null) {
                 done = true
             } else {
-                for(octet in chunk) {
-                    body.add(octet)
+                index: 0
+                size: chunk.size()
+                while(index < size) {
+                    body.add(chunk[index])
+                    index = index + 1
                 }
             }
         }

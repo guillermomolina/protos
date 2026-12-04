@@ -61,9 +61,21 @@ public final class ProtosBytesValue extends ProtosObjectValue{
  public Object indexedAdd(Object v){
   if(!isOpen())throw new IllegalStateException("bytes is not open");
   byte octet=requireOctet(v);
-  ensureCapacity(length+1);
-  values[length++]=octet;
+  appendOctet(octet);
   return v;
+ }
+
+ /** Internal primitive append; admission precedes any storage mutation. */
+ public long indexedAddLong(long value){
+  if(!isOpen())throw new IllegalStateException("bytes is not open");
+  if(value<0||value>255)throw new IllegalArgumentException("bytes element is not an octet Integer");
+  appendOctet(value);
+  return value;
+ }
+
+ private void appendOctet(long value){
+  ensureCapacity(length+1);
+  values[length++]=(byte)value;
  }
 
  public Object indexedRemoveAt(int i){

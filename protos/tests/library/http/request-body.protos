@@ -16,6 +16,8 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 MessageBody: import("std:http/internal/message_body")
+ServerFixture: import("./server-request.protos")
+http: import("std:http/server")
 
 // Latin1 keeps every test octet byte-exact, including obs-text 0x80-0xFF.
 ascii: (text) => {
@@ -172,6 +174,125 @@ fullMessage: "4;name=\"a\\\"b\"\r\nab\u{0}c\r\n3\r\n\u{80}\u{FF}z\r\n0\r\nX-Trai
 fullContent: "ab\u{0}c\u{80}\u{FF}z"
 
 tests: [
+    Test("server cursors retain a shared head and binary body block across small reads", () => {
+        wire: ascii("POST /binary HTTP/1.1\r\nHost: example.org\r\nContent-Length: 256\r\n\r\n")
+        index: 0
+        while(index < 256) {
+            wire.add(index)
+            index = index + 1
+        }
+        dx: ServerFixture.duplexOf([wire, ascii("must stay unread")])
+        service: http.Server.serveOne(dx, (request) => {
+            Assertions.require(text(request.target) == "/binary")
+            Assertions.require(dx.readCount() == 1)
+            first: request.body.read(1).value()
+            Assertions.require(first[0] == 0)
+            first[0] = 255
+            request.target[0] = 88
+            index = 1
+            while(index < 256) {
+                chunk: request.body.read(13).value()
+                Assertions.require((chunk.size() > 0) && (chunk.size() <= 13))
+                offset: 0
+                while(offset < chunk.size()) {
+                    Assertions.require(chunk[offset] == index)
+                    index = index + 1
+                    offset = offset + 1
+                }
+                chunk[0] = 0
+                Assertions.require(first[0] == 255)
+                Assertions.require(dx.readCount() == 1)
+            }
+            Assertions.require(request.body.read(13).value() === null)
+            Assertions.require(dx.readCount() == 1)
+            ServerFixture.ok(request)
+        }, null)
+        service.value()
+        Assertions.require(dx.readCount() == 1)
+    }),
+    Test("server cursors preserve fragmented CRLF and partially consumed chunks through trailers", () => {
+        chunks: [ascii("POST / HTTP/1.1\r\nHost: example.org\r\nTransfer-Encoding: chunked\r"),
+            ascii("\n\r"), ascii("\n3\r"), ascii("\nabc\r"),
+            ascii("\n4\r\ndefg\r\n0\r\nTrailer: yes\r"), ascii("\n\r"), ascii("\n")]
+        outcome: ServerFixture.serve(chunks, (request) => {
+            content: Encoding.UTF8.encode("")
+            done: false
+            while(!done) {
+                chunk: request.body.read(2).value()
+                if(chunk === null) {
+                    done = true
+                } else {
+                    Assertions.require((chunk.size() > 0) && (chunk.size() <= 2))
+                    offset: 0
+                    while(offset < chunk.size()) {
+                        content.add(chunk[offset])
+                        offset = offset + 1
+                    }
+                }
+            }
+            Assertions.require(text(content) == "abcdefg")
+            ServerFixture.ok(request)
+        })
+        Assertions.require(outcome.failure === null)
+    }),
+    Test("server cursor delivers buffered content before malformed framing or premature EOF", () => {
+        for(sample in [["3\r\nabcX", "abc"], ["3\r\nabc\r\n4\r\nd", "abcd"]]) {
+            tail: sample[0]
+            expected: sample[1]
+            seen: ""
+            reached: null
+            outcome: ServerFixture.serve([ascii("POST / HTTP/1.1\r\nHost: example.org\r\nTransfer-Encoding: chunked\r\n\r\n" + tail)], (request) => {
+                first: request.body.read(2).value()
+                seen = seen + text(first)
+                seen = seen + text(request.body.read(2).value())
+                Error.handle(() => {
+                    done: false
+                    while(!done) {
+                        chunk: request.body.read(2).value()
+                        if(chunk === null) {
+                            done = true
+                        } else {
+                            seen = seen + text(chunk)
+                        }
+                    }
+                }, (error) => { reached = error; error })
+                Assertions.require(text(first) == "ab")
+                ServerFixture.ok(request)
+            })
+            Assertions.require(seen == expected)
+            Assertions.require(reached.kind == "malformedRequest")
+            Assertions.require(outcome.failure === reached)
+        }
+        null
+    }),
+    Test("server chunk cursors finish a shared block without an extra lower read", () => {
+        dx: ServerFixture.duplexOf([ascii("POST / HTTP/1.1\r\nHost: example.org\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\nTrailer: yes\r\n\r\n"), ascii("unread")])
+        service: http.Server.serveOne(dx, (request) => {
+            Assertions.require(text(request.body.read(1).value()) == "a")
+            Assertions.require(text(request.body.read(2).value()) == "bc")
+            Assertions.require(text(request.body.read(2).value()) == "de")
+            Assertions.require(text(request.body.read(8).value()) == "fg")
+            Assertions.require(request.body.read(8).value() === null)
+            Assertions.require(dx.readCount() == 1)
+            ServerFixture.ok(request)
+        }, null)
+        service.value()
+        Assertions.require(dx.readCount() == 1)
+    }),
+    Test("server cursor enforces the body budget after delivering preceding content", () => {
+        seen: ""
+        reached: null
+        limits: { maxRequestBodyBytes: 3 }
+        outcome: ServerFixture.serveWith([ascii("POST / HTTP/1.1\r\nHost: example.org\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n1\r\nd\r\n0\r\n\r\n")], (request) => {
+            seen = text(request.body.read(8).value())
+            reached = ServerFixture.failureOf(request.body.read(8))
+            ServerFixture.ok(request)
+        }, limits)
+        Assertions.require(seen == "abc")
+        Assertions.require(reached.kind == "requestLimit")
+        Assertions.require(outcome.failure === reached)
+        Assertions.require(outcome.duplex.readCount() == 1)
+    }),
     // ------------------------------------------------------------ NONE
 
     Test("NONE body is empty and starts complete", () => {

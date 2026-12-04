@@ -279,6 +279,22 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                 terminal, outcome, bytecode, bytecodeIndex);
     }
 
+    @ForceQuickening
+    @Specialization(guards = "isStandardBytesAdd(method)")
+    static long callStandardBytesAdd(
+            VirtualFrame frame,
+            boolean terminal,
+            ProtosBoundMethod method,
+            long value,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root) {
+        return ProtosExperimentalCallBinaryMethodNode.appendStandardBytes(
+                frame, root, method, value);
+    }
+
+    static boolean isStandardBytesAdd(ProtosBoundMethod method) {
+        return ProtosExperimentalCallBinaryMethodNode.isStandardBytesAdd(method);
+    }
+
     /* Builtins, bound builtins and generic callables: CallNode. */
     /*
      * Source functions retain the specialized call path while their

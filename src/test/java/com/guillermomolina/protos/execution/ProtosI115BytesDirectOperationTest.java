@@ -19,10 +19,12 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** I115: direct GetLen / BinarySubscript / SetItem over standard Bytes. */
 final class ProtosI115BytesDirectOperationTest {
@@ -344,6 +346,248 @@ final class ProtosI115BytesDirectOperationTest {
         }
         for (long octet : new long[] {65, 90, 97, 122}) {
             assertTrue(evalBoolean(isAlpha + "isAlpha(" + octet + ") === true"));
+        }
+    }
+
+    @Test
+    void appendPreservesEveryOctetAcrossStorageGrowthAndAnswersItsArgument() {
+        assertTrue(evalBoolean("""
+                bytes: Encoding.UTF8.encode("")
+                send: (b, v) => { b.add(v) }
+                composed: (b, v) => {
+                    value: () => { v }
+                    result: b.add(value())
+                    result
+                }
+                ok: true
+                index: 0
+                while(index < 2048) {
+                    value: index.mod(256)
+                    ok = ok && (send(bytes, value) === value)
+                    ok = ok && (composed(bytes, value) === value)
+                    index = index + 1
+                }
+                ok = ok && (bytes.size() == 4096)
+                index = 0
+                while(index < bytes.size()) {
+                    ok = ok && (bytes[index] == index.div(2).mod(256))
+                    index = index + 1
+                }
+                bytes[0] = 255
+                ok && (bytes[0] == 255) && (bytes.removeAt(0) == 255) && (bytes.size() == 4095)
+                """));
+    }
+
+    @Test
+    void appendAdmissionErrorsAreGuestErrorsAndLeaveBytesUnchanged() {
+        assertTrue(evalBoolean("""
+                send: (b, v) => { b.add(v) }
+                composed: (b, v) => {
+                    value: () => { v }
+                    result: b.add(value())
+                    result
+                }
+                open: Encoding.UTF8.encode("jobs")
+                closed: Encoding.UTF8.encode("jobs")
+                frozen: Encoding.UTF8.encode("jobs")
+                closed.close()
+                frozen.freeze()
+                invalid: [0 - 1, 256, 9223372036854775807, 0 - 9223372036854775807 - 1,
+                    true, false, 1.5, 1.0, "x", null]
+                ok: true
+                for(source in [open, closed, frozen]) {
+                    for(value in invalid) {
+                        first: Error.handle(() => { send(source, value); null }, (e) => { e })
+                        second: Error.handle(() => { composed(source, value); null }, (e) => { e })
+                        ok = ok && (first !== null) && (second !== null) && (first !== second) &&
+                            (first.parent() === Error) && (second.parent() === Error) &&
+                            (source.size() == 4) && (source[0] == 106) && (source[1] == 111) &&
+                            (source[2] == 98) && (source[3] == 115)
+                    }
+                }
+                for(source in [closed, frozen]) {
+                    for(value in [0, 1, 255]) {
+                        first: Error.handle(() => { send(source, value); null }, (e) => { e })
+                        second: Error.handle(() => { composed(source, value); null }, (e) => { e })
+                        ok = ok && (first.parent() === Error) && (second.parent() === Error) &&
+                            (source.size() == 4) && (source[0] == 106) && (source[3] == 115)
+                    }
+                }
+                ok
+                """));
+    }
+
+    @Test
+    void warmedAppendSitesObserveReceiverAndDelegatedRedefinitionsAndRestoration() {
+        assertTrue(evalBoolean("""
+                standardFactory: Encoding.UTF8.encode("").parent()
+                factory: standardFactory {}
+                a: factory()
+                b: factory()
+                send: (receiver, value) => { receiver.add(value) }
+                composed: (receiver, value) => {
+                    argument: () => { value }
+                    result: receiver.add(argument())
+                    result
+                }
+                ok: true
+                index: 0
+                while(index < 32) {
+                    ok = ok && (send(a, 127) == 127) && (composed(b, 128) == 128)
+                    index = index + 1
+                }
+                hits: 0
+                a.add: (value) => { hits = hits + 1; value + 1000 }
+                index = 0
+                while(index < 8) {
+                    ok = ok && (send(a, 1) == 1001) && (composed(a, 2) == 1002)
+                    ok = ok && (send(b, 254) == 254) && (composed(b, 255) == 255)
+                    index = index + 1
+                }
+                ok = ok && (hits == 16) && (a.size() == 32) && (b.size() == 48)
+                a.removeSlot("add")
+                ok = ok && (send(a, 0) == 0) && (composed(a, 255) == 255)
+                factory.add: (value) => { hits = hits + 1; value + 2000 }
+                ok = ok && (send(a, 1) == 2001) && (composed(b, 2) == 2002)
+                ok = ok && (a.size() == 34) && (b.size() == 48)
+                factory.removeSlot("add")
+                ordinary: { add: (value) => { value + 3000 } }
+                ok = ok && (send(ordinary, 1) == 3001) && (composed(ordinary, 2) == 3002)
+                ok && (send(a, 1) == 1) && (composed(b, 2) == 2) && (hits == 18)
+                """));
+    }
+
+    @Test
+    void appendSelectionFollowsArgumentEvaluationAndExtractedMethodsKeepTheirSelection() {
+        assertTrue(evalBoolean(SOURCE + """
+                saved: source.add
+                hits: 0
+                argument: () => {
+                    source.add: (value) => { hits = hits + 1; value + 1000 }
+                    7
+                }
+                // D237 ordinary sends evaluate their arguments before selection.
+                result: source.add(argument())
+                ok: (result == 1007) && (hits == 1) && (source.size() == 4)
+                // The extracted method was selected before this argument runs.
+                ok = ok && (saved(8) == 8) && (source[4] == 8)
+                source.removeSlot("add")
+                ok && (source.add(9) == 9) && (source[5] == 9)
+                """));
+    }
+
+    @Test
+    void redefinedAppendCanSuspendAndKeepsItsEffectsAndReturnHome() {
+        assertTrue(evalBoolean(SOURCE + """
+                send: (receiver, value) => { receiver.add(value) }
+                hits: 0
+                source.add: (value) => {
+                    hits = hits + 1
+                    pending: (() => { value + 100 }).future()
+                    ^ pending.value()
+                    0
+                }
+                result: (() => { send(source, 7) }).future().value()
+                ok: (result == 107) && (hits == 1) && (source.size() == 4)
+                source.removeSlot("add")
+                ok && (send(source, 255) == 255) && (source[4] == 255)
+                """));
+    }
+
+    @Test
+    void bothAppendOperationsSpecializeTheStandardSelection(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("bytes-append.protos");
+        Files.writeString(file, """
+                bytes: Encoding.UTF8.encode("")
+                value: () => { 128 }
+                input: Encoding.UTF8.encode("A")
+                send: () => { bytes.add(127) }
+                composed: () => {
+                    result: bytes.add(value())
+                    result
+                }
+                indexed: () => {
+                    index: 0
+                    result: bytes.add(input[index])
+                    result
+                }
+                redefine: () => { bytes.add: (v) => { v + 1000 } }
+                restore: () => { bytes.removeSlot("add") }
+                """);
+        try (ProtosStandaloneHostedSession session = ProtosStandaloneHostedSession.open(
+                Path.of("protos", "lib", "core"), file)) {
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, session.initialOutcome().state());
+            for (String function : List.of("send", "composed", "indexed")) {
+                var prepared = session.prepareTopLevel(function);
+                ProtosBytecodeRootNode root = (ProtosBytecodeRootNode)
+                        prepared.hostExecutableForTesting().target.getRootNode();
+                root.getBytecodeNode().setUncachedThreshold(0);
+                long expected = switch (function) {
+                    case "send" -> 127L;
+                    case "composed" -> 128L;
+                    case "indexed" -> 65L;
+                    default -> throw new AssertionError(function);
+                };
+                for (int index = 0; index < 32; index++) {
+                    assertEquals(expected, prepared.executable().execute().asLong());
+                }
+                assertTrue(root == session.prepareTopLevel(function)
+                        .hostExecutableForTesting().target.getRootNode());
+
+                boolean binary = function.equals("send");
+                String operation = binary
+                        ? "c.CallBinaryMethod"
+                        : "c.CallUnaryMethod";
+
+                var instructions = root.getBytecodeNode()
+                        .getInstructionsAsList();
+
+                var calls = instructions.stream()
+                        .filter(i -> i.getName().startsWith(operation))
+                        .toList();
+
+                assertEquals(1, calls.size(), instructions.toString());
+
+                Object cachedNode = null;
+                for (var argument : calls.get(0).getArguments()) {
+                    if (argument.getKind().name().equals("NODE_PROFILE")) {
+                        cachedNode = argument.asCachedNode();
+                        break;
+                    }
+                }
+
+                assertTrue(cachedNode != null, function);
+
+                // Generated DSL state layout:
+                // CallBinaryMethod: callStandardBytesAdd is bit 7.
+                // CallUnaryMethod: callStandardBytesAdd is bit 4.
+                // A primitive specialization can be active even when
+                // its operand producer cannot be quickened.
+                int expectedState = binary ? (1 << 7) : (1 << 4);
+
+                var stateField = cachedNode.getClass()
+                        .getDeclaredField("state_0_");
+                stateField.setAccessible(true);
+
+                int actualState = stateField.getInt(cachedNode);
+
+                assertEquals(expectedState, actualState,
+                        function + ": expected only standard append specialization; "
+                                + calls.get(0));
+
+                System.out.println(
+                        "STANDARD_BYTES_APPEND=" + function
+                                + " STATE=" + actualState
+                                + " INSTRUCTION=" + calls.get(0).getName());
+            }
+            session.prepareTopLevel("redefine").executable().execute();
+            assertEquals(1127L, session.prepareTopLevel("send").executable().execute().asLong());
+            assertEquals(1128L, session.prepareTopLevel("composed").executable().execute().asLong());
+            assertEquals(1065L, session.prepareTopLevel("indexed").executable().execute().asLong());
+            session.prepareTopLevel("restore").executable().execute();
+            assertEquals(127L, session.prepareTopLevel("send").executable().execute().asLong());
+            assertEquals(128L, session.prepareTopLevel("composed").executable().execute().asLong());
+            assertEquals(65L, session.prepareTopLevel("indexed").executable().execute().asLong());
         }
     }
 

@@ -18,6 +18,9 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.guillermomolina.protos.runtime.ProtosBytesValue;
+import com.guillermomolina.protos.runtime.ProtosCoreErrors;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
@@ -384,6 +387,37 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                 ProtosFunctionCallDispatchers.currentContext(inliningTarget));
         return ProtosTailCallContinuation.completeCall(
                 terminal, outcome, bytecode, bytecodeIndex);
+    }
+
+    @ForceQuickening
+    @Specialization(guards = {"methodSend", "isStandardBytesAdd(method)"})
+    static long callStandardBytesAdd(
+            VirtualFrame frame,
+            boolean terminal,
+            boolean methodSend,
+            ProtosBoundMethod method,
+            Object receiver,
+            long value,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root) {
+        // Immediate append cannot suspend, so terminal completion is the value itself.
+        return appendStandardBytes(frame, root, method, value);
+    }
+
+    static boolean isStandardBytesAdd(ProtosBoundMethod method) {
+        return method.receiver() instanceof ProtosBytesValue
+                && ProtosStandardBytesProtocol.isStandardAddBehavior(method.callable());
+    }
+
+    static long appendStandardBytes(
+            VirtualFrame frame, ProtosBytecodeRootNode root,
+            ProtosBoundMethod method, long value) {
+        ProtosBytesValue bytes = (ProtosBytesValue) method.receiver();
+        // Read mutable state on every invocation; selection has already happened.
+        if (!bytes.isOpen() || value < 0 || value > 255) {
+            throw new ProtosSignalException(ProtosCoreErrors.newError(
+                    ProtosFunctionCallDispatchers.exactCaller(root, frame.getArguments())));
+        }
+        return bytes.indexedAddLong(value);
     }
 
     /*

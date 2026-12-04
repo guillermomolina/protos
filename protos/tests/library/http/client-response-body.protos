@@ -390,6 +390,71 @@ failureOrNull: (body, size) => {
 }
 
 tests: [
+    Test("one private input block serves independent binary reads after informational heads", () => {
+        wire: ascii("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 256\r\nX-Test: original\r\n\r\n")
+        index: 0
+        while(index < 256) {
+            wire.add(index)
+            index = index + 1
+        }
+        dx: duplexOf([wire, ascii("must stay unread")])
+        service: http.Client.exchangeOne(dx, get(), (response) => {
+            Assertions.require(response.status == 200)
+            Assertions.require(dx.readCount() == 1)
+            first: response.body.read(1).value()
+            Assertions.require(first.size() == 1)
+            Assertions.require(first[0] == 0)
+            first[0] = 255
+            response.headers[1][1][0] = 88
+            index = 1
+            while(index < 256) {
+                chunk: response.body.read(17).value()
+                Assertions.require((chunk.size() > 0) && (chunk.size() <= 17))
+                offset: 0
+                while(offset < chunk.size()) {
+                    Assertions.require(chunk[offset] == index)
+                    index = index + 1
+                    offset = offset + 1
+                }
+                chunk[0] = 0
+                Assertions.require(first[0] == 255)
+                Assertions.require(dx.readCount() == 1)
+            }
+            Assertions.require(response.body.read(17).value() === null)
+            Assertions.require(dx.readCount() == 1)
+            true
+        }, null)
+        Assertions.require(service.value() === true)
+        Assertions.require(dx.unreadChunks() == 1)
+    }),
+    Test("chunked cursors retain partial chunks and deliver content before a later malformed delimiter", () => {
+        dx: duplexOf([ascii("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4\r\ndefgX")])
+        reached: null
+        service: http.Client.exchangeOne(dx, get(), (response) => {
+            first: response.body.read(1).value()
+            Assertions.require(text(first) == "a")
+            Assertions.require(text(response.body.read(2).value()) == "bc")
+            Assertions.require(text(response.body.read(2).value()) == "de")
+            Assertions.require(text(response.body.read(8).value()) == "fg")
+            Assertions.require(text(first) == "a")
+            Assertions.require(dx.readCount() == 1)
+            reached = failureOf(response.body.read(8))
+            Assertions.require(reached.kind == "malformedResponse")
+            Assertions.require(dx.readCount() == 1)
+            null
+        }, null)
+        Assertions.require(failureOf(service) === reached)
+    }),
+    Test("multiple chunk cursors finish trailers in the same lower block", () => {
+        dx: duplexOf([ascii("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n4\r\ndefg\r\n0\r\nTrailer: yes\r\n\r\n"), ascii("unread")])
+        service: http.Client.exchangeOne(dx, get(), (response) => {
+            Assertions.require(drain(response.body, 2) == "abcdefg")
+            Assertions.require(dx.readCount() == 1)
+            true
+        }, null)
+        Assertions.require(service.value() === true)
+        Assertions.require(dx.unreadChunks() == 1)
+    }),
     Test("a fixed-length body is framed exactly", () => {
         outcome: complete("CONTENT_LENGTH", 5, "helloEXTRA", false)
         Assertions.require(outcome.body == "hello")
