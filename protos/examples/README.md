@@ -86,6 +86,7 @@ instead.
 | Use identity-keyed maps | `collections/identity-map.protos` |
 | Use structurally equal values as Map vs IdentityMap keys | `collections/path-keys.protos` |
 | Build and compare portable paths | `paths/portable-paths.protos` |
+| Parse, inspect, join and format portable paths and reject `..` entries without any grant (`std:io/paths`) | `paths/library-paths.protos` |
 | Run work asynchronously and compose Futures | `concurrency/future-chain.protos` |
 | Observe the current Actor identity | `concurrency/actor-current.protos` |
 | Spawn an Actor and request a reply | `concurrency/actor-request-reply.protos` |

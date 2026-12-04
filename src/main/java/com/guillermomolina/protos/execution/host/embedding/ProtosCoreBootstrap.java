@@ -724,7 +724,8 @@ public final class ProtosCoreBootstrap {
                         vectorPrototype,
                         matrixPrototype,
                         rangePrototype,
-                        invertedRangePrototype),
+                        invertedRangePrototype,
+                        pathKernel),
                 semanticTransferFamilies,
                 lazyStandardModuleMembers(),
                 tcpAcceptorPrototype,
@@ -902,7 +903,8 @@ public final class ProtosCoreBootstrap {
             ProtosObjectValue vectorPrototype,
             ProtosObjectValue matrixPrototype,
             ProtosObjectValue rangePrototype,
-            ProtosObjectValue invertedRangePrototype) {
+            ProtosObjectValue invertedRangePrototype,
+            ProtosObjectValue pathKernel) {
         // std:text/ansi receives the same facilities as the modules that mint their families.
         ProtosObjectValue styleFacility = ProtosSealedFamilyFacility.createFacility();
         ProtosObjectValue styledTextFacility = ProtosSealedFamilyFacility.createFacility();
@@ -913,6 +915,10 @@ public final class ProtosCoreBootstrap {
                 Map.entry(
                         ProtosModuleKey.module("std:network/ip_endpoints"),
                         Map.of("IpEndpoint", ipEndpointPrototype)),
+                // The existing frozen private Path kernel; std:io/paths captures and removes it.
+                Map.entry(
+                        ProtosModuleKey.module("std:io/paths"),
+                        Map.of("_pathKernel", pathKernel)),
                 Map.entry(
                         ProtosPrelude.RESOLVERS_MODULE_KEY,
                         Map.of(

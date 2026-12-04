@@ -402,6 +402,22 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertIsNone(IMPACT.library_owner("protos/lib/io/files/module.protos"))
         self.assertIsNone(IMPACT.library_owner("protos/lib/io/commandsx/module.protos"))
 
+    def test_io_paths_library_ownership(self):
+        for path in (
+            "protos/lib/io/paths/module.protos",
+            "protos/tests/conformance/library/io/paths/paths.protos",
+        ):
+            self.assertEqual("io/paths", IMPACT.library_owner(path))
+            data = IMPACT.classify_paths(
+                [path], top_level_closure=True
+            ).to_dict()
+            self.assertEqual("SELECTIVE", data["validation_impact"])
+            self.assertEqual(["io/paths"], data["library_validation"])
+            IMPACT.validate_requirements(data)
+        self.assertIsNone(
+            IMPACT.library_owner("protos/lib/io/paths-extra/module.protos")
+        )
+
     def test_core_closure_does_not_require_unrelated_libraries(self):
         data = IMPACT.classify_paths(["protos/lib/core/Object.protos"], top_level_closure=True).to_dict()
         self.assertEqual("CORE", data["validation_impact"])

@@ -15,6 +15,7 @@ import com.guillermomolina.protos.runtime.ProtosPathValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -183,5 +184,47 @@ class ProtosStandardPathProtocolTest {
         assertSame(
                 ProtosObjectValue.rootObject(),
                 prelude.pathPrototype().parent().orElseThrow());
+    }
+
+    // Deliberately Java-side: module-member provisioning is bootstrap configuration that is
+    // not observable through messages; std:io/paths removes the slot during initialization.
+    @Test
+    void pathsModuleReceivesTheExistingFrozenPrivateKernel() throws Exception {
+        var prelude = core();
+        var kernel = ProtosStandardModuleMemberTestSupport.member(prelude, "std:io/paths", "_pathKernel");
+
+        assertTrue(kernel.isFrozen());
+        assertSame(
+                kernel,
+                ProtosStandardModuleMemberTestSupport.member(prelude, "std:io/paths", "_pathKernel"));
+        assertEquals(
+                Set.of("mint", "componentCount", "componentAt"),
+                kernel.localSlotsSnapshot().keySet());
+        for (String selector : List.of("mint", "componentCount", "componentAt")) {
+            assertInstanceOf(
+                    ProtosClosureValue.class, kernel.readLocalSlot(selector).orElseThrow());
+        }
+        assertTrue(prelude.bindings().readLocalSlot("_pathKernel").isEmpty());
+        assertTrue(prelude.bindings().readLocalSlot("_corePathKernel").isEmpty());
+        for (Object value : prelude.bindings().localSlotsSnapshot().values()) {
+            assertFalse(value == kernel, "kernel published through the Prelude");
+        }
+
+        ProtosObjectValue unrelated = prelude.newExecutionContext();
+        prelude.installStandardModuleMembersForRuntime(
+                ProtosModuleKey.module("std:io/files"), unrelated);
+        assertTrue(unrelated.readLocalSlot("_pathKernel").isEmpty());
+
+        var path = prelude.pathPrototype();
+        assertEquals(
+                Set.of("relative", "child", "==", "hash"),
+                path.localSlotsSnapshot().keySet());
+        for (String selector : List.of("relative", "child", "==", "hash")) {
+            var closure =
+                    assertInstanceOf(
+                            ProtosClosureValue.class, path.readLocalSlot(selector).orElseThrow());
+            assertTrue(closure.executionPlan().isPresent(), selector);
+            assertTrue(closure.nativeBody().isEmpty(), selector);
+        }
     }
 }

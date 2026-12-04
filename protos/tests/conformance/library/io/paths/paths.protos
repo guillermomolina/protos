@@ -1,0 +1,272 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Conformance of the pure std:io/paths Standard Library module. The module is
+// imported without any Filesystem, Process, Entropy or Clock grant.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Paths: import("std:io/paths")
+
+pathOf: (...names) => {
+    result: Path.relative()
+    for(name in names) {
+        result = result.child(name)
+    }
+    result
+}
+
+sameStrings: (left, right) => {
+    equal: left.size() == right.size()
+    index: 0
+    while(equal && (index < left.size())) {
+        equal = left[index] == right[index]
+        index = index + 1
+    }
+    equal
+}
+
+requireRoundTrip: (text) => {
+    Assertions.require(Paths.format(Paths.parse(text)) == text)
+    true
+}
+
+requireRejected: (text) => {
+    Assertions.signals(Error, () => { Paths.parse(text) })
+    true
+}
+
+nameParts: (name) => {
+    path: pathOf("dir", name)
+    Array(Paths.extension(path), Paths.stem(path))
+}
+
+// Values that are not genuine Paths.
+DelegatingPath: Path {}
+fabricated: {
+    components: () => { Array("a") }
+    componentCount: () => { 1 }
+    componentAt: (index) => { "a" }
+    name: "a"
+}
+DelegatingFabricated: Path {
+    componentCount: () => { 1 }
+    componentAt: (index) => { "a" }
+}
+invalidPaths: Array(null, 7, true, "a/b", Path, DelegatingPath, fabricated, DelegatingFabricated)
+
+tests: [
+    Test("components answers the exact ordered components", () => {
+        Assertions.require(Paths.components(Path.relative()).size() == 0)
+        Assertions.require(sameStrings(Paths.components(pathOf("a")), Array("a")))
+        Assertions.require(sameStrings(Paths.components(pathOf("src", "main", "Main.protos")),
+            Array("src", "main", "Main.protos")))
+        Assertions.require(sameStrings(Paths.components(pathOf("b", "a")), Array("b", "a")))
+    }),
+    Test("components answers fresh Arrays that never alias the Path", () => {
+        path: pathOf("a", "b")
+        first: Paths.components(path)
+        second: Paths.components(path)
+        Assertions.require(first !== second)
+        first[0] = "changed"
+        Assertions.require(sameStrings(Paths.components(path), Array("a", "b")))
+        Assertions.require(path == pathOf("a", "b"))
+        empty: Paths.components(Path.relative())
+        Assertions.require(empty !== Paths.components(Path.relative()))
+    }),
+    Test("opaque components are never reinterpreted", () => {
+        path: pathOf("a/b", "c\\d", "C:", "x\u{0}y")
+        Assertions.require(sameStrings(Paths.components(path), Array("a/b", "c\\d", "C:", "x\u{0}y")))
+        Assertions.require(Paths.name(path) == "x\u{0}y")
+        Assertions.require(Paths.parent(path) == pathOf("a/b", "c\\d", "C:"))
+        Assertions.require(Paths.name(pathOf("dir/file.txt")) == "dir/file.txt")
+        Assertions.require(Paths.extension(pathOf("dir.d/file")) == "d/file")
+        Assertions.require(Paths.join(pathOf("a/b"), pathOf("c")) == pathOf("a/b", "c"))
+    }),
+    Test("the empty Path has no parent, name, extension or stem", () => {
+        root: Path.relative()
+        Assertions.require(Paths.parent(root) === null)
+        Assertions.require(Paths.name(root) === null)
+        Assertions.require(Paths.extension(root) === null)
+        Assertions.require(Paths.stem(root) === null)
+    }),
+    Test("parent removes exactly the final component", () => {
+        Assertions.require(Paths.parent(pathOf("a")) == Path.relative())
+        Assertions.require(Paths.parent(pathOf("a", "b", "c")) == pathOf("a", "b"))
+        Assertions.require(Paths.name(pathOf("a", "b", "c")) == "c")
+        current: pathOf("a", "b", "c")
+        steps: 0
+        while(current !== null) {
+            current = Paths.parent(current)
+            steps = steps + 1
+        }
+        Assertions.require(steps == 4)
+    }),
+    Test("library parent is distinct from structural reflection", () => {
+        path: pathOf("a")
+        Assertions.require(path.parent() === Path)
+        Assertions.require(Paths.parent(path) == Path.relative())
+        Assertions.require(Paths.parent(path) !== Path)
+    }),
+    Test("join composes component sequences", () => {
+        a: pathOf("a")
+        bc: pathOf("b", "c")
+        d: pathOf("d")
+        Assertions.require(Paths.join(a, bc) == pathOf("a", "b", "c"))
+        Assertions.require(Paths.join(Path.relative(), bc) == bc)
+        Assertions.require(Paths.join(bc, Path.relative()) == bc)
+        Assertions.require(Paths.join(Path.relative(), Path.relative()) == Path.relative())
+        Assertions.require(Paths.join(Paths.join(a, bc), d) == Paths.join(a, Paths.join(bc, d)))
+        Assertions.require(a == pathOf("a"))
+        Assertions.require(bc == pathOf("b", "c"))
+    }),
+    Test("equality and hash are unchanged by library construction", () => {
+        parsed: Paths.parse("a/b")
+        built: pathOf("a", "b")
+        Assertions.require(parsed == built)
+        Assertions.require(parsed.hash() == built.hash())
+        Assertions.require(Paths.join(pathOf("a"), pathOf("b")).hash() == built.hash())
+        Assertions.require(Paths.parent(pathOf("a", "b", "c")).hash() == built.hash())
+        Assertions.require(parsed != pathOf("a", "c"))
+    }),
+    Test("extension and stem split the final component at the eligible dot", () => {
+        Assertions.require(sameStrings(nameParts("file.txt"), Array("txt", "file")))
+        Assertions.require(sameStrings(nameParts("archive.tar.gz"), Array("gz", "archive.tar")))
+        Assertions.require(sameStrings(nameParts(".profile"), Array("", ".profile")))
+        Assertions.require(sameStrings(nameParts("README"), Array("", "README")))
+        Assertions.require(sameStrings(nameParts("file."), Array("", "file.")))
+        Assertions.require(sameStrings(nameParts(".config.json"), Array("json", ".config")))
+        Assertions.require(sameStrings(nameParts("a..b"), Array("b", "a.")))
+        Assertions.require(sameStrings(nameParts("a.b."), Array("b.", "a")))
+        Assertions.require(sameStrings(nameParts("..a"), Array("a", ".")))
+        Assertions.require(sameStrings(nameParts("..."), Array(".", ".")))
+        Assertions.require(sameStrings(nameParts("x"), Array("", "x")))
+        Assertions.require(Paths.extension(pathOf("dir.d", "file")) == "")
+    }),
+    Test("extension and stem preserve Unicode scalars exactly", () => {
+        Assertions.require(sameStrings(nameParts("\u{1f600}.\u{1f4c4}"), Array("\u{1f4c4}", "\u{1f600}")))
+        Assertions.require(sameStrings(nameParts("e\u{301}.t\u{301}"), Array("t\u{301}", "e\u{301}")))
+        Assertions.require(sameStrings(nameParts("documentaci\u{f3}n.txt"), Array("txt", "documentaci\u{f3}n")))
+        Assertions.require(sameStrings(nameParts("\u{feff}a.\u{feff}b"), Array("\u{feff}b", "\u{feff}a")))
+        Assertions.require(Paths.stem(pathOf("\u{feff}.x")) == "\u{feff}")
+        Assertions.require(Paths.stem(pathOf("\u{feff}")) == "\u{feff}")
+    }),
+    Test("parse accepts portable relative text", () => {
+        Assertions.require(Paths.parse("") == Path.relative())
+        Assertions.require(Paths.parse("src/Main.protos") == pathOf("src", "Main.protos"))
+        Assertions.require(Paths.parse("project/assets/logo.png") == pathOf("project", "assets", "logo.png"))
+        Assertions.require(Paths.parse(".profile") == pathOf(".profile"))
+        Assertions.require(Paths.parse("a/.../b") == pathOf("a", "...", "b"))
+        Assertions.require(Paths.parse(" a / b ") == pathOf(" a ", " b "))
+        Assertions.require(Paths.parse("documentaci\u{f3}n/\u{1f600}.txt") == pathOf("documentaci\u{f3}n", "\u{1f600}.txt"))
+        Assertions.require(Paths.parse("e\u{301}/x") == pathOf("e\u{301}", "x"))
+    }),
+    Test("parse preserves U+FEFF and distinct Unicode spellings", () => {
+        Assertions.require(Paths.parse("\u{feff}a") == pathOf("\u{feff}a"))
+        Assertions.require(Paths.parse("a/\u{feff}b") == pathOf("a", "\u{feff}b"))
+        Assertions.require(Paths.parse("a\u{feff}b") == pathOf("a\u{feff}b"))
+        Assertions.require(Paths.parse("\u{feff}") == pathOf("\u{feff}"))
+        precomposed: Paths.parse("caf\u{e9}")
+        decomposed: Paths.parse("cafe\u{301}")
+        Assertions.require(precomposed != decomposed)
+        Assertions.require(Paths.name(precomposed) == "caf\u{e9}")
+        Assertions.require(Paths.name(decomposed) == "cafe\u{301}")
+        Assertions.require(Paths.parse("A") != Paths.parse("a"))
+    }),
+    Test("parse rejects non-portable text", () => {
+        requireRejected("/etc/passwd")
+        requireRejected("/")
+        requireRejected("../outside")
+        requireRejected("..")
+        requireRejected(".")
+        requireRejected("a/../outside")
+        requireRejected("a/./b")
+        requireRejected("a/..")
+        requireRejected("a//b")
+        requireRejected("a/")
+        requireRejected("//")
+        requireRejected("C:/Windows")
+        requireRejected("C:\\Windows")
+        requireRejected("\\\\server\\share")
+        requireRejected("a\\b")
+        requireRejected("a:b")
+        requireRejected("a\u{0}b")
+        requireRejected("\u{0}")
+    }),
+    Test("format writes portable relative text", () => {
+        Assertions.require(Paths.format(Path.relative()) == "")
+        Assertions.require(Paths.format(pathOf("a")) == "a")
+        Assertions.require(Paths.format(pathOf("project", "src", "Main.protos")) == "project/src/Main.protos")
+        Assertions.require(Paths.format(pathOf("\u{feff}a", "\u{1f600}")) == "\u{feff}a/\u{1f600}")
+    }),
+    Test("format rejects unrepresentable opaque components", () => {
+        Assertions.signals(Error, () => { Paths.format(pathOf("a/b")) })
+        Assertions.signals(Error, () => { Paths.format(pathOf("ok", "c\\d")) })
+        Assertions.signals(Error, () => { Paths.format(pathOf("C:")) })
+        Assertions.signals(Error, () => { Paths.format(pathOf("x\u{0}y")) })
+    }),
+    Test("parse and format round trip", () => {
+        requireRoundTrip("")
+        requireRoundTrip("a")
+        requireRoundTrip("src/Main.protos")
+        requireRoundTrip(".profile/a/.../b")
+        requireRoundTrip(" spaced name/x ")
+        requireRoundTrip("\u{feff}lead/\u{feff}/mid\u{feff}dle")
+        requireRoundTrip("documentaci\u{f3}n/\u{1f600}.txt/cafe\u{301}")
+        for(path in Array(Path.relative(), pathOf("a"), pathOf("a", "b.c"), pathOf("\u{feff}x", "\u{1f600}"))) {
+            Assertions.require(Paths.parse(Paths.format(path)) == path)
+        }
+        null
+    }),
+    Test("every operation rejects values that are not genuine Paths", () => {
+        for(bad in invalidPaths) {
+            Assertions.signals(Error, () => { Paths.components(bad) })
+            Assertions.signals(Error, () => { Paths.parent(bad) })
+            Assertions.signals(Error, () => { Paths.name(bad) })
+            Assertions.signals(Error, () => { Paths.extension(bad) })
+            Assertions.signals(Error, () => { Paths.stem(bad) })
+            Assertions.signals(Error, () => { Paths.format(bad) })
+            Assertions.signals(Error, () => { Paths.join(bad, Path.relative()) })
+            Assertions.signals(Error, () => { Paths.join(Path.relative(), bad) })
+        }
+        null
+    }),
+    Test("parse rejects non-String arguments", () => {
+        for(bad in Array(null, 7, true, Path.relative(), Path, fabricated)) {
+            Assertions.signals(Error, () => { Paths.parse(bad) })
+        }
+        null
+    }),
+    Test("the module exposes exactly the eight operations", () => {
+        names: Paths.slotNames()
+        Assertions.require(names.size() == 8)
+        for(expected in Array("components", "parent", "name", "extension", "stem", "join", "parse", "format")) {
+            Assertions.require(Paths.hasSlot(expected))
+        }
+        for(hidden in Array("_pathKernel", "_corePathKernel", "operations", "kernel", "count", "componentsOf", "decodeInterval", "mint", "componentCount", "componentAt")) {
+            Assertions.require(!Paths.hasSlot(hidden))
+        }
+        null
+    }),
+    Test("no operation answers the private kernel", () => {
+        path: pathOf("a", "b.c")
+        for(answer in Array(Paths.components(path), Paths.parent(path), Paths.name(path), Paths.extension(path), Paths.stem(path), Paths.join(path, path), Paths.parse("a"), Paths.format(path))) {
+            Assertions.require(!answer.hasSlot("mint"))
+            Assertions.require(!answer.hasSlot("componentCount"))
+        }
+        Assertions.require(!Path.hasSlot("_pathKernel"))
+    })
+]
+tests.freeze()

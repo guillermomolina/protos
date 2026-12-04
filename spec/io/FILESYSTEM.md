@@ -334,11 +334,84 @@ Therefore unequal Path values may resolve to the same resource in a particular F
 
 A Path is immutable and carries no authority. It may cross Actor boundaries according to the ordinary rules for immutable values without transferring a Filesystem capability.
 
-Beyond `Path.relative()` and `child(name)`, display syntax, convenience parsers, and native-path conversion APIs remain outside Core v0.1. Any standardized constructor/parser that produces a portable Path must produce the semantic value described above rather than embedding the host platform's separator, drive, UNC, device-prefix, case-folding, or current-directory rules into Path identity.
+Beyond `Path.relative()` and `child(name)`, display syntax, convenience parsers, and native-path conversion APIs remain outside Core v0.1. The portable relative-text parser, formatter, and component utilities of §20.2.1 are Standard Library, not Core; host-native path conversion remains unspecified. Any standardized constructor/parser that produces a portable Path must produce the semantic value described above rather than embedding the host platform's separator, drive, UNC, device-prefix, case-folding, or current-directory rules into Path identity.
 
 When a Filesystem maps a normal component to a concrete backend, that component is one logical child name. A backend that cannot represent that name may reject the operation, but it must not reinterpret one component as multiple components, a root/prefix change, a drive/device selector, or another authority-changing native syntax. Host-native path values that require such semantics belong behind an explicitly host-specific/native boundary.
 
 Whether a concrete Filesystem treats two distinct normal names as referring to the same backend entry is a property of that Filesystem's namespace semantics. That lookup behavior does not change portable Path equality.
+
+### 20.2.1 Standard Library Path utilities (`std:io/paths`, D276-L2-R1)
+
+`std:io/paths` is a Standard Library module of pure Path utilities. It is not
+Core: it adds no Path selector, no Prelude binding, and no change to Path
+representation, construction, identity, equality, hash, reflection, Actor
+transfer, confinement, or any Filesystem operation. Importing it requires no
+Filesystem, Process, Entropy, Clock, or other grant. Its module surface is
+exactly the eight functions below; every one is synchronous, accesses no
+Filesystem, and is defined only by the portable component sequence of §20.2.
+
+**Path arguments.** An argument documented as a Path must be a genuine Path
+value produced by the Core construction protocol. Any other value, including
+`null`, a non-Path primitive, a String, the `Path` prototype itself, an object
+that delegates to `Path` without being a Path value, or an object that merely
+provides component-like slots, signals an ordinary `Error`. `join` validates
+both arguments before constructing a result.
+
+**Exact components.** Components are opaque Strings and are preserved exactly.
+Slash, backslash, colon, drive or UNC syntax, NUL, combining marks, and U+FEFF
+inside a component acquire no structural meaning; no operation splits, trims,
+case-folds, Unicode-normalizes, or otherwise reinterprets a component.
+
+- `components(path)` answers a fresh open Array of the component Strings of
+  `path` in order; the empty Path answers a fresh empty Array. The Array shares
+  no state with `path`: mutating it never changes the Path, and each call
+  answers a distinct Array.
+- `parent(path)` answers `null` for the empty Path; otherwise the Path built
+  from `Path.relative()` and every component of `path` except the last, so a
+  one-component Path answers a Path equal to `Path.relative()`. It never
+  constructs an upward component. This is library parent calculation and is
+  distinct from `path.parent()`, which remains the structural reflection
+  operation defined by `semantics/OBJECT_MODEL.md` and reports the delegation parent.
+- `name(path)` answers `null` for the empty Path; otherwise the exact final
+  component.
+- `extension(path)` and `stem(path)` answer `null` for the empty Path.
+  Otherwise they examine only the final component and select its last `.` that
+  is neither its first nor its final character. `extension` answers the
+  characters after that dot and `stem` the characters before it. When no such
+  dot exists, `extension` answers `""` and `stem` the unchanged name. Thus
+  `file.txt` yields `txt` and `file`; `archive.tar.gz` yields `gz` and
+  `archive.tar`; `.profile`, `README`, and `file.` yield `""` and the
+  unchanged name.
+- `join(base, child)` answers the Path whose components are those of `base`
+  followed by those of `child`. The empty Path is its identity on both sides,
+  it is associative under Path equality, and neither argument is changed.
+- `parse(text)` answers the Path denoted by portable relative text, defined
+  below. A non-String argument or text outside that grammar signals an ordinary
+  `Error`.
+- `format(path)` answers the portable relative text of `path`: `""` for the
+  empty Path, otherwise its components joined by `/`. A component containing
+  `/`, `\`, `:`, or NUL is not representable in that text and signals an
+  ordinary `Error`; it is never split, escaped, replaced, or normalized.
+
+**Portable relative text.** The text `""` denotes `Path.relative()`. Any other
+admitted text is a sequence of one or more components separated by single `/`
+characters, where every component is nonempty, is neither `.` nor `..`, and
+contains no `\`, `:`, or NUL. Consequently leading, trailing, and repeated
+separators, absolute paths, upward traversal, current-directory components,
+drive syntax, and UNC syntax are rejected. Every other Unicode scalar,
+including spaces, a leading or embedded U+FEFF, supplementary scalars, and
+combining marks, is preserved exactly; canonically equivalent but distinct
+spellings remain distinct Paths. Parsing consults no Filesystem, has no
+implicit current directory, and applies no host-native interpretation. The
+grammar is deliberately narrower than the Core component domain: not every
+Path is representable as portable text.
+
+**Round trips.** For every Path whose components are all representable,
+`Paths.parse(Paths.format(path)) == path`. For every admitted text,
+`Paths.format(Paths.parse(text)) == text`.
+
+Host-native path conversion, rooted or drive-relative paths, and display
+syntax remain outside both Core and `std:io/paths`.
 
 ### 20.3 Atomic namespace-entry replacement and removal
 

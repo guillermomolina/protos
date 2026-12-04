@@ -1,0 +1,287 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Pure, authority-free utilities over portable Path values (D276-L2-R1).
+//!
+//! Every operation is synchronous, accesses no Filesystem, Process, Entropy or
+//! Clock authority, and works on the exact ordered component Strings of a
+//! genuine Path. A component is opaque: slash, backslash, colon, drive or UNC
+//! syntax and NUL inside one component acquire no structural meaning. Only
+//! `parse` and `format` translate between a Path and its portable relative
+//! text: components separated by `/`, each nonempty, never `.` or `..`, and
+//! free of backslash, colon and NUL. Host-native path conversion is not
+//! provided.
+//!
+//! An argument documented as a Path must be a genuine Path value. Any other
+//! value, including the Path prototype itself or an object that merely
+//! delegates to Path or imitates its slots, signals an ordinary Error.
+
+operations: ((kernel) => {
+    // Answers the component count of a genuine Path; anything else signals.
+    count: (path) => {
+        size: kernel.componentCount(path)
+        if(size < 0) {
+            Error().signal()
+        }
+        size
+    }
+
+    // Answers a fresh open Array of `size` null placeholders in O(size).
+    sized: null
+    sized = (size) => {
+        result: Array()
+        if(size > 0) {
+            half: sized(size.div(2))
+            result = Array(...half, ...half)
+            if((size % 2) == 1) {
+                result = Array(...result, null)
+            }
+        }
+        result
+    }
+
+    // A private UTF-8 accumulator. The ordinary decoder consumes this one
+    // synthetic byte order mark, so a supplied leading U+FEFF survives.
+    accumulator: () => {
+        Encoding.UTF8.encode("\u{feff}")
+    }
+
+    // Decodes the exact byte interval [first, last) of valid UTF-8 `bytes`.
+    decodeInterval: (bytes, first, last) => {
+        output: accumulator()
+        index: first
+        while(index < last) {
+            output.add(bytes[index])
+            index = index + 1
+        }
+        Encoding.UTF8.decode(output)
+    }
+
+    // Byte index of the last ASCII dot of `bytes` that is neither the first
+    // nor the final byte, or -1. A dot is a single-byte scalar, so these
+    // boundaries are scalar boundaries.
+    eligibleDot: (bytes) => {
+        found: -1
+        index: bytes.size() - 2
+        while((found < 0) && (index > 0)) {
+            if(bytes[index] == 46) {
+                found = index
+            }
+            index = index - 1
+        }
+        found
+    }
+
+    // True for the ASCII bytes a portable component never contains:
+    // slash, backslash, colon and NUL.
+    reserved: (octet) => {
+        (octet == 47) || (octet == 92) || (octet == 58) || (octet == 0)
+    }
+
+    componentsOf: (path) => {
+        size: count(path)
+        result: sized(size)
+        index: 0
+        while(index < size) {
+            result[index] = kernel.componentAt(path, index)
+            index = index + 1
+        }
+        result
+    }
+
+    parentOf: (path) => {
+        size: count(path)
+        result: null
+        if(size > 0) {
+            result = Path.relative()
+            index: 0
+            while(index < (size - 1)) {
+                result = result.child(kernel.componentAt(path, index))
+                index = index + 1
+            }
+        }
+        result
+    }
+
+    nameOf: (path) => {
+        size: count(path)
+        result: null
+        if(size > 0) {
+            result = kernel.componentAt(path, size - 1)
+        }
+        result
+    }
+
+    extensionOf: (path) => {
+        name: nameOf(path)
+        result: null
+        if(name !== null) {
+            bytes: Encoding.UTF8.encode(name)
+            dot: eligibleDot(bytes)
+            result = ""
+            if(dot >= 0) {
+                result = decodeInterval(bytes, dot + 1, bytes.size())
+            }
+        }
+        result
+    }
+
+    stemOf: (path) => {
+        name: nameOf(path)
+        result: name
+        if(name !== null) {
+            bytes: Encoding.UTF8.encode(name)
+            dot: eligibleDot(bytes)
+            if(dot >= 0) {
+                result = decodeInterval(bytes, 0, dot)
+            }
+        }
+        result
+    }
+
+    joinOf: (base, child) => {
+        count(base)
+        size: count(child)
+        result: base
+        index: 0
+        while(index < size) {
+            result = result.child(kernel.componentAt(child, index))
+            index = index + 1
+        }
+        result
+    }
+
+    parseOf: (text) => {
+        String.recognizes(text).ifFalse(() => {
+            Error().signal()
+        })
+        bytes: Encoding.UTF8.encode(text)
+        size: bytes.size()
+        result: Path.relative()
+        if(size > 0) {
+            start: 0
+            index: 0
+            while(index <= size) {
+                boundary: index == size
+                if(!boundary) {
+                    octet: bytes[index]
+                    if(octet == 47) {
+                        boundary = true
+                    } else {
+                        if(reserved(octet)) {
+                            Error().signal()
+                        }
+                    }
+                }
+                if(boundary) {
+                    // Leading, trailing and repeated separators leave an
+                    // empty component.
+                    if(index == start) {
+                        Error().signal()
+                    }
+                    name: decodeInterval(bytes, start, index)
+                    if((name == ".") || (name == "..")) {
+                        Error().signal()
+                    }
+                    result = result.child(name)
+                    start = index + 1
+                }
+                index = index + 1
+            }
+        }
+        result
+    }
+
+    formatOf: (path) => {
+        size: count(path)
+        output: accumulator()
+        index: 0
+        while(index < size) {
+            if(index > 0) {
+                output.add(47)
+            }
+            for(octet in Encoding.UTF8.encode(kernel.componentAt(path, index))) {
+                if(reserved(octet)) {
+                    Error().signal()
+                }
+                output.add(octet)
+            }
+            index = index + 1
+        }
+        Encoding.UTF8.decode(output)
+    }
+
+    {
+        components: componentsOf
+        parent: parentOf
+        name: nameOf
+        extension: extensionOf
+        stem: stemOf
+        join: joinOf
+        parse: parseOf
+        format: formatOf
+    }
+})(_pathKernel)
+
+// The runtime-provisioned private Path kernel is captured above; it is not
+// module surface.
+context.removeSlot("_pathKernel")
+
+/// Answers a fresh open Array of the exact component Strings of the Path
+/// `path`, in order; the empty Path answers an empty Array. The Array shares
+/// nothing with `path`: mutating it never changes the Path.
+this.components: operations.slotValue("components")
+
+/// Answers the Path of every component of `path` except the last, or `null`
+/// for the empty Path. A one-component Path answers `Path.relative()`. No
+/// upward component is ever constructed. This is library parent calculation;
+/// `path.parent()` remains ordinary structural reflection.
+this.parent: operations.slotValue("parent")
+
+/// Answers the exact final component String of `path`, or `null` for the
+/// empty Path. Separators or drive syntax inside it are not interpreted.
+this.name: operations.slotValue("name")
+
+/// Answers the part of the final component of `path` after its last dot that
+/// is neither the first nor the final character, without the dot; `""` when no
+/// such dot exists; `null` for the empty Path. `"archive.tar.gz"` answers
+/// `"gz"`, while `".profile"`, `"README"` and `"file."` answer `""`.
+this.extension: operations.slotValue("extension")
+
+/// Answers the part of the final component of `path` before the dot that
+/// `extension` selects; the unchanged name when no such dot exists; `null` for
+/// the empty Path. `"archive.tar.gz"` answers `"archive.tar"`.
+this.stem: operations.slotValue("stem")
+
+/// Answers the Path whose components are those of `base` followed by those of
+/// `child`. Both must be genuine Paths. No component is split, removed or
+/// normalized, and the empty Path is the identity on either side.
+this.join: operations.slotValue("join")
+
+/// Answers the Path denoted by the portable relative text `text`. `""` answers
+/// `Path.relative()`; otherwise `/` separates nonempty components. A leading,
+/// trailing or repeated `/`, a `.` or `..` component, a backslash, a colon, a
+/// NUL, or a non-String argument signals an Error. Every other scalar,
+/// including a leading U+FEFF, is kept exactly: no trimming, case folding,
+/// Unicode normalization, native path interpretation or Filesystem access.
+this.parse: operations.slotValue("parse")
+
+/// Answers the portable relative text of `path`: its components joined by
+/// `/`, or `""` for the empty Path. A component containing slash, backslash,
+/// colon or NUL cannot be represented and signals an Error instead of being
+/// split, escaped or replaced. For every representable Path,
+/// `parse(format(path)) == path`; for every admitted text,
+/// `format(parse(text)) == text`.
+this.format: operations.slotValue("format")

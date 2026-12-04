@@ -1,9 +1,9 @@
-# I/O helpers: files, Process streams, buffering and commands
+# I/O helpers: paths, files, Process streams, buffering and commands
 
-The Standard Library adds five modules on top of the Core I/O
+The Standard Library adds six modules on top of the Core I/O
 capabilities. They never create authority: every operation works on a
-Filesystem, Process, execution grant or byte endpoint that your program
-already holds. The
+Path value, Filesystem, Process, execution grant or byte endpoint that your
+program already holds. The
 semantic contracts (ordering, commitment, lifecycle, borrowing versus owning)
 are explained in the [Process I/O and authority chapter](../11-process-io-filesystems-and-authority.md)
 and owned by [`IO_CORE.md`](../../../spec/io/IO_CORE.md),
@@ -17,6 +17,76 @@ summary and is non-normative.
 There is no universal Stream object: bytes flow through byte endpoints, text
 flows through explicit TextReader/TextWriter layers, and each layer is created
 explicitly.
+
+## Portable path utilities: `std:io/paths`
+
+`std:io/paths` is a separate, pure module of Path utilities. It needs no
+grant at all: it never touches a Filesystem, Process, clock or entropy, and
+works only on the ordered component Strings of a Core `Path`. Core still owns
+Path construction (`Path.relative()`, `child(name)`), equality and hash; this
+module adds no selector to `Path`.
+
+```protos
+Paths: import("std:io/paths")
+
+path: Paths.parse("project/src/Main.protos")
+Paths.components(path)   // ["project", "src", "Main.protos"] (fresh Array)
+Paths.name(path)         // "Main.protos"
+Paths.stem(path)         // "Main"
+Paths.extension(path)    // "protos"
+Paths.format(Paths.parent(path))  // "project/src"
+```
+
+| Function | Answers |
+|---|---|
+| `components(path)` | A fresh open Array of the exact components; mutating it never changes the Path |
+| `parent(path)` | The Path without its final component; `null` for `Path.relative()` |
+| `name(path)` | The exact final component; `null` for `Path.relative()` |
+| `extension(path)` | The final component after its last dot that is neither first nor last; `""` if none; `null` for `Path.relative()` |
+| `stem(path)` | The final component before that dot; the unchanged name if none; `null` for `Path.relative()` |
+| `join(base, child)` | The components of `base` followed by those of `child` |
+| `parse(text)` | The Path denoted by portable relative text |
+| `format(path)` | The portable relative text of a representable Path |
+
+Every Path argument must be a genuine Path value; `null`, Strings, the `Path`
+prototype itself and objects that merely delegate to `Path` or imitate its
+slots signal an `Error`.
+
+**Portable text.** `parse` accepts `""` (the empty Path) or components
+separated by single `/`. Each component must be nonempty, must not be `.` or
+`..`, and must not contain `\`, `:` or NUL. So `/etc/passwd`, `../x`,
+`a/./b`, `a//b`, `a/`, `C:/Windows` and `\\server\share` are all rejected.
+Everything else, including spaces, Unicode, combining marks and U+FEFF, is kept
+exactly; no trimming, case folding, Unicode normalization or host
+interpretation happens, and there is no implicit current directory.
+`format` joins components with `/` and signals an `Error` for a component it
+cannot represent. For representable values, `Paths.parse(Paths.format(path))
+== path` and `Paths.format(Paths.parse(text)) == text`.
+
+**Opaque components.** A component built with `child` may contain `/`, `\`,
+`:` or NUL; it is still one component. `components`, `name`, `parent` and
+`join` never split it; only `format` refuses it, because portable text could
+not represent it unambiguously. Host-native path conversion (drive letters,
+UNC prefixes, platform separators) is not provided.
+
+**Two different "parents".** `Paths.parent(path)` computes the containing
+Path. `path.parent()` is ordinary object reflection and answers the `Path`
+prototype that the value delegates to.
+
+Rejecting an untrusted archive entry name before using it:
+
+```protos
+Paths: import("std:io/paths")
+
+safeEntry: (text) => {
+    Error.handle(() => { Paths.parse(text) }, (error) => { null })
+}
+
+safeEntry("docs/readme.txt")   // a two-component Path
+safeEntry("docs/../../etc")    // null: `..` is rejected
+```
+
+Example: [`library-paths.protos`](../../../protos/examples/paths/library-paths.protos).
 
 ## Whole-file helpers: `std:io/files`
 
@@ -289,3 +359,4 @@ what it opened, typically in `ensure`.
 - [Process I/O, filesystems and authority](../11-process-io-filesystems-and-authority.md)
 - [Command line authority flags](../tools/cli.md)
 - [`COMMANDS.md`](../../../spec/io/COMMANDS.md) for the normative command and pipeline contract
+- [`FILESYSTEM.md` §20.2.1](../../../spec/io/FILESYSTEM.md#2021-standard-library-path-utilities-stdiopaths-d276-l2-r1) for the normative `std:io/paths` contract

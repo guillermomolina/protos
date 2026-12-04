@@ -373,6 +373,23 @@ tests: Array(
         coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
         Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
     }),
+    Test("io/paths library ownership and scope membership", () => {
+        path: "library/io/paths/paths.protos"
+        Assertions.require(Ownership.knownOwner("io/paths"))
+        Assertions.require(Ownership.classify(conformance, path) == "io/paths")
+        Assertions.require(Ownership.normalizeScope("library:io/paths") == "library:io/paths")
+        for(scope in Array("all", "libraries", "library:io/paths")) {
+            Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+        }
+        for(scope in Array("core", "library:io/commands", "library:source")) {
+            Assertions.require(!Ownership.sourceInScope(scope, conformance, path))
+        }
+        Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") ==
+            libraryGroup("io/paths"))
+        Assertions.signals(Error, () => {
+            Ownership.classify(conformance, "library/io/paths-extra/a.protos")
+        })
+    }),
     // LIB027: std:io/commands conformance sources belong to the io/commands
     // owner only; no io family alias exists and existing I/O paths keep their
     // classification.

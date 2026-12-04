@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.277-SNAPSHOT
+
+- **LIB033-A.** Add eight synchronous, authority-free `std:io/paths` utilities in Protos: component inspection, parent, name, extension, stem, join, portable relative-text parsing and formatting, preserving exact component spellings without host-native interpretation.
+- Reuse the private Path kernel without adding public Core selectors; add admission, Unicode, opaque-component and round-trip conformance, repository ownership and validation-impact registration, guides and a runnable example.
+
 ## 0.4.276-SNAPSHOT
 
 - Synchronize standard object protocol installation on the shared root object in compiler and execution integration test fixtures to serialize concurrent bootstrap mutations.

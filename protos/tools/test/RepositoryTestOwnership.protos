@@ -53,7 +53,8 @@ canonicalOwners: Array(
     "markdown",
     "html",
     "source",
-    "io/commands"
+    "io/commands",
+    "io/paths"
 )
 canonicalOwners.freeze()
 coreCorpora: Array(

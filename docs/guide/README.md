@@ -67,6 +67,7 @@ specific task. These are useful next steps after the first program:
 - [Build a page with social metadata](../../protos/examples/html/social-card.protos)
   or an [article preview from Markdown](../../protos/examples/markdown/article-preview.protos).
 - [Render highlighted source as HTML](../../protos/examples/source/highlighted-html.protos).
+- [Parse, inspect and format portable paths](../../protos/examples/paths/library-paths.protos).
 
 Later tutorial directories cover application topics: structured data
 (`15-structured-data/`), documents (`16-documents/`), source analysis
@@ -96,7 +97,8 @@ Later tutorial directories cover application topics: structured data
 - [TOML](library/toml.md) — `std:toml/toml`, TOML 1.1 and 1.0 semantic parsing.
 - [CSV](library/csv.md) — `std:csv/csv`, String-field rows and incremental parsing.
 - [URI references](library/uri.md) — `std:uri`, RFC 3986 parse, format and resolve.
-- [I/O helpers](library/io.md) — `std:io/files`, `std:io/process_streams`,
+- [I/O helpers](library/io.md) — `std:io/paths` for pure portable Path
+  utilities, `std:io/files`, `std:io/process_streams`,
   `std:io/buffered_reader`, `std:io/buffered_writer`, and `std:io/commands`
   for external commands and streaming byte pipelines over an explicit
   execution grant.
