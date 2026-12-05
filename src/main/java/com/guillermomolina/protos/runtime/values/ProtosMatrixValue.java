@@ -292,6 +292,23 @@ public final class ProtosMatrixValue extends ProtosObjectValue {
     }
 
     /**
+     * An independent row-major copy of the current elements as one indexed generation that keeps
+     * the primitive representation of the storage read once here; later packing or unpacking of
+     * this Matrix never reaches it.
+     */
+    public ProtosIndexedSnapshot indexedGenerationSnapshot() {
+        Object current = storage;
+        if (current instanceof double[] packed) {
+            return ProtosIndexedSnapshot.doubleElements(packed.clone());
+        }
+        if (current instanceof long[] integers) {
+            return ProtosIndexedSnapshot.longElements(integers.clone());
+        }
+        Object[] elements = ((Object[]) current).clone();
+        return ProtosIndexedSnapshot.elements(elements, elements.length);
+    }
+
+    /**
      * Float kernels only: the row-major binary64 elements when every element is a genuine Float,
      * else {@code null}; nothing is ever coerced. The answer is the persistent R2 storage itself,
      * trusted read-only kernel input that must not be written, retained or published; it is

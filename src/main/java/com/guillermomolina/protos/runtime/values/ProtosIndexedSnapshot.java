@@ -24,7 +24,8 @@ import java.util.Objects;
  *
  * <p>The storage is a plain array whose observable prefix has a known length:
  * either one {@code Object} per position, the specialized {@code long[]},
- * {@code double[]} or {@code boolean[]} of a primitive Array generation, or interleaved key/value pairs for association
+ * {@code double[]} or {@code boolean[]} of a primitive generation, the
+ * {@code byte[]} octets of a Bytes generation, or interleaved key/value pairs for association
  * snapshots. The publisher guarantees the shared range is never written
  * again, so a snapshot is independent of later mutation of its source and
  * reading a position never copies.
@@ -32,14 +33,15 @@ import java.util.Objects;
 public final class ProtosIndexedSnapshot {
     private static final Object[] NO_OBJECTS = new Object[0];
     private static final ProtosIndexedSnapshot EMPTY_ELEMENTS =
-            new ProtosIndexedSnapshot(NO_OBJECTS, null, null, null, 0, false);
+            new ProtosIndexedSnapshot(NO_OBJECTS, null, null, null, null, 0, false);
     private static final ProtosIndexedSnapshot EMPTY_ASSOCIATIONS =
-            new ProtosIndexedSnapshot(NO_OBJECTS, null, null, null, 0, true);
+            new ProtosIndexedSnapshot(NO_OBJECTS, null, null, null, null, 0, true);
 
     private final Object[] objects;
     private final long[] longs;
     private final double[] doubles;
     private final boolean[] booleans;
+    private final byte[] octets;
     private final int length;
     private final boolean associations;
 
@@ -48,12 +50,14 @@ public final class ProtosIndexedSnapshot {
             long[] longs,
             double[] doubles,
             boolean[] booleans,
+            byte[] octets,
             int length,
             boolean associations) {
         this.objects = objects;
         this.longs = longs;
         this.doubles = doubles;
         this.booleans = booleans;
+        this.octets = octets;
         this.length = length;
         this.associations = associations;
     }
@@ -66,7 +70,7 @@ public final class ProtosIndexedSnapshot {
         }
         return length == 0
                 ? EMPTY_ELEMENTS
-                : new ProtosIndexedSnapshot(values, null, null, null, length, false);
+                : new ProtosIndexedSnapshot(values, null, null, null, null, length, false);
     }
 
     /** An element snapshot adopting a primitive generation never written again. */
@@ -74,7 +78,7 @@ public final class ProtosIndexedSnapshot {
         Objects.requireNonNull(values, "values");
         return values.length == 0
                 ? EMPTY_ELEMENTS
-                : new ProtosIndexedSnapshot(null, values, null, null, values.length, false);
+                : new ProtosIndexedSnapshot(null, values, null, null, null, values.length, false);
     }
 
     /** An element snapshot adopting a primitive Float generation never written again. */
@@ -82,7 +86,7 @@ public final class ProtosIndexedSnapshot {
         Objects.requireNonNull(values, "values");
         return values.length == 0
                 ? EMPTY_ELEMENTS
-                : new ProtosIndexedSnapshot(null, null, values, null, values.length, false);
+                : new ProtosIndexedSnapshot(null, null, values, null, null, values.length, false);
     }
 
     /** An element snapshot adopting a primitive Boolean generation never written again. */
@@ -90,7 +94,18 @@ public final class ProtosIndexedSnapshot {
         Objects.requireNonNull(values, "values");
         return values.length == 0
                 ? EMPTY_ELEMENTS
-                : new ProtosIndexedSnapshot(null, null, null, values, values.length, false);
+                : new ProtosIndexedSnapshot(null, null, null, values, null, values.length, false);
+    }
+
+    /**
+     * An element snapshot adopting an independent octet generation never
+     * written again; each position reads as the Integer {@code 0..255}.
+     */
+    public static ProtosIndexedSnapshot octetElements(byte[] values) {
+        Objects.requireNonNull(values, "values");
+        return values.length == 0
+                ? EMPTY_ELEMENTS
+                : new ProtosIndexedSnapshot(null, null, null, null, values, values.length, false);
     }
 
     /**
@@ -105,7 +120,7 @@ public final class ProtosIndexedSnapshot {
         }
         return length == 0
                 ? EMPTY_ASSOCIATIONS
-                : new ProtosIndexedSnapshot(keysAndValues, null, null, null, length, true);
+                : new ProtosIndexedSnapshot(keysAndValues, null, null, null, null, length, true);
     }
 
     /** The number of positions of this generation. */
@@ -131,7 +146,83 @@ public final class ProtosIndexedSnapshot {
         if (booleans != null) {
             return Boolean.valueOf(booleans[index]);
         }
+        if (octets != null) {
+            return Long.valueOf(octets[index] & 0xffL);
+        }
         return objects[index];
+    }
+
+    /** Whether this element generation is stored as {@code long[]}. */
+    public boolean isLongStorage() {
+        return longs != null;
+    }
+
+    /** Whether this element generation is stored as {@code double[]}. */
+    public boolean isDoubleStorage() {
+        return doubles != null;
+    }
+
+    /** Whether this element generation is stored as {@code boolean[]}. */
+    public boolean isBooleanStorage() {
+        return booleans != null;
+    }
+
+    /** Whether this element generation is stored as octets. */
+    public boolean isOctetStorage() {
+        return octets != null;
+    }
+
+    /** Whether this generation holds one reference per element. */
+    public boolean isObjectElementStorage() {
+        return !associations && longs == null && doubles == null && booleans == null && octets == null;
+    }
+
+    /** Whether this generation holds key/value associations. */
+    public boolean isAssociations() {
+        return associations;
+    }
+
+    /**
+     * The Integer element at {@code index} of a {@code long[]} or octet
+     * generation, read without boxing; octets read as {@code 0..255}.
+     */
+    public long longAt(int index) {
+        checkElementIndex(index);
+        if (longs != null) {
+            return longs[index];
+        }
+        if (octets != null) {
+            return octets[index] & 0xffL;
+        }
+        throw new IllegalStateException("snapshot has no Integer storage");
+    }
+
+    /** The Float element at {@code index} of a {@code double[]} generation. */
+    public double doubleAt(int index) {
+        checkElementIndex(index);
+        if (doubles == null) {
+            throw new IllegalStateException("snapshot has no Float storage");
+        }
+        return doubles[index];
+    }
+
+    /** The Boolean element at {@code index} of a {@code boolean[]} generation. */
+    public boolean booleanAt(int index) {
+        checkElementIndex(index);
+        if (booleans == null) {
+            throw new IllegalStateException("snapshot has no Boolean storage");
+        }
+        return booleans[index];
+    }
+
+    private void checkElementIndex(int index) {
+        if (associations) {
+            throw new IllegalStateException("association snapshot has no single elements");
+        }
+        if (index < 0 || index >= length) {
+            throw new IndexOutOfBoundsException(
+                    "snapshot index out of bounds");
+        }
     }
 
     /** The key of association {@code index}. */

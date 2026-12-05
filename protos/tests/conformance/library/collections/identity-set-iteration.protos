@@ -32,6 +32,27 @@ tests: Array(
             IdentitySet: import("std:collections/identity_set")
             IdentitySet.each(IdentitySet(1), 42)
         })
+    }),
+    Test("identity set each empty receiver never invokes a noninvokable callback", () => {
+        IdentitySet: import("std:collections/identity_set")
+        empty: IdentitySet()
+        Assertions.require(IdentitySet.each(empty, 42) === empty)
+    }),
+    Test("identity set each declared second parameter and result identity", () => {
+        IdentitySet: import("std:collections/identity_set")
+        a: {}
+        b: {}
+        values: IdentitySet(a, b)
+        visits: 0
+        markers: 0
+        valid: true
+        result: IdentitySet.each(values, (element, marker) => {
+            if(visits == 0) { valid = valid && (element === a) }
+            if(visits == 1) { valid = valid && (element === b) }
+            visits = visits + 1
+            if(marker === null) { markers = markers + 1 }
+        })
+        Assertions.require(result === values && valid && visits == 2 && markers == 2)
     })
 )
 tests.freeze()

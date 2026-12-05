@@ -569,6 +569,217 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
                 "PERF026_D2_CUSTOM_EACH_CAPTURE_IDENTITY=YES");
     }
 
+    /**
+     * A one-parameter literal over a standard Map or IdentityMap runs in the
+     * same local loop, receiving only the exact keys of the snapshot in
+     * insertion order; the generic {@code for} reaches the same path.
+     */
+    @Test
+    void oneParameterAndForOverAssociationsRunInlineWithExactKeys() throws Exception {
+        for (String receiver : RECEIVERS) {
+            for (String loop : List.of(
+                    "result: m.each((key) => { probe(key) })\n    result === m",
+                    "result: for(key in m) { probe(key) }\n    result === m")) {
+                try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+                    context.initialize(ProtosLanguage.ID);
+                    context.enter();
+                    try {
+                        Probe probe = new Probe();
+                        ProtosBytecodeRootNode root =
+                                lowerRoot(
+                                        "run: () => {\n"
+                                                + "    m: " + receiver + "\n"
+                                                + "    first: {}\n"
+                                                + "    m[first] = 1\n"
+                                                + "    m[\"b\"] = 2\n"
+                                                + "    m[first] = 3\n"
+                                                + "    " + loop + "\n"
+                                                + "}\n"
+                                                + "run()\n");
+                        assertSame(Boolean.TRUE, root.getCallTarget().call(probe.module()), receiver + " " + loop);
+                        assertInlineTopology(root, probe, 2);
+                        assertEquals(1, probe.arguments.get(0).size());
+                        assertInstanceOf(com.guillermomolina.protos.runtime.ProtosObjectValue.class,
+                                probe.arguments.get(0).get(0));
+                        assertEquals(1, probe.arguments.get(1).size());
+                    } finally {
+                        context.leave();
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * A one-parameter literal visits the snapshot taken at entry: removal,
+     * reinsertion and value replacement during the callback are not
+     * observed.
+     */
+    @Test
+    void oneParameterInlineKeysIgnoreMutation() throws Exception {
+        for (String receiver : RECEIVERS) {
+            assertInlineTrue(
+                    "run: () => {\n"
+                            + "    m: " + receiver + "\n"
+                            + "    m[1] = 1\n"
+                            + "    m[2] = 2\n"
+                            + "    order: 0\n"
+                            + "    mutate: () => {\n"
+                            + "        m.remove(2)\n"
+                            + "        m[2] = 20\n"
+                            + "        m[3] = 30\n"
+                            + "    }\n"
+                            + "    result: m.each((key) => {\n"
+                            + "        probe()\n"
+                            + "        mutate()\n"
+                            + "        order = order * 10 + key\n"
+                            + "    })\n"
+                            + "    (result === m) && (order == 12) && (m[2] == 20)\n"
+                            + "}\n"
+                            + "run()\n",
+                    2);
+        }
+    }
+
+    /**
+     * One physical {@code each} site alternates Map, IdentityMap and a Map
+     * whose parent is a mutable child of Map: the standard selections run in
+     * the local loop, the redefinition installed later on that parent is
+     * invoked ordinarily with a genuine callback, and the standard receivers
+     * stay standard afterwards.
+     */
+    @Test
+    void singleSiteAlternatesFamiliesParentsAndRedefinition() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                Probe probe = new Probe();
+                ProtosBytecodeRootNode root =
+                        lowerRoot(
+                                """
+                                run: () => {
+                                    visit: (collection) => { collection.each((key) => { probe(key) }) }
+                                    Derived: Map {}
+                                    plain: Map()
+                                    plain[1] = 1
+                                    derived: Derived()
+                                    derived[2] = 2
+                                    verifyShapes(plain, derived)
+                                    identity: IdentityMap()
+                                    identity[3] = 3
+                                    standard: (visit(plain) === plain) && (visit(identity) === identity) && (visit(derived) === derived)
+                                    Derived.each: (block) => { block(20); block(21); "custom" }
+                                    custom: visit(derived) == "custom"
+                                    again: (visit(plain) === plain) && (visit(identity) === identity)
+                                    standard && custom && again
+                                }
+                                run()
+                                """);
+                ProtosActivation module = probe.module();
+                module.context().createLocalSlot(
+                        "verifyShapes",
+                        ProtosClosureValue.nativeClosure(
+                                (activation, supplied) -> {
+                                    assertEquals(2, supplied.size());
+                                    ProtosMapValue plain = assertInstanceOf(
+                                            ProtosMapValue.class, supplied.get(0));
+                                    ProtosMapValue derived = assertInstanceOf(
+                                            ProtosMapValue.class, supplied.get(1));
+                                    assertSame(plain.getShape(), derived.getShape());
+                                    assertNotSame(
+                                            plain.parent().orElseThrow(),
+                                            derived.parent().orElseThrow());
+                                    assertTrue(plain.usesObjectStorageForRuntime());
+                                    assertTrue(derived.usesObjectStorageForRuntime());
+                                    return ProtosNullValue.INSTANCE;
+                                }));
+                assertSame(Boolean.TRUE, root.getCallTarget().call(module));
+                assertEquals(7, probe.calls.get());
+                List<Object> keys = probe.arguments.stream().map(arguments -> arguments.get(0)).toList();
+                for (int index : List.of(0, 1, 2, 5, 6)) {
+                    // probe, visit, run and module: no structured helper root.
+                    assertEquals(3, probe.stacks.get(index).size(), () -> "stacks=" + probe.stacks);
+                }
+                assertInteger(1, keys.get(0));
+                assertInteger(3, keys.get(1));
+                assertInteger(2, keys.get(2));
+                assertInteger(20, keys.get(3));
+                assertInteger(21, keys.get(4));
+                assertInteger(1, keys.get(5));
+                assertInteger(3, keys.get(6));
+                assertTrue(probe.stacks.get(3).size() > 3, () -> "stacks=" + probe.stacks);
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    /**
+     * Redefining {@code each} on the receiver's parent while the standard
+     * snapshot is being visited changes no visit of the current traversal;
+     * the next execution of the site selects the redefinition.
+     */
+    @Test
+    void selectionChangeDuringIterationKeepsTheCurrentSnapshot() throws Exception {
+        assertInlineTrue(
+                """
+                run: () => {
+                    Derived: Map {}
+                    d: Derived()
+                    d[1] = 1
+                    d[2] = 2
+                    d[3] = 3
+                    order: 0
+                    redefined: false
+                    redefine: () => {
+                        redefined.ifFalse(() => {
+                            redefined = true
+                            Derived.each: (block) => { "custom" }
+                        })
+                    }
+                    result: d.each((key) => {
+                        probe()
+                        redefine()
+                        order = order * 10 + key
+                    })
+                    (result === d) && (order == 123) && (d.each((key) => { probe() }) == "custom")
+                }
+                run()
+                """,
+                3);
+    }
+
+    /**
+     * A suspended one-parameter inline callback resumes inside the local loop
+     * over the same snapshot: mutation while suspended is not observed and
+     * the completed prefix is not replayed.
+     */
+    @Test
+    void oneParameterSuspensionResumesWithoutReplay() throws Exception {
+        for (String receiver : RECEIVERS) {
+            assertCompletedWith(
+                    1233,
+                    execute(
+                            "perf047-association-suspension.protos",
+                            "run: () => {\n"
+                                    + "    m: " + receiver + "\n"
+                                    + "    m[1] = 1\n"
+                                    + "    m[2] = 2\n"
+                                    + "    m[3] = 3\n"
+                                    + "    gate: (() => { m.remove(2); m[4] = 4; 1 }).future()\n"
+                                    + "    acc: 0\n"
+                                    + "    visits: 0\n"
+                                    + "    m.each((key) => {\n"
+                                    + "        visits = visits + 1\n"
+                                    + "        acc = acc * 10 + key * gate.value()\n"
+                                    + "    })\n"
+                                    + "    acc * 10 + visits\n"
+                                    + "}\n"
+                                    + "run()\n"));
+        }
+    }
+
     /** D1's one-parameter indexed each keeps its local loop beside D2. */
     @Test
     void indexedEachKeepsItsOneParameterLocalLoop() throws Exception {

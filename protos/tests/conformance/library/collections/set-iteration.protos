@@ -94,6 +94,22 @@ tests: Array(
                 ((sameIdentity === identities) && (IdentitySet.size(identities) == 0))
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("set each empty receiver never invokes a noninvokable callback", () => {
+        Set: import("std:collections/set")
+        empty: Set()
+        Assertions.require(Set.each(empty, 42) === empty)
+    }),
+    Test("set each declared second parameter and result identity", () => {
+        Set: import("std:collections/set")
+        values: Set(1, 2)
+        seen: 0
+        markers: 0
+        result: Set.each(values, (element, marker) => {
+            seen = seen * 10 + element
+            if(marker === null) { markers = markers + 1 }
+        })
+        Assertions.require(result === values && seen == 12 && markers == 2)
     })
 )
 tests.freeze()

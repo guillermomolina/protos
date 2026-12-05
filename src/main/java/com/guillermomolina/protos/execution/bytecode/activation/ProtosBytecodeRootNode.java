@@ -2115,6 +2115,56 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation(storeBytecodeIndex = true)
     @ConstantOperand(type = LocalAccessor.class, name = "snapshot")
     public static final class GetAssociationEachSnapshot {
+        /*
+         * Map and IdentityMap receivers use the inherited structural
+         * selection of the indexed iterations: a later override, removal or
+         * reassignment along a mutable chain, or of the root {@code call},
+         * misses the cache. The implementation of an all-FROZEN chain is
+         * classified once; the canonical home is checked against the
+         * admitted Prelude on every execution.
+         */
+        @Specialization(
+                guards = {
+                    "isMapFamilyValue(receiver)",
+                    "receiver.getClass() == receiverClass",
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "selection != null",
+                    "hasSelectionParent(receiver, selection)",
+                    "frozen || selection.isValid()",
+                    "callSelection != null",
+                    "callSelection.isValid()"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doCached(
+                LocalAccessor snapshot,
+                ProtosObjectValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached("receiver.getClass()") Class<?> receiverClass,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("selectInherited(receiver, receiverShape)")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Cached("allOwnersFrozen(selection)") boolean frozen,
+                @Cached("frozenImplementation(frozen, receiver, selection)")
+                        boolean frozenImplementation,
+                @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            Object[] arguments = frame.getArguments();
+            if (frozen
+                    ? !frozenImplementation
+                    : !isEachImplementation(receiver, selection.read())) {
+                return false;
+            }
+            if (!isCanonicalHome(
+                    receiver, selection.home(), ProtosFrameArguments.admittedPreludeOrNull(arguments))) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame, snapshot(receiver, arguments));
+            return true;
+        }
+
         @Specialization
         public static boolean perform(
                 LocalAccessor snapshot,
@@ -2147,6 +2197,67 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
         }
 
+        static boolean isMapFamilyValue(Object receiver) {
+            return receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue
+                    || receiver instanceof com.guillermomolina.protos.runtime.ProtosIdentityMapValue;
+        }
+
+        static boolean hasSelectionParent(
+                ProtosObjectValue receiver,
+                ProtosValueLookup.StructuralSelection selection) {
+            return ProtosValueLookup.hasSelectionParent(receiver, selection);
+        }
+
+        static ProtosStandardObjectProtocol.CanonicalRootCallSelection rootCallSelection() {
+            return ProtosStandardObjectProtocol.canonicalRootCallSelectionOrNullForRuntime();
+        }
+
+        static boolean allOwnersFrozen(ProtosValueLookup.StructuralSelection selection) {
+            return selection != null && selection.allOwnersFrozen();
+        }
+
+        /* Specialization-time only: null when the receiver owns the slot. */
+        @TruffleBoundary
+        static ProtosValueLookup.StructuralSelection selectInherited(
+                ProtosObjectValue receiver, Shape receiverShape) {
+            if (!receiver.usesObjectStorageForRuntime()
+                    || ProtosValueLookup.hasProperty(receiverShape, "each")) {
+                return null;
+            }
+            Object parent = receiver.parent().orElse(null);
+            if (parent == null) {
+                return null;
+            }
+            return ProtosValueLookup.selectStructural(parent, "each");
+        }
+
+        /* The standard implementation of the receiver's family, by identity. */
+        static boolean isEachImplementation(Object receiver, Object behavior) {
+            if (!(behavior instanceof ProtosClosureValue closure)) {
+                return false;
+            }
+            return receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue
+                    ? ProtosStandardMapProtocol.isStandardEachImplementation(closure)
+                    : ProtosStandardIdentityMapProtocol.isStandardEachImplementation(closure);
+        }
+
+        /* Specialization time only: the implementation classification of an all-FROZEN chain. */
+        static boolean frozenImplementation(
+                boolean frozen, ProtosObjectValue receiver, ProtosValueLookup.StructuralSelection selection) {
+            return frozen && isEachImplementation(receiver, selection.read());
+        }
+
+        /* The canonical family prototype of the admitted Prelude. */
+        @TruffleBoundary
+        static boolean isCanonicalHome(Object receiver, ProtosObjectValue home, ProtosPrelude prelude) {
+            if (prelude == null) {
+                return false;
+            }
+            return receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue
+                    ? prelude.bindings().readLocalSlot("Map").orElse(null) == home
+                    : prelude.identityMapPrototype() == home;
+        }
+
         /* The standard behavior at its canonical home; a copy homed elsewhere is not. */
         private static boolean isStandardEachOf(
                 Object receiver, ProtosClosureValue closure, ProtosObjectValue home, ProtosPrelude prelude) {
@@ -2164,29 +2275,24 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     && ProtosStandardEnvironmentProtocol.isCanonicalStandardEachHome(receiver, home);
         }
 
+        /*
+         * The published association generation of the receiver; the
+         * Environment shares the structured preparation of its portable
+         * pairs, so both paths validate and order it identically.
+         */
         @TruffleBoundary
         static AssociationEachSnapshot snapshot(Object receiver, Object[] arguments) {
-            java.util.List<Object> keys = new java.util.ArrayList<>();
-            java.util.List<Object> values = new java.util.ArrayList<>();
-            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosEnvironmentValue environment) {
-                for (com.guillermomolina.protos.runtime.ProtosEnvironmentValue.PortableEntry entry
-                        : ProtosStandardEnvironmentProtocol.portableEntriesForStructured(
-                                environment, ProtosFrameArguments.activation(arguments))) {
-                    keys.add(entry.name());
-                    values.add(entry.value());
-                }
+            com.guillermomolina.protos.runtime.ProtosIndexedSnapshot associations;
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue map) {
+                associations = map.associationIndexedSnapshot();
+            } else if (receiver instanceof com.guillermomolina.protos.runtime.ProtosIdentityMapValue identityMap) {
+                associations = identityMap.associationIndexedSnapshot();
             } else {
-                java.util.List<java.util.Map.Entry<Object, Object>> entries =
-                        receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue map
-                                ? map.associationSnapshot()
-                                : ((com.guillermomolina.protos.runtime.ProtosIdentityMapValue) receiver)
-                                        .associationSnapshot();
-                for (java.util.Map.Entry<Object, Object> entry : entries) {
-                    keys.add(entry.getKey());
-                    values.add(entry.getValue());
-                }
+                associations = ProtosStructuredEachCalls.PreparedEnvironmentEachCall.portableSnapshot(
+                        (com.guillermomolina.protos.runtime.ProtosEnvironmentValue) receiver,
+                        ProtosFrameArguments.activation(arguments));
             }
-            return new AssociationEachSnapshot(keys.toArray(), values.toArray());
+            return new AssociationEachSnapshot(associations);
         }
     }
     /**
@@ -2222,25 +2328,24 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      * that root's suspensions and is never a guest value.
      */
     public static final class AssociationEachSnapshot {
-        private final Object[] keys;
-        private final Object[] values;
+        /* One published association generation: indexed key and value reads, no copy. */
+        private final com.guillermomolina.protos.runtime.ProtosIndexedSnapshot associations;
         private int index;
 
-        AssociationEachSnapshot(Object[] keys, Object[] values) {
-            this.keys = keys;
-            this.values = values;
+        AssociationEachSnapshot(com.guillermomolina.protos.runtime.ProtosIndexedSnapshot associations) {
+            this.associations = associations;
         }
 
         boolean hasNext() {
-            return index < keys.length;
+            return index < associations.length();
         }
 
         Object key() {
-            return keys[index];
+            return associations.keyAt(index);
         }
 
         Object value() {
-            return values[index];
+            return associations.valueAt(index);
         }
 
         void advance() {
@@ -2264,6 +2369,23 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             this.elements = elements;
         }
 
+        /* Integer elements stored as {@code long[]} or as octets. */
+        boolean isIntegerStorage() {
+            return elements.isLongStorage() || elements.isOctetStorage();
+        }
+
+        boolean isDoubleStorage() {
+            return elements.isDoubleStorage();
+        }
+
+        boolean isBooleanStorage() {
+            return elements.isBooleanStorage();
+        }
+
+        boolean isObjectStorage() {
+            return elements.isObjectElementStorage();
+        }
+
         @NonIdempotent
         boolean nextIsLong() {
             return next < elements.length() && elements.at(next) instanceof Long;
@@ -2275,6 +2397,18 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         Object advance() {
             return elements.at(next++);
+        }
+
+        long advanceLong() {
+            return elements.longAt(next++);
+        }
+
+        double advanceDouble() {
+            return elements.doubleAt(next++);
+        }
+
+        boolean advanceBoolean() {
+            return elements.booleanAt(next++);
         }
     }
 
@@ -2355,19 +2489,77 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return true;
         }
 
-        /* Bytes iterate their octets exactly as an Array iterates its elements. */
-        @Specialization
-        public static boolean doBytes(
+        /*
+         * Bytes, Vector and Matrix share the inherited structural selection of
+         * Array. The implementation identity of an all-FROZEN chain is
+         * classified once; the real home of the selection is checked against
+         * the admitted Prelude on every execution, so a copy homed elsewhere
+         * is never admitted.
+         */
+        @Specialization(
+                guards = {
+                    "isIndexedFamilyValue(receiver)",
+                    "receiver.getClass() == receiverClass",
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "selection != null",
+                    "hasSelectionParent(receiver, selection)",
+                    "frozen || selection.isValid()",
+                    "callSelection != null",
+                    "callSelection.isValid()"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doCachedFamily(
                 LocalAccessor snapshot,
-                com.guillermomolina.protos.runtime.ProtosBytesValue receiver,
+                ProtosObjectValue receiver,
                 @Bind VirtualFrame frame,
-                @Bind BytecodeNode bytecode) {
-            if (!selectsStandardBytes(
+                @Bind BytecodeNode bytecode,
+                @Cached("receiver.getClass()") Class<?> receiverClass,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("selectInherited(receiver, receiverShape)")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Cached("allOwnersFrozen(selection)") boolean frozen,
+                @Cached("frozenFamilyImplementation(frozen, receiver, selection)")
+                        boolean frozenImplementation,
+                @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            if (frozen
+                    ? !frozenImplementation
+                    : !isFamilyEachImplementation(receiver, selection.read())) {
+                return false;
+            }
+            if (!isCanonicalFamilyHome(
                     receiver,
+                    selection.home(),
                     ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments()))) {
                 return false;
             }
-            snapshot.setObject(bytecode, frame, bytesSnapshot(receiver));
+            snapshot.setObject(bytecode, frame, familySnapshot(receiver));
+            return true;
+        }
+
+        /*
+         * The generic selection of Bytes, Vector and Matrix. It replaces no
+         * cached entry, so a site that also sees an overriding or uncached
+         * receiver keeps its standard entries. Bytes iterate their octets
+         * exactly as an Array iterates its elements.
+         */
+        @Specialization(guards = "isIndexedFamilyValue(receiver)")
+        @InliningCutoff
+        public static boolean doFamilyGeneric(
+                LocalAccessor snapshot,
+                ProtosObjectValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode) {
+            ProtosPrelude prelude = ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments());
+            boolean standard = receiver instanceof com.guillermomolina.protos.runtime.ProtosBytesValue bytes
+                    ? selectsStandardBytes(bytes, prelude)
+                    : selectsStandardLinearAlgebra(receiver, prelude);
+            if (!standard) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame, familySnapshot(receiver));
             return true;
         }
 
@@ -2376,16 +2568,94 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return false;
         }
 
+        static boolean isIndexedFamilyValue(Object receiver) {
+            return receiver instanceof com.guillermomolina.protos.runtime.ProtosBytesValue
+                    || receiver instanceof com.guillermomolina.protos.runtime.ProtosVectorValue
+                    || receiver instanceof com.guillermomolina.protos.runtime.ProtosMatrixValue;
+        }
+
+        static ArrayEachSnapshot familySnapshot(ProtosObjectValue receiver) {
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosBytesValue bytes) {
+                return bytesSnapshot(bytes);
+            }
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosVectorValue vector) {
+                return new ArrayEachSnapshot(vector.indexedGenerationSnapshot());
+            }
+            return new ArrayEachSnapshot(((com.guillermomolina.protos.runtime.ProtosMatrixValue) receiver).indexedGenerationSnapshot());
+        }
+
+        /* The standard implementation of the receiver's family, by identity. */
+        static boolean isFamilyEachImplementation(Object receiver, Object behavior) {
+            if (!(behavior instanceof ProtosClosureValue closure)) {
+                return false;
+            }
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosBytesValue) {
+                return ProtosStandardBytesProtocol.isStandardEachImplementation(closure);
+            }
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosVectorValue) {
+                return ProtosStandardLinearAlgebraProtocol.isStandardVectorEachImplementation(closure);
+            }
+            return ProtosStandardLinearAlgebraProtocol.isStandardMatrixEachImplementation(closure);
+        }
+
+        /* Specialization time only: the implementation classification of an all-FROZEN chain. */
+        static boolean frozenFamilyImplementation(
+                boolean frozen, ProtosObjectValue receiver, ProtosValueLookup.StructuralSelection selection) {
+            return frozen && isFamilyEachImplementation(receiver, selection.read());
+        }
+
+        /*
+         * The canonical home of the family: the Bytes prototype of the
+         * admitted Prelude, or a standard module member registered in it for
+         * Vector and Matrix. Registration is consulted without importing.
+         */
+        @TruffleBoundary
+        static boolean isCanonicalFamilyHome(
+                ProtosObjectValue receiver, ProtosObjectValue home, ProtosPrelude prelude) {
+            if (prelude == null) {
+                return false;
+            }
+            if (receiver instanceof com.guillermomolina.protos.runtime.ProtosBytesValue) {
+                try {
+                    return home == prelude.bytesPrototypeForRuntime();
+                } catch (IllegalStateException unavailable) {
+                    return false;
+                }
+            }
+            return prelude.isStandardModuleMemberForRuntime(home);
+        }
+
+        /*
+         * The complete selection of a Vector or Matrix {@code each}, observed
+         * without invoking anything: the family's standard implementation at
+         * a registered standard member home, with the canonical root
+         * {@code call}.
+         */
+        @TruffleBoundary
+        static boolean selectsStandardLinearAlgebra(ProtosObjectValue receiver, ProtosPrelude prelude) {
+            if (prelude == null
+                    || ProtosStandardObjectProtocol.canonicalRootCallSelectionOrNullForRuntime() == null) {
+                return false;
+            }
+            try {
+                return ProtosValueLookup.lookup(receiver, "each", prelude)
+                        .map(found -> isFamilyEachImplementation(receiver, found.value())
+                                && prelude.isStandardModuleMemberForRuntime(found.home()))
+                        .orElse(false);
+            } catch (IllegalStateException | UnsupportedOperationException unavailable) {
+                return false;
+            }
+        }
+
         static ArrayEachSnapshot snapshot(ProtosArrayValue receiver) {
             return new ArrayEachSnapshot(receiver.indexedGenerationSnapshot());
         }
 
-        @TruffleBoundary
+        /* One independent copy of the octets, kept primitive until each advance. */
         static ArrayEachSnapshot bytesSnapshot(com.guillermomolina.protos.runtime.ProtosBytesValue receiver) {
-            List<Object> octets = receiver.indexedSnapshot();
             return new ArrayEachSnapshot(
-                    com.guillermomolina.protos.runtime.ProtosIndexedSnapshot.elements(
-                            octets.toArray(), octets.size()));
+                    com.guillermomolina.protos.runtime.ProtosIndexedSnapshot.octetElements(
+                            receiver.octetSnapshot()));
         }
 
         static boolean hasSelectionParent(
@@ -2532,6 +2802,75 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return true;
         }
 
+        /*
+         * Homogeneous primitive generations: the storage proves the carrier,
+         * so no element is inspected before it is read.
+         */
+        @Specialization(guards = "isArrayIntegerStorage(iteration)")
+        public static boolean doArrayIntegerStorage(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration) {
+            ArrayEachSnapshot snapshot = (ArrayEachSnapshot) iteration;
+            if (!snapshot.hasNext()) {
+                return false;
+            }
+            element.setLong(bytecode, frame, snapshot.advanceLong());
+            return true;
+        }
+
+        @Specialization(guards = "isArrayDoubleStorage(iteration)")
+        public static boolean doArrayDoubleStorage(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration) {
+            ArrayEachSnapshot snapshot = (ArrayEachSnapshot) iteration;
+            if (!snapshot.hasNext()) {
+                return false;
+            }
+            element.setDouble(bytecode, frame, snapshot.advanceDouble());
+            return true;
+        }
+
+        @Specialization(guards = "isArrayBooleanStorage(iteration)")
+        public static boolean doArrayBooleanStorage(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration) {
+            ArrayEachSnapshot snapshot = (ArrayEachSnapshot) iteration;
+            if (!snapshot.hasNext()) {
+                return false;
+            }
+            element.setBoolean(bytecode, frame, snapshot.advanceBoolean());
+            return true;
+        }
+
+        /*
+         * One binder over a standard association snapshot: only the key of
+         * the reached association is read and stored.
+         */
+        @Specialization(guards = "isAssociation(iteration)")
+        public static boolean doAssociationKey(
+                LocalAccessor element,
+                LocalAccessor cursor,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("cursor.getObject(bytecode, frame)") Object iteration) {
+            AssociationEachSnapshot snapshot = (AssociationEachSnapshot) iteration;
+            if (!snapshot.hasNext()) {
+                return false;
+            }
+            element.setObject(bytecode, frame, snapshot.key());
+            snapshot.advance();
+            return true;
+        }
+
         @Specialization(guards = "isArrayLong(iteration)")
         public static boolean doArrayLong(
                 LocalAccessor element,
@@ -2570,12 +2909,32 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return iteration instanceof RangeIterationState state && state.isExact();
         }
 
+        static boolean isAssociation(Object iteration) {
+            return iteration instanceof AssociationEachSnapshot;
+        }
+
+        static boolean isArrayIntegerStorage(Object iteration) {
+            return iteration instanceof ArrayEachSnapshot snapshot && snapshot.isIntegerStorage();
+        }
+
+        static boolean isArrayDoubleStorage(Object iteration) {
+            return iteration instanceof ArrayEachSnapshot snapshot && snapshot.isDoubleStorage();
+        }
+
+        static boolean isArrayBooleanStorage(Object iteration) {
+            return iteration instanceof ArrayEachSnapshot snapshot && snapshot.isBooleanStorage();
+        }
+
         static boolean isArrayLong(Object iteration) {
-            return iteration instanceof ArrayEachSnapshot snapshot && snapshot.nextIsLong();
+            return iteration instanceof ArrayEachSnapshot snapshot
+                    && snapshot.isObjectStorage()
+                    && snapshot.nextIsLong();
         }
 
         static boolean isArrayObject(Object iteration) {
-            return iteration instanceof ArrayEachSnapshot snapshot && !snapshot.nextIsLong();
+            return iteration instanceof ArrayEachSnapshot snapshot
+                    && snapshot.isObjectStorage()
+                    && !snapshot.nextIsLong();
         }
     }
 

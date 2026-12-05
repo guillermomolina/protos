@@ -202,6 +202,42 @@ tests: [
             total
         }
         Assertions.require(pairs() == 123)
+    }),
+    Test("array each primitive representations keep exact elements", () => {
+        integers: Array(1, 2, 3)
+        floats: Array(1.5, -0.0, 2.5)
+        flags: Array(true, false, true)
+        mixed: Array(1, 2.5, true, "x")
+        seen: Map()
+        count: 0
+        Assertions.require(integers.each(n => { seen[count] = n; count = count + 1 }) === integers)
+        Assertions.require(floats.each(n => { seen[count] = n; count = count + 1 }) === floats)
+        Assertions.require(flags.each(n => { seen[count] = n; count = count + 1 }) === flags)
+        Assertions.require(mixed.each(n => { seen[count] = n; count = count + 1 }) === mixed)
+        Assertions.require(count == 13)
+        Assertions.require(seen[0] === 1 && seen[2] === 3)
+        Assertions.require(seen[3] === 1.5 && seen[5] === 2.5)
+        Assertions.require(seen[6] === true && seen[7] === false)
+        Assertions.require(seen[9] === 1 && seen[10] === 2.5 && seen[11] === true && seen[12] == "x")
+    }),
+    Test("array each primitive snapshot ignores representation change", () => {
+        values: Array(1, 2, 3)
+        total: 0
+        values.each(n => {
+            if(n == 1) {
+                values[1] = 2.5
+                values[2] = "late"
+            }
+            total = total * 10 + n
+        })
+        Assertions.require(total == 123)
+        Assertions.require(values[1] === 2.5)
+    }),
+    Test("for over empty primitive array visits nothing", () => {
+        visits: 0
+        empty: Array()
+        for(n in empty) { visits = visits + 1 }
+        Assertions.require(visits == 0)
     })
 ]
 tests.freeze()
