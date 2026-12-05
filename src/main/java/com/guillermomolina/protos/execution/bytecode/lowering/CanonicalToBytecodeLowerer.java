@@ -403,11 +403,12 @@ final class CanonicalToBytecodeLowerer {
      * admitted candidate body is lowered inline in its caller root (reset for
      * every nested root); the second holds the Closure definitions whose own
      * root this parse of the group has already lowered, and is reset at the
-     * start of every parse, including Bytecode reparses. Together they let a
-     * Closure literal reached again inside an inline body reuse the root and
-     * plan its callee's own root already lowered in this parse, so the group
-     * never gains a duplicate root and every reparse replays the same roots
-     * in the same order (see bytecodeClosurePlan).
+     * start of every parse, including Bytecode reparses. Every definition is
+     * emitted physically once per parse of the group: any later reference to
+     * the same definition in that parse, wherever it occurs, reuses the root
+     * and plan cell already emitted, so the group never gains a duplicate
+     * root and every reparse replays the same roots in the same order (see
+     * bytecodeClosurePlan).
      */
     private boolean currentInlineClosureCallBody;
     private java.util.Set<CanonicalClosure> closureRootsLoweredThisParse =
@@ -777,13 +778,14 @@ final class CanonicalToBytecodeLowerer {
      * plan already frozen then remains valid (the Bytecode DSL patches the
      * same root identity in place on reparse) and must not be rebuilt.
      *
-     * <p>I096 (PLAT057-B): inside an inline candidate body, a definition
-     * whose root this parse already lowered (inside the callee's own root,
-     * which always precedes the inline site) is not lowered again; the
-     * inline copy materializes its instances with that same root and plan,
-     * exactly as a physical invocation of the callee would. The choice
-     * depends only on the order of this parse, so a reparse makes it
-     * identically. Outside inline bodies nothing changes.
+     * <p>Each definition is emitted physically once per parse of the group.
+     * A definition whose root this parse already lowered is not lowered
+     * again, in an inline candidate body or anywhere else: the additional
+     * reference materializes fresh instances with that same root and plan
+     * cell. The first occurrence during a reparse replays the original root
+     * at its original position without rebuilding the frozen plan. The
+     * choice depends only on the order of this parse, so a reparse makes it
+     * identically.
      *
      * <p>I101-A: a callee root omits the roots of the Boolean
      * callbacks it inlines or never selects, so its inline copy, which
@@ -795,7 +797,7 @@ final class CanonicalToBytecodeLowerer {
             CanonicalClosure definition) {
         ProtosClosureExecutionPlanCell existing = bytecodeClosurePlans.get(definition);
         boolean loweredInThisParse = !closureRootsLoweredThisParse.add(definition);
-        if (currentInlineClosureCallBody && loweredInThisParse && existing != null) {
+        if (loweredInThisParse && existing != null) {
             currentRootMaterializedClosures.add(definition);
             return existing;
         }

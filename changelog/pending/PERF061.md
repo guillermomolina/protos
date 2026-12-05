@@ -1,0 +1,2 @@
+- Eliminate redundant physical Closure root emission and recursive bytecode expansion by reusing existing execution plan cells for repeated definitions within each Bytecode group parse. Preserve deterministic root identity during reparsing, lexical capture semantics, non-local returns, suspension, and specialized execution paths.
+- Add structural and semantic regression coverage for repeated Closure references, nested control flow, generated serializer replay, and the Standard Library Scanner.
