@@ -31,6 +31,8 @@ import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.RootCallTarget;
@@ -394,6 +396,180 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
                         """));
         System.out.println("PERF026_D1_SUSPENSION_RESUMPTION_PRESERVED=YES");
         System.out.println("PERF026_D1_COMPLETED_PREFIX_REPLAY=NO");
+    }
+
+    /**
+     * Integer, Float and Boolean Arrays, a mixed Array and boundary octets
+     * run in the single inline loop with their exact elements, answer the
+     * receiver, and never observe writes made by the callback.
+     */
+    @Test
+    void primitiveStorageAndBoundaryOctetsRunInlineWithExactElements() throws Exception {
+        assertBytesInlineTrue(
+                """
+                run: () => {
+                    bytes: Encoding.UTF8.encode("")
+                    bytes.add(0)
+                    bytes.add(127)
+                    bytes.add(128)
+                    bytes.add(255)
+                    sum: 0
+                    mutate: () => { bytes[0] = 1 }
+                    result: bytes.each((octet) => {
+                        probe(octet)
+                        mutate()
+                        sum = sum * 1000 + octet
+                    })
+                    (result === bytes) && (sum == 127128255)
+                }
+                run()
+                """,
+                4);
+        for (String[] variant : new String[][] {
+                {"Array(1, 2, 3)", "values[2] = 2.5", "seen = seen * 10 + element", "seen == 123"},
+                {"Array(1.5, 2.5)", "values[1] = true", "seen = seen + element", "seen == 4.0"},
+                {"Array(true, false, true)", "values[1] = 7", "seen = seen + 1", "seen == 3"},
+                {"Array(1, \"x\", 2.5)", "values[2] = 9", "seen = seen + 1", "seen == 3"}}) {
+            assertBytesInlineTrue(
+                    "run: () => {\n"
+                            + "    values: " + variant[0] + "\n"
+                            + "    seen: 0\n"
+                            + "    mutate: () => { " + variant[1] + " }\n"
+                            + "    result: values.each((element) => {\n"
+                            + "        probe(element)\n"
+                            + "        mutate()\n"
+                            + "        " + variant[2] + "\n"
+                            + "    })\n"
+                            + "    (result === values) && (" + variant[3] + ")\n"
+                            + "}\n"
+                            + "run()\n",
+                    variant[0].equals("Array(1.5, 2.5)") ? 2 : 3);
+        }
+    }
+
+    /**
+     * Suspension inside an inline callback over primitive storage keeps the
+     * snapshot and its cursor: a representation change while suspended is
+     * not observed and no completed visit is replayed. Empty receivers visit
+     * nothing and answer themselves.
+     */
+    @Test
+    void primitiveSuspensionResumesWithoutReplayOrRepresentationChange() throws Exception {
+        assertCompletedWith(
+                1233,
+                execute(
+                        "perf047-primitive-suspension.protos",
+                        """
+                        run: () => {
+                            values: Array(1, 2, 3)
+                            acc: 0
+                            visits: 0
+                            gate: (() => { values[2] = 2.5; 1 }).future()
+                            values.each((element) => {
+                                visits = visits + 1
+                                acc = acc * 10 + element * gate.value()
+                            })
+                            acc * 10 + visits
+                        }
+                        run()
+                        """));
+        assertCompletedWith(
+                32,
+                execute(
+                        "perf047-boolean-suspension.protos",
+                        """
+                        run: () => {
+                            step: (() => { 1 }).future()
+                            trues: 0
+                            visits: 0
+                            Array(true, false, true).each((flag) => {
+                                visits = visits + 1
+                                step.value()
+                                if(flag) { trues = trues + 1 }
+                            })
+                            visits * 10 + trues
+                        }
+                        run()
+                        """));
+        assertCompletedWith(
+                0,
+                execute(
+                        "perf047-empty-receivers.protos",
+                        """
+                        run: () => {
+                            visits: 0
+                            bytes: Encoding.UTF8.encode("")
+                            values: Array()
+                            sameBytes: bytes.each((octet) => { visits = visits + 1 }) === bytes
+                            sameValues: values.each((element) => { visits = visits + 1 }) === values
+                            same: sameBytes && sameValues
+                            if(same) { visits } else { 100 }
+                        }
+                        run()
+                        """));
+    }
+
+    /**
+     * One physical iteration site alternates Array, Bytes, Vector and Matrix
+     * receivers of every admitted representation: each standard receiver
+     * keeps the internal iteration of the enclosing root, visits its elements
+     * exactly once in order and answers itself across the polymorphic
+     * transitions.
+     */
+    @Test
+    void singleSiteAlternatesIndexedFamiliesInternally() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                Probe probe = new Probe();
+                ProtosBytecodeRootNode root =
+                        lowerRoot(
+                                """
+                                run: () => {
+                                    visit: (values) => { values.each((element) => { probe(element) }) }
+                                    integers: Array(1, 2)
+                                    flags: Array(true)
+                                    mixed: Array(2.5, 7)
+                                    bytes: Encoding.UTF8.encode("")
+                                    bytes.add(0)
+                                    bytes.add(255)
+                                    vector: Vector(3, 4)
+                                    floats: Vector(0.5)
+                                    matrix: Matrix(1, 2, 5, 6)
+                                    first: (visit(integers) === integers) && (visit(bytes) === bytes) && (visit(vector) === vector) && (visit(matrix) === matrix)
+                                    second: (visit(flags) === flags) && (visit(floats) === floats) && (visit(mixed) === mixed)
+                                    third: (visit(matrix) === matrix) && (visit(bytes) === bytes) && (visit(integers) === integers)
+                                    first && second && third
+                                }
+                                run()
+                                """);
+                assertSame(Boolean.TRUE, root.getCallTarget().call(probe.moduleWithLinearAlgebra()));
+                List<Object> expected = List.of(
+                        1L, 2L, 0L, 255L, 3L, 4L, 5L, 6L,
+                        Boolean.TRUE, 0.5, 2.5, 7L,
+                        5L, 6L, 0L, 255L, 1L, 2L);
+                assertEquals(expected.size(), probe.arguments.size());
+                for (int index = 0; index < expected.size(); index++) {
+                    if (expected.get(index) instanceof Long integer) {
+                        assertInteger(integer, probe.arguments.get(index));
+                    } else {
+                        assertEquals(expected.get(index), probe.arguments.get(index), "visit " + index);
+                    }
+                }
+                ProtosBytecodeRootNode visitRoot =
+                        assertInstanceOf(ProtosBytecodeRootNode.class, probe.stacks.get(0).get(1));
+                for (List<RootNode> stack : probe.stacks) {
+                    // probe, visit, run and module: no callback or helper root.
+                    assertEquals(4, stack.size(), () -> "stack=" + stack);
+                    assertInstanceOf(ProtosBuiltinCallRootNode.class, stack.get(0));
+                    assertSame(visitRoot, stack.get(1));
+                    assertSame(root, stack.get(3));
+                }
+            } finally {
+                context.leave();
+            }
+        }
     }
 
     @Test
@@ -941,8 +1117,16 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
         }
 
         ProtosActivation module() throws Exception {
-            ProtosActivation module =
-                    new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
+            return install(new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation());
+        }
+
+        /* The same bootstrap, with the registered Vector and Matrix members bound. */
+        ProtosActivation moduleWithLinearAlgebra() throws Exception {
+            ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+            return install(withLinearAlgebra(prelude, prelude.newModuleActivation()));
+        }
+
+        private ProtosActivation install(ProtosActivation module) {
             module.context().createLocalSlot(
                     "probe",
                     ProtosClosureValue.nativeClosure(
@@ -1011,5 +1195,19 @@ final class ProtosPerf026D1IndexedEachInlineCallbackTest {
             count += countRootTags(child);
         }
         return count;
+    }
+
+    /*
+     * Binds the Vector and Matrix members registered in the Prelude for
+     * std:math/linear_algebra, exactly as module creation installs them.
+     */
+    private static ProtosActivation withLinearAlgebra(ProtosPrelude prelude, ProtosActivation module) {
+        ProtosObjectValue members = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        prelude.installStandardModuleMembersForRuntime(
+                com.guillermomolina.protos.runtime.modules.ProtosModuleKey.module("std:math/linear_algebra"),
+                members);
+        module.context().createLocalSlot("Vector", members.readLocalSlot("Vector").orElseThrow());
+        module.context().createLocalSlot("Matrix", members.readLocalSlot("Matrix").orElseThrow());
+        return module;
     }
 }

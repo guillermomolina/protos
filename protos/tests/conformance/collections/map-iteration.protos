@@ -126,6 +126,48 @@ tests: [
             m: Map()
             m.each()
         })
+    }),
+    Test("map each one parameter callback receives keys", () => {
+        aKey: { tag: 1 }
+        bKey: { tag: 2 }
+        m: Map()
+        m[aKey] = 10
+        m[bKey] = 20
+        keys: Map()
+        count: 0
+        result: m.each(key => {
+            keys[count] = key; count = count + 1
+            if(count == 1) {
+                m.remove(bKey)
+                m[bKey] = 30
+                m["late"] = 40
+            }
+        })
+        Assertions.require(result === m)
+        Assertions.require(count == 2)
+        Assertions.require(keys[0] === aKey && keys[1] === bKey)
+    }),
+    Test("for over map visits keys in insertion order", () => {
+        m: Map()
+        m["a"] = 1
+        m["b"] = 2
+        m["c"] = 3
+        m.remove("b")
+        m["b"] = 4
+        order: ""
+        for(key in m) { order = order + key }
+        Assertions.require(order == "acb")
+    }),
+    Test("map each nested one parameter callbacks", () => {
+        m: Map()
+        m["a"] = 1
+        m["b"] = 2
+        pairs: 0
+        m.each(outer => {
+            m.each(inner => { pairs = pairs + 1 })
+            m["late"] = 3
+        })
+        Assertions.require(pairs == 5)
     })
 ]
 tests.freeze()

@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.parser.ProtosParser;
@@ -25,6 +26,7 @@ import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
 import com.oracle.truffle.api.source.Source;
+import java.nio.file.Path;
 import java.util.List;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
@@ -67,6 +69,73 @@ final class ProtosI115EachSelectionOrderingTest {
                 run(Map())
                 """,
                 "AssociationEachNext");
+    }
+
+    /*
+     * A one-parameter literal site prepares the indexed and the association
+     * snapshots in sequence before the single native advance, and keeps the
+     * argument-first ordinary alternative.
+     */
+    @Test
+    void oneParameterAssociationSiteRetainsNativeIterationAndArgumentFirstFallback()
+            throws Exception {
+        for (String receiver : List.of("Map()", "IdentityMap()")) {
+            assertEachOrdering(
+                    "run: (collection) => {\n"
+                            + "    marker: 0\n"
+                            + "    collection.each((key) => key)\n"
+                            + "}\n"
+                            + "run(" + receiver + ")\n",
+                    "GetAssociationEachSnapshot");
+            assertEachOrdering(
+                    "run: (collection) => {\n"
+                            + "    marker: 0\n"
+                            + "    collection.each((key) => key)\n"
+                            + "}\n"
+                            + "run(" + receiver + ")\n",
+                    "IterationNext");
+        }
+    }
+
+    /*
+     * One site sees Array, Bytes, Map and IdentityMap receivers whose standard
+     * each is selected, then receivers whose own each redefines it, then the
+     * standard receivers again: every redefinition is invoked ordinarily with
+     * the genuine callback and no standard entry runs it.
+     */
+    @Test
+    void polymorphicSiteObservesRedefinitionsAfterStandardSelections() throws Exception {
+        Object result = ProtosTestExecutionSupport.evaluate(
+                """
+                visit: (collection) => {
+                    count: 0
+                    collection.each((element) => { count = count + 1 })
+                    count
+                }
+                bytes: Encoding.UTF8.encode("")
+                bytes.add(1)
+                bytes.add(255)
+                m: Map()
+                m[1] = 1
+                im: IdentityMap()
+                im[1] = 1
+                im[2] = 2
+                standard: (visit(Array(1, 2, 3)) == 3) && (visit(bytes) == 2) && (visit(m) == 1) && (visit(im) == 2)
+                customMap: Map()
+                customMap[1] = 1
+                customMap.each: (block) => { block(10); block(20); block(30); customMap }
+                customBytes: Encoding.UTF8.encode("")
+                customBytes.add(1)
+                customBytes.each: (block) => { customBytes }
+                customIdentityMap: IdentityMap()
+                customIdentityMap.each: (block) => { block(1); customIdentityMap }
+                custom: (visit(customMap) == 3) && (visit(customBytes) == 0) && (visit(customIdentityMap) == 1)
+                again: (visit(bytes) == 2) && (visit(m) == 1) && (visit(im) == 2)
+                standard && custom && again
+                """,
+                new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"))
+                        .newModuleActivation());
+        assertSame(Boolean.TRUE, result);
     }
 
     private static void assertEachOrdering(

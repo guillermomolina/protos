@@ -27,6 +27,7 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -477,6 +478,57 @@ final class ProtosPerf025InlineCallbackPreparationTest {
         System.out.println("PERF025_INLINE_EACH_SELECTION_CHANGE_NO_REPEAT=PASS");
     }
 
+    /**
+     * The local {@code call} redefinition precedent over every other family
+     * with a native or inline {@code each}: a receiver-defined {@code each}
+     * receives the genuine literal Closure, redefines its {@code call}
+     * locally, and every ordinary invocation selects that redefinition, so
+     * the original callback body never runs.
+     */
+    @Test
+    void callRedefinitionOnTheGenuineCallbackAcrossFamilies() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                for (String receiver : List.of(
+                        "Encoding.UTF8.encode(\"ab\")",
+                        "Map()",
+                        "IdentityMap()",
+                        "Vector(1, 2)",
+                        "Matrix(1, 2, 1, 2)")) {
+                    ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+                    ProtosActivation module = withLinearAlgebra(prelude, prelude.newModuleActivation());
+                    List<Object> visits = recordingHook(module, null);
+                    lowerRoot(
+                            "hook: recorder\n"
+                                    + "run: () => {\n"
+                                    + "    values: " + receiver + "\n"
+                                    + "    values.each: (callback) => {\n"
+                                    + "        hook(callback)\n"
+                                    + "        callback.call: (argument) => { hook(argument + 100) }\n"
+                                    + "        callback(1)\n"
+                                    + "        callback(2)\n"
+                                    + "    }\n"
+                                    + "    values.each((element) => {\n"
+                                    + "        hook(element)\n"
+                                    + "    })\n"
+                                    + "}\n"
+                                    + "run()\n")
+                            .getCallTarget()
+                            .call(module);
+                    assertEquals(3, visits.size(), receiver + " visits=" + visits);
+                    assertTrue(visits.get(0) instanceof ProtosClosureValue,
+                            receiver + ": the redefined each must receive the genuine Closure");
+                    assertEquals(List.of(101L, 102L), visits.subList(1, 3),
+                            receiver + ": the redefined call must replace the callback body");
+                }
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
     /** What a recording hook does besides recording its element. */
     @FunctionalInterface
     private interface HookEffect {
@@ -643,5 +695,19 @@ final class ProtosPerf025InlineCallbackPreparationTest {
 
             return module;
         }
+    }
+
+    /*
+     * Binds the Vector and Matrix members registered in the Prelude for
+     * std:math/linear_algebra, exactly as module creation installs them.
+     */
+    private static ProtosActivation withLinearAlgebra(ProtosPrelude prelude, ProtosActivation module) {
+        ProtosObjectValue members = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        prelude.installStandardModuleMembersForRuntime(
+                com.guillermomolina.protos.runtime.modules.ProtosModuleKey.module("std:math/linear_algebra"),
+                members);
+        module.context().createLocalSlot("Vector", members.readLocalSlot("Vector").orElseThrow());
+        module.context().createLocalSlot("Matrix", members.readLocalSlot("Matrix").orElseThrow());
+        return module;
     }
 }

@@ -1,0 +1,5 @@
+- **PERF047.** Extend internal specialized iteration to standard Bytes, Vector, Matrix, Map, IdentityMap and Environment receivers, reusing the existing Bytecode DSL iteration infrastructure.
+- Preserve primitive snapshot storage and eliminate unnecessary boxing and association snapshot copies. Support single-parameter association iteration without reading unused values.
+- Cache inherited standard iteration selections while preserving concrete receiver families, delegation, dynamic overrides and canonical call semantics.
+- Extend regression coverage for polymorphic iteration, shared Shapes, exact large Integers, snapshot mutation, suspension, callback redefinition, receiver identity and physical execution topology.
+- Preserve existing language semantics and specification. No measured speedup is claimed.

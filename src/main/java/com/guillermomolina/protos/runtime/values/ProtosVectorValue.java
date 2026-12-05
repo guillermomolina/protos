@@ -145,6 +145,22 @@ public final class ProtosVectorValue extends ProtosObjectValue {
     }
 
     /**
+     * An independent copy of the current elements as one indexed generation that keeps the
+     * primitive representation of the storage read once here.
+     */
+    public ProtosIndexedSnapshot indexedGenerationSnapshot() {
+        Object current = storage;
+        if (current instanceof long[] integers) {
+            return ProtosIndexedSnapshot.longElements(integers.clone());
+        }
+        if (current instanceof double[] floats) {
+            return ProtosIndexedSnapshot.doubleElements(floats.clone());
+        }
+        Object[] elements = ((Object[]) current).clone();
+        return ProtosIndexedSnapshot.elements(elements, elements.length);
+    }
+
+    /**
      * Transfer population only: stores a genuine Number or an inert Fraction/Complex transfer
      * descriptor of a detached snapshot, which destination materialization replaces by a Number
      * before guest code can observe the Vector. Transfer shells hold element references.

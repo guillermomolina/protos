@@ -430,6 +430,51 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
         System.out.println("PERF026_D3_ARITY_PREVALIDATION_INTRODUCED=NO");
     }
 
+    /**
+     * A one-parameter literal and the generic {@code for} run in the local
+     * loop over the same prepared portable pairs: names only, in canonical
+     * order, repeatable, answering the receiver.
+     */
+    @Test
+    void oneParameterAndForRunInlineInCanonicalOrder() throws Exception {
+        for (String loop : List.of(
+                "result: environment.each((name) => { probe(name) })",
+                "result: for(name in environment) { probe(name) }")) {
+            try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    ProtosPrelude prelude = core();
+                    ProtosEnvironmentValue environment = standardEnvironment(prelude, UNSORTED);
+                    Probe probe = new Probe();
+                    ProtosBytecodeRootNode root =
+                            lowerRoot(
+                                    "run: () => {\n"
+                                            + "    " + loop + "\n"
+                                            + "    again: environment.each((name) => { probe(name) })\n"
+                                            + "    (result === environment) && (again === environment)\n"
+                                            + "}\n"
+                                            + "run()\n");
+                    assertSame(
+                            Boolean.TRUE,
+                            root.getCallTarget().call(probe.module(prelude, environment)),
+                            loop);
+                    List<String> order = List.of("A", "AB", "B", "b");
+                    List<List<String>> expected = new ArrayList<>();
+                    for (int round = 0; round < 2; round++) {
+                        for (String name : order) {
+                            expected.add(List.of(name));
+                        }
+                    }
+                    assertEquals(expected, probe.stringArguments(), loop);
+                    assertEquals(List.of(2), probe.depths(), () -> loop + " stacks=" + probe.stacks);
+                } finally {
+                    context.leave();
+                }
+            }
+        }
+    }
+
     @Test
     void ownedReturnHomeLiteralRetainsStructuredEach() throws Exception {
         try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {

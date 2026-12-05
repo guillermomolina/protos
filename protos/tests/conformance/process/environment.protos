@@ -66,6 +66,26 @@ tests: [
                 (environment.get("MISSING") === null)
         }
         Assertions.require(tool009LegacyCase() === true)
+    }),
+    Test("environment each one parameter callback receives names", () => {
+        environment: process.environment()
+        names: 0
+        valid: true
+        result: environment.each(name => {
+            valid = valid && (name.size() >= 0)
+            names = names + 1
+        })
+        pairs: 0
+        environment.each((name, value) => { pairs = pairs + 1 })
+        Assertions.require(valid && result === environment && names == pairs)
+    }),
+    Test("for over environment repeats the canonical order", () => {
+        environment: process.environment()
+        first: ""
+        second: ""
+        for(name in environment) { first = first + name + "\n" }
+        for(name in environment) { second = second + name + "\n" }
+        Assertions.require(first == second)
     })
 ]
 tests.freeze()

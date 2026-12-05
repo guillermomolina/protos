@@ -33,6 +33,7 @@ import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosMatrixValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
@@ -150,7 +151,7 @@ final class ProtosStandardValueEachIterationTest {
     }
 
     @Test
-    void literalAndPolymorphicCallbacksUseTheStructuredLoopInOrder() throws Exception {
+    void literalAndPolymorphicCallbacksVisitInOrder() throws Exception {
         inContext(() -> {
             for (int family = 0; family < RECEIVERS.size(); family++) {
                 for (boolean polymorphic : List.of(false, true)) {
@@ -167,14 +168,15 @@ final class ProtosStandardValueEachIterationTest {
                             """.formatted(RECEIVERS.get(family), callback));
                     assertSame(Boolean.TRUE, result);
                     assertEquals(EXPECTED.get(family), module.observed());
-                    assertTrue(module.sawStructuredLoop);
+                    // Standard Vector and Matrix run an admitted literal inline.
+                    assertEquals(polymorphic || family == 0, module.sawStructuredLoop);
                 }
             }
         });
     }
 
     @Test
-    void contextualForUsesTheSameStructuredLoop() throws Exception {
+    void contextualForSharesTheEachPath() throws Exception {
         inContext(() -> {
             for (int family = 0; family < RECEIVERS.size(); family++) {
                 Module module = new Module(null);
@@ -188,7 +190,7 @@ final class ProtosStandardValueEachIterationTest {
                         """.formatted(RECEIVERS.get(family)));
                 assertSame(Boolean.TRUE, result);
                 assertEquals(EXPECTED.get(family), module.observed());
-                assertTrue(module.sawStructuredLoop);
+                assertEquals(family == 0, module.sawStructuredLoop);
             }
         });
     }
@@ -215,7 +217,7 @@ final class ProtosStandardValueEachIterationTest {
                         """.formatted(receiver, write));
                 assertSame(Boolean.TRUE, result);
                 assertEquals(List.of(1L, 2L, 3L), module.observed());
-                assertTrue(module.sawStructuredLoop);
+                assertFalse(module.sawStructuredLoop);
             }
         });
     }
@@ -302,7 +304,9 @@ final class ProtosStandardValueEachIterationTest {
                         """.formatted(RECEIVERS.get(family)));
                 assertSame(Boolean.TRUE, result);
                 assertEquals(EXPECTED.get(family).subList(0, 1), module.observed());
-                assertTrue(module.sawStructuredLoop);
+                if (family == 0) {
+                    assertTrue(module.sawStructuredLoop);
+                }
             }
         });
     }
@@ -326,7 +330,9 @@ final class ProtosStandardValueEachIterationTest {
                         """.formatted(RECEIVERS.get(family)));
                 assertSame(Boolean.TRUE, result);
                 assertEquals(EXPECTED.get(family).subList(0, 1), module.observed());
-                assertTrue(module.sawStructuredLoop);
+                if (family == 0) {
+                    assertTrue(module.sawStructuredLoop);
+                }
             }
         });
     }
@@ -478,6 +484,176 @@ final class ProtosStandardValueEachIterationTest {
 
     private interface Body {
         void run() throws Exception;
+    }
+
+    /**
+     * An admitted literal over a standard Vector or Matrix runs inside the
+     * iterating root: suspension keeps the primitive snapshot and cursor,
+     * a representation change while suspended is not observed, and the
+     * resumed visit is not replayed.
+     */
+    @Test
+    void inlineLiteralSuspensionKeepsPrimitiveSnapshotWithoutReplay() throws Exception {
+        inContext(() -> {
+            for (int family = 1; family < RECEIVERS.size(); family++) {
+                Module module = new Module(null);
+                ProtosFutureValue gate = module.future();
+                module.bind("gate", gate);
+                Object receiver = module.run(IMPORTS + "values: " + RECEIVERS.get(family) + "\nvalues");
+                ProtosTask task = module.start("""
+                        run: () => {
+                            values.each(n => { hook(n); gate.value(); hook(n) })
+                        }
+                        run()
+                        """, null);
+                assertTrue(module.domain.dispatchOne());
+                assertEquals(ProtosTask.State.SUSPENDED, task.state());
+                assertEquals(List.of(1L), module.observed());
+                if (receiver instanceof ProtosVectorValue vector) {
+                    vector.indexedPut(1L, 2.5);
+                } else if (receiver instanceof ProtosMatrixValue matrix) {
+                    matrix.indexedPut(0L, 1L, 2.5);
+                }
+                assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation));
+                assertTrue(module.domain.dispatchOne());
+                assertEquals(ProtosTask.State.COMPLETED, task.state());
+                assertSame(receiver, task.result().orElseThrow());
+                assertEquals(List.of(1L, 1L, 2L, 2L, 3L, 3L), module.observed());
+                assertFalse(module.sawStructuredLoop);
+            }
+        });
+    }
+
+    /**
+     * Float storage and an Object generation with an exact Integer keep their
+     * exact elements on the inline path, in row-major order for Matrix.
+     */
+    @Test
+    void inlineLiteralVisitsFloatAndMixedStorageExactly() throws Exception {
+        inContext(() -> {
+            List<String> receivers = List.of(
+                    "Vector(1.5, -0.0)", "Vector(1, 2.5)",
+                    "Matrix(2, 2, 1.0, 2.0, 3.0, 4.0).matmul(Matrix(2, 2, 1.0, 0.0, 0.0, 1.0))",
+                    "Matrix(1, 2, 1, 2.5)", "Vector()", "Matrix(0, 3)");
+            List<List<Object>> expected = List.of(
+                    List.of(1.5, -0.0), List.of(1L, 2.5),
+                    List.of(1.0, 2.0, 3.0, 4.0), List.of(1L, 2.5), List.of(), List.of());
+            for (int index = 0; index < receivers.size(); index++) {
+                Module module = new Module(null);
+                Object result = module.run(IMPORTS + """
+                        run: () => {
+                            values: %s
+                            values.each(n => { hook(n) }) === values
+                        }
+                        run()
+                        """.formatted(receivers.get(index)));
+                assertSame(Boolean.TRUE, result);
+                assertEquals(expected.get(index), module.observed(), receivers.get(index));
+                assertFalse(module.sawStructuredLoop);
+            }
+        });
+    }
+
+    /**
+     * The same site first selects the standard behavior and then an own
+     * redefinition of {@code each}; the redefinition is invoked ordinarily
+     * with a genuine callback, and the standard selection never runs it.
+     */
+    @Test
+    void redefinedEachOnTheSameSiteIsInvokedOrdinarily() throws Exception {
+        inContext(() -> {
+            for (int family = 1; family < RECEIVERS.size(); family++) {
+                Module module = new Module(null);
+                Object result = module.run(IMPORTS + """
+                        visit: values => values.each(n => { hook(n) })
+                        run: () => {
+                            standard: %1$s
+                            custom: %1$s
+                            custom.each: block => { block(7); "custom" }
+                            (visit(standard) === standard) && (visit(custom) == "custom")
+                        }
+                        run()
+                        """.formatted(RECEIVERS.get(family)));
+                assertSame(Boolean.TRUE, result);
+                assertEquals(List.of(1L, 2L, 3L, 7L), module.observed());
+            }
+        });
+    }
+
+    /**
+     * One physical {@code values.each(n => { hook(n) })} site alternates
+     * Vector and Matrix receivers, including different storage
+     * representations: every standard receiver keeps the inline path, visits
+     * its elements in order exactly once and answers itself.
+     */
+    @Test
+    void singleSiteAlternatesVectorAndMatrixInline() throws Exception {
+        inContext(() -> {
+            Module module = new Module(null);
+            Object result = module.run(IMPORTS + """
+                    visit: values => values.each(n => { hook(n) })
+                    run: () => {
+                        integers: Vector(1, 2)
+                        floats: Vector(0.5)
+                        matrix: Matrix(1, 2, 3, 4)
+                        packed: Matrix(1, 1, 2.0).matmul(Matrix(1, 1, 1.0))
+                        first: (visit(integers) === integers) && (visit(matrix) === matrix)
+                        second: (visit(floats) === floats) && (visit(packed) === packed)
+                        third: (visit(matrix) === matrix) && (visit(integers) === integers)
+                        first && second && third
+                    }
+                    run()
+                    """);
+            assertSame(Boolean.TRUE, result);
+            assertEquals(List.of(1L, 2L, 3L, 4L, 0.5, 2.0, 3L, 4L, 1L, 2L), module.observed());
+            assertFalse(module.sawStructuredLoop);
+        });
+    }
+
+    /**
+     * A Vector and a Matrix built by the existing constructors share the
+     * canonical Vector prototype as parent. After the site has installed its
+     * entry for the standard Vector, the Matrix is not admitted as a standard
+     * Vector: the site produces exactly the outcome of the ordinary
+     * invocation with a dynamic callback, and the valid Vector entry keeps
+     * working afterwards.
+     */
+    @Test
+    void sharedParentAcrossFamiliesIsNotAdmittedFromAnInstalledEntry() throws Exception {
+        inContext(() -> {
+            Module module = new Module(null);
+            Object prototype = module.run(IMPORTS + "Vector");
+            ProtosObjectValue vectorPrototype = assertInstanceOf(ProtosObjectValue.class, prototype);
+            ProtosVectorValue vector = new ProtosVectorValue(vectorPrototype, List.of(1L, 2L));
+            ProtosMatrixValue matrix = new ProtosMatrixValue(vectorPrototype, 1L, 2L, List.of(3L, 4L));
+            assertSame(vector.parent().orElseThrow(), matrix.parent().orElseThrow());
+            assertSame(vector.getShape(), matrix.getShape());
+            assertTrue(vector.usesObjectStorageForRuntime());
+            assertTrue(matrix.usesObjectStorageForRuntime());
+            module.bind("vector", vector);
+            module.bind("matrix", matrix);
+            Object result = module.run("""
+                    visit: values => values.each(n => { hook(n) })
+                    dynamic: n => hook(n)
+                    outcome: action => Error.handle(() => { action(); "completed" }, error => "error")
+                    run: () => {
+                        first: visit(vector) === vector
+                        inline: outcome(() => { visit(matrix) })
+                        ordinary: outcome(() => { matrix.each(dynamic) })
+                        again: visit(vector) === vector
+                        first && again && (inline == ordinary)
+                    }
+                    run()
+                    """);
+            assertSame(Boolean.TRUE, result);
+            List<Object> observed = module.observed();
+            assertEquals(List.of(1L, 2L), observed.subList(0, 2));
+            assertEquals(List.of(1L, 2L), observed.subList(observed.size() - 2, observed.size()));
+            List<Object> middle = observed.subList(2, observed.size() - 2);
+            assertEquals(0, middle.size() % 2, () -> "observed=" + observed);
+            assertEquals(middle.subList(0, middle.size() / 2), middle.subList(middle.size() / 2, middle.size()),
+                    "the inline and ordinary outcomes must observe the same elements");
+        });
     }
 
     private static void inContext(Body body) {

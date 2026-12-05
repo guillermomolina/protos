@@ -58,6 +58,37 @@ tests: [
                 (bytes[2] == 4)
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("each octets keep the full unsigned range", () => {
+        bytes: Encoding.UTF8.encode("")
+        bytes.add(0)
+        bytes.add(127)
+        bytes.add(128)
+        bytes.add(255)
+        seen: Map()
+        count: 0
+        result: bytes.each(octet => { seen[count] = octet; count = count + 1 })
+        Assertions.require(result === bytes)
+        Assertions.require(count == 4)
+        Assertions.require(seen[0] === 0 && seen[1] === 127 && seen[2] === 128 && seen[3] === 255)
+    }),
+    Test("for over bytes visits the snapshot", () => {
+        bytes: Encoding.UTF8.encode("")
+        bytes.add(1)
+        bytes.add(2)
+        total: 0
+        for(octet in bytes) {
+            if(octet == 1) { bytes[1] = 200 }
+            total = total * 10 + octet
+        }
+        Assertions.require(total == 12)
+        Assertions.require(bytes[1] === 200)
+    }),
+    Test("each over empty bytes never invokes the callback", () => {
+        bytes: Encoding.UTF8.encode("")
+        visits: 0
+        Assertions.require(bytes.each(octet => { visits = visits + 1 }) === bytes)
+        Assertions.require(visits == 0)
     })
 ]
 tests.freeze()

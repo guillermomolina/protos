@@ -11432,14 +11432,18 @@ final class CanonicalToBytecodeLowerer {
      *       is observed for it.
      *   <li>Otherwise the receiver is evaluated exactly once into a local.
      *       {@code GetArrayEachSnapshot} establishes the snapshot of a
-     *       standard Array or Bytes {@code each}; only when it declines, and
-     *       only for a receiver not written as an Array literal or Array
-     *       call, {@code PrepareRangeIteration} establishes the cursor of a
+     *       standard Array, Bytes, Vector or Matrix {@code each}; only when
+     *       it declines, and only for a receiver not written as an Array
+     *       literal or Array call, {@code GetAssociationEachSnapshot}
+     *       establishes the association snapshot of a standard Map,
+     *       IdentityMap or Environment {@code each}, whose single binder
+     *       receives each key, and only when that declines too
+     *       {@code PrepareRangeIteration} establishes the cursor of a
      *       standard Range {@code each}. Evaluating the literal argument has
      *       no observable effect and its activation is proven unobservable,
      *       so no Closure is created: {@link #emitInternalIteration} runs the
-     *       callback body inline. Array answers the original receiver, Range
-     *       null.
+     *       callback body inline. Indexed and association receivers answer
+     *       the original receiver, Range null.
      *   <li>Otherwise {@link #emitIterationDispatch} evaluates the literal
      *       argument before GetMethod selects {@code each}, preserving the
      *       ordinary send's argument-first selection order, and invokes the
@@ -11479,11 +11483,19 @@ final class CanonicalToBytecodeLowerer {
         BytecodeLocal iteration = builder.createLocal("eachSnapshot", null);
         BytecodeLocal arrayStandard = null;
         if (!arrayReceiver) {
+            // Each preparation runs only when the previous one declined, so
+            // at most one snapshot or cursor is established per send.
             arrayStandard = builder.createLocal("eachStandard", null);
             builder.beginStoreLocal(arrayStandard);
+            builder.beginConditional();
             builder.beginGetArrayEachSnapshot(iteration);
             builder.emitLoadLocal(receiver);
             builder.endGetArrayEachSnapshot();
+            builder.emitLoadConstant(Boolean.TRUE);
+            builder.beginGetAssociationEachSnapshot(iteration);
+            builder.emitLoadLocal(receiver);
+            builder.endGetAssociationEachSnapshot();
+            builder.endConditional();
             builder.endStoreLocal();
         }
         builder.beginIfThenElse();
@@ -11505,7 +11517,7 @@ final class CanonicalToBytecodeLowerer {
         builder.beginBlock();
         emitInternalIteration(
                 builder, iteration, callback, null, scratch, childResult, resumeValue);
-        // Array answers the original receiver; Range answers null.
+        // Indexed and association receivers answer themselves; Range answers null.
         builder.beginStoreLocal(result);
         if (arrayStandard == null) {
             builder.emitLoadLocal(receiver);

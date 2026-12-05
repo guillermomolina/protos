@@ -168,12 +168,12 @@ final class ProtosStructuredEachCalls {
         private final ProtosActivation activation;
         private final ProtosStringValue text;
         private final int scalarLength;
-        private final List<Object> snapshot;
+        private final ProtosIndexedSnapshot snapshot;
         private int index;
 
         private PreparedValueEachCall(
                 Object receiver, Object block, ProtosActivation activation,
-                ProtosStringValue text, int scalarLength, List<Object> snapshot) {
+                ProtosStringValue text, int scalarLength, ProtosIndexedSnapshot snapshot) {
             this.receiver = receiver;
             this.block = block;
             this.activation = activation;
@@ -220,10 +220,10 @@ final class ProtosStructuredEachCalls {
 
         /** Copies storage once at entry; per-element snapshot reads remain compilable. */
         @TruffleBoundary
-        private static List<Object> numericSnapshot(Object receiver) {
+        private static ProtosIndexedSnapshot numericSnapshot(Object receiver) {
             return receiver instanceof ProtosVectorValue vector
-                    ? vector.indexedSnapshot()
-                    : ((ProtosMatrixValue) receiver).indexedSnapshot();
+                    ? vector.indexedGenerationSnapshot()
+                    : ((ProtosMatrixValue) receiver).indexedGenerationSnapshot();
         }
 
         private static Object validatedCallback(Object[] supplied, ProtosActivation activation) {
@@ -237,7 +237,7 @@ final class ProtosStructuredEachCalls {
 
         @Override
         public boolean hasNext() {
-            return text != null ? index < scalarLength : index < snapshot.size();
+            return text != null ? index < scalarLength : index < snapshot.length();
         }
 
         public boolean isString() {
@@ -257,7 +257,7 @@ final class ProtosStructuredEachCalls {
             if (text != null) {
                 element = text.scalarAtForRuntime(index, substring);
             } else {
-                element = snapshot.get(index);
+                element = snapshot.at(index);
             }
             return ProtosCallRequest.call(block, new Object[] {element}, activation);
         }
@@ -539,7 +539,7 @@ final class ProtosStructuredEachCalls {
          * the loop reads only the indexed pairs.
          */
         @TruffleBoundary
-        private static ProtosIndexedSnapshot portableSnapshot(
+        static ProtosIndexedSnapshot portableSnapshot(
                 ProtosEnvironmentValue value, ProtosActivation activation) {
             List<ProtosEnvironmentValue.PortableEntry> entries =
                     ProtosStandardEnvironmentProtocol.portableEntriesForStructured(
