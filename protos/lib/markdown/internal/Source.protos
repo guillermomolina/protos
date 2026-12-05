@@ -13,30 +13,99 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private ranges over scalar storage. Slices share storage and never delegate
-//! indexing to wrapper objects; entry() indexes ordinary backing Arrays.
+//! Private ranges over scalar storage. A leaf store is either the dense
+//! scanned source (Integer Arrays indexed by original scalar offset) or an
+//! Array of explicit origin records. A composite store lists descriptors that
+//! reference leaf stores directly, so resolution never crosses range layers.
 Builders: import("./Builders.protos")
 
-fromEntries: (data) => { { store: { data: data; fragments: null; ends: null }; begin: 0; end: data.size() } }
+// Store forms.
+dense: 0
+explicit: 1
+composite: 2
+
+leaf: (form, scalars, columns, lines, data) => {
+    { form: form; scalars: scalars; columns: columns; lines: lines; data: data; fragments: null; ends: null }
+}
+
+fromEntries: (data) => { { store: leaf(explicit, null, null, null, data); begin: 0; end: data.size() } }
 empty: () => { fromEntries([]) }
 size: (subject) => { subject.end - subject.begin }
 
-entry: (subject, index) => {
-    if((index < 0) || (index >= size(subject))) { Error().signal() }
-    position: subject.begin + index
-    store: subject.store
-    if(store.data !== null) { ^store.data[position] }
+// Index of the descriptor holding an absolute composite position.
+locate: (store, position) => {
+    ends: store.ends
     low: 0
-    high: store.ends.size()
+    high: ends.size()
     while(low < high) {
         mid: (low + high).div(2)
-        if(position < store.ends[mid]) { high = mid }
-        (position < store.ends[mid]).ifFalse(() => { low = mid + 1 })
+        if(position < ends[mid]) { high = mid } else { low = mid + 1 }
     }
+    low
+}
+
+// Field selectors: 0 scalar, 1 start, 2 end, 3 column, 4 lineStart, 5 fresh.
+leafField: (store, position, field) => {
+    if(store.form == dense) {
+        if(field == 0) { ^store.scalars[position] }
+        if(field == 1) { ^position }
+        if(field == 2) { ^(position + 1) }
+        if(field == 3) { ^store.columns[position] }
+        if(field == 4) { ^store.lines[position] }
+        ^true
+    }
+    origin: store.data[position]
+    if(field == 0) { ^origin.scalar }
+    if(field == 1) { ^origin.start }
+    if(field == 2) { ^origin.end }
+    if(field == 3) { ^origin.column }
+    if(field == 4) { ^origin.lineStart }
+    if(origin.hasSlot("fresh")) { ^origin.fresh }
+    true
+}
+
+resolve: (subject, index, field) => {
+    position: subject.begin + index
+    store: subject.store
+    if(store.form != composite) { ^leafField(store, position, field) }
+    k: locate(store, position)
     before: 0
-    if(low > 0) { before = store.ends[low - 1] }
-    fragment: store.fragments[low]
-    fragment.data[fragment.begin + position - before]
+    if(k > 0) { before = store.ends[k - 1] }
+    fragment: store.fragments[k]
+    leafField(fragment.store, fragment.begin + position - before, field)
+}
+
+checked: (subject, index) => {
+    if((index < 0) || (index >= subject.end - subject.begin)) { Error().signal() }
+}
+
+originStart: (subject, index) => { checked(subject, index); resolve(subject, index, 1) }
+originEnd: (subject, index) => { checked(subject, index); resolve(subject, index, 2) }
+originColumn: (subject, index) => { checked(subject, index); resolve(subject, index, 3) }
+originLineStart: (subject, index) => { checked(subject, index); resolve(subject, index, 4) }
+fresh: (subject, index) => {
+    if((index < 0) || (index >= subject.end - subject.begin)) { ^false }
+    resolve(subject, index, 5)
+}
+
+leafEntry: (store, position) => {
+    if(store.form == dense) {
+        ^{ scalar: store.scalars[position]; start: position; end: position + 1; column: store.columns[position]; lineStart: store.lines[position] }
+    }
+    store.data[position]
+}
+
+// The full origin record, built on demand for dense storage.
+entry: (subject, index) => {
+    checked(subject, index)
+    position: subject.begin + index
+    store: subject.store
+    if(store.form != composite) { ^leafEntry(store, position) }
+    k: locate(store, position)
+    before: 0
+    if(k > 0) { before = store.ends[k - 1] }
+    fragment: store.fragments[k]
+    leafEntry(fragment.store, fragment.begin + position - before)
 }
 
 slice: (subject, start, end) => {
@@ -44,31 +113,26 @@ slice: (subject, start, end) => {
     { store: subject.store; begin: subject.begin + start; end: subject.begin + end }
 }
 
-// Flatten fragment descriptors, not their scalar contents. Every fragment
-// points directly to an Array; slicing never introduces another range layer.
+// Flatten fragment descriptors, not their scalar contents. Every descriptor
+// references a leaf store; slicing never introduces another range layer.
 fragments: (subject, output) => {
     if(size(subject) == 0) { ^null }
     store: subject.store
-    if(store.data !== null) {
-        Builders.push(output, { data: store.data; begin: subject.begin; end: subject.end })
+    if(store.form != composite) {
+        Builders.push(output, { store: store; begin: subject.begin; end: subject.end })
         ^null
     }
-    low: 0
-    high: store.ends.size()
-    while(low < high) {
-        mid: (low + high).div(2)
-        if(subject.begin < store.ends[mid]) { high = mid }
-        (subject.begin < store.ends[mid]).ifFalse(() => { low = mid + 1 })
-    }
+    low: locate(store, subject.begin)
     before: 0
     if(low > 0) { before = store.ends[low - 1] }
-    while((low < store.fragments.size()) && (before < subject.end)) {
+    count: store.fragments.size()
+    while((low < count) && (before < subject.end)) {
         fragment: store.fragments[low]
         start: subject.begin
         end: subject.end
         if(start < before) { start = before }
         if(end > store.ends[low]) { end = store.ends[low] }
-        Builders.push(output, { data: fragment.data; begin: fragment.begin + start - before; end: fragment.begin + end - before })
+        Builders.push(output, { store: fragment.store; begin: fragment.begin + start - before; end: fragment.begin + end - before })
         before = store.ends[low]
         low = low + 1
     }
@@ -77,64 +141,128 @@ fragments: (subject, output) => {
 combine: (parts) => {
     selected: Builders.array()
     for(part in parts) { fragments(part, selected) }
+    count: selected.size
+    if(count == 0) { ^empty() }
+    if(count == 1) {
+        only: selected.last
+        ^{ store: only.store; begin: only.begin; end: only.end }
+    }
     descriptors: Builders.finish(selected)
-    ends: Builders.array()
+    ends: Builders.sized(count, 0)
     total: 0
-    for(fragment in descriptors) { total = total + fragment.end - fragment.begin; Builders.push(ends, total) }
-    { store: { data: null; fragments: descriptors; ends: Builders.finish(ends) }; begin: 0; end: total }
+    k: 0
+    while(k < count) {
+        fragment: descriptors[k]
+        total = total + fragment.end - fragment.begin
+        ends[k] = total
+        k = k + 1
+    }
+    store: leaf(composite, null, null, null, null)
+    store.fragments = descriptors
+    store.ends = ends
+    { store: store; begin: 0; end: total }
 }
 
 scan: (text) => {
+    count: text.size()
     bytes: Encoding.UTF8.encode(text)
-    result: Builders.array()
+    limit: bytes.size()
+    scalars: Builders.sized(count, 0)
+    columns: Builders.sized(count, 0)
+    lines: Builders.sized(count, 0)
     i: 0
     offset: 0
     column: 0
     lineStart: 0
-    while(i < bytes.size()) {
-        head: bytes[i]
-        width: 1
-        value: head
-        if(head >= 192) { width = 2; value = head - 192 }
-        if(head >= 224) { width = 3; value = head - 224 }
-        if(head >= 240) { width = 4; value = head - 240 }
-        j: 1
-        while(j < width) {
-            value = value * 64 + bytes[i + j] - 128
-            j = j + 1
+    while(i < limit) {
+        value: bytes[i]
+        if(value < 128) {
+            i = i + 1
+        } else {
+            if(value < 224) {
+                value = (value - 192) * 64 + bytes[i + 1] - 128
+                i = i + 2
+            } else {
+                if(value < 240) {
+                    value = ((value - 224) * 64 + bytes[i + 1] - 128) * 64 + bytes[i + 2] - 128
+                    i = i + 3
+                } else {
+                    value = (((value - 240) * 64 + bytes[i + 1] - 128) * 64 + bytes[i + 2] - 128) * 64 + bytes[i + 3] - 128
+                    i = i + 4
+                }
+            }
         }
         if(value == 0) { value = 65533 }
-        Builders.push(result, { scalar: value; start: offset; end: offset + 1; column: column; lineStart: lineStart })
-        if((value == 10) || (value == 13)) { column = 0; lineStart = offset + 1 }
-        ((value == 10) || (value == 13)).ifFalse(() => {
-            step: 1
-            if(value == 9) { step = 4 - column % 4 }
-            column = column + step
-        })
+        scalars[offset] = value
+        columns[offset] = column
+        lines[offset] = lineStart
         offset = offset + 1
-        i = i + width
+        if((value == 10) || (value == 13)) {
+            column = 0
+            lineStart = offset
+        } else {
+            if(value == 9) { column = column + 4 - column % 4 } else { column = column + 1 }
+        }
     }
-    fromEntries(Builders.finish(result))
+    { store: leaf(dense, scalars, columns, lines, null); begin: 0; end: count }
+}
+
+leafAppend: (output, store, first, last) => {
+    p: first
+    if(store.form == dense) {
+        scalars: store.scalars
+        while(p < last) { Builders.scalar(output, scalars[p]); p = p + 1 }
+    } else {
+        data: store.data
+        while(p < last) { Builders.scalar(output, data[p].scalar); p = p + 1 }
+    }
+    output
+}
+
+// Append the scalars of [start, end) to a UTF-8 output buffer.
+appendRange: (output, subject, start, end) => {
+    if(start >= end) { ^output }
+    if((start < 0) || (end > size(subject))) { Error().signal() }
+    first: subject.begin + start
+    last: subject.begin + end
+    store: subject.store
+    if(store.form != composite) { ^leafAppend(output, store, first, last) }
+    k: locate(store, first)
+    before: 0
+    if(k > 0) { before = store.ends[k - 1] }
+    position: first
+    while(position < last) {
+        fragment: store.fragments[k]
+        boundary: store.ends[k]
+        stop: last
+        if(stop > boundary) { stop = boundary }
+        leafAppend(output, fragment.store, fragment.begin + position - before, fragment.begin + stop - before)
+        position = stop
+        before = boundary
+        k = k + 1
+    }
+    output
 }
 
 value: (subject, start, end) => {
-    output: Builders.text()
-    i: start
-    while(i < end) { Builders.scalar(output, entry(subject, i).scalar); i = i + 1 }
-    Builders.string(output)
+    if(start >= end) { ^"" }
+    Builders.string(appendRange(Builders.text(), subject, start, end))
 }
 
 at: (subject, index) => {
-    if((index < 0) || (index >= size(subject))) { ^(-1) }
-    entry(subject, index).scalar
+    if((index < 0) || (index >= subject.end - subject.begin)) { ^(-1) }
+    store: subject.store
+    if(store.form == dense) { ^store.scalars[subject.begin + index] }
+    resolve(subject, index, 0)
 }
 
-matches: (subject, index, text) => {
-    expected: Encoding.UTF8.encode(text)
-    if((index < 0) || (index + expected.size() > size(subject))) { ^false }
+// expected holds prepared ASCII octets; each octet equals its scalar value.
+matchesAscii: (subject, index, expected) => {
+    length: expected.size()
+    if((index < 0) || (index + length > size(subject))) { ^false }
     j: 0
-    while(j < expected.size()) {
-        if(entry(subject, index + j).scalar != expected[j]) { ^false }
+    while(j < length) {
+        if(at(subject, index + j) != expected[j]) { ^false }
         j = j + 1
     }
     true
@@ -142,50 +270,54 @@ matches: (subject, index, text) => {
 
 lines: (subject) => {
     output: Builders.array()
+    length: size(subject)
     i: 0
     start: 0
-    while(i < size(subject)) {
+    while(i < length) {
         c: at(subject, i)
-        ending: (c == 13) || (c == 10)
-        if(ending) {
+        if((c == 13) || (c == 10)) {
             next: i + 1
             if((c == 13) && (at(subject, next) == 10)) { next = next + 1 }
-            origin: entry(subject, i)
+            originStartOffset: originStart(subject, i)
             lineRange: slice(subject, start, i)
             // Compute original coordinates before the record's subject slot
             // shadows the input range during object construction.
-            Builders.push(output, {
-                start: entry(subject, start).lineStart; end: origin.start; next: next
-                terminator: { scalar: 10; start: origin.start; end: entry(subject, next - 1).end; column: origin.column; lineStart: origin.lineStart }
-                subject: lineRange
-            })
+            lineOffset: originLineStart(subject, start)
+            terminator: { scalar: 10; start: originStartOffset; end: originEnd(subject, next - 1); column: originColumn(subject, i); lineStart: originLineStart(subject, i) }
+            Builders.push(output, { start: lineOffset; end: originStartOffset; next: next; terminator: terminator; subject: lineRange })
             i = next
             start = i
+        } else {
+            i = i + 1
         }
-        ending.ifFalse(() => { i = i + 1 })
     }
-    if(start < size(subject)) {
-        lineRange: slice(subject, start, size(subject))
-        Builders.push(output, { start: entry(subject, start).lineStart; end: entry(subject, size(subject) - 1).end; next: size(subject); terminator: null; subject: lineRange })
+    if(start < length) {
+        lineRange: slice(subject, start, length)
+        lineOffset: originLineStart(subject, start)
+        lineEnd: originEnd(subject, length - 1)
+        Builders.push(output, { start: lineOffset; end: lineEnd; next: length; terminator: null; subject: lineRange })
     }
     Builders.finish(output)
 }
 
 indent: (subject, columns) => {
+    length: size(subject)
     i: 0
     consumed: 0
     residual: 0
-    while((i < size(subject)) && (consumed < columns)) {
+    while((i < length) && (consumed < columns)) {
         c: at(subject, i)
-        if((c != 32) && (c != 9)) { ^{ subject: slice(subject, i, size(subject)); columns: consumed } }
+        if((c != 32) && (c != 9)) { ^{ subject: slice(subject, i, length); columns: consumed } }
         step: 1
-        if(c == 9) { step = tabWidth(entry(subject, i)) }
+        if(c == 9) { step = 4 - originColumn(subject, i) % 4 }
         consumed = consumed + step
         i = i + 1
         if(consumed > columns) { residual = consumed - columns }
     }
-    remainder: slice(subject, i, size(subject))
+    remainder: slice(subject, i, length)
     if(residual == 0) { ^{ subject: remainder; columns: consumed } }
+    // The unconsumed columns of a partially consumed tab survive as synthetic
+    // spaces that keep the tab's original interval.
     spaces: Builders.array()
     origin: entry(subject, i - 1)
     while(residual > 0) {
@@ -209,10 +341,11 @@ leftTrim: (subject) => {
 }
 joinLines: (lines) => {
     parts: Builders.array()
+    count: lines.size()
     index: 0
     for(line in lines) {
         Builders.push(parts, line.subject)
-        if((line.terminator !== null) && (index + 1 < lines.size())) { Builders.push(parts, fromEntries([line.terminator])) }
+        if((line.terminator !== null) && (index + 1 < count)) { Builders.push(parts, fromEntries([line.terminator])) }
         index = index + 1
     }
     combine(Builders.finish(parts))

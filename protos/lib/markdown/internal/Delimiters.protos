@@ -34,8 +34,10 @@ flanking: (before, after, mark) => {
 }
 
 // Token lists are bounded by sentinels, including lists owned by resolved nodes.
+// Text is a transformed String (value), a pending Source range (range) or a
+// repeated literal delimiter scalar (repeat, scalar); never more than one.
 token: (kind, extent) => {
-    { kind: kind; extent: extent; value: null; children: null; destination: null
+    { kind: kind; extent: extent; value: null; range: null; children: null; destination: null
       title: null; textSize: 0; first: -1; last: -1; raw: false; previous: null; next: null; repeat: 0; scalar: -1 }
 }
 

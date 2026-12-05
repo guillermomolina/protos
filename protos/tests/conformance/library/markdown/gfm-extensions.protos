@@ -16,6 +16,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Markdown: import("std:markdown")
+Fixtures: import("./Fixtures.protos")
 
 tests: [
     Test("profiles differ on tables and strikethrough", () => {
@@ -109,6 +110,78 @@ tests: [
         Assertions.require(list.children[0].task === null)
         Assertions.require(list.children[1].task === null)
         Assertions.require(list.children[2].task === true)
+    }),
+    Test("extended autolinks recognize every supported prefix", () => {
+        nodes: Markdown.parse("www.a.com http://b.com https://c.com mailto:d@e.com xmpp:f@g.com/r h@i.com", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 11)
+        expected: ["http://www.a.com", "http://b.com", "https://c.com", "mailto:d@e.com", "xmpp:f@g.com/r", "mailto:h@i.com"]
+        labels: ["www.a.com", "http://b.com", "https://c.com", "mailto:d@e.com", "xmpp:f@g.com/r", "h@i.com"]
+        i: 0
+        while(i < 6) {
+            node: nodes[i * 2]
+            Assertions.require(node.kind == "link")
+            Assertions.require(node.destination == expected[i])
+            Assertions.require(node.children[0].value == labels[i])
+            if(i < 5) { Assertions.require(nodes[i * 2 + 1].value == " ") }
+            i = i + 1
+        }
+        null
+    }),
+    Test("similar but invalid prefixes stay text", () => {
+        source: "wwwa.com htp://x.com mailto: xmpp: a@b"
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("entities and escapes never start extended autolinks", () => {
+        for(pair in [["&#104;ttp://a.com", "http://a.com"], ["&#119;ww.a.com", "www.a.com"], ["a&#64;b.com", "a@b.com"], ["\\www.a.com", "\\www.a.com"]]) {
+            nodes: Markdown.parse(pair[0], profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "text")
+            Assertions.require(nodes[0].value == pair[1])
+        }
+        null
+    }),
+    Test("ordinary GFM text with many fragments stays one node", () => {
+        source: Fixtures.repeat("a! ", 300)
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == Fixtures.repeat("a! ", 299).concat("a!"))
+    }),
+    Test("partially consumed delimiters around autolinks", () => {
+        nodes: Markdown.parse("**www.a.com*", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[1].kind == "emphasis")
+        link: nodes[1].children[0]
+        Assertions.require(link.kind == "link")
+        Assertions.require(link.destination == "http://www.a.com")
+        Assertions.require(link.children[0].value == "www.a.com")
+    }),
+    Test("escaped pipes stay inside header and body cells", () => {
+        table: Markdown.parse("|a\\|b|c|\n|-|-|\n|d\\|e|f|", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(table.children[0].children.size() == 2)
+        Assertions.require(table.children[0].children[0].children[0].value == "a|b")
+        Assertions.require(table.children[0].children[1].children[0].value == "c")
+        Assertions.require(table.children[1].children[0].children[0].value == "d|e")
+        Assertions.require(table.children[1].children[1].children[0].value == "f")
+    }),
+    Test("explicit empty cells differ from synthesized cells", () => {
+        table: Markdown.parse("|a|b|c|\n|-|-|-|\n|x||", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0]
+        row: table.children[1]
+        Assertions.require(row.children.size() == 3)
+        Assertions.require(row.children[0].children[0].value == "x")
+        Assertions.require(row.children[1].children.size() == 0)
+        Assertions.require(row.children[1].span !== null)
+        Assertions.require(row.children[2].children.size() == 0)
+        Assertions.require(row.children[2].span === null)
+    }),
+    Test("task list items strip their marker from paragraph text", () => {
+        list: Markdown.parse("- [x] done\n- [ ] todo", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(list.children[0].task === true)
+        Assertions.require(list.children[0].children[0].children[0].value == "done")
+        Assertions.require(list.children[1].task === false)
+        Assertions.require(list.children[1].children[0].children[0].value == "todo")
     })
 ]
 tests.freeze()

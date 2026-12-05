@@ -28,8 +28,13 @@ Autolinks: import("./Autolinks.protos")
 Delimiters: import("./Delimiters.protos")
 Limits: import("./Limits.protos")
 
+// Prepared ASCII octets of the collapsed reference label; never mutated.
+collapsedLabel: Encoding.UTF8.encode("[]")
+
 materialize: (sequence, positions, budget, depth) => {
-    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: Builders.text(); extent: null; owner: null; parent: null; depth: depth; textScalars: 0 }
+    // The UTF-8 text buffer of a frame exists only while it holds a pending
+    // non-empty contribution.
+    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: null; extent: null; owner: null; parent: null; depth: depth; textScalars: 0 }
     flush: (frame) => {
         if(frame.textScalars > 0) {
             Limits.charge(budget, 1, frame.depth + 1)
@@ -37,8 +42,12 @@ materialize: (sequence, positions, budget, depth) => {
             Builders.push(frame.output, Nodes.value("text", text, positions, frame.extent))
         }
         frame.textScalars = 0
-        frame.text = Builders.text()
+        frame.text = null
         frame.extent = null
+    }
+    buffer: (frame) => {
+        if(frame.text === null) { frame.text = Builders.text() }
+        frame.text
     }
     while(stack !== null) {
         frame: stack
@@ -60,19 +69,28 @@ materialize: (sequence, positions, budget, depth) => {
         (entry === frame.sequence.tail).ifFalse(() => {
             frame.token = entry.next
             if(entry.kind == "text") {
+                contributed: false
                 if(entry.repeat > 0) {
                     Limits.text(budget, entry.repeat)
                     frame.textScalars = frame.textScalars + entry.repeat
+                    output: buffer(frame)
                     j: 0
-                    while(j < entry.repeat) { Builders.scalar(frame.text, entry.scalar); j = j + 1 }
+                    while(j < entry.repeat) { Builders.scalar(output, entry.scalar); j = j + 1 }
+                    contributed = true
                 }
                 if(entry.value !== null) {
                     count: entry.value.size()
                     Limits.text(budget, count)
                     frame.textScalars = frame.textScalars + count
-                    Builders.append(frame.text, entry.value)
+                    if(count > 0) { Builders.append(buffer(frame), entry.value); contributed = true }
                 }
-                if((entry.repeat > 0) || ((entry.value !== null) && (entry.value.size() > 0))) {
+                if(entry.range !== null) {
+                    count: Source.size(entry.range)
+                    Limits.text(budget, count)
+                    frame.textScalars = frame.textScalars + count
+                    if(count > 0) { Source.appendRange(buffer(frame), entry.range, 0, count); contributed = true }
+                }
+                if(contributed) {
                     frame.extent = Positions.union(frame.extent, entry.extent)
                 }
             }
@@ -80,7 +98,7 @@ materialize: (sequence, positions, budget, depth) => {
                 flush(frame)
                 if(entry.children !== null) {
                     Limits.charge(budget, 1, frame.depth + 1, entry.textSize)
-                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: Builders.text(); extent: null; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
+                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: null; extent: null; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
                 }
                 (entry.children !== null).ifFalse(() => {
                     cost: 0
@@ -112,7 +130,17 @@ parse: (s, definitions, extension, positions, budget, depth) => {
         token.last = end
         Delimiters.append(sequence, token)
     }
-    while(i < Source.size(s)) {
+    // Original characters stay a pending range until final materialization.
+    emitRange: (start, end) => {
+        token: Delimiters.token("text", Positions.span(s, start, end))
+        token.range = Source.slice(s, start, end)
+        token.first = start
+        token.last = end
+        token.raw = true
+        Delimiters.append(sequence, token)
+    }
+    length: Source.size(s)
+    while(i < length) {
         start: i
         c: Source.at(s, i)
         handled: false
@@ -131,8 +159,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             if(code === null) {
                 end: i + 1
                 while(Source.at(s, end) == 96) { end = end + 1 }
-                literal: emit("text", Source.value(s, i, end), i, end)
-                literal.raw = true
+                emitRange(i, end)
                 i = end
                 handled = true
             }
@@ -145,7 +172,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
                 token.textSize = autolink.destination.size()
                 token.children = Delimiters.sequence()
                 text: Delimiters.token("text", Positions.span(s, autolink.displayStart, autolink.displayEnd))
-                text.value = Source.value(s, autolink.displayStart, autolink.displayEnd)
+                text.range = Source.slice(s, autolink.displayStart, autolink.displayEnd)
                 Delimiters.append(token.children, text)
                 older: brackets
                 scanning: true
@@ -168,8 +195,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             image: c == 33
             end: i + 1
             if(image) { end = end + 1 }
-            token: emit("text", Source.value(s, i, end), i, end)
-            token.raw = true
+            token: emitRange(i, end)
             if(brackets !== null) { brackets.intervening = true }
             brackets = { intervening: false; previous: brackets; token: token; start: i; content: end; image: image; active: true; bottom: delimiters.serial }
             i = end
@@ -184,7 +210,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
                 if(candidate !== null) { recognized = Links.commit(candidate) }
                 if(recognized === null) {
                     explicit: Links.label(s, i + 1)
-                    collapsed: Source.matches(s, i + 1, "[]")
+                    collapsed: Source.matchesAscii(s, i + 1, collapsedLabel)
                     label: null
                     end: i + 1
                     if(explicit !== null) { label = explicit.subject; end = explicit.end }
@@ -211,6 +237,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
                 token.title = recognized.title
                 token.textSize = recognized.textSize
                 bracket.token.value = ""
+                bracket.token.range = null
                 bracket.token.raw = false
                 if(bracket.image === false) {
                     older: brackets
@@ -289,8 +316,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
                 }
 
                 if(handled === false) {
-                    literal: emit("text", Source.value(s, i, end), i, end)
-                    literal.raw = true
+                    emitRange(i, end)
                     i = end
                     handled = true
                 }
@@ -304,13 +330,12 @@ parse: (s, definitions, extension, positions, budget, depth) => {
         handled.ifFalse(() => {
             end: i + 1
             ordinary: true
-            while((end < Source.size(s)) && ordinary) {
+            while((end < length) && ordinary) {
                 next: Source.at(s, end)
                 ordinary = (next != 92) && (next != 38) && (next != 96) && (next != 60) && (next != 91) && (next != 93) && (next != 33) && (next != 42) && (next != 95) && (next != 126) && (next != 32) && (next != 9) && (next != 10)
                 if(ordinary) { end = end + 1 }
             }
-            literal: emit("text", Source.value(s, i, end), i, end)
-            literal.raw = true
+            emitRange(i, end)
             i = end
         })
         if((i > start) && (Source.at(s, i - 1) == 10)) {
@@ -333,11 +358,16 @@ projectText: (first, last, source) => {
         if(token.raw) { Builders.push(parts, Source.slice(source, token.first, token.last)) }
         token.raw.ifFalse(() => {
             replacement: Source.scan(token.value)
+            count: Source.size(replacement)
+            spanStart: token.extent.start
+            spanEnd: token.extent.end
             mapped: Builders.array()
             i: 0
-            while(i < Source.size(replacement)) {
-                origin: Source.entry(replacement, i)
-                Builders.push(mapped, { scalar: origin.scalar; start: token.extent.start; end: token.extent.end; column: origin.column; lineStart: origin.lineStart; fresh: false })
+            while(i < count) {
+                value: Source.at(replacement, i)
+                offset: Source.originColumn(replacement, i)
+                line: Source.originLineStart(replacement, i)
+                Builders.push(mapped, { scalar: value; start: spanStart; end: spanEnd; column: offset; lineStart: line; fresh: false })
                 i = i + 1
             }
             Builders.push(parts, Source.fromEntries(Builders.finish(mapped)))
@@ -368,11 +398,12 @@ extend: (root, source) => {
                 emitText: (start, end) => {
                     if(start < end) {
                         token: Delimiters.token("text", Positions.span(subject, start, end))
-                        token.value = Source.value(subject, start, end)
+                        token.range = Source.slice(subject, start, end)
                         Delimiters.append(replacement, token)
                     }
                 }
-                while(i < Source.size(subject)) {
+                count: Source.size(subject)
+                while(i < count) {
                     link: Autolinks.extended(subject, i)
                     if(link === null) { i = i + 1 }
                     if(link !== null) {
@@ -404,6 +435,8 @@ extend: (root, source) => {
 
 textToken: (token) => {
     if((token.kind != "text") || (token.first < 0) || (token.first >= token.last)) { ^false }
-    (token.repeat > 0) || ((token.value !== null) && (token.value.size() > 0))
+    if(token.repeat > 0) { ^true }
+    if((token.value !== null) && (token.value.size() > 0)) { ^true }
+    (token.range !== null) && (Source.size(token.range) > 0)
 }
 literalToken: (token) => { token.raw && textToken(token) }

@@ -23,7 +23,7 @@ indent: (s) => {
     column: 0
     while((Source.at(s, i) == 32) || (Source.at(s, i) == 9)) {
         if(Source.at(s, i) == 32) { column = column + 1 }
-        if(Source.at(s, i) == 9) { column = column + Source.tabWidth(Source.entry(s, i)) }
+        if(Source.at(s, i) == 9) { column = column + 4 - Source.originColumn(s, i) % 4 }
         i = i + 1
     }
     { index: i; columns: column }

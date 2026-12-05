@@ -25,16 +25,21 @@ angleLocal: (c) => {
 }
 mailLocal: (c) => { Characters.alpha(c) || Characters.digit(c) || (c == 46) || (c == 45) || (c == 95) || (c == 43) }
 domainCharacter: (c) => { Characters.alpha(c) || Characters.digit(c) || (c == 45) || (c == 95) || (c == 46) }
-fresh: (s, i) => {
-    if((i < 0) || (i >= Source.size(s))) { ^false }
-    origin: Source.entry(s, i)
-    if(origin.hasSlot("fresh")) { ^origin.fresh }
-    true
-}
-rawPrefix: (s, start, spelling) => {
-    if(Source.matches(s, start, spelling) === false) { ^false }
+fresh: (s, i) => { Source.fresh(s, i) }
+
+// Prepared ASCII prefixes; never mutated.
+wwwPrefix: Encoding.UTF8.encode("www.")
+httpPrefix: Encoding.UTF8.encode("http://")
+httpsPrefix: Encoding.UTF8.encode("https://")
+mailtoPrefix: Encoding.UTF8.encode("mailto:")
+xmppPrefix: Encoding.UTF8.encode("xmpp:")
+
+// Every prefix scalar must be an original character, never a transformed one.
+rawPrefix: (s, start, expected) => {
+    if(Source.matchesAscii(s, start, expected) === false) { ^false }
     i: 0
-    while(i < spelling.size()) { if(fresh(s, start + i) === false) { ^false }; i = i + 1 }
+    length: expected.size()
+    while(i < length) { if(Source.fresh(s, start + i) === false) { ^false }; i = i + 1 }
     true
 }
 
@@ -130,11 +135,19 @@ extended: (s, start) => {
     if(fresh(s, start) === false) { ^null }
     before: Source.at(s, start - 1)
     boundary: (start == 0) || Characters.whitespace(before) || (before == 42) || (before == 95) || (before == 126) || (before == 40)
-    www: boundary && rawPrefix(s, start, "www.")
-    http: boundary && rawPrefix(s, start, "http://")
-    https: boundary && rawPrefix(s, start, "https://")
-    mail: rawPrefix(s, start, "mailto:")
-    xmpp: rawPrefix(s, start, "xmpp:")
+    initial: Source.at(s, start)
+    www: false
+    http: false
+    https: false
+    mail: false
+    xmpp: false
+    if(initial == 119) { www = boundary && rawPrefix(s, start, wwwPrefix) }
+    if(initial == 104) {
+        http = boundary && rawPrefix(s, start, httpPrefix)
+        https = boundary && rawPrefix(s, start, httpsPrefix)
+    }
+    if(initial == 109) { mail = rawPrefix(s, start, mailtoPrefix) }
+    if(initial == 120) { xmpp = rawPrefix(s, start, xmppPrefix) }
     if(mail || xmpp) {
         if(mailLocal(before)) { ^null }
         begin: start + 7
@@ -181,6 +194,7 @@ extended: (s, start) => {
         ^{ end: end; prefix: prefix }
     }
     if(mailLocal(before) || (before == 64)) { ^null }
+    if(mailLocal(initial) === false) { ^null }
     end: mailEnd(s, start)
     if(end === null) { ^null }
     { end: end; prefix: "mailto:" }

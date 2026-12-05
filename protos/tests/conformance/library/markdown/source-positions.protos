@@ -16,6 +16,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Markdown: import("std:markdown")
+Fixtures: import("./Fixtures.protos")
 
 tests: [
     Test("original supplementary scalar and CRLF positions are half-open", () => {
@@ -99,6 +100,114 @@ tests: [
         Assertions.require(node.value == "x\n")
         Assertions.require(node.span.start == 0)
         Assertions.require(node.span.end == 11)
+    }),
+    Test("mixed ASCII and supplementary scalars keep original offsets", () => {
+        root: Markdown.parse("😀a😀b😀", positions: true)
+        node: root.children[0].children[0]
+        Assertions.require(node.value == "😀a😀b😀")
+        Assertions.require(node.span.start == 0)
+        Assertions.require(node.span.end == 5)
+        Assertions.require(root.span.end == 5)
+    }),
+    Test("replaced NUL and literal BOM occupy one original scalar each", () => {
+        node: Markdown.parse("a\u{0}\u{feff}b", positions: true).children[0].children[0]
+        Assertions.require(node.value == "a\u{fffd}\u{feff}b")
+        Assertions.require(node.span.start == 0)
+        Assertions.require(node.span.end == 4)
+    }),
+    Test("CR LF and CRLF terminators keep exact soft-break spans", () => {
+        nodes: Markdown.parse("a\rb\nc\r\nd", positions: true).children[0].children
+        Assertions.require(nodes.size() == 7)
+        expected: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 7], [7, 8]]
+        i: 0
+        while(i < 7) {
+            Assertions.require(nodes[i].span.start == expected[i][0])
+            Assertions.require(nodes[i].span.end == expected[i][1])
+            i = i + 1
+        }
+        Assertions.require(nodes[5].kind == "softBreak")
+        Assertions.require(nodes[6].value == "d")
+    }),
+    Test("ranges composed from many lines resolve late positions", () => {
+        nodes: Markdown.parse(Fixtures.repeat("ab\n", 100).concat("z"), positions: true).children[0].children
+        Assertions.require(nodes.size() == 201)
+        Assertions.require(nodes[198].value == "ab")
+        Assertions.require(nodes[198].span.start == 297)
+        Assertions.require(nodes[198].span.end == 299)
+        Assertions.require(nodes[199].kind == "softBreak")
+        Assertions.require(nodes[199].span.start == 299)
+        Assertions.require(nodes[199].span.end == 300)
+        Assertions.require(nodes[200].value == "z")
+        Assertions.require(nodes[200].span.start == 300)
+        Assertions.require(nodes[200].span.end == 301)
+    }),
+    Test("partially consumed tabs survive as synthetic code spaces", () => {
+        root: Markdown.parse(">\t\tfoo", positions: true)
+        quote: root.children[0]
+        Assertions.require(quote.kind == "blockquote")
+        Assertions.require(quote.span.start == 0)
+        Assertions.require(quote.span.end == 6)
+        code: quote.children[0]
+        Assertions.require(code.kind == "codeBlock")
+        Assertions.require(code.value == "  foo\n")
+    }),
+    Test("nested container inline spans skip both quote prefixes", () => {
+        nodes: Markdown.parse("> > a\n> > b", positions: true).children[0].children[0].children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].span.start == 4)
+        Assertions.require(nodes[0].span.end == 5)
+        Assertions.require(nodes[1].span.start == 5)
+        Assertions.require(nodes[1].span.end == 6)
+        Assertions.require(nodes[2].value == "b")
+        Assertions.require(nodes[2].span.start == 10)
+        Assertions.require(nodes[2].span.end == 11)
+    }),
+    Test("escaped table pipes keep both original scalars in spans", () => {
+        table: Markdown.parse("|a\\|b|\n|-|\n|c|", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0]
+        cell: table.children[0].children[0]
+        Assertions.require(cell.span.start == 1)
+        Assertions.require(cell.span.end == 5)
+        text: cell.children[0]
+        Assertions.require(text.value == "a|b")
+        Assertions.require(text.span.start == 1)
+        Assertions.require(text.span.end == 5)
+    }),
+    Test("coalesced entities and escapes cover their source syntax", () => {
+        nodes: Markdown.parse("a&amp;\\*b", positions: true).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == "a&*b")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 9)
+    }),
+    Test("partially consumed delimiters keep their remaining spans", () => {
+        nodes: Markdown.parse("**a*", positions: true).children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 1)
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[1].span.start == 1)
+        Assertions.require(nodes[1].span.end == 4)
+        Assertions.require(nodes[1].children[0].span.start == 2)
+        Assertions.require(nodes[1].children[0].span.end == 3)
+    }),
+    Test("GFM autolinks after transformed characters keep original spans", () => {
+        nodes: Markdown.parse("\\*www.a.com", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 2)
+        Assertions.require(nodes[1].kind == "link")
+        Assertions.require(nodes[1].destination == "http://www.a.com")
+        Assertions.require(nodes[1].span.start == 2)
+        Assertions.require(nodes[1].span.end == 11)
+        Assertions.require(nodes[1].children[0].span.start == 2)
+        Assertions.require(nodes[1].children[0].span.end == 11)
+        plain: Markdown.parse("&#119;ww.a.com", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(plain.size() == 1)
+        Assertions.require(plain[0].value == "www.a.com")
+        Assertions.require(plain[0].span.start == 0)
+        Assertions.require(plain[0].span.end == 14)
     })
 ]
 tests.freeze()

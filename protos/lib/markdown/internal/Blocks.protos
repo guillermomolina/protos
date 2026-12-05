@@ -76,7 +76,7 @@ parse: (lines, extension, budget) => {
             subject: Source.joinLines(Builders.finish(current.lines))
             remaining: References.leading(subject, definitions)
             current.value = Source.leftTrim(remaining)
-            if((Source.size(remaining) > 0) && (Source.size(remaining) < Source.size(subject))) { current.start = Source.entry(remaining, 0).lineStart }
+            if((Source.size(remaining) > 0) && (Source.size(remaining) < Source.size(subject))) { current.start = Source.originLineStart(remaining, 0) }
         }
         if((current.kind == "codeBlock") || (current.kind == "htmlBlock")) {
             content: Builders.finish(current.lines)
@@ -93,7 +93,7 @@ parse: (lines, extension, budget) => {
             if((content.size() > 0) && (current.marker === null)) { current.end = content[content.size() - 1].end }
             output: Builders.text()
             for(line in content) {
-                Builders.append(output, Source.value(line.subject, 0, Source.size(line.subject)))
+                Source.appendRange(output, line.subject, 0, Source.size(line.subject))
                 if((current.kind == "codeBlock") || (line.terminator !== null)) { Builders.scalar(output, 10) }
             }
             current.value = Builders.string(output)
@@ -226,7 +226,7 @@ parse: (lines, extension, budget) => {
                     remaining: References.leading(Source.joinLines(Builders.finish(top.lines)), definitions)
                     if(Source.size(remaining) > 0) {
                         top.kind = "heading"
-                        top.start = Source.entry(remaining, 0).lineStart
+                        top.start = Source.originLineStart(remaining, 0)
                         top.level = underline
                         top.value = Source.trim(remaining)
                         top.end = line.end

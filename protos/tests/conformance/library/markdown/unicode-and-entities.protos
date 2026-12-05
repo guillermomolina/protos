@@ -70,6 +70,30 @@ tests: [
         Assertions.require(node.kind == "link")
         other: Markdown.parse("[ı]\n\n[I]: /u").children[0].children[0]
         Assertions.require(other.kind == "text")
+    }),
+    Test("named entities with shared prefixes and different lengths", () => {
+        value: Markdown.parse("&lt; &amp; &zwnj; &Lt; &LT; &AMP;").children[0].children[0].value
+        Assertions.require(value == "< & \u{200c} \u{226a} < &")
+    }),
+    Test("capitalization variants and near misses stay literal", () => {
+        source: "&Amp; &am; &ampx; &lT; &zwn; &zwnjx;"
+        Assertions.require(Markdown.parse(source).children[0].children[0].value == source)
+    }),
+    Test("long multi-scalar and supplementary named entities", () => {
+        value: Markdown.parse("&NotNestedGreaterGreater; &Afr;").children[0].children[0].value
+        Assertions.require(value == "\u{2aa2}\u{338} \u{1d504}")
+        Assertions.require(value.size() == 4)
+        long: "&NotNestedGreaterGreaterX; &".concat("a", "bcdefghijklmnopqrstuvwxyzabcdefgh;")
+        Assertions.require(Markdown.parse(long).children[0].children[0].value == long)
+    }),
+    Test("numeric BOM references survive at the start of text", () => {
+        value: Markdown.parse("&#xFEFF;a&#65279;").children[0].children[0].value
+        Assertions.require(value == "\u{feff}a\u{feff}")
+        Assertions.require(value.size() == 3)
+    }),
+    Test("invalid numeric references are replaced or stay literal", () => {
+        value: Markdown.parse("&#xDFFF; &#x110000; &#; &#x; &#12345678;").children[0].children[0].value
+        Assertions.require(value == "\u{fffd} \u{fffd} &#; &#x; &#12345678;")
     })
 ]
 tests.freeze()

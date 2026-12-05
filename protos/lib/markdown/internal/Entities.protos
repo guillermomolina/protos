@@ -19,30 +19,38 @@ Characters: import("./Characters.protos")
 Builders: import("./Builders.protos")
 Named: import("./generated/NamedEntities.protos")
 
-compare: (left, right) => {
-    a: Encoding.UTF8.encode(left)
-    b: Encoding.UTF8.encode(right)
+// Order an ASCII candidate interval against one corpus name, preparing only
+// the examined entry's octets. Candidate scalars equal their ASCII octets.
+compare: (s, start, length, name) => {
+    expected: Encoding.UTF8.encode(name)
+    other: expected.size()
+    limit: length
+    if(other < limit) { limit = other }
     i: 0
-    while((i < a.size()) && (i < b.size())) {
-        if(a[i] < b[i]) { ^(-1) }
-        if(a[i] > b[i]) { ^1 }
+    while(i < limit) {
+        a: Source.at(s, start + i)
+        b: expected[i]
+        if(a != b) {
+            if(a < b) { ^(-1) }
+            ^1
+        }
         i = i + 1
     }
-    if(a.size() < b.size()) { ^(-1) }
-    if(a.size() > b.size()) { ^1 }
+    if(length < other) { ^(-1) }
+    if(length > other) { ^1 }
     0
 }
 
-named: (name) => {
+named: (s, start, end) => {
+    length: end - start
     low: 0
     high: Named.entries.size()
     while(low < high) {
         mid: (low + high).div(2)
         entry: Named.entries[mid]
-        order: compare(name, entry[0])
+        order: compare(s, start, length, entry[0])
         if(order == 0) { ^entry[1] }
-        if(order < 0) { high = mid }
-        (order < 0).ifFalse(() => { low = mid + 1 })
+        if(order < 0) { high = mid } else { low = mid + 1 }
     }
     null
 }
@@ -77,7 +85,7 @@ recognize: (s, start) => {
         if(i - start > 32) { ^null }
     }
     if(Source.at(s, i) != 59) { ^null }
-    result: named(Source.value(s, start + 1, i))
+    result: named(s, start + 1, i)
     if(result === null) { ^null }
     { end: i + 1; value: result }
 }
@@ -86,10 +94,10 @@ decode: (s) => {
     output: Builders.text()
     i: 0
     while(i < Source.size(s)) {
-        c: Source.entry(s, i).scalar
+        c: Source.at(s, i)
         handled: false
         if((c == 92) && Characters.escapable(Source.at(s, i + 1))) {
-            Builders.scalar(output, Source.entry(s, i + 1).scalar); i = i + 2; handled = true
+            Builders.scalar(output, Source.at(s, i + 1)); i = i + 2; handled = true
         }
         if((c == 38) && (handled === false)) {
             entity: recognize(s, i)

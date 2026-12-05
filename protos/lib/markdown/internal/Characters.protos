@@ -42,8 +42,16 @@ inRanges: (ranges, c) => {
     false
 }
 
-whitespace: (c) => { (c == 9) || (c == 10) || (c == 12) || (c == 13) || inRanges(Categories.spaces, c) }
-punctuation: (c) => { escapable(c) || inRanges(Categories.punctuation, c) }
+// Below 128 the generated tables contain only U+0020 (spaces) and exactly the
+// escapable ASCII set (punctuation), so ASCII decisions need no table search.
+whitespace: (c) => {
+    if(c < 128) { ^((c == 32) || (c == 9) || (c == 10) || (c == 12) || (c == 13)) }
+    inRanges(Categories.spaces, c)
+}
+punctuation: (c) => {
+    if(c < 128) { ^escapable(c) }
+    inRanges(Categories.punctuation, c)
+}
 hex: (c) => {
     if(digit(c)) { ^(c - 48) }
     if((c >= 65) && (c <= 70)) { ^(c - 55) }
@@ -54,6 +62,10 @@ hex: (c) => {
 string: (c) => { output: Builders.text(); Builders.scalar(output, c); Builders.string(output) }
 
 fold: (c) => {
+    if(c < 128) {
+        if((c >= 65) && (c <= 90)) { ^string(c + 32) }
+        ^string(c)
+    }
     low: 0
     high: Folding.entries.size()
     while(low < high) {

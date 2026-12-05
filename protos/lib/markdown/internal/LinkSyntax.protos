@@ -30,7 +30,7 @@ label: (s, start) => {
     nonspace: false
     count: 0
     while(i < Source.size(s)) {
-        c: Source.entry(s, i).scalar
+        c: Source.at(s, i)
         if(c == 93) {
             if((count == 0) || (nonspace === false)) { ^null }
             ^{ subject: Source.slice(s, start + 1, i); end: i + 1 }
@@ -120,7 +120,7 @@ title: (s, start, scan) => {
     }
     fail: (end) => { scan.titleFailures[opener] = { begin: start + 1; end: end }; null }
     while(i < Source.size(s)) {
-        c: Source.entry(s, i).scalar
+        c: Source.at(s, i)
         if(c == closer) { ^{ subject: Source.slice(s, start + 1, i); end: i + 1 } }
         if((opener == 40) && (c == 40)) { ^fail(i) }
         if(c == 10) {
