@@ -66,6 +66,27 @@ public final class ProtosStringValue implements ProtosRepresentedValue {
         this.text = Objects.requireNonNull(text, "text");
     }
 
+    /**
+     * Forms a semantic String from complete encoded octets, or answers {@code null} when they are
+     * not a valid sequence in {@code encoding}.
+     *
+     * <p>{@code owned} MUST be a fresh snapshot exclusively owned by the caller that is never
+     * mutated or exposed afterward: it is adopted without copying and may back the result. A
+     * mutable guest Bytes backing array must never reach this operation. Validity is established
+     * before transcoding, so the canonical conversion never substitutes replacement text.
+     */
+    static ProtosStringValue fromOwnedEncodedOctetsForRuntime(
+            byte[] owned, int offset, int length, TruffleString.Encoding encoding,
+            TruffleString.FromByteArrayNode fromBytes,
+            TruffleString.IsValidNode isValid,
+            TruffleString.SwitchEncodingNode switchEncoding) {
+        TruffleString encoded = fromBytes.execute(owned, offset, length, encoding, false);
+        if (!isValid.execute(encoded, encoding)) {
+            return null;
+        }
+        return new ProtosStringValue(switchEncoding.execute(encoded, UTF_32));
+    }
+
     /** Returns the immutable canonical text without transcoding or copying. */
     public TruffleString textForRuntime() {
         return text;

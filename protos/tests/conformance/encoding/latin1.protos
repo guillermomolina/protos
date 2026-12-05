@@ -16,6 +16,16 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+octets: (values) => {
+    result: Encoding.Latin1.encode("")
+    index: 0
+    while(index < values.size()) {
+        result.add(values[index])
+        index = index + 1
+    }
+    result
+}
+
 tests: [
     Test("latin1 roundtrip", () => {
         tool009LegacyCase: () => {
@@ -34,6 +44,36 @@ tests: [
         Assertions.signals(EncodingError, () => {
             Encoding.Latin1.encode("\u{20ac}")
         })
+    }),
+    Test("latin1 all octets roundtrip", () => {
+        all: Encoding.Latin1.encode("")
+        index: 0
+        while(index < 256) {
+            all.add(index)
+            index = index + 1
+        }
+        text: Encoding.Latin1.decode(all)
+        encoded: Encoding.Latin1.encode(text)
+        Assertions.require((text.size() == 256) && (encoded !== all) && (encoded.size() == 256))
+        index = 0
+        while(index < 256) {
+            Assertions.require(encoded[index] == index)
+            index = index + 1
+        }
+    }),
+    Test("latin1 has no bom", () => {
+        Assertions.require(Encoding.Latin1.decode(octets([239, 187, 191])) == "\u{ef}\u{bb}\u{bf}")
+    }),
+    Test("latin1 decoded keys find map entries", () => {
+        table: Map()
+        table["caf\u{e9}"] = 1
+        Assertions.require(table[Encoding.Latin1.decode(octets([99, 97, 102, 233]))] == 1)
+    }),
+    Test("latin1 unrepresentable bmp error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.Latin1.encode("a\u{100}") })
+    }),
+    Test("latin1 unrepresentable supplementary error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.Latin1.encode("\u{1f600}") })
     })
 ]
 tests.freeze()

@@ -1,4 +1,19 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -200,6 +215,91 @@ final class ProtosTextIoFinalConformanceTest {
                 "\ufffda",
                 readAllText(reader, activation),
                 "host replacement output is defined by the descriptor contract, not readText chunk boundaries");
+    }
+
+    @Test
+    void configuredDescriptorsUseTypedOneShotConversionEquivalentToStreaming() throws Exception {
+        ProtosPrelude prelude = core();
+        ProtosActivation activation = prelude.newModuleActivation();
+        ProtosEncodingValue replacement = configured(prelude,
+                ProtosEncodingValue.PortableKind.UTF8,
+                ProtosEncodingValue.DecodingErrorPolicy.REPLACE,
+                ProtosEncodingValue.InitialBomPolicy.CONSUME);
+        ProtosEncodingValue strict = configured(prelude,
+                ProtosEncodingValue.PortableKind.UTF8,
+                ProtosEncodingValue.DecodingErrorPolicy.STRICT,
+                ProtosEncodingValue.InitialBomPolicy.CONSUME);
+
+        int[] illFormed = {0xe1, 0x80, 'A', 0xf0, 0x9f, 0x92};
+        assertEquals("\ufffdA\ufffd", oneShotDecode(replacement, bytes(prelude, illFormed), activation));
+        assertEquals("A\ufffd", oneShotDecode(replacement, bytes(prelude, 'A', 0xe2, 0x82), activation));
+        assertEquals("\ufffd\ufffd\ufffd",
+                oneShotDecode(replacement, bytes(prelude, 0xf0, 0x80, 0x80), activation));
+        assertEquals("\ufffd\ufffd\ufffdB",
+                oneShotDecode(replacement, bytes(prelude, 0xed, 0xa0, 0x80, 'B'), activation));
+        assertEquals("ok\u00e9", oneShotDecode(replacement, bytes(prelude, 'o', 'k', 0xc3, 0xa9), activation));
+        assertOneShotEncodingError(activation,
+                () -> ProtosInvocation.invokeMessage(strict, "decode", List.of(bytes(prelude, illFormed)), activation));
+
+        ProtosEncodingValue wideReplacement = configured(prelude,
+                ProtosEncodingValue.PortableKind.UTF16LE,
+                ProtosEncodingValue.DecodingErrorPolicy.REPLACE,
+                ProtosEncodingValue.InitialBomPolicy.CONSUME);
+        int[] wide = {'A', 0x00, 0x3d, 0xd8, 'B', 0x00, 'C'};
+        String wideOneShot = oneShotDecode(wideReplacement, bytes(prelude, wide), activation);
+        assertEquals("A\ufffdB\ufffd", wideOneShot);
+        ScriptedSource wideSource = new ScriptedSource(activation);
+        wideSource.bytes(wide);
+        wideSource.eof();
+        assertEquals(wideOneShot,
+                readAllText(reader(prelude, activation, wideSource.source, wideReplacement), activation),
+                "one-shot and streaming decoding must agree on the same complete octets");
+
+        ProtosEncodingValue preserve = configured(prelude,
+                ProtosEncodingValue.PortableKind.UTF16BE,
+                ProtosEncodingValue.DecodingErrorPolicy.STRICT,
+                ProtosEncodingValue.InitialBomPolicy.PRESERVE);
+        int[] marked = {0xfe, 0xff, 0x00, 'A', 0xfe, 0xff};
+        assertEquals("\ufeffA\ufeff", oneShotDecode(preserve, bytes(prelude, marked), activation));
+        ScriptedSource markedSource = new ScriptedSource(activation);
+        markedSource.bytes(marked);
+        markedSource.eof();
+        assertEquals("\ufeffA\ufeff",
+                readAllText(reader(prelude, activation, markedSource.source, preserve), activation));
+
+        ProtosEncodingValue host = host(prelude, ProtosEncodingValue.DecodingErrorPolicy.STRICT);
+        for (int repeat = 0; repeat < 2; repeat++) {
+            ProtosBytesValue encoded = assertInstanceOf(ProtosBytesValue.class,
+                    ProtosInvocation.invokeMessage(host, "encode", List.of(new ProtosStringValue("Ab")), activation));
+            assertArrayEquals(new byte[] {0x0e, 'a', 0x0f, 'b'}, encoded.octetSnapshot(),
+                    "every one-shot host encoding uses fresh flow state and its finish octets");
+            assertEquals("Ab", oneShotDecode(host, encoded, activation));
+        }
+        assertEquals("\ufffda", oneShotDecode(
+                host(prelude, ProtosEncodingValue.DecodingErrorPolicy.REPLACE), bytes(prelude, 0xff, 'a'), activation));
+        assertOneShotEncodingError(activation,
+                () -> ProtosInvocation.invokeMessage(host, "decode", List.of(bytes(prelude, 0xff, 'a')), activation));
+    }
+
+    private static ProtosEncodingValue configured(ProtosPrelude prelude,
+            ProtosEncodingValue.PortableKind kind,
+            ProtosEncodingValue.DecodingErrorPolicy errorPolicy,
+            ProtosEncodingValue.InitialBomPolicy bomPolicy) {
+        return ProtosEncodingValue.portableConfiguredForRuntime(
+                prelude.encodingPrototype(), kind, errorPolicy, bomPolicy);
+    }
+
+    private static String oneShotDecode(
+            ProtosEncodingValue encoding, ProtosBytesValue bytes, ProtosActivation activation) {
+        return assertInstanceOf(ProtosStringValue.class,
+                ProtosInvocation.invokeMessage(encoding, "decode", List.of(bytes), activation)).value();
+    }
+
+    private static void assertOneShotEncodingError(ProtosActivation activation, Runnable operation) {
+        ProtosSignalException signal = assertThrows(ProtosSignalException.class, operation::run);
+        assertSame(
+                ProtosCoreErrors.prototype(activation, ProtosCoreErrors.StandardError.ENCODING_ERROR),
+                signal.error().parent().orElseThrow());
     }
 
     private static ProtosPrelude core() throws Exception {

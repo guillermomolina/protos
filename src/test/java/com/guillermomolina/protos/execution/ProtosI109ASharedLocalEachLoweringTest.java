@@ -325,6 +325,20 @@ final class ProtosI109ASharedLocalEachLoweringTest {
                     stringBody);
         }
 
+        // Typed Encoding conversion follows the String kernels and precedes
+        // generic supplied-argument materialization and native execution.
+        String[] encodingBodies = {
+            "ProtosStandardEncodingProtocol.isEncodeBody(body)",
+            "ProtosStandardEncodingProtocol.isDecodeBody(body)"
+        };
+        for (String encodingBody : encodingBodies) {
+            assertEquals(1, occurrences(body, encodingBody), encodingBody);
+            assertTrue(body.indexOf(stringBodies[stringBodies.length - 1]) < body.indexOf(encodingBody),
+                    encodingBody);
+            assertTrue(body.indexOf(encodingBody) < body.indexOf(suppliedArguments),
+                    encodingBody);
+        }
+
         assertTrue(body.indexOf(suppliedArguments) < body.indexOf(continuationCall));
         assertTrue(body.indexOf(continuationCall) < body.indexOf(nativeCall));
         assertTrue(body.endsWith("return " + nativeCall + ";"));

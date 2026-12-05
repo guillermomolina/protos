@@ -144,6 +144,89 @@ final class ProtosPerf025StringProofPreservationTest {
     }
 
     @Test
+    void encodingBodiesUseOwnedCodecNodesOutsideTheGenericNativeBoundary() throws Exception {
+        Path main = Path.of("src/main/java/com/guillermomolina/protos");
+        String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
+        for (String child : java.util.List.of(
+                "@Child private TruffleString.FromByteArrayNode",
+                "@Child private TruffleString.IsValidNode",
+                "@Child private TruffleString.SwitchEncodingNode",
+                "@Child private TruffleString.CopyToByteArrayNode",
+                "@Child private TruffleString.GetCodeRangeNode")) {
+            assertTrue(root.contains(child), child);
+        }
+        int constructor = root.indexOf("ProtosBuiltinCallRootNode(ProtosLanguage language");
+        String construction = root.substring(constructor, root.indexOf("public Object execute(", constructor));
+        int encodeNodes = construction.indexOf("if (ProtosStandardEncodingProtocol.isEncodeBody(body))");
+        int decodeNodes = construction.indexOf("if (ProtosStandardEncodingProtocol.isDecodeBody(body))");
+        assertTrue(encodeNodes >= 0 && decodeNodes > encodeNodes);
+        String encodeCreation = construction.substring(encodeNodes, decodeNodes);
+        assertTrue(encodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
+        assertTrue(encodeCreation.contains("TruffleString.CopyToByteArrayNode.create()"));
+        assertTrue(encodeCreation.contains("TruffleString.GetCodeRangeNode.create()"));
+        assertFalse(encodeCreation.contains("FromByteArrayNode.create()"));
+        String decodeCreation = construction.substring(decodeNodes);
+        assertTrue(decodeCreation.contains("TruffleString.FromByteArrayNode.create()"));
+        assertTrue(decodeCreation.contains("TruffleString.IsValidNode.create()"));
+        assertTrue(decodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
+        assertFalse(decodeCreation.contains("CopyToByteArrayNode.create()"));
+
+        int body = root.indexOf("private Object executeBody(");
+        int structured = root.indexOf("StructuredNativeInvocation.forBodyOrNull(", body);
+        int stringHash = root.indexOf("ProtosStandardHashSupport.isStringHashBody(body)", body);
+        int encode = root.indexOf("ProtosStandardEncodingProtocol.isEncodeBody(body)", body);
+        int decode = root.indexOf("ProtosStandardEncodingProtocol.isDecodeBody(body)", body);
+        int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
+        assertTrue(structured > body && stringHash > structured && encode > stringHash
+                && decode > encode && collectionView > decode);
+        String typed = root.substring(encode, collectionView);
+        assertTrue(typed.contains("ProtosStandardEncodingProtocol.encode(body, activation, count,"));
+        assertTrue(typed.contains("encodingSwitch, encodedToBytes, textCodeRange)"));
+        assertTrue(typed.contains("ProtosStandardEncodingProtocol.decode(activation, count,"));
+        assertTrue(typed.contains("encodedFromBytes, encodedIsValid, encodingSwitch)"));
+        assertFalse(typed.contains("executeNative("));
+        assertFalse(typed.contains("getUncached()"));
+        for (String collectionCall : java.util.List.of(".size()", ".get(", ".toArray()")) {
+            assertFalse(typed.contains(collectionCall), collectionCall);
+        }
+
+        String protocol = Files.readString(main.resolve("execution/protocols/io/ProtosStandardEncodingProtocol.java"));
+        assertFalse(protocol.contains(".value()"));
+        assertFalse(protocol.contains("new ProtosStringValue("));
+        assertFalse(protocol.contains("new ProtosBytesValue("));
+        assertTrue(protocol.contains("encoding.encodeForRuntime(text, ((EncodeBody) body).bytesPrototype,"));
+        assertTrue(protocol.contains("encoding.decodeForRuntime(bytes, fromBytes, isValid, switchEncoding)"));
+
+        String encoding = Files.readString(main.resolve("runtime/io/ProtosEncodingValue.java"));
+        String strict = encoding.substring(
+                encoding.indexOf("private ProtosStringValue decodePortableOwned("),
+                encoding.indexOf("private static ProtosStringValue hostString("));
+        assertTrue(strict.contains("ProtosStringValue.fromOwnedEncodedOctetsForRuntime("));
+        for (String reconstruction : java.util.List.of("new String(", "StringBuilder", "DecodedUnit",
+                "ScalarStep", "preview(", "Character.")) {
+            assertFalse(strict.contains(reconstruction), reconstruction);
+        }
+        int replacement = strict.indexOf("if (decodingErrorPolicy == DecodingErrorPolicy.REPLACE)");
+        assertTrue(replacement > strict.indexOf("ProtosStringValue.fromOwnedEncodedOctetsForRuntime("));
+        String portableEncode = encoding.substring(
+                encoding.indexOf("private byte[] encodePortableOctets("),
+                encoding.indexOf("private byte[] encodeThroughHostCodec("));
+        for (String hostConversion : java.util.List.of(".value()", "CharsetEncoder", "newStreamingEncoderForRuntime",
+                "concatenateEncodedBytes", "charset(")) {
+            assertFalse(portableEncode.contains(hostConversion), hostConversion);
+        }
+        int representable = portableEncode.indexOf("isSupersetOf(TruffleString.CodeRange.BMP)");
+        assertTrue(representable >= 0 && representable < portableEncode.indexOf("switchEncoding.execute("));
+
+        String value = Files.readString(main.resolve("runtime/values/ProtosStringValue.java"));
+        String construct = value.substring(value.indexOf("static ProtosStringValue fromOwnedEncodedOctetsForRuntime("),
+                value.indexOf("public TruffleString textForRuntime()"));
+        assertTrue(construct.indexOf("isValid.execute(encoded, encoding)")
+                < construct.indexOf("switchEncoding.execute(encoded, UTF_32)"));
+        assertFalse(construct.contains("toJavaString"));
+    }
+
+    @Test
     void crossDomainAndDiscoveryCopiesPreserveStringProofMetadata() throws Exception {
         String actor = Files.readString(ACTOR_TRANSFER);
         String parallel = Files.readString(PARALLEL_RUNTIME);

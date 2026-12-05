@@ -1,0 +1,1 @@
+- Optimize one-shot portable Encoding conversions using canonical TruffleString operations and owned byte storage, eliminating intermediate host text, per-scalar allocations and redundant copies while preserving strict decoding, replacement policies, BOM handling and streaming semantics.

@@ -16,6 +16,26 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+octets: (values) => {
+    result: Encoding.Latin1.encode("")
+    index: 0
+    while(index < values.size()) {
+        result.add(values[index])
+        index = index + 1
+    }
+    result
+}
+
+sameOctets: (bytes, values) => {
+    same: bytes.size() == values.size()
+    index: 0
+    while(same && (index < values.size())) {
+        same = bytes[index] == values[index]
+        index = index + 1
+    }
+    same
+}
+
 tests: [
     Test("utf8 encode exact and fresh", () => {
         tool009LegacyCase: () => {
@@ -65,6 +85,66 @@ tests: [
 
             Encoding.UTF8.decode(bytes)
         })
+    }),
+    Test("utf8 exact octets across scalar classes", () => {
+        Assertions.require(sameOctets(Encoding.UTF8.encode(""), []))
+        Assertions.require(sameOctets(Encoding.UTF8.encode("Az"), [65, 122]))
+        Assertions.require(sameOctets(Encoding.UTF8.encode("\u{e9}"), [195, 169]))
+        Assertions.require(sameOctets(Encoding.UTF8.encode("\u{20ac}"), [226, 130, 172]))
+        Assertions.require(sameOctets(Encoding.UTF8.encode("\u{1f600}"), [240, 159, 152, 128]))
+        Assertions.require(sameOctets(Encoding.UTF8.encode("\u{feff}A"), [239, 187, 191, 65]))
+    }),
+    Test("utf8 decode scalar classes", () => {
+        Assertions.require(Encoding.UTF8.decode(octets([])) == "")
+        Assertions.require(Encoding.UTF8.decode(octets([65, 122])) == "Az")
+        Assertions.require(Encoding.UTF8.decode(octets([195, 169, 226, 130, 172, 240, 159, 152, 128])) == "\u{e9}\u{20ac}\u{1f600}")
+    }),
+    Test("utf8 decoded strings are ordinary strings", () => {
+        literal: "k\u{e9}\u{20ac}\u{1f600}"
+        table: Map()
+        table[literal] = 42
+        index: 0
+        while(index < 3) {
+            decoded: Encoding.UTF8.decode(Encoding.UTF8.encode(literal))
+            Assertions.require((decoded == literal) && (decoded === literal))
+            Assertions.require(decoded.hash() == literal.hash())
+            Assertions.require(table[decoded] == 42)
+            index = index + 1
+        }
+    }),
+    Test("utf8 decoded string survives input mutation", () => {
+        bytes: Encoding.UTF8.encode("abc")
+        decoded: Encoding.UTF8.decode(bytes)
+        bytes[0] = 120
+        bytes.add(121)
+        Assertions.require(decoded == "abc")
+        Assertions.require(Encoding.UTF8.decode(bytes) == "xbcy")
+    }),
+    Test("utf8 encode results are independent", () => {
+        first: Encoding.UTF8.encode("ab")
+        second: Encoding.UTF8.encode("ab")
+        first[0] = 122
+        first.add(122)
+        Assertions.require((first !== second) && sameOctets(second, [97, 98]))
+    }),
+    Test("utf8 bom only and repeated bom", () => {
+        Assertions.require(Encoding.UTF8.decode(octets([239, 187, 191])) == "")
+        Assertions.require(Encoding.UTF8.decode(octets([239, 187, 191, 239, 187, 191, 65])) == "\u{feff}A")
+    }),
+    Test("utf8 overlong error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.UTF8.decode(octets([224, 128, 175])) })
+    }),
+    Test("utf8 encoded surrogate error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.UTF8.decode(octets([237, 160, 128])) })
+    }),
+    Test("utf8 out of range scalar error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.UTF8.decode(octets([244, 144, 128, 128])) })
+    }),
+    Test("utf8 stray continuation error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.UTF8.decode(octets([65, 191])) })
+    }),
+    Test("utf8 truncated sequence error", () => {
+        Assertions.signals(EncodingError, () => { Encoding.UTF8.decode(octets([240, 159, 152])) })
     })
 ]
 tests.freeze()
