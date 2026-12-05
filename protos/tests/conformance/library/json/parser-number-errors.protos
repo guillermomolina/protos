@@ -101,6 +101,28 @@ tests: [
             null
         }
         null
+    }),
+    Test("parse rejects numbers whose digit runs end at an invalid octet", () => {
+        JSON: import("std:json/json")
+        for(input in [
+            "1\"", "12.5\"", "1e5\"", "-0\"",
+            "12a", "1.5x", "1e5z", "0b", "-7E", "1.0e", "1E+x",
+            "1.5-", "1e5+", "12-", "1e+-5", "1e-+5", "1.-5", "-+1", "1.5+3",
+            "1.2.3", "12.5.", "0.0.0", "1e2.5",
+            "1e2e3", "1e2E3", "1.5e+2e1", "1E5E", "1ee5"
+        ]) {
+            Assertions.signals(Error, () => { JSON.parse(input) })
+            Assertions.signals(Error, () => { JSON.parse("[" + input + "]") })
+            Assertions.signals(Error, () => { JSON.parse("{\"n\":" + input + "}") })
+            Assertions.signals(Error, () => { JSON.parse("[" + input) })
+            null
+        }
+        large: JSON.parse("[-123456789012345678901234567890.000e-99999999999999999999,1E+99999999999999999999]").value
+        Assertions.require(large[0].value.coefficient == -123456789012345678901234567890000)
+        Assertions.require(large[0].value.exponent == -100000000000000000002)
+        Assertions.require(large[1].value.coefficient == 1)
+        Assertions.require(large[1].value.exponent == 99999999999999999999)
+        null
     })
 ]
 tests.freeze()

@@ -284,6 +284,173 @@ tests: [
             JSON.number = originalNumber
             JSON.array = originalArray
         })
+    }),
+    Test("parse empty short long and escaped strings in every position", () => {
+        JSON: import("std:json/json")
+        Assertions.require(JSON.parse("\"\"").kind == "string")
+        Assertions.require(JSON.parse("\"\"").value == "")
+        Assertions.require(JSON.parse(" \"\" ").value == "")
+        Assertions.require(JSON.parse("[\"\"]").value[0].value == "")
+        Assertions.require(JSON.parse("[\"\",\"\"]").value[1].value == "")
+        Assertions.require(JSON.parse("{\"a\":\"\"}").value["a"].value == "")
+        emptyName: JSON.parse("{\"\":1,\"b\":\"\"}").value
+        Assertions.require(emptyName.size() == 2)
+        Assertions.require(emptyName[""].value.coefficient == 1)
+        Assertions.require(emptyName["b"].value == "")
+
+        long: ""
+        index: 0
+        while(index < 300) {
+            long = long + "abcdefghij"
+            index = index + 1
+        }
+        Assertions.require(JSON.parse("\"x\"").value == "x")
+        Assertions.require(JSON.parse("\"" + long + "\"").value == long)
+        Assertions.require(JSON.parse("{\"" + long + "\":\"" + long + "\"}").value[long].value == long)
+        Assertions.require(JSON.parse("\"雪é終\"").value == "雪é終")
+        Assertions.require(JSON.parse("\"😀𝄞\u{10ffff}\"").value == "😀𝄞\u{10ffff}")
+        // Combining sequences are retained without normalization.
+        combining: JSON.parse("\"e\u{301}\"").value
+        Assertions.require(combining == "e\u{301}")
+        Assertions.require(combining != "é")
+        Assertions.require(JSON.parse("\"e\\u0301\"").value == "e\u{301}")
+
+        Assertions.require(JSON.parse("\"\\nabc\"").value == "\nabc")
+        Assertions.require(JSON.parse("\"ab\\tcd\"").value == "ab\tcd")
+        Assertions.require(JSON.parse("\"abc\\\"\"").value == "abc\"")
+        Assertions.require(JSON.parse("\"\\u0041x\\n\\\\y\\/z\\u00e9雪\\r\\b\\f\\\"\\uD83D\\uDE00\"").value == "Ax\n\\y/zé雪\r\b\f\"😀")
+        mixed: JSON.parse("\"" + long + "\\n" + long + "\\u0041" + long + "\"").value
+        Assertions.require(mixed == long + "\n" + long + "A" + long)
+    }),
+    Test("parse reuses token results across kinds without contamination", () => {
+        JSON: import("std:json/json")
+        long: ""
+        index: 0
+        while(index < 64) {
+            long = long + "0123456789"
+            index = index + 1
+        }
+        source: "[\"\",\"" + long + "\",\"x\",12.5,null,\"\",true,-0,false,\"雪\",{\"k\":\"\",\"\":[1e3,\"y\",-7E-2],\"" + long + "\":null},\"z\"]"
+        values: JSON.parse(source).value
+        Assertions.require(values.size() == 12)
+        Assertions.require(values[0].value == "")
+        Assertions.require(values[1].value == long)
+        Assertions.require(values[2].value == "x")
+        Assertions.require(values[3].value.coefficient == 125)
+        Assertions.require(values[3].value.exponent == -1)
+        Assertions.require(values[4].kind == "null")
+        Assertions.require(values[5].value == "")
+        Assertions.require(values[6].value === true)
+        Assertions.require(values[7].value.coefficient == 0)
+        Assertions.require(values[7].value.exponent == 0)
+        Assertions.require(values[8].value === false)
+        Assertions.require(values[9].value == "雪")
+        object: values[10].value
+        Assertions.require(object.size() == 3)
+        Assertions.require(object["k"].value == "")
+        Assertions.require(object[""].value[0].value.coefficient == 1)
+        Assertions.require(object[""].value[0].value.exponent == 3)
+        Assertions.require(object[""].value[1].value == "y")
+        Assertions.require(object[""].value[2].value.coefficient == -7)
+        Assertions.require(object[""].value[2].value.exponent == -2)
+        Assertions.require(object[long].kind == "null")
+        Assertions.require(values[11].value == "z")
+        Assertions.require(values[0] !== values[5])
+    }),
+    Test("parse selects current string and number constructors with reentrant parse", () => {
+        JSON: import("std:json/json")
+        originalString: JSON.slotValue("string")
+        originalNumber: JSON.slotValue("number")
+        originalArray: JSON.slotValue("array")
+        kinds: Map()
+        firsts: Map()
+        seconds: Map()
+        produced: Map()
+        calls: 0
+        replacementCalls: 0
+        nested: null
+        (() => {
+            JSON.string = (value) => {
+                position: calls
+                calls = calls + 1
+                kinds[position] = "string"
+                firsts[position] = value
+                seconds[position] = null
+                if(value == "a") {
+                    firstString: JSON.slotValue("string")
+                    JSON.string = (nextValue) => {
+                        replacementCalls = replacementCalls + 1
+                        firstString(nextValue)
+                    }
+                }
+                if(value == "reenter") {
+                    nested = JSON.parse("[\"inner\",7,\"\"]")
+                }
+                node: originalString(value)
+                produced[position] = node
+                node
+            }
+            JSON.number = (coefficient, exponent) => {
+                position: calls
+                calls = calls + 1
+                kinds[position] = "number"
+                firsts[position] = coefficient
+                seconds[position] = exponent
+                node: originalNumber(coefficient, exponent)
+                produced[position] = node
+                node
+            }
+            JSON.array = (...nodes) => {
+                position: calls
+                calls = calls + 1
+                kinds[position] = "array"
+                firsts[position] = nodes.size()
+                seconds[position] = null
+                node: originalArray(...nodes)
+                produced[position] = node
+                node
+            }
+            parsed: JSON.parse("[\"a\",1,\"reenter\",2.50e-1,\"\",\"b\"]")
+            expectedKinds: ["string", "number", "string", "string", "number", "string", "array", "number", "string", "string", "array"]
+            expectedFirsts: ["a", 1, "reenter", "inner", 7, "", 3, 250, "", "b", 6]
+            expectedSeconds: [null, 0, null, null, 0, null, null, -3, null, null, null]
+            Assertions.require(calls == 11)
+            Assertions.require(replacementCalls == 5)
+            index: 0
+            while(index < 11) {
+                Assertions.require(kinds[index] == expectedKinds[index])
+                Assertions.require(firsts[index] == expectedFirsts[index])
+                if(expectedSeconds[index] === null) {
+                    Assertions.require(seconds[index] === null)
+                } else {
+                    Assertions.require(seconds[index] == expectedSeconds[index])
+                }
+                index = index + 1
+            }
+            Assertions.require(parsed === produced[10])
+            Assertions.require(nested === produced[6])
+            Assertions.require(parsed.value[0] === produced[0])
+            Assertions.require(parsed.value[1] === produced[1])
+            Assertions.require(parsed.value[2] === produced[2])
+            Assertions.require(parsed.value[3] === produced[7])
+            Assertions.require(parsed.value[4] === produced[8])
+            Assertions.require(parsed.value[5] === produced[9])
+            Assertions.require(nested.value[0] === produced[3])
+            Assertions.require(nested.value[1] === produced[4])
+            Assertions.require(nested.value[2] === produced[5])
+            Assertions.require(parsed.value[2].value == "reenter")
+            Assertions.require(nested.value[0].value == "inner")
+            Assertions.require(nested.value[2].value == "")
+            Assertions.require(parsed.value[3].value.coefficient == 250)
+            Assertions.require(parsed.value[3].value.exponent == -3)
+        }).ensure(() => {
+            JSON.string = originalString
+            JSON.number = originalNumber
+            JSON.array = originalArray
+        })
+        Assertions.require(JSON.slotValue("string") === originalString)
+        Assertions.require(JSON.slotValue("number") === originalNumber)
+        Assertions.require(JSON.slotValue("array") === originalArray)
     })
 ]
 tests.freeze()

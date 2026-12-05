@@ -19,6 +19,26 @@ Characters: import("./Characters.protos")
 Numbers: import("./Numbers.protos")
 TreeParserTokens: import("./TreeParserTokens.protos")
 
+// Array elements accumulate in fixed-capacity blocks; no prefix is copied again.
+BLOCK: 32
+
+// Allocates a fresh Array of `count` null placeholders with logarithmic depth.
+sized: null
+sized = (count) => {
+    result: Array()
+    if(count > 0) {
+        half: sized(count.div(2))
+        result = Array(...half, ...half)
+        if((count % 2) == 1) {
+            result = Array(...result, null)
+        }
+    }
+    result
+}
+
+emptyBlock: sized(BLOCK)
+emptyBlock.freeze()
+
 create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray, selectObject) => {
     parse: (text) => {
         if(String.recognizes(text) == false) { Error().signal() }
@@ -33,6 +53,12 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
         scanString: tokens.slotValue("scanString")
         scanLiteral: tokens.slotValue("scanLiteral")
         scanNumber: tokens.slotValue("scanNumber")
+        // Private to this invocation; scanners overwrite it for every token.
+        tokenResult: {
+            value: null
+            coefficient: 0
+            exponent: 0
+        }
 
         // Required phases deliberately exclude closing delimiters after commas.
         arrayInitial: 0
@@ -50,8 +76,11 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
 
         while(position < limit) {
             // Skip a whole run without a per-octet helper invocation.
-            while(position < limit && (source[position] == 32 || source[position] == 9 || source[position] == 10 || source[position] == 13)) {
-                position = position + 1
+            skipping: true
+            while(skipping && position < limit) {
+                blank: source[position]
+                skipping = blank == 32 || blank == 9 || blank == 10 || blank == 13
+                if(skipping) { position = position + 1 }
             }
             if(position < limit) {
                 if(rootDone) { fail() }
@@ -109,23 +138,37 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
                     position = position + 1
                 } else {
                     if(action == 1) {
-                        token: scanString(source, position, limit)
-                        position = token.next
-                        if(topFrame.entries.containsKey(token.value)) { fail() }
-                        topFrame.pendingName = token.value
+                        position = scanString(source, position, limit, tokenResult)
+                        name: tokenResult.value
+                        if(topFrame.entries.containsKey(name)) { fail() }
+                        topFrame.pendingName = name
                         topFrame.phase = objectColon
                     } else {
                         if(action == 2 || action == 3) {
                             frame: topFrame
                             if(action == 2) {
-                                // Descending levels are consecutive chunks in document order.
-                                materialized: Array()
-                                level: frame.maxLevel
-                                while(level >= 0) {
-                                    if(frame.chunks.containsKey(level)) {
-                                        materialized = Array(...materialized, ...frame.chunks[level])
+                                // Full blocks precede the active block in document order.
+                                materialized: sized(frame.count)
+                                index: 0
+                                blockIndex: 0
+                                while(blockIndex < frame.fullBlocks) {
+                                    block: frame.blocks[blockIndex]
+                                    slot: 0
+                                    while(slot < BLOCK) {
+                                        materialized[index] = block[slot]
+                                        slot = slot + 1
+                                        index = index + 1
                                     }
-                                    level = level - 1
+                                    blockIndex = blockIndex + 1
+                                }
+                                if(frame.activeBlock !== null) {
+                                    block: frame.activeBlock
+                                    slot: 0
+                                    while(slot < frame.activeUsed) {
+                                        materialized[index] = block[slot]
+                                        slot = slot + 1
+                                        index = index + 1
+                                    }
                                 }
                                 node = (selectArray())(...materialized)
                             } else {
@@ -140,8 +183,11 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
                                 topFrame = {
                                     parent: topFrame
                                     phase: arrayInitial
-                                    chunks: Map()
-                                    maxLevel: -1
+                                    blocks: Map()
+                                    activeBlock: null
+                                    fullBlocks: 0
+                                    activeUsed: 0
+                                    count: 0
                                 }
                                 position = position + 1
                             } else {
@@ -155,21 +201,24 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
                                     position = position + 1
                                 } else {
                                     if(octet == 34) {
-                                        token: scanString(source, position, limit)
-                                        position = token.next
-                                        node = (selectString())(token.value)
+                                        position = scanString(source, position, limit, tokenResult)
+                                        node = (selectString())(tokenResult.value)
                                     } else {
                                         if(octet == 45 || (octet >= 48 && octet <= 57)) {
-                                            token: scanNumber(source, position, limit)
-                                            position = token.next
-                                            node = (selectNumber())(token.coefficient, token.exponent)
+                                            position = scanNumber(source, position, limit, tokenResult)
+                                            node = (selectNumber())(tokenResult.coefficient, tokenResult.exponent)
                                         } else {
-                                            token: scanLiteral(source, position, limit)
-                                            position = token.next
-                                            if(token.value === null) {
+                                            literal: scanLiteral(source, position, limit)
+                                            if(literal === null) {
+                                                position = position + 4
                                                 node = (selectNullValue())()
                                             } else {
-                                                node = (selectBoolean())(token.value)
+                                                if(literal) {
+                                                    position = position + 4
+                                                } else {
+                                                    position = position + 5
+                                                }
+                                                node = (selectBoolean())(literal)
                                             }
                                         }
                                     }
@@ -188,17 +237,20 @@ create: (selectNullValue, selectBoolean, selectString, selectNumber, selectArray
                     } else {
                         frame: topFrame
                         if(frame.phase == arrayInitial || frame.phase == arrayValue) {
-                            chunk: Array(node)
-                            level: 0
-                            // Binary carry: the older chunk always precedes the newer chunk.
-                            while(frame.chunks.containsKey(level)) {
-                                left: frame.chunks[level]
-                                frame.chunks.remove(level)
-                                chunk = Array(...left, ...chunk)
-                                level = level + 1
+                            // A new block is allocated only when none is active or it is full.
+                            if(frame.activeBlock === null) {
+                                frame.activeBlock = Array(...emptyBlock)
+                            } else {
+                                if(frame.activeUsed == BLOCK) {
+                                    frame.blocks[frame.fullBlocks] = frame.activeBlock
+                                    frame.fullBlocks = frame.fullBlocks + 1
+                                    frame.activeBlock = Array(...emptyBlock)
+                                    frame.activeUsed = 0
+                                }
                             }
-                            frame.chunks[level] = chunk
-                            if(level > frame.maxLevel) { frame.maxLevel = level }
+                            frame.activeBlock[frame.activeUsed] = node
+                            frame.activeUsed = frame.activeUsed + 1
+                            frame.count = frame.count + 1
                             frame.phase = arraySeparator
                         } else {
                             if(frame.phase != objectValue) { fail() }

@@ -16,18 +16,34 @@
 //! Private stateless complete-token scanners. Positions are UTF-8 octet indices.
 
 create: (fail, hexDigit, appendScalarUtf8, scanNumber) => {
-    scanString: (source, start, limit) => {
+    // Writes the decoded String into `result.value` and answers the position after
+    // the closing quote. `result` belongs exclusively to the calling parse.
+    scanString: (source, start, limit, result) => {
         if(start >= limit || source[start] != 34) { fail() }
         position: start + 1
-        buffer: Encoding.UTF8.encode("")
-        closed: false
-        while(position < limit && closed == false) {
-            octet: source[position]
+        if(position < limit && source[position] == 34) {
+            // The empty String needs neither storage nor decoding.
+            result.value = ""
             position = position + 1
-            if(octet == 34) {
-                closed = true
-            } else {
-                if(octet == 92) {
+        } else {
+            buffer: Encoding.UTF8.encode("")
+            closed: false
+            while(position < limit && closed == false) {
+                octet: source[position]
+                // Ordinary UTF-8 is read once, copied unchanged and consumed once.
+                while(octet >= 32 && octet != 34 && octet != 92) {
+                    buffer.add(octet)
+                    position = position + 1
+                    octet = -1
+                    if(position < limit) { octet = source[position] }
+                }
+                if(octet == 34) {
+                    position = position + 1
+                    closed = true
+                } else {
+                    // End of input or an unescaped control character.
+                    if(octet != 92) { fail() }
+                    position = position + 1
                     if(position >= limit) { fail() }
                     escape: source[position]
                     position = position + 1
@@ -71,41 +87,35 @@ create: (fail, hexDigit, appendScalarUtf8, scanNumber) => {
                         if(decoded < 0) { fail() }
                         buffer.add(decoded)
                     }
-                } else {
-                    if(octet < 32) { fail() }
-                    // Ordinary UTF-8 is copied unchanged; only escapes emit new scalar bytes.
-                    buffer.add(octet)
                 }
             }
+            if(closed == false) { fail() }
+            result.value = Encoding.UTF8.decode(buffer)
         }
-        if(closed == false) { fail() }
-        { value: Encoding.UTF8.decode(buffer); next: position }
+        position
     }
 
+    // Answers the canonical literal value; the caller advances by its spelling length.
     scanLiteral: (source, start, limit) => {
         if(start >= limit) { fail() }
         first: source[start]
         value: null
-        next: start
         if(first == 116) {
             if(start + 4 > limit) { fail() }
             if(source[start + 1] != 114 || source[start + 2] != 117 || source[start + 3] != 101) { fail() }
             value = true
-            next = start + 4
         } else {
             if(first == 102) {
                 if(start + 5 > limit) { fail() }
                 if(source[start + 1] != 97 || source[start + 2] != 108 || source[start + 3] != 115 || source[start + 4] != 101) { fail() }
                 value = false
-                next = start + 5
             } else {
                 if(first != 110 || start + 4 > limit) { fail() }
                 if(source[start + 1] != 117 || source[start + 2] != 108 || source[start + 3] != 108) { fail() }
-                next = start + 4
             }
         }
         // The structural parser checks the next octet in the enclosing grammar.
-        { value: value; next: next }
+        value
     }
 
     {
