@@ -46,7 +46,12 @@ public final class ProtosActorGroupRuntime {
     private LifecycleState lifecycle = LifecycleState.LIVE;
     private int nextSelectionIndex;
     private int nextLocalSelectionIndex;
-    private boolean draining;
+    /** Thread currently owning the drain, or null; guarded by this runtime's monitor. */
+    private Thread drainingThread;
+    /** An additional routing activation arrived during the owned drain; guarded by the monitor. */
+    private boolean drainRequested;
+    /** Operation whose routing callback the drain owner is executing; guarded by the monitor. */
+    private RoutingOperation currentRoutingOperation;
 
     public synchronized UUID groupIdentityForRuntime() {
         return groupIdentity;
@@ -289,16 +294,20 @@ public final class ProtosActorGroupRuntime {
     /** Requeues after known pre-acceptance failure; accepted or uncertain work never comes here. */
     boolean requeueAfterPreacceptFailureForRuntime(RoutingOperation operation) {
         boolean queued;
+        boolean synchronousRetry;
         synchronized (this) {
             if (lifecycle != LifecycleState.LIVE || !activeContains(operation)) {
                 return false;
             }
             queued = !pendingContains(operation);
+            // Only the drain owner's own callback for this exact operation is a synchronous retry;
+            // it must not renew the bounded pass budget.
+            synchronousRetry = drainingThread == Thread.currentThread() && currentRoutingOperation == operation;
             if (queued) {
                 pending.addLast(operation);
             }
         }
-        if (queued) {
+        if (queued && !synchronousRetry) {
             drainPendingForRuntime();
         }
         return true;
@@ -384,48 +393,81 @@ public final class ProtosActorGroupRuntime {
     /**
      * Routes a bounded amount of pending work per drain activation.
      *
-     * <p>The non-reentrant/bounded drain prevents an immediately failing remote route from spinning
-     * forever on one member while still allowing one pass across the currently available routing
-     * set. Further membership/lifecycle/transport events can activate another pass.
+     * <p>One thread owns the drain at a time. Activations arriving while it is owned are retained as
+     * a single request; when the current bounded pass ends, the owner either consumes that request
+     * and starts another bounded pass or releases ownership, atomically under this monitor. A
+     * synchronous pre-acceptance retry by the operation being routed is not an activation, so an
+     * immediately failing route cannot spin forever while every genuine membership, lifecycle,
+     * submission or transport event still yields a further pass.
      */
     private void drainPendingForRuntime() {
-        int budget;
+        long budget;
         synchronized (this) {
-            if (draining || lifecycle != LifecycleState.LIVE) {
+            if (lifecycle != LifecycleState.LIVE) {
+                return;
+            }
+            if (drainingThread != null) {
+                drainRequested = true;
                 return;
             }
             if (pending.isEmpty()) {
                 return;
             }
-            draining = true;
-            budget = Math.max(1, pending.size() * Math.max(1, memberOrder.size()));
+            drainingThread = Thread.currentThread();
+            drainRequested = false;
+            budget = passBudgetLocked();
         }
+        boolean owned = true;
         try {
-            while (budget-- > 0) {
-                RoutingOperation operation;
-                Member selected;
+            while (true) {
+                RoutingOperation operation = null;
+                Member selected = null;
                 synchronized (this) {
-                    if (lifecycle != LifecycleState.LIVE) {
+                    currentRoutingOperation = null;
+                    if (lifecycle == LifecycleState.LIVE && budget > 0) {
+                        operation = pending.peekFirst();
+                        if (operation != null) {
+                            selected = selectEligibleMemberLocked();
+                        }
+                    }
+                    if (selected != null) {
+                        pending.removeFirst();
+                        currentRoutingOperation = operation;
+                        budget--;
+                    } else if (lifecycle == LifecycleState.LIVE && !pending.isEmpty() && drainRequested) {
+                        drainRequested = false;
+                        budget = passBudgetLocked();
+                        continue;
+                    } else {
+                        releaseDrainLocked();
+                        owned = false;
                         return;
                     }
-                    operation = pending.peekFirst();
-                    if (operation == null) {
-                        return;
-                    }
-                    selected = selectEligibleMemberLocked();
-                    if (selected == null) {
-                        return;
-                    }
-                    pending.removeFirst();
                 }
                 // Group monitor is deliberately not held while entering Actor admission/transport.
                 operation.routeToForRuntime(selected.reference);
             }
         } finally {
-            synchronized (this) {
-                draining = false;
+            if (owned) {
+                synchronized (this) {
+                    if (drainingThread == Thread.currentThread()) {
+                        releaseDrainLocked();
+                    }
+                }
             }
         }
+    }
+
+    /** One pass across the current pending/routing set; caller holds the monitor. */
+    private long passBudgetLocked() {
+        return Math.max(1L, (long) pending.size() * Math.max(1, memberOrder.size()));
+    }
+
+    /** Clears drain ownership state; caller holds the monitor and owns the drain. */
+    private void releaseDrainLocked() {
+        currentRoutingOperation = null;
+        drainRequested = false;
+        drainingThread = null;
     }
 
     /** Ends this Group identity without stopping members or revoking already accepted Actor work. */

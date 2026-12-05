@@ -21,10 +21,15 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 final class ProtosActorGroupRoutingTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+    /** Failure-guard bound for latch waits and worker joins; never an ordering mechanism. */
+    private static final long GUARD_SECONDS = 10;
 
     @Test
     void groupIdentitySurvivesEmptyAndCompletelyReplacedMembership() {
@@ -123,16 +128,48 @@ final class ProtosActorGroupRoutingTest {
         private final String name;
         private final java.util.List<String> log;
         private final boolean equalToAll;
+        private final RoutingProbe probe;
+        private final RouteCallback callback;
+        private final AtomicInteger routes = new AtomicInteger();
 
         RecordingOperation(String name, java.util.List<String> log, boolean equalToAll) {
+            this(name, log, equalToAll, null, null);
+        }
+
+        RecordingOperation(
+                String name,
+                java.util.List<String> log,
+                boolean equalToAll,
+                RoutingProbe probe,
+                RouteCallback callback) {
             this.name = name;
             this.log = log;
             this.equalToAll = equalToAll;
+            this.probe = probe;
+            this.callback = callback;
+        }
+
+        int routeCount() {
+            return routes.get();
         }
 
         @Override
         public void routeToForRuntime(ProtosActorRefValue member) {
+            int attempt = routes.incrementAndGet();
             log.add(name + ":route");
+            if (probe == null) {
+                return;
+            }
+            probe.enter();
+            try {
+                if (callback != null) {
+                    callback.onRoute(this, member, attempt);
+                }
+            } catch (Throwable t) {
+                probe.fail(t);
+            } finally {
+                probe.exit();
+            }
         }
 
         @Override
@@ -342,6 +379,387 @@ final class ProtosActorGroupRoutingTest {
         group.submitRoutingForRuntime(late);
         assertEquals(java.util.List.of("late:terminated"), log);
         assertFalse(group.cancelRoutingBeforeAcceptanceForRuntime(late));
+        assertEquals(0, group.pendingOperationCountForTesting());
+    }
+
+    @FunctionalInterface
+    private interface RouteCallback {
+        void onRoute(RecordingOperation operation, ProtosActorRefValue member, int attempt)
+                throws Exception;
+    }
+
+    /** Observes routing callbacks: monitor not held, no overlap, and failures inside callbacks. */
+    private static final class RoutingProbe {
+        private final ProtosActorGroupRuntime group;
+        private final AtomicInteger inFlight = new AtomicInteger();
+        private final AtomicInteger maxInFlight = new AtomicInteger();
+        private final java.util.List<Throwable> failures =
+                java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+        RoutingProbe(ProtosActorGroupRuntime group) {
+            this.group = group;
+        }
+
+        void enter() {
+            if (Thread.holdsLock(group)) {
+                fail(new AssertionError("routing callback entered while holding the Group monitor"));
+            }
+            maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+        }
+
+        void exit() {
+            inFlight.decrementAndGet();
+        }
+
+        void fail(Throwable failure) {
+            failures.add(failure);
+        }
+
+        void assertClean() {
+            synchronized (failures) {
+                if (!failures.isEmpty()) {
+                    AssertionError error = new AssertionError("routing callback failure");
+                    for (Throwable failure : failures) {
+                        error.addSuppressed(failure);
+                    }
+                    throw error;
+                }
+            }
+            assertEquals(0, inFlight.get());
+            assertTrue(maxInFlight.get() <= 1, "routing callbacks overlapped for one Group");
+        }
+    }
+
+    /** Test thread whose failure is rethrown on the JUnit thread. */
+    private static final class Worker {
+        private final Thread thread;
+        private volatile Throwable failure;
+
+        Worker(String name, ThrowingRunnable body) {
+            thread =
+                    new Thread(
+                            () -> {
+                                try {
+                                    body.run();
+                                } catch (Throwable t) {
+                                    failure = t;
+                                }
+                            },
+                            name);
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void join() throws Exception {
+            thread.join(TimeUnit.SECONDS.toMillis(GUARD_SECONDS));
+            assertFalse(thread.isAlive(), thread.getName() + " did not finish");
+            if (failure != null) {
+                throw new AssertionError(thread.getName() + " failed", failure);
+            }
+        }
+
+        void joinQuietly() throws InterruptedException {
+            thread.join(TimeUnit.SECONDS.toMillis(GUARD_SECONDS));
+        }
+    }
+
+    @FunctionalInterface
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    private static void await(CountDownLatch latch, String what) throws InterruptedException {
+        assertTrue(latch.await(GUARD_SECONDS, TimeUnit.SECONDS), "timed out waiting for " + what);
+    }
+
+    /** Callback that blocks on its first attempt until released. */
+    private static RouteCallback blockFirst(CountDownLatch entered, CountDownLatch release) {
+        return (operation, member, attempt) -> {
+            if (attempt == 1) {
+                entered.countDown();
+                if (!release.await(GUARD_SECONDS, TimeUnit.SECONDS)) {
+                    throw new AssertionError("blocked routing callback was never released");
+                }
+            }
+        };
+    }
+
+    private static java.util.List<String> syncLog() {
+        return java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+    }
+
+    @Test
+    void routingSubmittedDuringDrainDoesNotRemainPending() {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        RecordingOperation second = new RecordingOperation("second", log, false, probe, null);
+        RecordingOperation first =
+                new RecordingOperation(
+                        "first", log, false, probe,
+                        (operation, member, attempt) -> group.submitRoutingForRuntime(second));
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        group.submitRoutingForRuntime(first);
+
+        probe.assertClean();
+        assertEquals(1, first.routeCount());
+        assertEquals(1, second.routeCount());
+        assertEquals(0, group.pendingOperationCountForTesting());
+    }
+
+    @Test
+    void concurrentSubmissionDuringFinalRoutingCallbackDoesNotRemainPending() throws Exception {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingOperation first =
+                new RecordingOperation("first", log, false, probe, blockFirst(entered, release));
+        RecordingOperation second = new RecordingOperation("second", log, false, probe, null);
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        Worker drainer = null;
+        Worker submitter = null;
+        try {
+            drainer = new Worker("drainer", () -> group.submitRoutingForRuntime(first));
+            await(entered, "first routing callback");
+            // Budget of the only pass (one operation, one member) is consumed now.
+            submitter = new Worker("submitter", () -> group.submitRoutingForRuntime(second));
+            submitter.join();
+            assertEquals(0, second.routeCount());
+            assertEquals(1, group.pendingOperationCountForTesting());
+        } finally {
+            release.countDown();
+            if (drainer != null) {
+                drainer.joinQuietly();
+            }
+            if (submitter != null) {
+                submitter.joinQuietly();
+            }
+        }
+        drainer.join();
+
+        probe.assertClean();
+        assertEquals(1, first.routeCount());
+        assertEquals(1, second.routeCount());
+        assertEquals(0, group.pendingOperationCountForTesting());
+    }
+
+    @Test
+    void readyNotificationDuringDrainIsNotLost() {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        ProtosActor ready = readyActor();
+        ProtosActor initializing = new ProtosActor(actorRefPrototype());
+        assertTrue(group.addMemberForRuntime(ready));
+        assertTrue(group.addMemberForRuntime(initializing));
+        int ceiling = 6;
+        // Initial pass budget: one operation times two members.
+        int initialBudget = 2;
+        AtomicInteger reachedInitializing = new AtomicInteger();
+        RecordingOperation operation =
+                new RecordingOperation(
+                        "op", log, false, probe,
+                        (self, member, attempt) -> {
+                            if (attempt > ceiling) {
+                                throw new AssertionError("routing spun: attempt " + attempt);
+                            }
+                            if (member.incarnationIdentityForRuntime()
+                                    == initializing.incarnationIdentityForRuntime()) {
+                                reachedInitializing.incrementAndGet();
+                                return;
+                            }
+                            if (attempt == initialBudget) {
+                                // Out of pending: the READY notification must be retained.
+                                assertTrue(
+                                        initializing.completeInitialization(
+                                                new ProtosObjectValue(ProtosObjectValue.rootObject())));
+                            }
+                            assertTrue(group.requeueAfterPreacceptFailureForRuntime(self));
+                        });
+
+        group.submitRoutingForRuntime(operation);
+
+        probe.assertClean();
+        assertEquals(1, reachedInitializing.get());
+        assertTrue(operation.routeCount() > initialBudget);
+        assertTrue(operation.routeCount() <= ceiling);
+        assertEquals(0, group.pendingOperationCountForTesting());
+        group.operationFinishedForRuntime(operation);
+        assertTrue(group.markTerminatedForRuntime());
+        assertFalse(log.contains("op:terminated"));
+    }
+
+    @Test
+    void synchronousPreacceptRequeueDoesNotRenewDrainBudget() {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        AtomicInteger allowed = new AtomicInteger(1);
+        RecordingOperation operation =
+                new RecordingOperation(
+                        "op", log, false, probe,
+                        (self, member, attempt) -> {
+                            if (attempt > allowed.get()) {
+                                throw new AssertionError("unexpected routing attempt " + attempt);
+                            }
+                            assertTrue(group.requeueAfterPreacceptFailureForRuntime(self));
+                        });
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        group.submitRoutingForRuntime(operation);
+        probe.assertClean();
+        assertEquals(1, operation.routeCount());
+        assertEquals(1, group.pendingOperationCountForTesting());
+
+        // A genuine membership event allows exactly one more bounded pass (one op, two members).
+        allowed.set(3);
+        assertTrue(group.addMemberForRuntime(readyActor()));
+        probe.assertClean();
+        assertEquals(3, operation.routeCount());
+        assertEquals(1, group.pendingOperationCountForTesting());
+
+        assertTrue(group.cancelRoutingBeforeAcceptanceForRuntime(operation));
+        group.operationFinishedForRuntime(operation);
+        assertEquals(0, group.pendingOperationCountForTesting());
+        assertEquals(3, operation.routeCount());
+    }
+
+    @Test
+    void concurrentPreacceptRequeueRequestsAnotherPass() throws Exception {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingOperation operation =
+                new RecordingOperation("op", log, false, probe, blockFirst(entered, release));
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        Worker drainer = null;
+        Worker requeuer = null;
+        try {
+            drainer = new Worker("drainer", () -> group.submitRoutingForRuntime(operation));
+            await(entered, "first routing callback");
+            requeuer =
+                    new Worker(
+                            "requeuer",
+                            () -> assertTrue(group.requeueAfterPreacceptFailureForRuntime(operation)));
+            requeuer.join();
+            assertEquals(1, operation.routeCount());
+            assertEquals(1, group.pendingOperationCountForTesting());
+        } finally {
+            release.countDown();
+            if (drainer != null) {
+                drainer.joinQuietly();
+            }
+            if (requeuer != null) {
+                requeuer.joinQuietly();
+            }
+        }
+        drainer.join();
+
+        probe.assertClean();
+        assertEquals(2, operation.routeCount());
+        assertEquals(0, group.pendingOperationCountForTesting());
+    }
+
+    @Test
+    void requeueOfDifferentOperationDuringCallbackIsNotSuppressed() {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        RecordingOperation first = new RecordingOperation("first", log, false, probe, null);
+        RecordingOperation second =
+                new RecordingOperation(
+                        "second", log, false, probe,
+                        (self, member, attempt) ->
+                                assertTrue(group.requeueAfterPreacceptFailureForRuntime(first)));
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        group.submitRoutingForRuntime(first);
+        assertEquals(1, first.routeCount());
+        assertEquals(0, group.pendingOperationCountForTesting());
+
+        group.submitRoutingForRuntime(second);
+
+        probe.assertClean();
+        assertEquals(1, second.routeCount());
+        assertEquals(2, first.routeCount());
+        assertEquals(0, group.pendingOperationCountForTesting());
+    }
+
+    @Test
+    void terminationDuringDrainDiscardsDeferredActivation() throws Exception {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingOperation first =
+                new RecordingOperation("first", log, false, probe, blockFirst(entered, release));
+        RecordingOperation second = new RecordingOperation("second", log, false, probe, null);
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        Worker drainer = null;
+        try {
+            drainer = new Worker("drainer", () -> group.submitRoutingForRuntime(first));
+            await(entered, "first routing callback");
+            group.submitRoutingForRuntime(second);
+            assertEquals(1, group.pendingOperationCountForTesting());
+            assertTrue(group.markTerminatedForRuntime());
+        } finally {
+            release.countDown();
+            if (drainer != null) {
+                drainer.joinQuietly();
+            }
+        }
+        drainer.join();
+
+        probe.assertClean();
+        assertEquals(0, second.routeCount());
+        assertEquals(1, java.util.Collections.frequency(log, "second:terminated"));
+        assertEquals(0, group.pendingOperationCountForTesting());
+        assertEquals(ProtosActorGroupRuntime.LifecycleState.TERMINATED, group.lifecycleState());
+        assertFalse(group.markTerminatedForRuntime());
+        assertFalse(group.requeueAfterPreacceptFailureForRuntime(second));
+        assertEquals(0, second.routeCount());
+    }
+
+    @Test
+    void cancellationDuringDrainDoesNotResurrectPendingOperation() throws Exception {
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        RoutingProbe probe = new RoutingProbe(group);
+        java.util.List<String> log = syncLog();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        RecordingOperation first =
+                new RecordingOperation("first", log, false, probe, blockFirst(entered, release));
+        RecordingOperation second = new RecordingOperation("second", log, false, probe, null);
+        assertTrue(group.addMemberForRuntime(readyActor()));
+
+        Worker drainer = null;
+        try {
+            drainer = new Worker("drainer", () -> group.submitRoutingForRuntime(first));
+            await(entered, "first routing callback");
+            group.submitRoutingForRuntime(second);
+            assertTrue(group.cancelRoutingBeforeAcceptanceForRuntime(second));
+            group.operationFinishedForRuntime(second);
+            assertEquals(0, group.pendingOperationCountForTesting());
+        } finally {
+            release.countDown();
+            if (drainer != null) {
+                drainer.joinQuietly();
+            }
+        }
+        drainer.join();
+
+        probe.assertClean();
+        assertEquals(1, first.routeCount());
+        assertEquals(0, second.routeCount());
         assertEquals(0, group.pendingOperationCountForTesting());
     }
 
