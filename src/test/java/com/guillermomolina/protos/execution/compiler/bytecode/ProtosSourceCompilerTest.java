@@ -37,6 +37,19 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ProtosSourceCompilerTest {
+
+    private static ProtosSourceCompiler sourceCompiler() {
+        return new ProtosSourceCompiler();
+    }
+
+    static ProtosBytecodeRootNode compileSurfaceForTesting(
+            Source source,
+            ProtosLanguage language,
+            com.guillermomolina.protos.parser.ast.SurfaceSequence surface) {
+        return (ProtosBytecodeRootNode) sourceCompiler()
+                .compileSurface(source, language, surface)
+                .getRootNode();
+    }
     @Test
     void compilesCompleteSourceThroughParserCanonicalizerAndBytecodeLowerer() {
         Object result = compileAndCall("1\n2");
@@ -78,7 +91,7 @@ class ProtosSourceCompilerTest {
                                                             "source-compiler-invalid.protos")
                                                     .mimeType(ProtosLanguage.MIME_TYPE)
                                                     .build();
-                                    return new ProtosSourceCompiler()
+                                    return sourceCompiler()
                                             .compileFor(context, source);
                                 }));
     }
@@ -111,7 +124,7 @@ class ProtosSourceCompilerTest {
                                                     "source-compiler-closure.protos")
                                             .mimeType(ProtosLanguage.MIME_TYPE)
                                             .build();
-                            return new ProtosSourceCompiler()
+                            return sourceCompiler()
                                     .compileFor(ProtosLanguageContext.current(), source)
                                     .call(prelude.newModuleActivation());
                         });
@@ -132,7 +145,7 @@ class ProtosSourceCompilerTest {
                                             "source-compiler-test.protos")
                                     .mimeType(ProtosLanguage.MIME_TYPE)
                                     .build();
-                    return new ProtosSourceCompiler()
+                    return sourceCompiler()
                             .compileFor(context, source)
                             .call(activation);
                 });

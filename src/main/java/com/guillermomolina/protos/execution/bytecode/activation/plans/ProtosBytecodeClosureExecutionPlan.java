@@ -73,6 +73,12 @@ final class ProtosBytecodeClosureExecutionPlan {
     private final ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata;
     private final java.util.List<String> capturedCellNames;
     private final java.util.List<Integer> creatorCellIndices;
+    /*
+     * The prepared code member this plan was rebuilt from, or null for a plan
+     * lowered from its canonical definition. A rebuilt plan has neither a
+     * canonical definition nor a binding analysis.
+     */
+    private final ProtosPreparedCode.Member preparedMember;
 
     ProtosBytecodeClosureExecutionPlan(
             CanonicalClosure definition,
@@ -217,6 +223,48 @@ final class ProtosBytecodeClosureExecutionPlan {
                 ProtosClosureExecutionPlan.DefinitionMetadata.fromCanonical(definition);
         this.capturedCellNames = capturedCellNames(definition, bindingAnalysis);
         this.creatorCellIndices = creatorCellIndices(definition, bindingAnalysis);
+        this.preparedMember = null;
+    }
+
+    /**
+     * A plan of prepared code rebuilt in {@code language}: every static fact
+     * was prepared when the code was written, so nothing is analyzed,
+     * canonicalized or lowered here. {@code activationRoot} belongs to a group
+     * whose creation has completed.
+     */
+    ProtosBytecodeClosureExecutionPlan(
+            ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata,
+            java.util.List<String> capturedCellNames,
+            java.util.List<Integer> creatorCellIndices,
+            ProtosLanguage language,
+            Source source,
+            ProtosBytecodeRootNode activationRoot,
+            boolean mayObserveReturnHome,
+            ProtosPreparedCode.Member preparedMember) {
+        this.definition = null;
+        this.bindingAnalysis = null;
+        this.language = Objects.requireNonNull(language, "language");
+        this.source = Objects.requireNonNull(source, "source");
+        this.definitionMetadata =
+                Objects.requireNonNull(definitionMetadata, "definitionMetadata");
+        java.util.List<ProtosClosureExecutionPlan.DefinitionMetadata.Parameter> parameters =
+                definitionMetadata.parameters();
+        for (int index = 0; index < parameters.size(); index++) {
+            if (parameters.get(index).rest() && index != parameters.size() - 1) {
+                throw new IllegalArgumentException("rest parameter must be trailing");
+            }
+        }
+        this.capturedCellNames = java.util.List.copyOf(capturedCellNames);
+        this.creatorCellIndices = java.util.List.copyOf(creatorCellIndices);
+        this.activationRoot = Objects.requireNonNull(activationRoot, "activationRoot");
+        this.activationTarget = activationRoot.getCallTarget();
+        this.mayObserveReturnHome = mayObserveReturnHome;
+        this.preparedMember = Objects.requireNonNull(preparedMember, "preparedMember");
+    }
+
+    /** The prepared code member of a rebuilt plan, or null for a lowered plan. */
+    ProtosPreparedCode.Member preparedMember() {
+        return preparedMember;
     }
 
     CanonicalClosure definition() {
@@ -275,6 +323,10 @@ final class ProtosBytecodeClosureExecutionPlan {
     ProtosBytecodeClosureExecutionPlan rebuildForLanguage(
             CanonicalClosure newDefinition,
             ProtosLanguage newLanguage) {
+        if (preparedMember != null) {
+            throw new IllegalStateException(
+                    "a prepared plan is projected from its prepared code, never lowered");
+        }
         CanonicalClosure requiredDefinition =
                 Objects.requireNonNull(newDefinition, "newDefinition");
         CanonicalBindingAnalysis analysisForDefinition =
@@ -306,18 +358,18 @@ final class ProtosBytecodeClosureExecutionPlan {
     }
 
     void bind(ProtosActivation activation) {
-        bindParameters(definition, activation);
+        bindParameters(definitionMetadata.parameters(), activation);
     }
 
-    static void bindParameters(
-            CanonicalClosure definition,
+    private static void bindParameters(
+            java.util.List<ProtosClosureExecutionPlan.DefinitionMetadata.Parameter> parameters,
             ProtosActivation activation) {
-        Objects.requireNonNull(definition, "definition");
+        Objects.requireNonNull(parameters, "parameters");
         Objects.requireNonNull(activation, "activation");
-        java.util.List<CanonicalParameter> parameters = definition.parameters();
         for (int parameterIndex = 0; parameterIndex < parameters.size(); parameterIndex++) {
-            CanonicalParameter parameter = parameters.get(parameterIndex);
-            if (parameter.defaultValue().isPresent()) {
+            ProtosClosureExecutionPlan.DefinitionMetadata.Parameter parameter =
+                    parameters.get(parameterIndex);
+            if (parameter.hasDefault()) {
                 throw new UnsupportedOperationException(
                         "PERF006-B2C3B2 direct Java bind helper does not execute default expressions");
             }
@@ -333,7 +385,8 @@ final class ProtosBytecodeClosureExecutionPlan {
 
         int suppliedIndex = 0;
         for (int parameterIndex = 0; parameterIndex < parameters.size(); parameterIndex++) {
-            CanonicalParameter parameter = parameters.get(parameterIndex);
+            ProtosClosureExecutionPlan.DefinitionMetadata.Parameter parameter =
+                    parameters.get(parameterIndex);
             if (parameter.rest()) {
                 ProtosArrayValue rest =
                         prelude.newFrozenArray(

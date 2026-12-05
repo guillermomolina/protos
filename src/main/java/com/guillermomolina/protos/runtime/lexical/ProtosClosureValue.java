@@ -339,7 +339,9 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      * definition metadata is exactly the instance prepared with that plan,
      * while the lexical environment, receiver, homes, Prelude and module
      * origin belong to this Closure alone. The plan's canonical definition is
-     * retained only for ordinary rematerialization in another Context.
+     * retained only for ordinary rematerialization in another Context; a plan
+     * rebuilt from prepared code has none, and the Closure is still a source
+     * Closure through its metadata.
      */
     public static ProtosClosureValue fromPreparedPlan(
             ProtosClosureExecutionPlan executionPlan,

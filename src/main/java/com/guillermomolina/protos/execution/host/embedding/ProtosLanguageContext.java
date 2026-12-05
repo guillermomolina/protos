@@ -48,6 +48,13 @@ final class ProtosLanguageContext {
     private final ConcurrentMap<ProtosClosureExecutionPlan, ProtosClosureExecutionPlan>
             sharedBytecodeExecutionPlans = new ConcurrentHashMap<>();
     /*
+     * The groups of each prepared code rebuilt for this Context, keyed by the
+     * identity of the admitted prepared code. Owned by this Context only and
+     * consulted only on a projection miss; guarded by this Context's monitor.
+     */
+    private final Map<ProtosPreparedCode, ProtosPreparedCode.LocalGroups> preparedCodeGroups =
+            new java.util.IdentityHashMap<>();
+    /*
      * I115 (builtin call targets): one stable ProtosBuiltinCallRootNode
      * CallTarget per native body, keyed by body identity, never shared between
      * Contexts. Native bodies do not override equals, so the key is identity.
@@ -497,11 +504,7 @@ final class ProtosLanguageContext {
     ProtosClosureExecutionPlan bytecodeExecutionPlanForEnteredClosure(
             ProtosClosureValue closure, ProtosClosureExecutionPlan template) {
         Objects.requireNonNull(closure, "closure");
-        return bytecodeExecutionPlanForDefinition(
-                Objects.requireNonNull(
-                        closure.definition(),
-                        "entered Closure definition"),
-                template);
+        return bytecodeExecutionPlanForDefinition(closure.definition(), template);
     }
 
     /**
@@ -512,10 +515,13 @@ final class ProtosLanguageContext {
      * The executable projection remains keyed by the semantic template inside this exact
      * ProtosLanguageContext, preserving PLAT001's one-Context-per-hosted-Process ownership while
      * allowing all P carriers of that Process to share the same executable projection.
+     *
+     * <p>A template rebuilt from prepared code has no canonical definition ({@code definition}
+     * is then null): its projection is the plan of the same prepared member in this Context's
+     * rebuilt groups, and nothing is lowered.
      */
     ProtosClosureExecutionPlan bytecodeExecutionPlanForDefinition(
             CanonicalClosure definition, ProtosClosureExecutionPlan template) {
-        Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(template, "template");
 
         ProtosClosureExecutionPlan existing = existingBytecodeExecutionPlan(template);
@@ -540,14 +546,29 @@ final class ProtosLanguageContext {
             return existing;
         }
 
+        ProtosPreparedCode.Member prepared = template.preparedMemberOrNull();
         /*
          * The projection is lowered for this destination Context's language instance. PLAT067-B:
          * there is one lowering for every Context, so no compilation profile is part of the key.
+         * Prepared code is rebuilt instead; a failure to rebuild it never falls back to lowering.
          */
         ProtosClosureExecutionPlan rebuilt =
-                template.rebuildBytecodeForLanguage(definition, language);
+                prepared != null
+                        ? preparedCodeGroups(prepared.code()).plan(prepared)
+                        : template.rebuildBytecodeForLanguage(
+                                Objects.requireNonNull(definition, "definition"), language);
         sharedBytecodeExecutionPlans.put(template, rebuilt);
         return rebuilt;
+    }
+
+    /**
+     * The groups of {@code code} rebuilt for this Context, created on first use. Never shared
+     * with another Context, also of the same Engine.
+     */
+    @TruffleBoundary
+    synchronized ProtosPreparedCode.LocalGroups preparedCodeGroups(ProtosPreparedCode code) {
+        Objects.requireNonNull(code, "code");
+        return preparedCodeGroups.computeIfAbsent(code, admitted -> admitted.newLocalGroups(language));
     }
 
     int projectedBytecodeExecutionPlanCountForTesting() {

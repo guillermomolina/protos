@@ -499,8 +499,9 @@ public final class ProtosParallelRuntime {
             }
             if(v instanceof ProtosClosureValue x){
                 java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer=null;
+                // A prepared-code template has no canonical definition; its projection is rebuilt.
                 CanonicalClosure definition=x.definition();
-                if(definition!=null){
+                if(x.hasSourceDefinitionForRuntime()){
                     rematerializer=x.executionPlanRematerializerForParallelRuntime().orElseGet(
                             ()->x.executionPlan()
                                     .<java.util.function.Supplier<ProtosClosureExecutionPlan>>map(

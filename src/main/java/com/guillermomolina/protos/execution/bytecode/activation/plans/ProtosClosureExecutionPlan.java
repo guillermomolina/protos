@@ -75,6 +75,11 @@ public final class ProtosClosureExecutionPlan {
             return new DefinitionMetadata(definition.span(), List.of(parameters));
         }
 
+        /** The description of a definition read from prepared code. */
+        static DefinitionMetadata prepared(SourceSpan span, List<Parameter> parameters) {
+            return new DefinitionMetadata(span, parameters);
+        }
+
         public SourceSpan span() {
             return span;
         }
@@ -172,6 +177,38 @@ public final class ProtosClosureExecutionPlan {
                         mayObserveReturnHome));
     }
 
+    /**
+     * A plan rebuilt from prepared code, around the root of a group whose
+     * creation has completed. It holds no canonical definition or binding
+     * analysis; its projection into another Context goes through that
+     * Context's rebuilt groups of the same prepared code.
+     */
+    static ProtosClosureExecutionPlan prepared(
+            DefinitionMetadata definitionMetadata,
+            List<String> capturedCellNames,
+            List<Integer> creatorCellIndices,
+            ProtosLanguage language,
+            Source source,
+            ProtosBytecodeRootNode bodyRoot,
+            boolean mayObserveReturnHome,
+            ProtosPreparedCode.Member preparedMember) {
+        return new ProtosClosureExecutionPlan(
+                new ProtosBytecodeClosureExecutionPlan(
+                        definitionMetadata,
+                        capturedCellNames,
+                        creatorCellIndices,
+                        language,
+                        source,
+                        bodyRoot,
+                        mayObserveReturnHome,
+                        preparedMember));
+    }
+
+    /** The prepared code member of a rebuilt plan; null for a plan lowered from its definition. */
+    ProtosPreparedCode.Member preparedMemberOrNull() {
+        return bytecodePlan.preparedMember();
+    }
+
     CanonicalBindingAnalysis bytecodeBindingAnalysisForTesting() {
         return bytecodePlan.bindingAnalysisForTesting();
     }
@@ -234,7 +271,8 @@ public final class ProtosClosureExecutionPlan {
      * from. A stored fact; nothing is recomputed or reanalyzed. Kept for the
      * ordinary rematerialization of a plan in another Context; signature,
      * source and capture facts are read from {@link
-     * #definitionMetadataForRuntime()} instead.
+     * #definitionMetadataForRuntime()} instead. Null for a plan rebuilt from
+     * prepared code.
      */
     public CanonicalClosure definitionForRuntime() {
         return bytecodePlan.definition();
