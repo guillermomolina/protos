@@ -15,7 +15,8 @@
 
 // Motivating workload of D276-L2-R1: extracting already-decoded archive
 // entries under one destination directory with portable Path admission,
-// nested directory creation and exclusive file creation. No archive format,
+// nested directory creation, exclusive file creation and preservation
+// of explicit entry timestamps. No archive format,
 // compression or checksum is implemented here: entries are synthetic records.
 // The host prepares outside-link, a symbolic link to a directory outside the
 // grant. Prints "ok".
@@ -26,10 +27,17 @@ Paths: import("std:io/paths")
 
 fs: filesystem
 
-entry: (name, text) => {
+entry: (
+    name,
+    text,
+    accessedEpochNanoseconds: null,
+    modifiedEpochNanoseconds: null
+) => {
     record: {
         name: name
         data: Encoding.UTF8.encode(text)
+        accessedEpochNanoseconds: accessedEpochNanoseconds
+        modifiedEpochNanoseconds: modifiedEpochNanoseconds
     }
     record.freeze()
 }
@@ -55,7 +63,30 @@ extractOne: (destination, item, remaining) => {
         target: Paths.join(destination, relative)
         written: Error.handle(() => {
             Files.createDirectories(fs, Paths.parent(target)).value()
-            Files.writeNewBytes(fs, target, item.data).value()
+            if(item.modifiedEpochNanoseconds === null) {
+                Files.writeNewBytes(fs, target, item.data).value()
+            } else {
+                // Preserve timestamps on the exact exclusively acquired
+                // resource, without resolving its pathname again.
+                file: fs.open(
+                    target,
+                    read: false,
+                    write: true,
+                    createNew: true
+                ).value()
+                (() => {
+                    file.write(item.data).value()
+                    Assertions.require(
+                        Files.setTimes(
+                            file,
+                            item.accessedEpochNanoseconds,
+                            item.modifiedEpochNanoseconds
+                        ).value() === file
+                    )
+                }).ensure(() => {
+                    file.close().value()
+                })
+            }
             true
         }, (failure) => {
             // Only filesystem failures are conflicts; anything else propagates.
@@ -86,9 +117,24 @@ extract: (destination, items, maxBytes) => {
 }
 
 items: Array(
-    entry("readme.txt", "hello"),
-    entry("docs/guide/intro.md", "intro"),
-    entry("docs/guide/intro.md", "duplicate"),
+    entry(
+        "readme.txt",
+        "hello",
+        accessedEpochNanoseconds: 946684800000000000,
+        modifiedEpochNanoseconds: 978307200000000000
+    ),
+    entry(
+        "docs/guide/intro.md",
+        "intro",
+        accessedEpochNanoseconds: 1000000000000000000,
+        modifiedEpochNanoseconds: 1100000000000000000
+    ),
+    entry(
+        "docs/guide/intro.md",
+        "duplicate",
+        accessedEpochNanoseconds: 1200000000000000000,
+        modifiedEpochNanoseconds: 1300000000000000000
+    ),
     entry("../escape.txt", "x"),
     entry("/absolute.txt", "x"),
     entry("docs//double.txt", "x"),
@@ -115,6 +161,42 @@ while(index < remainingItems.size()) {
 
 Assertions.require(outcomes == "written;")
 Assertions.require(rest == "written;conflict;rejected;rejected;rejected;rejected;rejected;conflict;conflict;conflict;limit;rejected;written;")
+// Observe timestamps before reading any file contents, since reading
+// may legitimately change the access timestamp.
+readmeMetadata: Files.metadata(
+    fs,
+    Paths.parse("out/readme.txt")
+).value()
+Assertions.require(readmeMetadata.kind == "regular")
+Assertions.require(readmeMetadata.size == 5)
+Assertions.require(
+    readmeMetadata.accessedEpochNanoseconds == 946684800000000000
+)
+Assertions.require(
+    readmeMetadata.modifiedEpochNanoseconds == 978307200000000000
+)
+
+// The duplicate entry must not replace the original content or timestamps.
+introMetadata: Files.metadata(
+    fs,
+    Paths.parse("out/docs/guide/intro.md")
+).value()
+Assertions.require(introMetadata.kind == "regular")
+Assertions.require(introMetadata.size == 5)
+Assertions.require(
+    introMetadata.accessedEpochNanoseconds == 1000000000000000000
+)
+Assertions.require(
+    introMetadata.modifiedEpochNanoseconds == 1100000000000000000
+)
+
+Assertions.require(
+    Files.readAllText(
+        fs,
+        Paths.parse("out/readme.txt"),
+        Encoding.UTF8
+    ).value() == "hello"
+)
 Assertions.require(Files.readAllText(fs, Paths.parse("out/docs/guide/intro.md"), Encoding.UTF8).value() == "intro")
 Assertions.require(Files.isDirectory(fs, Paths.parse("out/docs/guide")).value())
 Assertions.require(Files.isLink(fs, Paths.parse("out/link")).value())
