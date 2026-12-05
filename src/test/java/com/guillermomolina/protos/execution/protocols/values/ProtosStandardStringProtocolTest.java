@@ -17,6 +17,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,6 +37,59 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ProtosStandardStringProtocolTest {
+    @Test
+    void directAdmissionRequiresExactBehaviorHomeAndPreludeProof() throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        ProtosStringValue text = new ProtosStringValue("😀");
+        Object size = prelude.stringPrototype().readLocalSlot("size").orElseThrow();
+        Object at = prelude.stringPrototype().readLocalSlot("at").orElseThrow();
+        Object equal = ProtosObjectValue.rootObject().readLocalSlot("==").orElseThrow();
+        assertTrue(ProtosNumericSelectionNode.standard("size", text, size, prelude.stringPrototype(), prelude));
+        assertTrue(ProtosNumericSelectionNode.standard("at", text, at, prelude.stringPrototype(), prelude));
+        assertTrue(ProtosNumericSelectionNode.standard("==", text, equal, ProtosObjectValue.rootObject(), prelude));
+        assertFalse(ProtosNumericSelectionNode.standard("size", text, size, ProtosObjectValue.rootObject(), prelude));
+        assertFalse(ProtosNumericSelectionNode.standard("at", text, at, prelude.stringPrototype(), null));
+        assertFalse(ProtosNumericSelectionNode.standard("==", text, equal, prelude.stringPrototype(), prelude));
+        Object custom = com.guillermomolina.protos.runtime.ProtosClosureValue.nativeClosure((activation, supplied) -> true);
+        assertFalse(ProtosNumericSelectionNode.standard("==", text, custom, ProtosObjectValue.rootObject(), prelude));
+        assertFalse(ProtosNumericSelectionNode.standard("at", text, custom, prelude.stringPrototype(), prelude));
+        assertFalse(ProtosStandardStringProtocol.isStandardSizeBehavior(custom));
+        assertFalse(ProtosStandardStringProtocol.isStandardAtBehavior(custom));
+    }
+
+    @Test
+    void primitiveBodiesPreserveValidationAndConstructionEquivalence() throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        ProtosActivation activation = prelude.newModuleActivation();
+        ProtosStringValue text = new ProtosStringValue("Aé水😀e\u0301");
+        for (String selector : List.of("size", "at", "+", "concat")) {
+            Object behavior = prelude.stringPrototype().readLocalSlot(selector).orElseThrow();
+            ProtosObjectValue invalid = new ProtosObjectValue(prelude.stringPrototype());
+            assertThrows(ProtosSignalException.class,
+                    () -> ProtosInvocation.invokeMessage(invalid, selector, List.of(), activation));
+            if (!selector.equals("concat")) {
+                assertThrows(ProtosSignalException.class, () -> ProtosInvocation.invokeMessage(
+                        text, selector, List.of(text, text), activation));
+            }
+            if (selector.equals("size")) assertTrue(ProtosStandardStringProtocol.isStandardSizeBehavior(behavior));
+            if (selector.equals("at")) assertTrue(ProtosStandardStringProtocol.isStandardAtBehavior(behavior));
+        }
+        assertEquals(text.value(), ((ProtosStringValue) ProtosInvocation.invokeMessage(
+                text, "concat", List.of(), activation)).value());
+        ProtosStringValue tail = new ProtosStringValue("😀");
+        Object binary = ProtosInvocation.invokeMessage(text, "+", List.of(tail), activation);
+        Object aggregate = ProtosInvocation.invokeMessage(text, "concat", List.of(tail), activation);
+        assertTrue(com.guillermomolina.protos.runtime.ProtosIdentity.identical(binary, aggregate));
+        assertEquals(ProtosStandardHashSupport.stringHash((ProtosStringValue) binary),
+                ProtosInvocation.invokeMessage(aggregate, "hash", List.of(), activation));
+        assertThrows(ProtosSignalException.class,
+                () -> ProtosInvocation.invokeMessage(text, "hash", List.of(1L), activation));
+        assertThrows(ProtosSignalException.class,
+                () -> ProtosInvocation.invokeMessage(text, "concat", List.of(tail, 1L), activation));
+        assertThrows(ProtosSignalException.class,
+                () -> ProtosInvocation.invokeMessage(text, "+", List.of(1L), activation));
+    }
+
     // Deliberately Java-side: this verifies frozen-prelude/bootstrap topology,
     // not observable String message semantics.
     @Test
@@ -102,6 +156,8 @@ class ProtosStandardStringProtocolTest {
             Long.valueOf(3),
             Long.valueOf(4),
             Long.valueOf((1L << 32) + 1),
+            Long.valueOf(Long.MAX_VALUE),
+            Long.valueOf(Long.MIN_VALUE),
             com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerFromHost(BigInteger.ONE.shiftLeft(64), prelude),
             com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerFromHost(BigInteger.ONE.shiftLeft(64).add(BigInteger.ONE), prelude),
             new ProtosFloatValue(1.0d),

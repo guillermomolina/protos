@@ -162,6 +162,7 @@ string/concat.protos	suite-native	-
 string/aggregate-concat.protos	suite-native	-
 string/prototype-identity-and-size-receiver.protos	suite-native	-
 string/hash.protos	suite-native	-
+string/scalar-traversal.protos	suite-native	-
 path/child-validation.protos	suite-native	-
 path/receiver-and-factory.protos	suite-native	-
 path/equality-structure-and-hash.protos	suite-native	-

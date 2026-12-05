@@ -258,7 +258,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         int previous = -1;
         for (String family : FAMILIES) {
             String delegate = "return prepared.prepareStructured" + family
-                    + "Each();";
+                    + ("String".equals(family) ? "Each(length);" : "Each();");
             assertEquals(1, occurrences(preparation, delegate),
                     "Incorrect number of delegates: " + family);
             int guard = preparation.indexOf(
@@ -297,7 +297,36 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertTrue(body.contains(
                 "if (structured != null) { return structuredCall.call( "
                         + "ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(), "
-                        + "activation, structured); } List<?> supplied = "));
+                        + "activation, structured); }"));
+
+        // Structured capabilities precede every specialized String body
+        // and both ordinary native execution paths.
+        String[] stringBodies = {
+            "ProtosStandardStringProtocol.isSizeBody(body)",
+            "ProtosStandardStringProtocol.isAtBody(body)",
+            "ProtosStandardStringProtocol.isConcatenationBody(body)",
+            "ProtosStandardStringProtocol.isAggregateBody(body)",
+            "ProtosStandardHashSupport.isStringHashBody(body)"
+        };
+
+        String suppliedArguments =
+                "List<?> supplied = activation.suppliedArgumentsForRuntime()";
+        String continuationCall =
+                "executeForContinuation(suspensionCapable, activation, supplied)";
+
+        assertEquals(1, occurrences(body, suppliedArguments));
+        assertEquals(1, occurrences(body, continuationCall));
+
+        for (String stringBody : stringBodies) {
+            assertEquals(1, occurrences(body, stringBody), stringBody);
+            assertTrue(body.indexOf(dispatch) < body.indexOf(stringBody),
+                    stringBody);
+            assertTrue(body.indexOf(stringBody) < body.indexOf(suppliedArguments),
+                    stringBody);
+        }
+
+        assertTrue(body.indexOf(suppliedArguments) < body.indexOf(continuationCall));
+        assertTrue(body.indexOf(continuationCall) < body.indexOf(nativeCall));
         assertTrue(body.endsWith("return " + nativeCall + ";"));
     }
 

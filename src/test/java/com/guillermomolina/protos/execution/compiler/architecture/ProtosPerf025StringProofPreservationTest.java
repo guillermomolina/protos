@@ -48,6 +48,36 @@ final class ProtosPerf025StringProofPreservationTest {
                             + "ProtosTestLogicalCaseDiscoveryFacility.java");
 
     @Test
+    void selectedStringBuiltinKernelsUsePositionalArgumentStorage() throws Exception {
+        Path main = Path.of("src/main/java/com/guillermomolina/protos");
+        String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
+        int body = root.indexOf("private Object executeBody(");
+        int firstString = root.indexOf("if (ProtosStandardStringProtocol.isSizeBody(body))", body);
+        int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
+        assertTrue(firstString > body && collectionView > firstString);
+        String kernels = root.substring(firstString, collectionView);
+        for (String primitive : java.util.List.of("isSizeBody", "isAtBody", "isConcatenationBody", "isAggregateBody", "isStringHashBody")) {
+            assertTrue(kernels.contains(primitive), primitive);
+        }
+        assertTrue(kernels.contains("activation.suppliedArgumentCountForRuntime()"));
+        assertTrue(kernels.contains("activation.suppliedArgumentForRuntime(0)"));
+        assertTrue(kernels.contains("activation.suppliedArgumentArrayForRuntime()"));
+        for (String collectionCall : java.util.List.of(".size()", ".isEmpty()", ".get(", ".iterator()", ".toArray()")) {
+            assertFalse(kernels.contains(collectionCall), collectionCall);
+        }
+        String protocol = Files.readString(STRING_PROTOCOL);
+        assertTrue(protocol.contains("int suppliedCount"));
+        assertTrue(protocol.contains("Object[] supplied"));
+        String value = Files.readString(main.resolve("runtime/values/ProtosStringValue.java"));
+        int positional = value.indexOf("ProtosStringValue receiver, Object[] supplied,");
+        assertTrue(positional >= 0);
+        String aggregate = value.substring(positional, value.indexOf("\n    }", positional));
+        assertFalse(aggregate.contains("List"));
+        assertFalse(aggregate.contains(".iterator()"));
+        assertFalse(aggregate.contains(".toArray()"));
+    }
+
+    @Test
     void standardStringProductivePathsDoNotForgetEstablishedUnicodeProof() throws Exception {
         String protocol = Files.readString(STRING_PROTOCOL);
 
@@ -58,10 +88,59 @@ final class ProtosPerf025StringProofPreservationTest {
                         "new ProtosStringValue(receiver.value() + right.value())"));
         assertFalse(protocol.contains("new ProtosStringValue(result.toString())"));
 
-        assertTrue(protocol.contains("receiver.scalarCountForRuntime()"));
-        assertTrue(protocol.contains("receiver.scalarAtForRuntime(index)"));
-        assertTrue(protocol.contains("ProtosStringValue.concatenateForRuntime(receiver, right)"));
+        assertTrue(protocol.contains("receiver.scalarCountForRuntime(length)"));
+        assertTrue(protocol.contains("receiver.scalarAtForRuntime((int) index, substring)"));
+        assertTrue(protocol.contains("ProtosStringValue.concatenateForRuntime(receiver, right, concat)"));
         assertTrue(protocol.contains("ProtosStringValue.concatenateAllForRuntime("));
+    }
+
+    @Test
+    void canonicalStringKernelsAndTraversalDoNotReturnToHostText() throws Exception {
+        Path main = Path.of("src/main/java/com/guillermomolina/protos");
+        String value = Files.readString(main.resolve("runtime/values/ProtosStringValue.java"));
+        assertTrue(value.contains("private final TruffleString text;"));
+        assertFalse(value.contains("private final String"));
+        assertFalse(value.contains("private final int scalarCount"));
+        assertFalse(value.contains("codePointAt("));
+        assertFalse(value.contains("Character.charCount("));
+        assertFalse(value.contains("StringBuilder result"));
+        assertTrue(value.contains("TruffleStringBuilder.createUTF32()"));
+        assertTrue(value.contains("return new ProtosStringValue(text);"));
+        assertTrue(value.contains("substringNode.execute(text, wanted, 1, UTF_32, false)"));
+
+        String identity = Files.readString(main.resolve("runtime/ProtosIdentity.java"));
+        String hash = Files.readString(main.resolve("execution/protocols/values/ProtosStandardHashSupport.java"));
+        String equality = Files.readString(main.resolve("execution/bytecode/numeric/ProtosRichCompareEqNode.java"));
+        for (String source : java.util.List.of(identity, hash, equality)) {
+            assertFalse(source.contains(".value()"));
+        }
+        String addition = Files.readString(main.resolve("execution/bytecode/numeric/ProtosNumberAddNode.java"));
+        assertFalse(addition.contains("TruffleBoundary"));
+        assertTrue(addition.contains("@Shared(\"concat\") @Cached TruffleString.ConcatNode"));
+
+        String traversal = Files.readString(main.resolve(
+                "execution/bytecode/activation/structured/ProtosStructuredEachCalls.java"));
+        String state = traversal.substring(traversal.indexOf("static final class PreparedValueEachCall"),
+                traversal.indexOf("static final class", traversal.indexOf("static final class PreparedValueEachCall") + 1));
+        assertFalse(state.contains("private final String"));
+        assertFalse(state.contains("scalarEnd"));
+        assertFalse(state.contains("codePointAt("));
+        assertFalse(state.contains("new ProtosStringValue("));
+        assertFalse(state.contains("@Cached"));
+        assertFalse(state.contains("@Child"));
+        assertFalse(java.util.regex.Pattern.compile(
+                "(?m)^\\s*private[^;\\n]*TruffleString\\.[^;\\n]*Node\\s+\\w+\\s*[;=]").matcher(state).find());
+        assertTrue(state.contains("text.scalarAtForRuntime(index, substring)"));
+
+        String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBytecodeRootNode.java"));
+        for (String operation : java.util.List.of("BinarySubscript", "GetLen", "StructuredTryStandardKeyOperation",
+                "Identity", "PrepareStructuredLocalEach", "StructuredPrepareChildCall")) {
+            int start = root.indexOf("public static final class " + operation + " {");
+            int end = root.indexOf("public static final class", start + 1);
+            assertFalse(root.substring(start, end).contains("getUncached()"), operation);
+        }
+        int fused = root.indexOf("abstract static class CellLocalSubscriptNode");
+        assertFalse(root.substring(fused, root.indexOf("public static final class SetItem", fused)).contains("getUncached()"));
     }
 
     @Test

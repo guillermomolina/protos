@@ -25,6 +25,9 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
+import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.oracle.truffle.api.strings.TruffleString;
+import java.util.List;
 
 /**
  * The standard {@code hash} behaviors of root Object, Number and String.
@@ -59,13 +62,7 @@ public final class ProtosStandardHashSupport {
             };
 
     private static final ProtosNativeClosureBody STRING_HASH_BODY =
-            (activation, supplied) -> {
-                if (!supplied.isEmpty()
-                        || !(activation.receiver() instanceof ProtosStringValue string)) {
-                    throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-                }
-                return stringHash(string);
-            };
+            (activation, supplied) -> executeStringHash(activation, supplied, TruffleString.HashCodeNode.getUncached());
 
     private ProtosStandardHashSupport() {}
 
@@ -97,7 +94,26 @@ public final class ProtosStandardHashSupport {
 
     /** The standard String hash. */
     static Object stringHash(ProtosStringValue string) {
-        return ProtosNumericValueSupport.integer(string.value().hashCode());
+        return stringHash(string, TruffleString.HashCodeNode.getUncached());
+    }
+
+    static long stringHash(ProtosStringValue string, TruffleString.HashCodeNode hash) {
+        return hash.execute(string.textForRuntime(), ProtosStringValue.UTF_32);
+    }
+
+    static boolean isStringHashBody(ProtosNativeClosureBody body) {
+        return body == STRING_HASH_BODY;
+    }
+
+    static Object executeStringHash(ProtosActivation activation, List<?> supplied, TruffleString.HashCodeNode hash) {
+        return executeStringHash(activation, supplied.size(), hash);
+    }
+
+    static Object executeStringHash(ProtosActivation activation, int suppliedCount, TruffleString.HashCodeNode hash) {
+        if (suppliedCount != 0 || !(activation.receiver() instanceof ProtosStringValue string)) {
+            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+        }
+        return stringHash(string, hash);
     }
 
     /**

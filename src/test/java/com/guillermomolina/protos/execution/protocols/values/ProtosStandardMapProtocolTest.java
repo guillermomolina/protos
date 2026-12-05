@@ -1,4 +1,19 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,6 +31,28 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ProtosStandardMapProtocolTest {
+    @Test
+    void mixedWidthStringKeysRemainCoherentAcrossQueriesAndUpdates() throws Exception {
+        assertSame(Boolean.TRUE, evaluate("""
+                original: "Aé水😀e\\u{301}"
+                joined: "Aé水".concat("😀", "e\\u{301}")
+                binary: "Aé水" + "😀e\\u{301}"
+                m: Map()
+                m[original] = 1
+                ok: m.containsKey(joined) && (m[binary] == 1)
+                m[joined] = 2
+                ok = ok && (m.size() == 1) && (m.atIfAbsent(binary, () => 99) == 2)
+                ok = ok && (original.hash() == joined.hash()) && (joined.hash() == binary.hash())
+                m["é"] = 3
+                m["e\\u{301}"] = 4
+                ok = ok && (m.size() == 3) && (m["é"] == 3) && (m["e\\u{301}"] == 4)
+                ok = ok && (m.remove(binary) == 2) && !m.containsKey(original)
+                scalar: original[3]
+                m[scalar] = 5
+                ok && (m["😀"] == 5)
+                """));
+    }
+
     private static ProtosPrelude core() throws Exception {
         return new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
     }
