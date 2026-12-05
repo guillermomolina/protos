@@ -59,11 +59,27 @@ def repository_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def current_specification_revision(root: Path) -> str:
-    path = root / "spec/PROTOS_SPEC_CHANGELOG.md"
-    if not path.is_file():
-        fail("specification changelog is missing")
-    match = SPEC_HEADING_RE.search(path.read_text(encoding="utf-8"))
+def current_specification_revision(
+    root: Path, *, revision: str | None = None
+) -> str:
+    relative = "spec/PROTOS_SPEC_CHANGELOG.md"
+    if revision is None:
+        path = root / relative
+        if not path.is_file():
+            fail("specification changelog is missing")
+        text = path.read_text(encoding="utf-8")
+    else:
+        result = git(
+            root, "show", f"{revision}:{relative}", check=False
+        )
+        if result.returncode != 0:
+            fail(
+                "cannot read specification changelog at revision "
+                + revision
+            )
+        text = result.stdout
+
+    match = SPEC_HEADING_RE.search(text)
     if match is None:
         fail("current specification revision cannot be determined")
     return match.group(1)

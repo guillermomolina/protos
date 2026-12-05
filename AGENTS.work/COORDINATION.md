@@ -256,7 +256,7 @@ deliverable twice through both a container parent and every child unless those
 items independently gate the release.
 
 Do not infer milestone membership from `family:*`, `status:*`, `priority:*`,
-Project Roadmap, title prefixes, parent relations, implementation-version bumps,
+Project Roadmap, title prefixes, parent relations, implementation versions,
 or proximity to a release. Future release automation may validate a
 project-owner-selected milestone, but it MUST NOT silently choose the target or
 populate release membership.
@@ -496,7 +496,7 @@ follows automatically.
 When a bounded implementation slice is successfully published, its Protos
 publication commit MUST still record every durable artifact owned by
 `guillermomolina/protos` and required by the owning work item (for example
-implementation version/changelog, source, tests, specification changes, or other
+changelog fragments, source, tests, specification changes, or other
 product-repository artifacts where applicable).
 
 A durable project record owned by `guillermomolina/protos-project-docs` MUST NOT
@@ -540,7 +540,8 @@ paste raw terminal/build logs. Suggested headings such as `WORK UPDATE`,
 `BLOCKER`, `PUBLICATION`, and `DECISION` are presentation only, not lifecycle
 states.
 
-`CHANGELOG.md` records published durable changes to Protos and maintained
+`CHANGELOG.md`, together with its pending fragments under `changelog/pending/`
+(GITHUB028), records published durable changes to Protos and maintained
 artifacts; it is not an execution diary. Failed/unpublished attempts,
 validation-only activity, diagnostics without publication, live
 status/assignee/priority/roadmap changes, and dependency/blocker transitions

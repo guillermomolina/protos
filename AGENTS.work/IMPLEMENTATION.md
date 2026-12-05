@@ -503,30 +503,71 @@ than narrate implementation syntax.
 
 ## Implementation versioning and changelog 
 
-Every committed change that modifies executable implementation source under 
-`src/` or distributable Protos library source under `protos/lib/` MUST: 
+GITHUB028 release-cycle versioning supersedes the former per-commit policy that
+required every implementation commit to increment the Maven version in
+`pom.xml` and add a matching section to the root `CHANGELOG.md`. Historical
+entries written under that policy remain unchanged.
 
-- increment the Maven project implementation version in `pom.xml` exactly once 
-in that commit; during active `0.x` development, use the next patch 
-`-SNAPSHOT` version unless the user explicitly approves a different 
-major/minor transition; 
-- add a corresponding section to the root `CHANGELOG.md` for that exact 
-implementation version, describing the notable implementation changes in 
-English; and 
-- keep specification revisions separate: specification-only or 
-documentation-only commits do not increment the implementation version merely 
-because `spec/` or `docs/` changed, and normative specification changes remain 
-recorded in `spec/PROTOS_SPEC_CHANGELOG.md`. 
+The Maven project version stays at one canonical `MAJOR.MINOR.PATCH-SNAPSHOT`
+throughout a development cycle. Every implementation change in that cycle
+shares it; the exact identity of a development build is its source revision
+(plus its dirty-source marker and artifact checksums in distribution
+metadata), never a reserved version. The version changes only through:
+
+- the existing release-candidate transition `V-SNAPSHOT` → `V`, applied to the
+candidate only (`AGENTS.work/RELEASE.md`); and
+- an explicit ordinary repository change that opens the next development
+cycle after a release, or an explicitly approved major/minor transition.
+
+Ordinary changes MUST NOT modify `pom.xml` to advance the version, MUST NOT
+reserve or predict future versions, and MUST NOT edit the root `CHANGELOG.md`.
+
+Every committed change that modifies executable implementation source under 
+`src/` or distributable Protos library source under `protos/lib/` MUST add, in
+that same commit, an independent Markdown fragment under `changelog/pending/`
+describing the notable implementation changes in English (see
+`changelog/pending/README.md`):
+
+- use a meaningful, unique file name ending in `.md`; a work identifier such
+as `PERF059.md` or `LIB034-A.md` is convenient but not required, and
+familyless changes choose any descriptive name;
+- write the content a `CHANGELOG.md` entry would have; no front matter, dates,
+SHAs or other metadata, and no `#`/`##` headings;
+- one change may add one or several fragments; it never edits another
+change's fragment or any shared index; and
+- other commits (documentation, tests, tooling, governance) add a fragment
+only when an entry is otherwise warranted, as before.
+
+Specification revisions remain separate: specification-only or
+documentation-only commits never require an implementation fragment merely
+because `spec/` or `docs/` changed, and normative specification changes use
+`spec/changelog/pending/` (`spec/AGENTS.md`).
+
+Consolidation is an explicit, human-executed release-maintenance operation,
+normally performed during release preparation before the release baseline is
+selected:
+
+```sh
+python3 dist/consolidate_changelog.py implementation           # preview
+python3 dist/consolidate_changelog.py implementation --apply   # consolidate
+```
+
+It moves all pending fragments, in bytewise file-name order and verbatim, into
+one `## MAJOR.MINOR.PATCH` section of `CHANGELOG.md` for the public version of
+the current `V-SNAPSHOT` (extending that section when it is already the newest
+one), and deletes only the fragments it included. It never runs during builds,
+tests, CI or merges.
 
 ### Implementation changelog archive discipline
 
-The root `CHANGELOG.md` is the only live implementation changelog. New
-implementation-version entries MUST be added there, never directly to files
-under `changelog/`.
+The root `CHANGELOG.md` is the only live consolidated implementation
+changelog. Consolidated sections are added there only by the consolidation
+command above, never directly to archive files under `changelog/`. The
+`changelog/pending/` directory holds transient fragments, not archives.
 
-Files under `changelog/` are historical archives. They MUST NOT be modified by
-ordinary implementation, bug-fix, library, tool, test, performance, release, or
-documentation work. Editing an archived changelog requires an explicit
+The `CHANGELOG-X.Y.md` files under `changelog/` are historical archives. They
+MUST NOT be modified by ordinary implementation, bug-fix, library, tool, test,
+performance, release, or documentation work. Editing an archived changelog requires an explicit
 changelog-archive maintenance task whose purpose includes that historical edit.
 
 The archive layout follows implementation version series:
@@ -541,48 +582,8 @@ current series, archive that closed series as a whole under
 for the new series. Do not move or rewrite historical entries as part of
 unrelated work.
 
-For concurrent interactive work, **separate substantive implementation from
-moving publication metadata**. An implementation agent owns its substantive
-source/test delta as an independent developer would: inspect the current
-repository state needed to establish semantic and implementation preconditions,
-make the bounded code/test changes, inspect that delta, and hand the human the
-required focal/affected validation commands. A starting HEAD or expected version
-is evidence about those preconditions, not a reservation of repository-global
-publication state.
-
-During that substantive implementation phase, do **not** modify `pom.xml` or the
-root `CHANGELOG.md` merely because the eventual commit will require implementation
-metadata. Do not reserve or predict the next Maven version. Finish the substantive
-delta first and wait for the human to report the requested focal/affected
-validation result. If validation fails, continue repairing and validating the
-substantive delta without materializing moving publication metadata.
-
-Only after the human reports the required substantive validation green does the
-work enter **finalization**. At that point, re-inspect the current changed-path
-set and current HEAD, and re-read the current `pom.xml`, root `CHANGELOG.md`, and
-relevant `origin/main` state. Derive the then-current next implementation version
-and add the matching version/changelog metadata. If another agent or publication
-consumed an earlier expected version, recompute from current state; do not discard
-or restart otherwise valid substantive work unless the concurrent change actually
-overlaps or invalidates one of its semantic, implementation, or validation
-preconditions.
-
-Finalization metadata is repository-global shared state and MUST be based on the
-state that exists when finalization begins, not on the state observed when
-implementation began. The finalizer MUST preserve unrelated concurrent work and
-MUST NOT fold another agent's substantive changes into this task merely because
-they are present in the checkout.
-
-Late metadata materialization does not weaken commit atomicity. The required
-version bump and matching changelog entry MUST still be present in the same final
-commit as the implementation change. After metadata is materialized, perform the
-remaining final-candidate checks applicable to the resulting exact bytes.
-Metadata-only finalization does not by itself require repeating already-green
-behavioral tests unless the metadata edit, concurrent repository movement, or
-validation policy changes executable/dependency state or otherwise invalidates
-that evidence.
-
-A commit that changes both implementation and documentation follows the 
-implementation rule above. A version bump must not be omitted merely because the 
-implementation change is incremental, internal, or part of a longer sequence of 
-work.
+Because fragments are independent files, concurrent changes need no late
+metadata finalization: a change adds its fragment together with its
+substantive delta, and an update from a newer `main` does not require
+changelog reconciliation unless the substantive changes themselves overlap.
+The rules on unrelated dirty work and explicit staging still apply.

@@ -32,6 +32,12 @@ UPSTREAM_PREFIX = (
     "protos/tests/conformance/library/toml/"
     "official/upstream/v2.2.0/"
 )
+# GITHUB028: pending changelog fragments accumulate during a release cycle and
+# are drained by consolidation; ordinary PRs must not fail because of their
+# number. Only these exact directories are exempt, not their descendants.
+PENDING_FRAGMENT_DIRECTORIES = frozenset(
+    ("changelog/pending", "spec/changelog/pending")
+)
 REGULAR_MODES = frozenset(("100644", "100755"))
 OTHER_MODES = frozenset(("120000", "160000"))
 HEX_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -91,6 +97,8 @@ def parse_index(data: bytes) -> dict[str, int]:
             continue
 
         directory = path.rpartition("/")[0] or "."
+        if directory in PENDING_FRAGMENT_DIRECTORIES:
+            continue
         counts[directory] += 1
 
     return dict(counts)

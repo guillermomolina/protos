@@ -2,6 +2,11 @@
 
 Current implementation-series changes are kept in this file.
 
+Since GITHUB028, changes record their entries as independent fragments in
+[`changelog/pending/`](changelog/pending/README.md). Fragments are consolidated
+into a section of this file by an explicit release-maintenance step, normally
+during release preparation, so the newest changes may still be pending there.
+
 Historical implementation changelogs:
 
 - [0.3.x](changelog/CHANGELOG-0.3.md)

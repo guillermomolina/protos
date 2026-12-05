@@ -496,6 +496,14 @@ For every Pull Request that is opened, link Issues deliberately:
   open; and
 - never close a parent merely because one child/slice was implemented.
 
+Do not change the version in `pom.xml` or edit `CHANGELOG.md` or
+`spec/PROTOS_SPEC_CHANGELOG.md` directly. When a change needs a changelog
+entry, add a uniquely named Markdown fragment under `changelog/pending/`
+(implementation) or `spec/changelog/pending/` (normative specification); the
+README in each directory explains the format. Fragments from independent Pull
+Requests never conflict, and maintainers consolidate them during release
+preparation.
+
 A useful Pull Request description normally contains:
 
 - the leaf Issue linkage and any parent/related references;

@@ -168,6 +168,19 @@ class DirectoryFileLimitTest(unittest.TestCase):
             guard.violations(counts),
         )
 
+    def test_pending_changelog_fragment_exemption_is_exact(self):
+        self.create("changelog/pending", 31)
+        self.create("spec/changelog/pending", 31)
+        self.create("changelog/pending/nested", 31)
+        self.create("changelog", 31)
+        counts = self.counts()
+        self.assertNotIn("changelog/pending", counts)
+        self.assertNotIn("spec/changelog/pending", counts)
+        self.assertEqual(
+            [("changelog", 31), ("changelog/pending/nested", 31)],
+            guard.violations(counts),
+        )
+
     def test_unusual_tracked_filename(self):
         relative = "spaces/a file with space\nand newline.txt"
         path = self.root / relative

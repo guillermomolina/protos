@@ -142,11 +142,13 @@ def prepare(
     selection = parse_selection(selection_path)
     require_selection(selection)
 
-    spec = current_specification_revision(repo)
+    spec = current_specification_revision(
+        repo, revision=selection["release_baseline_revision"]
+    )
     if selection["specification_revision"] != spec:
         fail(
             "selection specification revision does not match "
-            "current repository"
+            "selected release baseline"
         )
 
     # Preparation uses the approved local baseline.

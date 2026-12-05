@@ -36,7 +36,11 @@ Every command except `--list-releases` accepts `--prefix PATH`.
 | Verify a local Native SNAPSHOT ZIP without installing (offline) | `sh dist/install.sh --inspect --local-native /abs/protos-X.Y.Z-SNAPSHOT-native-linux-x86_64.zip` |
 | Install a local Native SNAPSHOT ZIP (offline) | `sh dist/install.sh --local-native /abs/protos-X.Y.Z-SNAPSHOT-native-linux-x86_64.zip` |
 
-`vTAG` is `vMAJOR.MINOR.PATCH` or `vMAJOR.MINOR.PATCH-SNAPSHOT`.
+`vTAG` is `vMAJOR.MINOR.PATCH` for an official release, or a SNAPSHOT tag as
+shown by `--list-installed`: `vMAJOR.MINOR.PATCH-SNAPSHOT+ID`, where `ID` is the
+first 12 hex digits of the SHA-256 of the archive's verified `SHA256SUMS`
+inventory. Bare `vMAJOR.MINOR.PATCH-SNAPSHOT` tags of installations made before
+that identity was introduced remain recognized.
 
 `dist/install.sh` is a distribution **consumer**, not a Native builder or a
 publication command. It makes no implicit changes to the current shell's
@@ -61,7 +65,7 @@ publication command. It makes no implicit changes to the current shell's
 - **Identity channels.** Official releases require `vMAJOR.MINOR.PATCH`,
   `artifact_kind=public-prerelease`, `public_release=true`, matching
   `release_tag`/`release_version`, and the verified published manifest and
-  checksums. Local SNAPSHOTs require `vMAJOR.MINOR.PATCH-SNAPSHOT`,
+  checksums. Local SNAPSHOTs require `vMAJOR.MINOR.PATCH-SNAPSHOT+ID`,
   `artifact_kind=development-native-distribution`, `public_release=false`,
   matching `implementation_version`, a 40-hex `source_revision`, a boolean
   `source_dirty`, an adjacent `.sha256`, exact internal `SHA256SUMS` coverage,

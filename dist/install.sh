@@ -837,14 +837,38 @@ protos_install_validate_local_native() {
         return 1
     fi
 
+    # The inventory was verified above; see protos_install_tag_kind.
+    ln_identity=$(sha256sum "$ln_tree/SHA256SUMS" |
+        awk '{print substr($1, 1, 12)}')
+
     printf 'SNAPSHOT_VERSION=%s\n' "$ln_version"
-    printf 'SNAPSHOT_TAG=v%s\n' "$ln_version"
+    printf 'SNAPSHOT_TAG=v%s+%s\n' "$ln_version" "$ln_identity"
     printf 'NATIVE_ARCHIVE=%s\n' "$ln_name"
     printf 'SOURCE_REVISION=%s\n' "$ln_revision"
     printf 'SOURCE_DIRTY=%s\n' "$ln_dirty"
     printf 'MIN_GLIBC=%s\n' "$ln_min_glibc"
     printf 'LOCAL_NATIVE_VERIFIED=PASS\n'
     return 0
+}
+
+# Classify a managed installation tag as official, snapshot or invalid.
+# Ordinary development keeps one Maven SNAPSHOT version across many builds, so
+# a SNAPSHOT installation is keyed by its version plus the first 12 hex digits
+# of the SHA-256 of its verified SHA256SUMS inventory. That inventory covers
+# SOURCE.txt (source revision and dirty marker) and every other file, so it
+# distinguishes clean, dirty and rebuilt artifacts while reusing an identical
+# one. Bare vX.Y.Z-SNAPSHOT tags remain recognized for earlier installations.
+protos_install_tag_kind() {
+    awk -v tag="$1" 'BEGIN {
+        if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/) {
+            print "official"
+        } else if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT$/) {
+            print "snapshot"
+        } else if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT[+][0-9a-f]+$/ &&
+                   length(tag) - index(tag, "+") == 12) {
+            print "snapshot"
+        }
+    }'
 }
 
 # Compare the requested release with the currently active release.
@@ -1055,15 +1079,7 @@ protos_install_activate_version() {
             return 1
             ;;
     esac
-    pa_valid_tag=$(awk -v tag="$pa_tag" -v channel="$pa_channel" '
-        BEGIN {
-            if (channel == "official" &&
-                tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/) print "yes"
-            if (channel == "snapshot" &&
-                tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT$/) print "yes"
-        }
-    ')
-    if [ "$pa_valid_tag" != yes ]; then
+    if [ "$(protos_install_tag_kind "$pa_tag")" != "$pa_channel" ]; then
         protos_install_error "invalid tag for installation channel"
         return 1
     fi
@@ -1155,23 +1171,17 @@ protos_install_activate_version() {
         pa_active=$(sed -n \
             's/^# PROTOS_VERSION=//p' "$pa_wrapper")
 
-        pa_valid_active=$(awk -v tag="$pa_active" 'BEGIN {
-            if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+(-SNAPSHOT)?$/)
-                print "yes"
-        }')
-        if [ "$pa_valid_active" != yes ]; then
+        pa_active_kind=$(protos_install_tag_kind "$pa_active")
+        if [ -z "$pa_active_kind" ]; then
             protos_install_error "existing managed wrapper has invalid identity"
             return 1
         fi
-        case "$pa_active" in
-            *-SNAPSHOT)
-                if [ "$pa_channel" = official ]; then
-                    protos_install_error \
-                        "active SNAPSHOT requires explicit rollback or uninstall before official upgrade"
-                    return 1
-                fi
-                ;;
-        esac
+        if [ "$pa_active_kind" = snapshot ] &&
+           [ "$pa_channel" = official ]; then
+            protos_install_error \
+                "active SNAPSHOT requires explicit rollback or uninstall before official upgrade"
+            return 1
+        fi
         if [ "$pa_channel" = official ]; then
             pa_order=$(protos_install_version_order "$pa_active" "$pa_tag")
             if [ "$pa_order" = downgrade ]; then
@@ -1422,9 +1432,10 @@ protos_install_known_source_identity() {
     ks_dir=$1
     ks_tag=$2
     ks_version=${ks_tag#v}
+    ks_version=${ks_version%%+*}
 
     case "$ks_tag" in
-        *-SNAPSHOT)
+        *-SNAPSHOT|*-SNAPSHOT+*)
             ks_kind=development-native-distribution
             ks_public=false
             ks_version_key=implementation_version
@@ -1466,7 +1477,7 @@ protos_install_unambiguous_source() {
         $1 == "implementation_version" { implementation++ }
         END {
             if (kind != 1 || public != 1 || repository != 1) exit 1
-            if (tag ~ /-SNAPSHOT$/) {
+            if (tag ~ /-SNAPSHOT([+]|$)/) {
                 if (release_tag || release_version || implementation != 1)
                     exit 1
             } else if (release_tag != 1 || release_version != 1) {
@@ -1495,6 +1506,17 @@ protos_install_audit_native_tree() {
     if ! protos_install_known_source_identity "$av_dir" "$av_tag"; then
         return 1
     fi
+
+    # A digest-keyed SNAPSHOT directory must still carry that inventory.
+    case "$av_tag" in
+        *+*)
+            av_identity=$(sha256sum "$av_dir/SHA256SUMS" |
+                awk '{print substr($1, 1, 12)}')
+            if [ "$av_identity" != "${av_tag##*+}" ]; then
+                return 1
+            fi
+            ;;
+    esac
 
     av_valid=$(awk '
         {
@@ -1598,17 +1620,7 @@ protos_install_offline_manage() {
 
     if [ "$om_mode" = rollback ] ||
        [ "$om_mode" = remove_version ]; then
-        om_valid_tag=$(awk -v tag="$om_tag" -v mode="$om_mode" '
-            BEGIN {
-                if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/ ||
-                    ((mode == "remove_version" || mode == "rollback") &&
-                     tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+-SNAPSHOT$/)) {
-                    print "yes"
-                }
-            }
-        ')
-
-        if [ "$om_valid_tag" != yes ]; then
+        if [ -z "$(protos_install_tag_kind "$om_tag")" ]; then
             protos_install_error "$om_mode requires a strict numeric --tag"
             return 1
         fi
@@ -1681,10 +1693,7 @@ protos_install_offline_manage() {
         om_active=
         if [ -f "$om_wrapper" ]; then
             om_active=$(sed -n 's/^# PROTOS_VERSION=//p' "$om_wrapper")
-            om_valid=$(awk -v tag="$om_active" 'BEGIN {
-                if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+(-SNAPSHOT)?$/) print "yes"
-            }')
-            if [ "$om_valid" != yes ]; then
+            if [ -z "$(protos_install_tag_kind "$om_active")" ]; then
                 protos_install_error "invalid managed active-version identity"
                 return 1
             fi
@@ -1696,10 +1705,8 @@ protos_install_offline_manage() {
                 continue
             fi
             om_name=${om_dir##*/}
-            om_valid=$(awk -v tag="$om_name" 'BEGIN {
-                if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+(-SNAPSHOT)?$/) print "yes"
-            }')
-            if [ "$om_valid" != yes ] || [ -L "$om_dir" ] ||
+            if [ -z "$(protos_install_tag_kind "$om_name")" ] ||
+               [ -L "$om_dir" ] ||
                [ ! -d "$om_dir" ] || [ -L "$om_dir/SOURCE.txt" ] ||
                [ ! -f "$om_dir/SOURCE.txt" ] ||
                ! protos_install_known_source_identity                    "$om_dir" "$om_name"; then
@@ -1733,10 +1740,7 @@ protos_install_offline_manage() {
         om_active=
         if [ -f "$om_wrapper" ]; then
             om_active=$(sed -n 's/^# PROTOS_VERSION=//p' "$om_wrapper")
-            om_valid=$(awk -v tag="$om_active" 'BEGIN {
-                if (tag ~ /^v[0-9]+[.][0-9]+[.][0-9]+(-SNAPSHOT)?$/) print "yes"
-            }')
-            if [ "$om_valid" != yes ]; then
+            if [ -z "$(protos_install_tag_kind "$om_active")" ]; then
                 protos_install_error "invalid managed active-version identity"
                 return 1
             fi
@@ -1862,6 +1866,7 @@ protos_install_offline_manage() {
 
     om_version_dir="$om_root/versions/$om_tag"
     om_version=${om_tag#v}
+    om_version=${om_version%%+*}
 
     if [ -L "$om_version_dir" ] ||
        [ ! -d "$om_version_dir" ] ||
@@ -1883,15 +1888,12 @@ protos_install_offline_manage() {
         return 1
     fi
 
-    case "$om_tag" in
-        *-SNAPSHOT)
-            if ! protos_install_audit_native_tree "$om_version_dir" "$om_tag"; then
-                protos_install_error \
-                    "rollback SNAPSHOT failed full Native tree audit"
-                return 1
-            fi
-            ;;
-    esac
+    if [ "$(protos_install_tag_kind "$om_tag")" = snapshot ] &&
+       ! protos_install_audit_native_tree "$om_version_dir" "$om_tag"; then
+        protos_install_error \
+            "rollback SNAPSHOT failed full Native tree audit"
+        return 1
+    fi
 
     om_version_output=$("$om_version_dir/bin/protos" --version 2>&1)
 
@@ -2144,7 +2146,8 @@ protos_install_main() {
         if [ "$mode" = install ]; then
             local_version=${local_name#protos-}
             local_version=${local_version%-native-linux-x86_64.zip}
-            local_tag="v$local_version"
+            local_tag=$(printf '%s\n' "$local_selection" |
+                awk -F= '$1 == "SNAPSHOT_TAG" {print $2}')
             local_activation_selection=$(printf \
                 'NATIVE_ARCHIVE=%s\nRELEASE_VERSION=%s\n' \
                 "$local_name" "$local_version")

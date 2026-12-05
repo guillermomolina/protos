@@ -342,35 +342,56 @@ documents self-contained.
 
 ## Specification revision discipline
 
-`spec/PROTOS_SPEC_CHANGELOG.md` owns the single global specification revision.
-The newest changelog entry `0.1.N` is the current specification revision.
+GITHUB028 supersedes the former requirement to assign a new global
+specification revision, and edit `spec/PROTOS_SPEC_CHANGELOG.md`, in every
+normative commit. Historical revisions remain unchanged.
 
-Individual specification documents do not carry independent revision numbers.
-Each changelog entry must identify the documents or domains actually changed by
-that revision.
+`spec/PROTOS_SPEC_CHANGELOG.md` owns the single global consolidated
+specification revision, independent of the implementation version. Its newest
+entry `0.1.N` is the latest consolidated revision. The exact current
+specification is identified by its source revision in Git: accepted normative
+edits are authoritative as soon as they are integrated, and pending changelog
+consolidation never defers normative authority or design ratification.
 
-For concurrent interactive work, author and review the substantive normative
-delta before assigning its next global specification revision. Do not reserve a
-future `0.1.N` value early merely to begin specification editing.
+Individual specification documents do not carry independent revision numbers,
+and no document-level or module-level revision counter exists.
 
-Immediately before finalizing a normative specification commit, re-read the
-current newest `spec/PROTOS_SPEC_CHANGELOG.md` entry and current relevant
-`origin/main` state, derive the next global revision from that state, and add the
-changelog entry for the stable normative delta. If another agent publishes a
-specification revision first, recompute this moving revision metadata rather than
-discarding otherwise valid normative edits, unless the intervening publication
-changes semantics or another precondition relevant to the pending delta.
+Each normative change that requires a changelog entry adds, in the same commit
+as its normative edits, an independent Markdown fragment under
+`spec/changelog/pending/` (see `spec/changelog/pending/README.md`):
 
-The final normative commit MUST still contain the required global changelog entry;
-late revision assignment changes timing only, not atomicity or authority.
+- use a meaningful, unique file name ending in `.md`, such as `D277-R1.md`;
+- start with a `### <ID> — <title>` heading and identify the documents or
+domains actually changed; no `#`/`##` headings and no revision number; and
+- a change touching both specification and implementation adds one fragment
+to each pending directory.
+
+Fragments are non-normative historical descriptions of approved normative
+changes; they never introduce specification authority.
+
+A consolidated revision describes all accepted normative changes since the
+preceding consolidation. Consolidation is an explicit, human-executed
+operation, normally during release preparation before the release baseline is
+selected, or independently when explicitly requested:
+
+```sh
+python3 dist/consolidate_changelog.py specification           # preview
+python3 dist/consolidate_changelog.py specification --apply   # consolidate
+```
+
+It adds one `## [0.1.N+1] - DATE` entry containing all pending fragments in
+bytewise file-name order and deletes only the fragments it included. With no
+pending fragments it changes nothing and assigns no revision.
 
 ### Specification changelog archive discipline
 
 `spec/PROTOS_SPEC_CHANGELOG.md` is the only live specification changelog. Every
-new global specification revision MUST be added there, never directly to a file
-under `spec/changelog/`.
+new global specification revision MUST be added there by consolidation, never
+directly to an archive file under `spec/changelog/`. The
+`spec/changelog/pending/` directory holds transient fragments, not archives.
 
-Files under `spec/changelog/` are historical archives and are non-normative.
+The `PROTOS_SPEC_CHANGELOG-*.md` files under `spec/changelog/` are historical
+archives and are non-normative.
 They MUST NOT be modified by ordinary design, specification, implementation,
 documentation, or release work. Editing an archived specification changelog
 requires an explicit changelog-archive maintenance task whose purpose includes

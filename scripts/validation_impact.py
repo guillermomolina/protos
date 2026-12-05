@@ -38,7 +38,9 @@ TEST_TOOL_TEST_SET = (
     "ProtosCliTest"
 )
 
-NEUTRAL_PREFIXES = ("docs/",)
+# GITHUB028: pending implementation changelog fragments replace direct
+# CHANGELOG.md edits and keep the same neutral validation impact.
+NEUTRAL_PREFIXES = ("docs/", "changelog/pending/")
 NEUTRAL_EXACT = frozenset(("CHANGELOG.md",))
 
 PACKAGE_PREFIXES = (

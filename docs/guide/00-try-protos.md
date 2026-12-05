@@ -170,12 +170,17 @@ the development identity (`artifact_kind=development-native-distribution`,
 `public_release=false`, matching `implementation_version`, valid
 `source_revision` and `source_dirty`), the Native runtime identity, Linux
 x86_64, and the host glibc. It never contacts GitHub. A SNAPSHOT is installed
-as `v<version>-SNAPSHOT` and is never treated as a published release.
+as `v<version>-SNAPSHOT+<id>`, where `<id>` is derived from the archive's
+verified content inventory, and is never treated as a published release.
+Development builds share one SNAPSHOT version during a release cycle, so
+different builds of that version install side by side; reinstalling an
+identical build reuses its existing tree.
 
 While a SNAPSHOT is active, the normal update command refuses to replace it.
 Switch channels explicitly with `--rollback --tag <tag>` (or `--uninstall`
-followed by a normal install). Reinstalling the same SNAPSHOT tag with
-different content fails without changing the installed tree or the command.
+followed by a normal install). An installed SNAPSHOT tree that no longer
+matches its recorded inventory is never reused or overwritten; the
+installation fails without changing that tree or the command.
 
 ### Recovery after a failure
 

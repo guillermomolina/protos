@@ -11,14 +11,14 @@ policy in `AGENTS.work/IMPLEMENTATION.md` for the exact candidate revision.
 Implementation publication and user-facing release publication are separate
 operations.
 
-A Maven implementation version ending in `-SNAPSHOT` is an exact development
-trace point, not an instruction to create a Git tag, GitHub Release, release
+A Maven implementation version ending in `-SNAPSHOT` names a development cycle
+shared by many source revisions (GITHUB028); the exact development identity is
+the source revision. It is not an instruction to create a Git tag, GitHub Release, release
 asset, compatibility promise, or support window. Agents MUST NOT publish a
-release merely because the implementation version advanced, tests passed, an
+release merely because a development cycle was opened, tests passed, an
 implementation slice closed, or `main` was successfully pushed.
 
-Public releases are selected milestone revisions. They may skip any number of
-internal implementation versions. Creating a tag or GitHub Release requires an
+Public releases are selected milestone revisions of a development cycle. Creating a tag or GitHub Release requires an
 explicit release decision for the exact candidate revision; ordinary permission
 to commit/push implementation work does not imply permission to release it.
 
@@ -49,7 +49,41 @@ requirements in the DIST001 record.
 Release automation MUST preserve exact source-revision identity, required
 validation, license/notices, runtime requirements, release metadata, and artifact
 checksums. It MUST NOT automatically turn every successful `main` revision or
-implementation-version bump into a public release.
+development-cycle opening into a public release.
+
+## Release cycle and changelog consolidation
+
+GITHUB028 release-cycle versioning applies (`AGENTS.work/IMPLEMENTATION.md`
+and `spec/AGENTS.md`). For each explicitly authorized release of the current
+`V-SNAPSHOT` cycle:
+
+1. Before selecting the release baseline, the human runs the consolidation
+   previews and then applies them, committing the result as an ordinary
+   repository change:
+
+   ```sh
+   python3 dist/consolidate_changelog.py implementation
+   python3 dist/consolidate_changelog.py specification
+   python3 dist/consolidate_changelog.py implementation --apply
+   python3 dist/consolidate_changelog.py specification --apply
+   ```
+
+   Each command is independent; with no pending fragments it changes nothing.
+2. Select as release baseline an integrated revision that contains every
+   change intended for the release together with its consolidated entries,
+   and therefore no pending fragments. If other changes integrate fragments
+   before selection, consolidate again first or select the already validated,
+   explicitly intended consolidated revision. Public-prerelease builds reject a
+   baseline that still carries pending fragments.
+3. The existing candidate procedure is unchanged: the candidate differs from
+   the selected baseline only by the authorized root `V-SNAPSHOT` → `V`
+   transition, and the selected baseline and candidate remain immutable.
+4. After the release, open the next development cycle with an explicit
+   ordinary change to the next `-SNAPSHOT` version. Changes integrated after
+   baseline selection belong to the next consolidation.
+
+Consolidation, cycle opening and release publication never happen
+automatically in builds, tests, CI or merges.
 
 The complete non-normative release policy and DIST001 slice boundaries are in
 `guillermomolina/protos-project-docs:docs/project/work/DIST001/DIST001_RELEASE_POLICY.md`.

@@ -149,6 +149,61 @@ class PrepareReleaseTest(unittest.TestCase):
                 [],
             )
 
+    def test_specification_revision_uses_selected_baseline(self) -> None:
+        repo = self.top / "revision-repository"
+        repo.mkdir()
+
+        prepare_release.git(repo, "init", "-q")
+        prepare_release.git(
+            repo, "config", "user.email", "fixture@example.invalid"
+        )
+        prepare_release.git(
+            repo, "config", "user.name", "Fixture"
+        )
+
+        changelog = repo / "spec/PROTOS_SPEC_CHANGELOG.md"
+        changelog.parent.mkdir()
+
+        changelog.write_text(
+            "## [0.1.434] - 2026-01-01\\n\\n- Baseline.\\n"
+            .replace("\\n", "\n"),
+            encoding="utf-8",
+        )
+        prepare_release.git(
+            repo, "add", "spec/PROTOS_SPEC_CHANGELOG.md"
+        )
+        prepare_release.git(repo, "commit", "-q", "-m", "Baseline")
+        baseline = prepare_release.git(repo, "rev-parse", "HEAD")
+
+        changelog.write_text(
+            "## [0.1.435] - 2026-01-02\\n\\n- New revision.\\n"
+            .replace("\\n", "\n")
+            + changelog.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        prepare_release.git(
+            repo, "add", "spec/PROTOS_SPEC_CHANGELOG.md"
+        )
+        prepare_release.git(repo, "commit", "-q", "-m", "Advance")
+
+        self.assertEqual(
+            "0.1.435",
+            prepare_release.current_specification_revision(repo),
+        )
+        self.assertEqual(
+            "0.1.434",
+            prepare_release.current_specification_revision(
+                repo, revision=baseline
+            ),
+        )
+
+        with self.assertRaisesRegex(
+            SystemExit, "cannot read specification changelog at revision"
+        ):
+            prepare_release.current_specification_revision(
+                repo, revision="0" * 40
+            )
+
     def test_composes_selected_multi_asset_candidate(self) -> None:
         candidate_sha = "b" * 40
 
@@ -181,7 +236,7 @@ class PrepareReleaseTest(unittest.TestCase):
                 prepare_release,
                 "current_specification_revision",
                 return_value="0.1.434",
-            ),
+            ) as spec_revision,
             mock.patch.object(
                 prepare_release,
                 "require_tag_available",
@@ -211,6 +266,10 @@ class PrepareReleaseTest(unittest.TestCase):
                 ["capability"],
                 ["limitation"],
             )
+
+        spec_revision.assert_called_once_with(
+            self.top, revision="a" * 40
+        )
 
         self.assertEqual(
             tag_guard.call_count,

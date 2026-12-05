@@ -66,5 +66,6 @@ List anything deliberately left out, or write `None`.
 - [ ] I referenced parents/related work without accidentally closing them.
 - [ ] I ran and reported local validation appropriate to the change.
 - [ ] I updated documentation/specification owners when the change requires it.
+- [ ] When an entry is required, I added a changelog fragment under `changelog/pending/` and/or `spec/changelog/pending/` instead of editing `pom.xml` or the consolidated changelogs.
 - [ ] I understand that opening this PR is not publication; merge into `main` is the publication event.
 - [ ] I have the right to contribute the submitted material.

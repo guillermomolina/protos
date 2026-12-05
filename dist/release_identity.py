@@ -123,7 +123,41 @@ def validate_release_baseline(
             "cannot verify release baseline ancestry: "
             + ancestry.stderr.strip()
         )
+    pending = pending_changelog_fragments_at_revision(root, baseline_revision)
+    if pending:
+        raise ValueError(
+            "release baseline has unconsolidated changelog fragments: "
+            + ", ".join(pending)
+        )
     return baseline_version
+
+
+# GITHUB028: a release baseline must already contain its consolidated
+# changelog entries and specification revision.
+PENDING_CHANGELOG_DIRECTORIES = ("changelog/pending", "spec/changelog/pending")
+
+
+def pending_changelog_fragments_at_revision(root: Path, revision: str) -> list[str]:
+    result = _git(
+        root,
+        "ls-tree",
+        "-r",
+        "--name-only",
+        revision,
+        "--",
+        *PENDING_CHANGELOG_DIRECTORIES,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError(
+            "cannot inspect release baseline changelog fragments: "
+            + result.stderr.strip()
+        )
+    return [
+        path
+        for path in result.stdout.splitlines()
+        if path.rpartition("/")[2] != "README.md"
+    ]
 
 
 def build_source_metadata(

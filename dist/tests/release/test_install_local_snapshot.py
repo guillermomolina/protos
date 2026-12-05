@@ -104,6 +104,17 @@ fi
         )
         return archive
 
+    def _tag(self, work, archive=None):
+        """Independently derive the expected digest-keyed SNAPSHOT tag."""
+        archive = archive or work / (self.ROOT + ".zip")
+        root = archive.name.removesuffix(".zip")
+        with zipfile.ZipFile(archive) as z:
+            inventory = z.read(root + "/SHA256SUMS")
+        version = root.removeprefix("protos-").removesuffix(
+            "-native-linux-x86_64"
+        )
+        return f"v{version}+{hashlib.sha256(inventory).hexdigest()[:12]}"
+
     def run_case(self, *, change=None, damaged_checksum=False, action="inspect", lifecycle=None,
                  glibc="2.40", arch="x86_64"):
         with tempfile.TemporaryDirectory(prefix="protos-local-snapshot-") as folder:
@@ -135,7 +146,7 @@ fi
             if action == "install" and result.returncode == 0:
                 wrapper = prefix / "bin/protos"
                 version_dir = (
-                    prefix / "share/protos/versions" / ("v" + self.VERSION)
+                    prefix / "share/protos/versions" / self._tag(work)
                 )
                 probe_env = env.copy()
                 probe_env["HOME"] = "/"
@@ -245,7 +256,7 @@ fi
                 )
 
             uninstalled = invoke("--uninstall")
-            restored = invoke("--rollback", "--tag", "v" + self.VERSION)
+            restored = invoke("--rollback", "--tag", self._tag(work))
             wrapper = prefix / "bin/protos"
             launched = subprocess.run(
                 [str(wrapper), "--version"], cwd=work, env=env,
@@ -269,13 +280,13 @@ fi
             wrapper = prefix / "bin/protos"
             original = wrapper.read_bytes()
             version_dir = (
-                prefix / "share/protos/versions" / ("v" + self.VERSION)
+                prefix / "share/protos/versions" / self._tag(work)
             )
             rejected = subprocess.run(
                 [
                     "sh", str(self.INSTALLER),
                     "--prefix", str(prefix),
-                    "--remove-version", "--tag", "v" + self.VERSION,
+                    "--remove-version", "--tag", self._tag(work),
                 ],
                 cwd=work, env=env, capture_output=True,
                 text=True, timeout=20,
@@ -292,7 +303,7 @@ fi
 
     def test_inactive_snapshot_removal_refuses_foreign_file(self):
         def lifecycle(work, env, prefix, commands):
-            tree = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            tree = prefix / "share/protos/versions" / self._tag(work)
             base = ["sh", str(self.INSTALLER), "--prefix", str(prefix)]
             deactivated = subprocess.run(
                 [*base, "--uninstall"], cwd=work, env=env,
@@ -301,7 +312,7 @@ fi
             foreign = tree / "foreign-application-data.txt"
             foreign.write_text("KEEP_ME", encoding="utf-8")
             rejected = subprocess.run(
-                [*base, "--remove-version", "--tag", "v" + self.VERSION],
+                [*base, "--remove-version", "--tag", self._tag(work)],
                 cwd=work, env=env, capture_output=True, text=True, timeout=20,
             )
             return (deactivated, rejected, foreign.read_text(encoding="utf-8"),
@@ -320,7 +331,7 @@ fi
 
     def test_inactive_snapshot_removal_refuses_nested_symlink(self):
         def lifecycle(work, env, prefix, commands):
-            tree = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            tree = prefix / "share/protos/versions" / self._tag(work)
             base = ["sh", str(self.INSTALLER), "--prefix", str(prefix)]
             deactivated = subprocess.run(
                 [*base, "--uninstall"], cwd=work, env=env,
@@ -330,7 +341,7 @@ fi
             outside.write_text("PRESERVE", encoding="utf-8")
             (tree / "foreign-symlink").symlink_to(outside)
             rejected = subprocess.run(
-                [*base, "--remove-version", "--tag", "v" + self.VERSION],
+                [*base, "--remove-version", "--tag", self._tag(work)],
                 cwd=work, env=env, capture_output=True, text=True, timeout=20,
             )
             return (deactivated, rejected, outside.read_text(encoding="utf-8"),
@@ -350,7 +361,7 @@ fi
         import fcntl
 
         def lifecycle(work, env, prefix, commands):
-            tree = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            tree = prefix / "share/protos/versions" / self._tag(work)
             base = ["sh", str(self.INSTALLER), "--prefix", str(prefix)]
             deactivated = subprocess.run(
                 [*base, "--uninstall"], cwd=work, env=env,
@@ -360,13 +371,13 @@ fi
             with lock.open("a+b") as fd:
                 fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 rejected = subprocess.run(
-                    [*base, "--remove-version", "--tag", "v" + self.VERSION],
+                    [*base, "--remove-version", "--tag", self._tag(work)],
                     cwd=work, env=env, capture_output=True, text=True, timeout=20,
                 )
                 retained_while_locked = tree.is_dir()
                 fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
             removed = subprocess.run(
-                [*base, "--remove-version", "--tag", "v" + self.VERSION],
+                [*base, "--remove-version", "--tag", self._tag(work)],
                 cwd=work, env=env, capture_output=True, text=True, timeout=20,
             )
             return (deactivated, rejected, retained_while_locked,
@@ -388,7 +399,7 @@ fi
         import shutil
 
         def lifecycle(work, env, prefix, commands):
-            tree = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            tree = prefix / "share/protos/versions" / self._tag(work)
             base = ["sh", str(self.INSTALLER), "--prefix", str(prefix)]
 
             deactivated = subprocess.run(
@@ -430,7 +441,7 @@ exec "$RACE_REAL_RM" "$@"
             })
 
             removed = subprocess.run(
-                [*base, "--remove-version", "--tag", "v" + self.VERSION],
+                [*base, "--remove-version", "--tag", self._tag(work)],
                 cwd=work, env=race_env, capture_output=True,
                 text=True, timeout=20,
             )
@@ -474,7 +485,7 @@ exec "$RACE_REAL_RM" "$@"
 
     def test_snapshot_corruption_blocks_offline_rollback(self):
         def lifecycle(work, env, prefix, commands):
-            root = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            root = prefix / "share/protos/versions" / self._tag(work)
             wrapper = prefix / "bin/protos"
             base = ["sh", str(self.INSTALLER), "--prefix", str(prefix)]
             removed = subprocess.run(
@@ -483,7 +494,7 @@ exec "$RACE_REAL_RM" "$@"
             )
             (root / "README.md").write_text("CORRUPTED", encoding="utf-8")
             rejected = subprocess.run(
-                [*base, "--rollback", "--tag", "v" + self.VERSION],
+                [*base, "--rollback", "--tag", self._tag(work)],
                 cwd=work, env=env, capture_output=True, text=True,
                 timeout=20,
             )
@@ -501,7 +512,7 @@ exec "$RACE_REAL_RM" "$@"
 
     def test_reinstall_refuses_modified_existing_snapshot(self):
         def lifecycle(work, env, prefix, commands):
-            root = prefix / "share/protos/versions" / ("v" + self.VERSION)
+            root = prefix / "share/protos/versions" / self._tag(work)
             wrapper = prefix / "bin/protos"
             original_wrapper = wrapper.read_bytes()
             (root / "README.md").write_text("UNMANAGED_CHANGE", encoding="utf-8")
@@ -531,7 +542,7 @@ exec "$RACE_REAL_RM" "$@"
             import shutil
 
             root = prefix / "share/protos/versions"
-            snapshot = root / ("v" + self.VERSION)
+            snapshot = root / self._tag(work)
             official = root / "v0.3.398"
             wrapper = prefix / "bin/protos"
             shutil.copytree(snapshot, official)
@@ -680,7 +691,7 @@ esac
                 text=True, timeout=25,
             )
             return (rejected, wrapper.read_bytes() == before,
-                    (prefix / 'share/protos/versions' / ('v' + self.VERSION)).is_dir())
+                    (prefix / 'share/protos/versions' / self._tag(work)).is_dir())
 
         first, outcome = self.run_case(action='install', lifecycle=lifecycle)
         self.assertEqual(0, first.returncode, first.stderr)
@@ -724,27 +735,110 @@ esac
         self.assertIn("requires Linux x86_64", result.stderr)
         self.assertFalse(created)
 
-    def test_same_tag_with_different_content_is_refused(self):
+    def test_same_version_different_builds_install_independently(self):
         def lifecycle(work, env, prefix, commands):
             wrapper = prefix / "bin/protos"
-            readme = (prefix / "share/protos/versions" /
-                      ("v" + self.VERSION) / "README.md")
-            before = wrapper.read_bytes()
+            versions = prefix / "share/protos/versions"
+            first_tag = self._tag(work)
+            readme = versions / first_tag / "README.md"
             installed = readme.read_bytes()
             other = self._write_archive(work / "other build", change="readme")
-            rejected = self._invoke(env, work, prefix,
+            second_tag = self._tag(work, other)
+            second = self._invoke(env, work, prefix,
+                                  "--local-native", str(other))
+            active_after_second = wrapper.read_text(encoding="utf-8")
+            listed = self._invoke(env, work, prefix, "--list-installed")
+            rolled = self._invoke(env, work, prefix,
+                                  "--rollback", "--tag", first_tag)
+            active_after_rollback = wrapper.read_text(encoding="utf-8")
+            repeated = self._invoke(env, work, prefix,
                                     "--local-native", str(other))
-            return (rejected, before == wrapper.read_bytes(),
-                    installed == readme.read_bytes())
+            return (first_tag, second_tag, second, active_after_second,
+                    listed, rolled, active_after_rollback, repeated,
+                    installed == readme.read_bytes(),
+                    (versions / second_tag / "README.md").read_bytes())
 
         first, outcome = self.run_case(action="install", lifecycle=lifecycle)
         self.assertEqual(0, first.returncode, first.stderr)
-        rejected, wrapper_unchanged, tree_unchanged = outcome
-        self.assertNotEqual(0, rejected.returncode)
-        self.assertIn("existing SNAPSHOT identity differs", rejected.stderr)
-        self.assertTrue(wrapper_unchanged)
-        self.assertTrue(tree_unchanged)
-        self.assertNotIn("UNEXPECTED_NETWORK_REQUEST", rejected.stderr)
+        (first_tag, second_tag, second, active_after_second, listed, rolled,
+         active_after_rollback, repeated, first_unchanged,
+         second_readme) = outcome
+        self.assertNotEqual(first_tag, second_tag)
+        self.assertTrue(first_tag.startswith("v" + self.VERSION + "+"))
+        self.assertTrue(second_tag.startswith("v" + self.VERSION + "+"))
+        self.assertEqual(0, second.returncode, second.stderr)
+        self.assertIn("INSTALL_STATUS=INSTALLED", second.stdout)
+        self.assertIn("ACTIVE_VERSION=" + second_tag, second.stdout)
+        self.assertIn("# PROTOS_VERSION=" + second_tag, active_after_second)
+        self.assertEqual(0, listed.returncode, listed.stderr)
+        self.assertIn(f"INSTALLED_VERSION={first_tag} STATUS=inactive",
+                      listed.stdout)
+        self.assertIn(f"INSTALLED_VERSION={second_tag} STATUS=active",
+                      listed.stdout)
+        self.assertEqual(0, rolled.returncode, rolled.stderr)
+        self.assertIn("# PROTOS_VERSION=" + first_tag, active_after_rollback)
+        self.assertEqual(0, repeated.returncode, repeated.stderr)
+        self.assertIn("INSTALL_STATUS=ACTIVATED_EXISTING", repeated.stdout)
+        self.assertTrue(first_unchanged)
+        self.assertEqual(b"different content, same tag\n", second_readme)
+        self.assertNotIn("UNEXPECTED_NETWORK_REQUEST", second.stderr)
+
+    def test_legacy_bare_snapshot_installation_remains_manageable(self):
+        def lifecycle(work, env, prefix, commands):
+            versions = prefix / "share/protos/versions"
+            legacy_tag = "v" + self.VERSION
+            uninstalled = self._invoke(env, work, prefix, "--uninstall")
+            (versions / self._tag(work)).rename(versions / legacy_tag)
+            listed = self._invoke(env, work, prefix, "--list-installed")
+            rolled = self._invoke(env, work, prefix,
+                                  "--rollback", "--tag", legacy_tag)
+            wrapper = (prefix / "bin/protos").read_text(encoding="utf-8")
+            reinstalled = self._invoke(env, work, prefix, "--local-native",
+                                       str(work / (self.ROOT + ".zip")))
+            removed = self._invoke(env, work, prefix,
+                                   "--remove-version", "--tag", legacy_tag)
+            return (uninstalled, listed, rolled, wrapper, reinstalled,
+                    removed, (versions / legacy_tag).exists())
+
+        first, outcome = self.run_case(action="install", lifecycle=lifecycle)
+        self.assertEqual(0, first.returncode, first.stderr)
+        (uninstalled, listed, rolled, wrapper, reinstalled, removed,
+         legacy_present) = outcome
+        self.assertEqual(0, uninstalled.returncode, uninstalled.stderr)
+        self.assertEqual(0, listed.returncode, listed.stderr)
+        self.assertIn(f"INSTALLED_VERSION=v{self.VERSION} STATUS=inactive",
+                      listed.stdout)
+        self.assertEqual(0, rolled.returncode, rolled.stderr)
+        self.assertIn(f"# PROTOS_VERSION=v{self.VERSION}\n", wrapper)
+        self.assertEqual(0, reinstalled.returncode, reinstalled.stderr)
+        self.assertIn("INSTALL_STATUS=INSTALLED", reinstalled.stdout)
+        self.assertEqual(0, removed.returncode, removed.stderr)
+        self.assertFalse(legacy_present)
+
+    def test_digest_keyed_snapshot_with_foreign_inventory_is_refused(self):
+        def lifecycle(work, env, prefix, commands):
+            versions = prefix / "share/protos/versions"
+            uninstalled = self._invoke(env, work, prefix, "--uninstall")
+            forged = "v" + self.VERSION + "+" + "0" * 12
+            (versions / self._tag(work)).rename(versions / forged)
+            rolled = self._invoke(env, work, prefix,
+                                  "--rollback", "--tag", forged)
+            removed = self._invoke(env, work, prefix,
+                                   "--remove-version", "--tag", forged)
+            return (uninstalled, rolled, removed,
+                    (prefix / "bin/protos").exists(),
+                    (versions / forged).is_dir())
+
+        first, outcome = self.run_case(action="install", lifecycle=lifecycle)
+        self.assertEqual(0, first.returncode, first.stderr)
+        uninstalled, rolled, removed, wrapper_present, retained = outcome
+        self.assertEqual(0, uninstalled.returncode, uninstalled.stderr)
+        self.assertNotEqual(0, rolled.returncode)
+        self.assertIn("full Native tree audit", rolled.stderr)
+        self.assertNotEqual(0, removed.returncode)
+        self.assertIn("refusing unverified version", removed.stderr)
+        self.assertFalse(wrapper_present)
+        self.assertTrue(retained)
 
     def test_failed_snapshot_activation_keeps_previous_version(self):
         def lifecycle(work, env, prefix, commands):
@@ -762,7 +856,7 @@ esac
                 capture_output=True, text=True, check=False, timeout=10,
             )
             return (rejected, before == wrapper.read_bytes(), launched,
-                    (versions / "v0.3.399-SNAPSHOT").exists(),
+                    list(versions.glob("v0.3.399-SNAPSHOT*")),
                     list(versions.glob(".staging-*")))
 
         first, outcome = self.run_case(action="install", lifecycle=lifecycle)
@@ -773,5 +867,5 @@ esac
         self.assertTrue(unchanged)
         self.assertEqual(0, launched.returncode, launched.stderr)
         self.assertIn("Protos " + self.VERSION, launched.stdout)
-        self.assertFalse(published)
+        self.assertEqual([], published)
         self.assertEqual([], staging)

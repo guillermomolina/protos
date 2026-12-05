@@ -631,8 +631,8 @@ When an approved semantic change is made, update all affected canonical specific
 
 ## Concurrency design work
 
-The global specification revision is the newest entry in `spec/PROTOS_SPEC_CHANGELOG.md`.
-Individual specification documents do not carry independent revision numbers; changelog entries identify affected documents/domains and Git provides exact per-file history.
+The global consolidated specification revision is the newest entry in `spec/PROTOS_SPEC_CHANGELOG.md`; the exact current specification is its Git source revision.
+Individual specification documents do not carry independent revision numbers; changelog fragments and entries identify affected documents/domains and Git provides exact per-file history. Fragment and consolidation rules are in `spec/AGENTS.md` (GITHUB028).
 
 `docs/design/CONCURRENCY_DESIGN.md` is entirely non-normative. It preserves
 unresolved, directional, and historical concurrency-design material after the
@@ -646,7 +646,7 @@ When a design decision becomes language semantics:
 
 - update the real owning normative specification under `spec/`;
 - update every other normative owner genuinely affected by the decision;
-- record the change in `spec/PROTOS_SPEC_CHANGELOG.md`; and
+- record the change in a fragment under `spec/changelog/pending/` in the same commit (`spec/AGENTS.md`); and
 - update or annotate the design note so it no longer appears unresolved.
 
 Never implement observable behavior directly from `docs/design/CONCURRENCY_DESIGN.md`.

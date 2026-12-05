@@ -7,8 +7,16 @@ by themselves. When a design item becomes normative, update its owning
 specification document and record that normative change here.
 
 Specification revision is global: the newest changelog entry `0.1.X` is the
-current specification revision. Each new entry identifies the normative
-documents or domains changed by that revision. Git history is the authoritative
+latest consolidated specification revision. Each entry identifies the normative
+documents or domains changed by that revision.
+
+Since GITHUB028, a normative change records its entry as an independent
+fragment in [`changelog/pending/`](changelog/pending/README.md), in the same
+commit as the normative edits. A consolidated revision collects all such
+changes since the preceding one and is normally assigned during release
+preparation. Normative documents are authoritative as soon as they are
+integrated; the exact current specification is its Git source revision, and
+pending consolidation does not defer normative authority. Git history is the authoritative
 exact per-file history; normative documents do not carry independent
 `Document revision` metadata and otherwise-unaffected documents are not edited
 merely to synchronize revision metadata.

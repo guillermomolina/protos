@@ -68,6 +68,7 @@ class ValidationImpactTest(unittest.TestCase):
             "protos/tools/package/ExecutionPlan.protos",
             "docs/design/PACKAGE_TOOL_ARCHITECTURE.md",
             "CHANGELOG.md",
+            "changelog/pending/LIB999.md",
         ])
 
     def test_package_affected_set_includes_test_tool_package_consumers(self):
@@ -333,7 +334,12 @@ class ValidationImpactTest(unittest.TestCase):
             "docs/scratch/notes.md",
             "./docs/x.md",
             "CHANGELOG.md",
+            "changelog/pending/PERF999.md",
         ]))
+        # Only the pending fragment directory is neutral, not the archives.
+        self.assertTrue(IMPACT.path_is_validation_observable(
+            "changelog/CHANGELOG-0.3.md"
+        ))
 
     def test_dot_directory_cannot_alias_neutral_root(self):
         self.assertTrue(IMPACT.path_is_validation_observable(".docs/x.md"))

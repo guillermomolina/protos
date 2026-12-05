@@ -188,6 +188,54 @@ class ReleaseIdentityTest(unittest.TestCase):
                     release_baseline=baseline,
                 )
 
+    def test_public_prerelease_rejects_unconsolidated_fragments(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="protos-release-pending-") as td:
+            root = Path(td)
+            git(root, "init", "-q")
+            git(root, "config", "user.email", "fixture@example.invalid")
+            git(root, "config", "user.name", "Fixture")
+
+            (root / "pom.xml").write_text(
+                POM.format(version="0.2.230-SNAPSHOT"),
+                encoding="utf-8",
+            )
+            for directory in ("changelog/pending", "spec/changelog/pending"):
+                (root / directory).mkdir(parents=True)
+                (root / directory / "README.md").write_text(
+                    "explanation\n", encoding="utf-8"
+                )
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "consolidated baseline")
+            consolidated = git(root, "rev-parse", "HEAD")
+
+            (root / "spec/changelog/pending/D999.md").write_text(
+                "### D999\n\n- pending\n", encoding="utf-8"
+            )
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "pending baseline")
+            pending = git(root, "rev-parse", "HEAD")
+
+            (root / "pom.xml").write_text(POM.format(version="0.2.230"), encoding="utf-8")
+            git(root, "add", "pom.xml")
+            git(root, "commit", "-q", "-m", "candidate")
+            candidate = git(root, "rev-parse", "HEAD")
+
+            arguments = dict(
+                version="0.2.230",
+                source_revision=candidate,
+                source_dirty=False,
+                public_prerelease=True,
+            )
+            metadata = build_source_metadata(
+                root, release_baseline=consolidated, **arguments
+            )
+            self.assertEqual(metadata["release_baseline_revision"], consolidated)
+            with self.assertRaisesRegex(
+                ValueError, "unconsolidated changelog fragments: "
+                "spec/changelog/pending/D999.md"
+            ):
+                build_source_metadata(root, release_baseline=pending, **arguments)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
