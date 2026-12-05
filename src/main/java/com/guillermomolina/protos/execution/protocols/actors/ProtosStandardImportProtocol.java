@@ -83,7 +83,7 @@ final class ProtosStandardImportProtocol {
 
     private static boolean isSourceBackedClosure(Object value) {
         return value instanceof ProtosClosureValue closure
-                && closure.definition() != null
+                && closure.hasSourceDefinitionForRuntime()
                 && closure.executionPlan().isPresent()
                 && closure.nativeBody().isEmpty();
     }

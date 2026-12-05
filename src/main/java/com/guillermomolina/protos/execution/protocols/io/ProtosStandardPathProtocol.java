@@ -45,7 +45,7 @@ public final class ProtosStandardPathProtocol {
         for (String selector : SOURCE_SELECTORS) {
             Object value = prototype.readLocalSlot(selector).orElseThrow();
             if (!(value instanceof ProtosClosureValue closure)
-                    || closure.definition() == null
+                    || !closure.hasSourceDefinitionForRuntime()
                     || closure.executionPlan().isEmpty()
                     || closure.nativeBody().isPresent()) {
                 throw new IllegalStateException(

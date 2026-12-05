@@ -50,14 +50,13 @@ final class ProtosSelectedCallbackPlan {
     /** A new Closure of the callback created by {@code activation}. */
     @TruffleBoundary
     ProtosClosureValue materialize(ProtosActivation activation) {
-        return new ProtosClosureValue(
-                plan.definitionForRuntime(),
+        return ProtosClosureValue.fromPreparedPlan(
+                plan,
                 activation.lexicalEnvironmentForClosureCapture(),
                 activation.receiver(),
                 activation.methodHome().orElse(null),
                 activation.returnHome().orElse(null),
                 activation.prelude().orElse(null),
-                plan,
                 activation.currentModuleKey().orElse(null));
     }
 }

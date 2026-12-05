@@ -333,7 +333,7 @@ final class ProtosFunctionCallDispatchers {
 
         /* Classification only: a source body, whatever the state of its plan. */
         static boolean isSourceFunction(ProtosClosureValue callable) {
-            return !callable.hasNativeBody() && callable.definition() != null;
+            return !callable.hasNativeBody() && callable.hasSourceDefinitionForRuntime();
         }
 
         static boolean isBuiltin(ProtosClosureValue callable) {
@@ -1073,7 +1073,7 @@ final class ProtosFunctionCallDispatchers {
             return ReturnHomeMode.UNOBSERVABLE;
         }
         if (!closure.hasNativeBody()
-                && closure.definition() != null
+                && closure.hasSourceDefinitionForRuntime()
                 && effectiveRoot != null
                 && effectiveRoot.returnHomeProvenUnobservable()) {
             return ReturnHomeMode.UNOBSERVABLE;
@@ -1244,7 +1244,7 @@ final class ProtosFunctionCallDispatchers {
                     callNode, callee, closure, arguments, explicitCaller);
         }
         if (!closure.hasNativeBody()
-                && closure.definition() != null
+                && closure.hasSourceDefinitionForRuntime()
                 && callee != null
                 && callee.returnHomeProvenUnobservable()) {
             return invokeUnobservableHome(

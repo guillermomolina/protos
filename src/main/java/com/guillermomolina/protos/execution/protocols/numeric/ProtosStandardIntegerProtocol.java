@@ -497,7 +497,7 @@ public final class ProtosStandardIntegerProtocol {
                                         new IllegalStateException(
                                                 "Core Integer source did not define " + selector));
         if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
+                || !closure.hasSourceDefinitionForRuntime()
                 || closure.executionPlan().isEmpty()
                 || closure.nativeBody().isPresent()) {
             throw new IllegalStateException(

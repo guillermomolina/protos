@@ -44,7 +44,6 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.io.ProtosTcpConnectionValue;
 import com.guillermomolina.protos.runtime.io.ProtosTcpListenerValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
-import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.guillermomolina.protos.source.SourceSpan;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
@@ -312,7 +311,8 @@ public final class ProtosInspectFacility {
                 rendering.append("bytecode/truffleTree: unavailable (no source-backed definition)\n");
                 return text(rendering);
             }
-            CanonicalClosure definition = closure.definition();
+            ProtosClosureExecutionPlan.DefinitionMetadata definition =
+                    closure.definitionMetadataForRuntime();
             if (definition == null) {
                 throw invalid(activation);
             }
@@ -370,8 +370,7 @@ public final class ProtosInspectFacility {
         if (closure.nativeBody().isPresent()) {
             throw invalid(activation);
         }
-        CanonicalClosure definition = closure.definition();
-        if (definition == null) {
+        if (!closure.hasSourceDefinitionForRuntime()) {
             throw invalid(activation);
         }
         ProtosClosureExecutionPlan template =

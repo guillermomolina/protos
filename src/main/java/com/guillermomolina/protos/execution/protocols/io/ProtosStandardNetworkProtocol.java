@@ -59,7 +59,7 @@ public final class ProtosStandardNetworkProtocol {
         }
         // D241-B: listenTcp is the source-backed Closure declared by Network.protos.
         if (!(slots.get("listenTcp") instanceof ProtosClosureValue listen)
-                || listen.definition() == null
+                || !listen.hasSourceDefinitionForRuntime()
                 || listen.executionPlan().isEmpty()
                 || listen.nativeBody().isPresent()) {
             throw new IllegalStateException(

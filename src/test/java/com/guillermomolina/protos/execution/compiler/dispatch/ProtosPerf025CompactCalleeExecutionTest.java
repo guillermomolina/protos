@@ -635,7 +635,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     creator, receiver, methodHome, module, new Object[0]);
             Object callerPayload = arguments[3];
             ProtosClosureValue inherited = ProtosFrameArguments.materializeCompactClosure(
-                    arguments, definition.definition(), cell, false, true, false);
+                    arguments, cell, false, true, false);
             assertSame(creator, arguments[0]);
             assertSame(callerPayload, arguments[3]);
             assertSame(creator.capturedLexicalEnvironmentForRuntime(),

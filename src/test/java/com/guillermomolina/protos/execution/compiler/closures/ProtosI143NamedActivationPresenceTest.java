@@ -274,7 +274,10 @@ class ProtosI143NamedActivationPresenceTest {
             List<?> positional,
             List<NamedValue> named) {
         return ProtosNamedArgumentAssociation.associate(
-                definition.parameters(), positional, named);
+                ProtosClosureExecutionPlan.DefinitionMetadata.fromCanonical(definition)
+                        .parameters(),
+                positional,
+                named);
     }
 
     private static ProtosActivation activation(

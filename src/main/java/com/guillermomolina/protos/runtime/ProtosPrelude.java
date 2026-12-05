@@ -566,7 +566,7 @@ public final class ProtosPrelude {
                 runtimeAnyMatchMethod, runtimeObjectMatchMethod,
                 runtimeObjectEqualsMethod, runtimeIntegerNegatedMethod,
                 runtimeIntegerPercentMethod, runtimeFloatNegatedMethod}) {
-            if (method != null && (method.definition() == null || method.nativeBody().isPresent())) {
+            if (method != null && (!method.hasSourceDefinitionForRuntime() || method.nativeBody().isPresent())) {
                 throw new IllegalArgumentException("runtime certified methods must be source-backed Closures");
             }
         }
@@ -578,7 +578,7 @@ public final class ProtosPrelude {
         this.runtimeIntegerPercentMethod = runtimeIntegerPercentMethod;
         this.runtimeFloatNegatedMethod = runtimeFloatNegatedMethod;
         if (runtimeFilesystemOpenMethod != null
-                && (runtimeFilesystemOpenMethod.definition() == null
+                && (!runtimeFilesystemOpenMethod.hasSourceDefinitionForRuntime()
                         || runtimeFilesystemOpenMethod.nativeBody().isPresent())) {
             throw new IllegalArgumentException(
                     "runtime Filesystem open method must be a source-backed Closure");

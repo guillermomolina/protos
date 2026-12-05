@@ -783,7 +783,7 @@ public final class ProtosCoreBootstrap {
                                         new IllegalStateException(
                                                 "Core Filesystem open method is missing"));
         if (!(value instanceof ProtosClosureValue method)
-                || method.definition() == null
+                || !method.hasSourceDefinitionForRuntime()
                 || method.executionPlan().isEmpty()
                 || method.nativeBody().isPresent()) {
             throw new IllegalStateException("Core Filesystem open method is not source-backed");
@@ -1085,7 +1085,7 @@ public final class ProtosCoreBootstrap {
                                         new IllegalStateException(
                                                 "standard Object." + selector + " is missing"));
         if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
+                || !closure.hasSourceDefinitionForRuntime()
                 || closure.executionPlan().isEmpty()
                 || closure.nativeBody().isPresent()) {
             throw new IllegalStateException(
@@ -1234,7 +1234,7 @@ public final class ProtosCoreBootstrap {
             enqueueStandardObjects(
                     pending, object.localSlotsSnapshot().values().toArray());
             if (object instanceof ProtosClosureValue closure) {
-                if (closure.definition() != null
+                if (closure.hasSourceDefinitionForRuntime()
                         && closure.executionPlan().isPresent()
                         && closure.nativeBody().isEmpty()) {
                     closure.requireContextLocalExecutionProjectionForRuntime();
@@ -1402,7 +1402,7 @@ public final class ProtosCoreBootstrap {
                                                 "Core object source did not define "
                                                         + name));
         if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
+                || !closure.hasSourceDefinitionForRuntime()
                 || closure.executionPlan().isEmpty()
                 || closure.nativeBody().isPresent()) {
             throw new IllegalStateException(
@@ -1418,7 +1418,7 @@ public final class ProtosCoreBootstrap {
             return;
         }
         if (!(existing instanceof ProtosClosureValue closure)
-                || closure.definition() == null
+                || !closure.hasSourceDefinitionForRuntime()
                 || closure.executionPlan().isEmpty()
                 || closure.nativeBody().isPresent()) {
             throw new IllegalStateException(

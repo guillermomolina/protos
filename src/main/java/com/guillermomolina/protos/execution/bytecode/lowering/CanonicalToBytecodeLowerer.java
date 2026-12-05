@@ -3327,7 +3327,7 @@ final class CanonicalToBytecodeLowerer {
             builder.emitEnsureCurrentClosureLexicalView();
         }
         java.util.List<CanonicalBindingIdentity> cells = beginClosureCapture(builder, closure);
-        builder.emitLoadConstant(closure);
+        // The prepared plan cell is the only definition operand.
         builder.emitLoadConstant(plan);
         endClosureCapture(builder, cells);
         if (bindsFrame) {

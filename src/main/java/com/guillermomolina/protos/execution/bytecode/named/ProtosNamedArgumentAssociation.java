@@ -19,8 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
-import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
-import com.guillermomolina.protos.semantic.ast.CanonicalParameter;
 import java.util.List;
 import java.util.Objects;
 
@@ -156,7 +154,7 @@ final class ProtosNamedArgumentAssociation {
      * Their ordinals never shift to fill holes left by named arguments.
      */
     static Association associate(
-            List<CanonicalParameter> parameters,
+            List<ProtosClosureExecutionPlan.DefinitionMetadata.Parameter> parameters,
             List<?> positional,
             List<NamedValue> named) {
         Objects.requireNonNull(parameters, "parameters");
@@ -313,7 +311,8 @@ final class ProtosNamedArgumentAssociation {
             return null;
         }
 
-        CanonicalClosure definition = selected.definition();
+        ProtosClosureExecutionPlan.DefinitionMetadata definition =
+                selected.definitionMetadataForRuntime();
         if (definition == null) {
             return null;
         }

@@ -30,7 +30,14 @@ import java.util.List;
 import java.util.Objects;
 
 public final class ProtosClosureValue extends ProtosObjectValue {
+    /*
+     * Compatibility reference for the ordinary rematerialization paths that
+     * still lower from the canonical definition. Signature, source and
+     * classification facts are read from definitionMetadata instead.
+     */
     private final CanonicalClosure definition;
+    /* Prepared static description of a source definition; null for native Closures. */
+    private final ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata;
     private final ProtosLexicalEnvironment capturedEnvironment;
     private final Object capturedReceiver;
     private final ProtosObjectValue methodHome;
@@ -235,6 +242,41 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosNativeClosureBody nativeBody,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer,
             ProtosModuleKey definingModuleKey) {
+        this(definition, metadataOf(definition, executionPlan), capturedEnvironment,
+                capturedReceiver, methodHome, returnHome, prelude, executionPlan, nativeBody,
+                executionPlanRematerializer, definingModuleKey);
+    }
+
+    /*
+     * Metadata of an ordinary construction that receives its definition
+     * directly: the plan's prepared instance when the definition is exactly
+     * the one the plan was prepared from, otherwise that definition's own
+     * description. A Closure without a definition has none.
+     */
+    private static ProtosClosureExecutionPlan.DefinitionMetadata metadataOf(
+            CanonicalClosure definition,
+            ProtosClosureExecutionPlan executionPlan) {
+        if (definition == null) {
+            return null;
+        }
+        if (executionPlan != null && executionPlan.definitionForRuntime() == definition) {
+            return executionPlan.definitionMetadataForRuntime();
+        }
+        return ProtosClosureExecutionPlan.DefinitionMetadata.fromCanonical(definition);
+    }
+
+    private ProtosClosureValue(
+            CanonicalClosure definition,
+            ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata,
+            ProtosLexicalEnvironment capturedEnvironment,
+            Object capturedReceiver,
+            ProtosObjectValue methodHome,
+            ProtosReturnHome returnHome,
+            ProtosPrelude prelude,
+            ProtosClosureExecutionPlan executionPlan,
+            ProtosNativeClosureBody nativeBody,
+            java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer,
+            ProtosModuleKey definingModuleKey) {
         // Storage invariant: every Closure is built with the ordinary object
         // authority, so slots created later are properties of this same
         // object and its Shape describes them. No Closure construction path
@@ -243,6 +285,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         // selection instead of silently changing this contract.
         super(ProtosObjectValue.rootObject());
         this.definition = definition;
+        this.definitionMetadata = definitionMetadata;
         this.capturedEnvironment = capturedEnvironment;
         this.capturedReceiver =
                 Objects.requireNonNull(capturedReceiver, "capturedReceiver");
@@ -273,18 +316,49 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      * receiver, methodHome and ReturnHome are not retained.
      */
     public static ProtosClosureValue experimentalNonCapturing(
-            CanonicalClosure definition,
             ProtosClosureExecutionPlan executionPlan,
             ProtosModuleKey definingModuleKey,
             ProtosPrelude prelude) {
+        Objects.requireNonNull(executionPlan, "executionPlan");
         return new ProtosClosureValue(
-                Objects.requireNonNull(definition, "definition"),
+                executionPlan.definitionForRuntime(),
+                executionPlan.definitionMetadataForRuntime(),
                 (ProtosLexicalEnvironment) null,
                 ProtosObjectValue.rootObject(),
                 null,
                 null,
                 prelude,
-                Objects.requireNonNull(executionPlan, "executionPlan"),
+                executionPlan,
+                null,
+                null,
+                definingModuleKey);
+    }
+
+    /**
+     * A new source Closure of the prepared {@code executionPlan}: its
+     * definition metadata is exactly the instance prepared with that plan,
+     * while the lexical environment, receiver, homes, Prelude and module
+     * origin belong to this Closure alone. The plan's canonical definition is
+     * retained only for ordinary rematerialization in another Context.
+     */
+    public static ProtosClosureValue fromPreparedPlan(
+            ProtosClosureExecutionPlan executionPlan,
+            ProtosLexicalEnvironment capturedEnvironment,
+            Object capturedReceiver,
+            ProtosObjectValue methodHome,
+            ProtosReturnHome returnHome,
+            ProtosPrelude prelude,
+            ProtosModuleKey definingModuleKey) {
+        Objects.requireNonNull(executionPlan, "executionPlan");
+        return new ProtosClosureValue(
+                executionPlan.definitionForRuntime(),
+                executionPlan.definitionMetadataForRuntime(),
+                capturedEnvironment,
+                capturedReceiver,
+                methodHome,
+                returnHome,
+                prelude,
+                executionPlan,
                 null,
                 null,
                 definingModuleKey);
@@ -346,6 +420,23 @@ public final class ProtosClosureValue extends ProtosObjectValue {
 
     public CanonicalClosure definition() {
         return definition;
+    }
+
+    /**
+     * The prepared static description of this Closure's source definition,
+     * or {@code null} for a native Closure. Never prepares a deferred plan.
+     */
+    public ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadataForRuntime() {
+        return definitionMetadata;
+    }
+
+    /**
+     * Whether this Closure has a source definition. Independent of whether
+     * its execution plan is already prepared: a deferred projection is a
+     * source Closure too.
+     */
+    public boolean hasSourceDefinitionForRuntime() {
+        return definitionMetadata != null;
     }
 
     /**
@@ -433,7 +524,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             return returnHome;
         }
         if (nativeBody == null
-                && definition != null
+                && definitionMetadata != null
                 && templateProvenUnobservable) {
             return ProtosReturnHome.unobservable();
         }
@@ -571,7 +662,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
      * The semantic Closure and its template plan remain unchanged.
      */
     public void requireContextLocalExecutionProjectionForRuntime() {
-        if (definition == null || nativeBody != null || executionPlan == null) {
+        if (definitionMetadata == null || nativeBody != null || executionPlan == null) {
             throw new IllegalStateException(
                     "context-local execution projection requires a prepared source-backed Closure");
         }
@@ -671,7 +762,11 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     }
 
     public ProtosClosureValue parallelProjection(java.util.List<ProtosObjectValue> roots,Object receiver,ProtosPrelude prelude,ProtosClosureExecutionPlan plan) {
-        ProtosClosureValue projection = new ProtosClosureValue(definition,roots,java.util.Objects.requireNonNull(receiver),null,null,java.util.Objects.requireNonNull(prelude),plan,nativeBody,null,definingModuleKey);
+        ProtosClosureValue projection = new ProtosClosureValue(
+                definition, definitionMetadata, ProtosLexicalEnvironment.ofContexts(roots),
+                java.util.Objects.requireNonNull(receiver), null, null,
+                java.util.Objects.requireNonNull(prelude), plan, nativeBody, null,
+                definingModuleKey);
         projection.capturedCells = newParallelCapturedCellsForRuntime();
         return projection;
     }
@@ -682,7 +777,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer) {
         ProtosClosureValue projection = new ProtosClosureValue(
-                definition, roots, java.util.Objects.requireNonNull(receiver), null, null,
+                definition, definitionMetadata, ProtosLexicalEnvironment.ofContexts(roots),
+                java.util.Objects.requireNonNull(receiver), null, null,
                 java.util.Objects.requireNonNull(prelude), null, nativeBody,
                 executionPlanRematerializer, definingModuleKey);
         projection.capturedCells = newParallelCapturedCellsForRuntime();
@@ -693,7 +789,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             Object receiver,
             ProtosObjectValue home) {
         ProtosClosureValue bound = new ProtosClosureValue(
-                definition, capturedEnvironment, Objects.requireNonNull(receiver, "receiver"),
+                definition, definitionMetadata, capturedEnvironment,
+                Objects.requireNonNull(receiver, "receiver"),
                 Objects.requireNonNull(home, "home"), returnHome, prelude, executionPlan, nativeBody,
                 executionPlanRematerializer, definingModuleKey);
         bound.capturedCells = capturedCells;

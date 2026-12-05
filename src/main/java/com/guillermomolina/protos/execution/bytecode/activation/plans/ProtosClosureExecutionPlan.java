@@ -19,12 +19,72 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
+import com.guillermomolina.protos.semantic.ast.CanonicalParameter;
+import com.guillermomolina.protos.source.SourceSpan;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.source.Source;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
 public final class ProtosClosureExecutionPlan {
+    /**
+     * Static description of one source Closure definition, prepared once with
+     * its plan: the definition's source span and its declared parameters in
+     * order. It holds no syntax tree, default expression, binding analysis,
+     * language, root, call target, activation, capture or guest value, so it
+     * can be consulted without the canonical definition and without preparing
+     * a deferred plan.
+     *
+     * <p>Identity is the instance identity: two different definitions with
+     * the same signature and positions have distinct metadata, and this type
+     * is never a key for plan identity.
+     */
+    public static final class DefinitionMetadata {
+        /**
+         * One declared parameter. {@code hasDefault} only describes whether
+         * the declaration has a default; the default itself is evaluated by
+         * the prepared code inside the invocation.
+         */
+        public record Parameter(String name, boolean rest, boolean hasDefault) {
+            public Parameter {
+                Objects.requireNonNull(name, "name");
+            }
+        }
+
+        private final SourceSpan span;
+        private final List<Parameter> parameters;
+
+        private DefinitionMetadata(SourceSpan span, List<Parameter> parameters) {
+            this.span = Objects.requireNonNull(span, "span");
+            this.parameters = List.copyOf(parameters);
+        }
+
+        /** Projects the static description of {@code definition}; nothing of it is retained. */
+        public static DefinitionMetadata fromCanonical(CanonicalClosure definition) {
+            Objects.requireNonNull(definition, "definition");
+            List<CanonicalParameter> declared = definition.parameters();
+            Parameter[] parameters = new Parameter[declared.size()];
+            for (int index = 0; index < parameters.length; index++) {
+                CanonicalParameter parameter = declared.get(index);
+                parameters[index] = new Parameter(
+                        parameter.name(),
+                        parameter.rest(),
+                        parameter.defaultValue().isPresent());
+            }
+            return new DefinitionMetadata(definition.span(), List.of(parameters));
+        }
+
+        public SourceSpan span() {
+            return span;
+        }
+
+        /** Declared parameters in declaration order; immutable. */
+        public List<Parameter> parameters() {
+            return parameters;
+        }
+    }
+
     private final ProtosBytecodeClosureExecutionPlan bytecodePlan;
 
     private ProtosClosureExecutionPlan(
@@ -171,10 +231,18 @@ public final class ProtosClosureExecutionPlan {
 
     /**
      * I115-A: the semantic definition this already-built plan was lowered
-     * from. A stored fact; nothing is recomputed or reanalyzed.
+     * from. A stored fact; nothing is recomputed or reanalyzed. Kept for the
+     * ordinary rematerialization of a plan in another Context; signature,
+     * source and capture facts are read from {@link
+     * #definitionMetadataForRuntime()} instead.
      */
-    CanonicalClosure definitionForRuntime() {
+    public CanonicalClosure definitionForRuntime() {
         return bytecodePlan.definition();
+    }
+
+    /** The definition metadata prepared once with this plan; never rebuilt. */
+    public DefinitionMetadata definitionMetadataForRuntime() {
+        return bytecodePlan.definitionMetadata();
     }
 
     Optional<ProtosLanguage> language() {

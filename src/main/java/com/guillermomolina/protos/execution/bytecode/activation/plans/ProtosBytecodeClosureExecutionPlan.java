@@ -65,6 +65,14 @@ final class ProtosBytecodeClosureExecutionPlan {
     private final RootCallTarget activationTarget;
     /** PERF025: see {@link CanonicalReturnHomeAnalysis}; fixed per definition. */
     private final boolean mayObserveReturnHome;
+    /*
+     * Static definition and capture facts, prepared once from the definition
+     * and the binding analysis this plan received, so runtime consumers never
+     * consult the canonical definition or the analysis for them.
+     */
+    private final ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata;
+    private final java.util.List<String> capturedCellNames;
+    private final java.util.List<Integer> creatorCellIndices;
 
     ProtosBytecodeClosureExecutionPlan(
             CanonicalClosure definition,
@@ -205,22 +213,42 @@ final class ProtosBytecodeClosureExecutionPlan {
          */
         this.activationTarget = activationRoot.getCallTarget();
         this.mayObserveReturnHome = mayObserveReturnHome;
+        this.definitionMetadata =
+                ProtosClosureExecutionPlan.DefinitionMetadata.fromCanonical(definition);
+        this.capturedCellNames = capturedCellNames(definition, bindingAnalysis);
+        this.creatorCellIndices = creatorCellIndices(definition, bindingAnalysis);
     }
 
     CanonicalClosure definition() {
         return definition;
     }
 
+    ProtosClosureExecutionPlan.DefinitionMetadata definitionMetadata() {
+        return definitionMetadata;
+    }
+
     /** Names in the same order as the Closure's shared captured-cell array. */
     java.util.List<String> capturedCellNamesForTooling() {
+        return capturedCellNames;
+    }
+
+    /** Cell positions whose canonical owner is the immediate lexical creator. */
+    java.util.List<Integer> creatorCellIndicesForTooling() {
+        return creatorCellIndices;
+    }
+
+    private static java.util.List<String> capturedCellNames(
+            CanonicalClosure definition,
+            CanonicalBindingAnalysis bindingAnalysis) {
         return bindingAnalysis.scopeOf(definition)
                 .map(scope -> scope.freeCells().stream()
                         .map(CanonicalBindingIdentity::name).toList())
                 .orElse(java.util.List.of());
     }
 
-    /** Cell positions whose canonical owner is the immediate lexical creator. */
-    java.util.List<Integer> creatorCellIndicesForTooling() {
+    private static java.util.List<Integer> creatorCellIndices(
+            CanonicalClosure definition,
+            CanonicalBindingAnalysis bindingAnalysis) {
         var scope = bindingAnalysis.scopeOf(definition).orElse(null);
         if (scope == null || scope.lexicalParent() == null) {
             return java.util.List.of();

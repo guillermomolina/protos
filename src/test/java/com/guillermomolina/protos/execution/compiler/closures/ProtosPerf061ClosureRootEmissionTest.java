@@ -24,7 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
@@ -537,6 +536,9 @@ final class ProtosPerf061ClosureRootEmissionTest {
                 new IdentityHashMap<>();
         final List<ProtosSelectedCallbackPlan> holders = new ArrayList<>();
         int planCellOperands;
+        int canonicalClosureOperands;
+        int closureMaterializations;
+        int materializationsWithoutPreparedCell;
         long instructions;
         long visibleLocalRanges;
         long distinctLocalOffsets;
@@ -569,12 +571,25 @@ final class ProtosPerf061ClosureRootEmissionTest {
                 }
                 graph.distinctLocalOffsets += offsets.size();
                 graph.distinctLocalIndices += indices.size();
+                Instruction previous = null;
                 for (Instruction instruction : instructions) {
+                    if (isClosureMaterialization(instruction)) {
+                        graph.closureMaterializations++;
+                        if (previous == null || !carriesPlanCell(previous)) {
+                            graph.materializationsWithoutPreparedCell++;
+                        }
+                    }
+                    if (!instruction.isInstrumentation()) {
+                        previous = instruction;
+                    }
                     for (Instruction.Argument argument : instruction.getArguments()) {
                         if (argument.getKind() != Instruction.Argument.Kind.CONSTANT) {
                             continue;
                         }
                         Object constant = argument.asConstant();
+                        if (constant instanceof CanonicalClosure) {
+                            graph.canonicalClosureOperands++;
+                        }
                         if (constant instanceof ProtosClosureExecutionPlanCell cell) {
                             outgoing.add(graph.attributeCell(cell));
                         } else if (constant instanceof ProtosClosureExecutionPlan plan
@@ -600,6 +615,35 @@ final class ProtosPerf061ClosureRootEmissionTest {
                 }
             }
             return graph;
+        }
+
+        private static boolean isClosureMaterialization(Instruction instruction) {
+            String name = instruction.getName();
+            return name.contains("MaterializeClosure")
+                    || name.contains("MaterializeCurrentClosure");
+        }
+
+        private static boolean carriesPlanCell(Instruction instruction) {
+            for (Instruction.Argument argument : instruction.getArguments()) {
+                if (argument.getKind() == Instruction.Argument.Kind.CONSTANT
+                        && argument.asConstant() instanceof ProtosClosureExecutionPlanCell) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /*
+         * Closure creation carries the prepared plan cell as its only
+         * definition operand: no canonical Closure is loaded as a constant,
+         * and each creation's last operand is the load of a plan cell.
+         */
+        void assertPreparedCellIsTheOnlyDefinitionOperand() {
+            assertEquals(0, canonicalClosureOperands,
+                    "canonical Closure constants reached the Bytecode group");
+            assertEquals(0, materializationsWithoutPreparedCell,
+                    "Closure creations not fed by a prepared plan cell, of "
+                            + closureMaterializations);
         }
 
         private ProtosBytecodeRootNode attributeCell(
@@ -658,6 +702,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
                 assertTrue(root == entry || referencedRoots.contains(root),
                         "root " + root + " is attributed to a physical reference");
             }
+            assertPreparedCellIsTheOnlyDefinitionOperand();
         }
 
         private int cellOrPlanRootCount() {
@@ -735,6 +780,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
                     + " distinctOffsets=" + distinctLocalOffsets
                     + " distinctIndices=" + distinctLocalIndices);
             System.out.println(label + " TOTAL_INSTRUCTIONS=" + instructions);
+            System.out.println(label + " CLOSURE_MATERIALIZATIONS=" + closureMaterializations);
             System.out.println(label + " ROOTS_OUTSIDE_OBSERVED_GRAPH="
                     + rootsOutsideObservedGraph());
         }
@@ -796,7 +842,7 @@ final class ProtosPerf061ClosureRootEmissionTest {
     private static ProtosBytecodeRootNode lower(String characters, String name) {
         Source source = Source.newBuilder(ProtosLanguage.ID, characters, name).build();
         CanonicalSequence sequence = (CanonicalSequence) new Canonicalizer()
-                .canonicalize(new ProtosParser(characters).parseProgram());
+                .canonicalize(ProtosTestFrontend.parse(characters));
         return new CanonicalToBytecodeLowerer(LANGUAGE_REF.get(null), source).lowerRoot(sequence);
     }
 
