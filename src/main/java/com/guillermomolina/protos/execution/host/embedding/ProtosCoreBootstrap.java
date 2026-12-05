@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.oracle.truffle.api.CallTarget;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
@@ -1006,6 +1007,29 @@ public final class ProtosCoreBootstrap {
     }
 
     private void publishStandardRoot(Path coreDirectory) throws IOException {
+        Path objectSource = coreDirectory.resolve("Object.protos");
+        try {
+            publishStandardRoot(
+                    () -> {
+                        try {
+                            return sourceLoader.load(objectSource);
+                        } catch (IOException failure) {
+                            throw new java.io.UncheckedIOException(failure);
+                        }
+                    });
+        } catch (java.io.UncheckedIOException failure) {
+            throw failure.getCause();
+        }
+    }
+
+    /**
+     * The single publication of the standard Object root. {@code objectCode} is obtained only at
+     * the point where the executable code of {@code Object.protos} is required, and executed on
+     * the private source activation of the publication; obtaining the code is separate from its
+     * execution so a build-time producer can supply the same source compiled by itself.
+     */
+    void publishStandardRoot(Supplier<CallTarget> objectCode) {
+        Objects.requireNonNull(objectCode, "objectCode");
         ProtosObjectValue object = ProtosObjectValue.rootObject();
         synchronized (object) {
             if (object.isFrozen()) {
@@ -1018,7 +1042,7 @@ public final class ProtosCoreBootstrap {
             }
 
             ProtosStandardObjectProtocol.install();
-            installSourceBackedObjectBehavior(coreDirectory);
+            installSourceBackedObjectBehavior(objectCode);
             ProtosStandardHashSupport.installObjectHash();
             ProtosStandardFutureProtocol.installObjectFuture();
             ProtosParallelRuntime.installObjectParallel();
@@ -1287,8 +1311,7 @@ public final class ProtosCoreBootstrap {
     private static final String OBJECT_CREATE_LOCAL_SLOT_PRIMITIVE = "_coreCreateLocalSlot";
     private static final String OBJECT_UPDATE_LOCAL_SLOT_PRIMITIVE = "_coreUpdateLocalSlot";
 
-    private void installSourceBackedObjectBehavior(Path coreDirectory)
-            throws IOException {
+    private void installSourceBackedObjectBehavior(Supplier<CallTarget> objectCode) {
         ProtosObjectValue sourceContext =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosActivation sourceActivation =
@@ -1322,9 +1345,7 @@ public final class ProtosCoreBootstrap {
                 ProtosClosureValue.nativeClosure(
                         ProtosStandardObjectProtocol::updateLocalSlot));
 
-        sourceLoader
-                .load(coreDirectory.resolve("Object.protos"))
-                .call(sourceActivation);
+        Objects.requireNonNull(objectCode.get(), "Object.protos code").call(sourceActivation);
 
         ProtosClosureValue init =
                 requireSourceBackedClosure(sourceContext, "_coreObjectInit");

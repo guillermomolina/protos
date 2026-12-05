@@ -218,6 +218,52 @@
                             </target>
                         </configuration>
                     </execution>
+                    <!-- I190-B: build-time generation of the prepared bootstrap artifact into
+                         target/generated-bootstrap. The generator is build-only code: it is
+                         compiled from src/build/java into its own directory, never into
+                         target/classes, and runs in a separate JVM over the compiled product.
+                         Any generation failure fails the build. -->
+                    <execution>
+                        <id>generate-prepared-bootstrap</id>
+                        <phase>process-classes</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <property name="bootstrap.generator.classes" value="${project.build.directory}/bootstrap-generator-classes"/>
+                                <delete dir="${bootstrap.generator.classes}" quiet="true"/>
+                                <mkdir dir="${bootstrap.generator.classes}"/>
+                                <javac srcdir="${project.basedir}/src/build/java"
+                                       destdir="${bootstrap.generator.classes}"
+                                       release="${maven.compiler.release}"
+                                       encoding="UTF-8"
+                                       includeantruntime="false"
+                                       failonerror="true">
+                                    <classpath>
+                                        <pathelement location="${project.build.outputDirectory}"/>
+                                        <path refid="maven.runtime.classpath"/>
+                                    </classpath>
+                                    <compilerarg value="-proc:none"/>
+                                </javac>
+                                <java classname="com.guillermomolina.protos.execution.ProtosBootstrapArtifactGenerator"
+                                      fork="true"
+                                      failonerror="true">
+                                    <classpath>
+                                        <pathelement location="${project.build.outputDirectory}"/>
+                                        <pathelement location="${bootstrap.generator.classes}"/>
+                                        <path refid="maven.runtime.classpath"/>
+                                    </classpath>
+                                    <jvmarg value="--enable-native-access=ALL-UNNAMED"/>
+                                    <jvmarg value="--sun-misc-unsafe-memory-access=allow"/>
+                                    <sysproperty key="polyglot.engine.userResourceCache" value="${project.build.directory}/polyglot-resource-cache"/>
+                                    <arg value="${project.basedir}/protos"/>
+                                    <arg value="${project.build.directory}/generated-bootstrap"/>
+                                    <arg value="${graalvm.version}"/>
+                                </java>
+                            </target>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>reset-canonical-graal-runtime-plane</id>
                         <phase>prepare-package</phase>

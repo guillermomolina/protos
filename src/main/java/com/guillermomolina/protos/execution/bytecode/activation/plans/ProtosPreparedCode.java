@@ -158,7 +158,21 @@ final class ProtosPreparedCode {
     static byte[] capture(ProtosBytecodeRootNode entry, Source source) {
         Objects.requireNonNull(entry, "entry");
         Objects.requireNonNull(source, "source");
-        return new Writer(source).write(entry);
+        return new Writer(source).write(entry, null);
+    }
+
+    /**
+     * The prepared bytes of the groups of an independently lowered Closure {@code plan}, whose
+     * activation root is the entry of its own group. Nothing creates that Closure inside the
+     * group, so the entry member is recorded with {@code plan} before the group is written;
+     * otherwise this is exactly {@link #capture(ProtosBytecodeRootNode, Source)}.
+     */
+    @TruffleBoundary
+    static byte[] capture(ProtosClosureExecutionPlan plan) {
+        Objects.requireNonNull(plan, "plan");
+        Source source = plan.source().orElseThrow(
+                () -> new IllegalArgumentException("a prepared Closure plan has no Source"));
+        return new Writer(source).write(plan.bytecodeActivationRootForInspection(), plan);
     }
 
     private static final class GroupDraft {
@@ -195,9 +209,12 @@ final class ProtosPreparedCode {
             this.source = source;
         }
 
-        byte[] write(ProtosBytecodeRootNode entry) {
+        byte[] write(ProtosBytecodeRootNode entry, ProtosClosureExecutionPlan entryPlan) {
             GroupDraft entryGroup = draft(groupOf(entry));
             Integer entryMember = entryGroup.positions.get(entry);
+            if (entryPlan != null) {
+                recordPlan(entryGroup, entryMember, entryPlan);
+            }
             while (!pending.isEmpty()) {
                 current = pending.removeFirst();
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -758,6 +775,16 @@ final class ProtosPreparedCode {
         @TruffleBoundary
         synchronized ProtosBytecodeRootNode entryRoot() {
             return group(0).nodes.getNode(code.entryMember);
+        }
+
+        /** The plan of the rebuilt entry root, for prepared code captured from a Closure plan. */
+        @TruffleBoundary
+        synchronized ProtosClosureExecutionPlan entryPlan() {
+            ProtosClosureExecutionPlan plan = group(0).plans[code.entryMember];
+            if (plan == null) {
+                throw new IllegalStateException("the entry member of " + code + " has no Closure plan");
+            }
+            return plan;
         }
 
         /** The plan of {@code member} in this Context. */

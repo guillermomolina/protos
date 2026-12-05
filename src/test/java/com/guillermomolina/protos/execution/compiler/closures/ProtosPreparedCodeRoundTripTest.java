@@ -546,6 +546,110 @@ final class ProtosPreparedCodeRoundTripTest {
         });
     }
 
+    private static final String INDEPENDENT_ENTRY = """
+            f: (a, b: 2, c: a + 1, ...rest) => {
+                rest.size() * 1000 + c * 10 + b
+            }
+            pair: (seed) => {
+                count: seed
+                incA: () => { count = count + 1; count }
+                incA
+            }
+            inc: pair(0)
+            0
+            """;
+
+    /**
+     * An independently lowered Closure plan is the entry root of its own group and no cell of
+     * that group refers to it: its captured prepared code still rebuilds the entry member with
+     * its plan, its metadata and captures, without the canonical definition, and executes in the
+     * destination Context.
+     */
+    @Test
+    void anIndependentClosurePlanIsCapturedAsThePlannedEntryOfItsGroup() throws Exception {
+        String program = INDEPENDENT_ENTRY;
+        List<Object> generator = new ArrayList<>();
+        inContext(() -> {
+            ProtosActivation module = module();
+            lower(program, source(program)).getCallTarget().call(module);
+            for (String name : List.of("f", "inc")) {
+                ProtosClosureExecutionPlan template = closure(module, name).executionPlan().orElseThrow();
+                ProtosClosureExecutionPlan independent = template.rebuildBytecodeForLanguage(
+                        template.definitionForRuntime(), LANGUAGE_REF.get(null));
+                assertNotSame(groupOf(template.bytecodeActivationRootForTesting()),
+                        groupOf(independent.bytecodeActivationRootForTesting()));
+                generator.add(ProtosPreparedCode.capture(independent));
+                generator.add(independent);
+                generator.add(independent.bytecodeActivationTargetForComposition());
+            }
+            return null;
+        });
+        inContext(() -> {
+            ProtosActivation module = module();
+            lower(program, source(program)).getCallTarget().call(module);
+            for (int index = 0; index < 2; index++) {
+                ProtosClosureExecutionPlan original = (ProtosClosureExecutionPlan) generator.get(index * 3 + 1);
+                ProtosPreparedCode code = ProtosPreparedCode.read((byte[]) generator.get(index * 3), source(program));
+                ProtosPreparedCode.LocalGroups groups = groups(code);
+                ProtosClosureExecutionPlan plan = groups.entryPlan();
+
+                assertNotNull(plan.preparedMemberOrNull(), "the entry member has a plan");
+                assertSame(code, plan.preparedMemberOrNull().code());
+                assertEquals(0, plan.preparedMemberOrNull().group());
+                assertSame(plan, groups.plan(plan.preparedMemberOrNull()));
+                assertSame(groups.entryRoot(), plan.bytecodeActivationRootForTesting());
+                assertNull(plan.definitionForRuntime(), "no canonical definition");
+                assertNull(plan.bytecodeBindingAnalysisForTesting(), "no binding analysis");
+
+                BytecodeRootNodes<ProtosBytecodeRootNode> nodes = groups.rootNodes(0);
+                List<ProtosBytecodeRootNode> roots = List.copyOf(nodes.getNodes());
+                ProtosClosureExecutionPlanCell[] cells = groups.cellsForTesting(0);
+                List<ProtosClosureExecutionPlan> cellPlans = new ArrayList<>();
+                for (ProtosClosureExecutionPlanCell cell : cells) {
+                    cellPlans.add(cell == null ? null : cell.plan());
+                }
+                nodes.ensureSourceInformation();
+                nodes.ensureComplete();
+                for (int member = 0; member < roots.size(); member++) {
+                    assertSame(roots.get(member), nodes.getNode(member), "root identity on reparse");
+                    if (cells[member] != null) {
+                        assertSame(cellPlans.get(member), cells[member].plan(), "cell plan on reparse");
+                    }
+                }
+                assertSame(plan, groups.entryPlan());
+
+                assertEquals(original.definitionMetadataForRuntime().span(),
+                        plan.definitionMetadataForRuntime().span());
+                SourceSection written = original.bytecodeActivationRootForTesting().getSourceSection();
+                SourceSection rebuilt = plan.bytecodeActivationRootForTesting().getSourceSection();
+                assertEquals(written.getCharIndex(), rebuilt.getCharIndex(), "entry position");
+                assertEquals(written.getCharLength(), rebuilt.getCharLength(), "entry position");
+                assertEquals(original.returnHomeProvenUnobservableForRuntime(),
+                        plan.returnHomeProvenUnobservableForRuntime());
+                assertEquals(original.definitionMetadataForRuntime().parameters(),
+                        plan.definitionMetadataForRuntime().parameters());
+                assertEquals(original.capturedCellNamesForTooling(), plan.capturedCellNamesForTooling());
+                assertEquals(original.creatorCellIndicesForTooling(), plan.creatorCellIndicesForTooling());
+
+                assertSame(ProtosLanguageContext.current().languageForRuntime(), plan.language().orElseThrow());
+                assertNotSame(generator.get(index * 3 + 2), plan.bytecodeActivationTargetForComposition());
+            }
+            assertTrue(((ProtosClosureExecutionPlan) generator.get(4)).capturedCellNamesForTooling().contains("count"),
+                    "the captured member keeps its capture");
+
+            ProtosPreparedCode code = ProtosPreparedCode.read((byte[]) generator.get(0), source(program));
+            ProtosClosureExecutionPlan plan = groups(code).entryPlan();
+            ProtosClosureValue f = closure(module, "f");
+            ProtosClosureValue candidate = f.parallelProjectionDeferred(
+                    List.of(), f.capturedReceiver(), module.prelude().orElseThrow(), () -> plan);
+            module.context().createLocalSlot("candidate", candidate);
+            String call = "candidate(5) * 100000 + candidate(1, 3, 4, 7, 8)";
+            assertInteger(6202043L, lower(call, source(call)).getCallTarget().call(module));
+            assertSame(plan, candidate.executionPlanForRuntimeInvocation());
+            return null;
+        });
+    }
+
     // ---------------------------------------------------------------- admission
 
     @Test
