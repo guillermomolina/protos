@@ -178,8 +178,10 @@ create: (fail, decimalDigit) => {
     }
 
     // Complete-document scanning accumulates exact Integers directly, without a
-    // token buffer or a second traversal. A structural terminator stays unconsumed.
-    scan: (source, start, limit) => {
+    // token buffer or a second traversal. The coefficient and exponent are written
+    // into `result`, owned by the calling parse, and the answer is the position of
+    // the structural terminator, which stays unconsumed.
+    scan: (source, start, limit, result) => {
         position: start
         negative: false
         coefficient: 0
@@ -193,50 +195,65 @@ create: (fail, decimalDigit) => {
             position = position + 1
         }
         if(position >= limit) { fail() }
-        first: source[position]
-        if(first == 48) {
+        // `octet` always holds the unconsumed octet at `position`, or -1 at the limit.
+        octet: source[position]
+        if(octet == 48) {
             position = position + 1
+            octet = -1
+            if(position < limit) { octet = source[position] }
         } else {
-            if(first < 49 || first > 57) { fail() }
-            while(position < limit && source[position] >= 48 && source[position] <= 57) {
-                coefficient = coefficient * 10 + (source[position] - 48)
+            if(octet < 49 || octet > 57) { fail() }
+            while(octet >= 48 && octet <= 57) {
+                coefficient = coefficient * 10 + (octet - 48)
                 position = position + 1
+                octet = -1
+                if(position < limit) { octet = source[position] }
             }
         }
 
-        if(position < limit && source[position] == 46) {
+        if(octet == 46) {
             position = position + 1
             fractionStart: position
-            while(position < limit && source[position] >= 48 && source[position] <= 57) {
-                coefficient = coefficient * 10 + (source[position] - 48)
+            octet = -1
+            if(position < limit) { octet = source[position] }
+            while(octet >= 48 && octet <= 57) {
+                coefficient = coefficient * 10 + (octet - 48)
                 fractionDigits = fractionDigits + 1
                 position = position + 1
+                octet = -1
+                if(position < limit) { octet = source[position] }
             }
             if(position == fractionStart) { fail() }
         }
 
-        if(position < limit && (source[position] == 101 || source[position] == 69)) {
+        if(octet == 101 || octet == 69) {
             position = position + 1
-            if(position < limit && (source[position] == 43 || source[position] == 45)) {
-                exponentNegative = source[position] == 45
+            octet = -1
+            if(position < limit) { octet = source[position] }
+            if(octet == 43 || octet == 45) {
+                exponentNegative = octet == 45
                 position = position + 1
+                octet = -1
+                if(position < limit) { octet = source[position] }
             }
             exponentStart: position
-            while(position < limit && source[position] >= 48 && source[position] <= 57) {
-                exponent = exponent * 10 + (source[position] - 48)
+            while(octet >= 48 && octet <= 57) {
+                exponent = exponent * 10 + (octet - 48)
                 position = position + 1
+                octet = -1
+                if(position < limit) { octet = source[position] }
             }
             if(position == exponentStart) { fail() }
         }
 
         if(position < limit) {
-            octet: source[position]
             if((octet == 32 || octet == 9 || octet == 10 || octet == 13 || octet == 44 || octet == 93 || octet == 125) == false) { fail() }
         }
         if(negative) { coefficient = 0 - coefficient }
         if(exponentNegative) { exponent = 0 - exponent }
-        exponent = exponent - fractionDigits
-        { coefficient: coefficient; exponent: exponent; next: position }
+        result.coefficient = coefficient
+        result.exponent = exponent - fractionDigits
+        position
     }
 
     {

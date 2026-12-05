@@ -131,6 +131,99 @@ tests: [
             null
         }
         null
+    }),
+    Test("final arrays retain every distinguishable element across block boundaries", () => {
+        JSON: import("std:json/json")
+        spell: (index) => { JSON.encode(JSON.number(index, 0)) }
+        // Element kinds rotate by position so every slot is distinguishable.
+        arraySource: (length) => {
+            source: "["
+            index: 0
+            while(index < length) {
+                if(index > 0) { source = source + "," }
+                kind: index % 4
+                if(kind == 0) { source = source + spell(index) }
+                if(kind == 1) { source = source + "\"v" + spell(index) + "\"" }
+                if(kind == 2) { source = source + "[" + spell(index) + "]" }
+                if(kind == 3) { source = source + "{\"i\":" + spell(index) + "}" }
+                index = index + 1
+            }
+            source + "]"
+        }
+        checkArray: (node, length) => {
+            Assertions.require(node.kind == "array")
+            Assertions.require(node.value.size() == length)
+            index: 0
+            while(index < length) {
+                element: node.value[index]
+                kind: index % 4
+                if(kind == 0) {
+                    Assertions.require(element.kind == "number")
+                    Assertions.require(element.value.coefficient == index)
+                    Assertions.require(element.value.exponent == 0)
+                }
+                if(kind == 1) {
+                    Assertions.require(element.kind == "string")
+                    Assertions.require(element.value == "v" + spell(index))
+                }
+                if(kind == 2) {
+                    Assertions.require(element.kind == "array")
+                    Assertions.require(element.value.size() == 1)
+                    Assertions.require(element.value[0].value.coefficient == index)
+                }
+                if(kind == 3) {
+                    Assertions.require(element.kind == "object")
+                    Assertions.require(element.value.size() == 1)
+                    Assertions.require(element.value["i"].value.coefficient == index)
+                }
+                index = index + 1
+            }
+            null
+        }
+        for(length in [0, 1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 2048, 2049]) {
+            source: arraySource(length)
+            root: JSON.parse(source)
+            checkArray(root, length)
+            root.probe: true
+            Assertions.require(root.probe)
+            Assertions.signals(Error, () => { root.value[0] = JSON.nullValue() })
+            other: JSON.parse(source)
+            Assertions.require(other !== root)
+            Assertions.require(other.value !== root.value)
+            if(length > 0) {
+                first: root.value[0]
+                last: root.value[length - 1]
+                Assertions.require(root.value[0] === first)
+                Assertions.require(root.value[length - 1] === last)
+                Assertions.require(other.value[0] !== first)
+                first.probe: true
+                first.value.probe: true
+                Assertions.require(first.probe && first.value.probe)
+                first.value.coefficient = -1
+                Assertions.require(other.value[0].value.coefficient == 0)
+                Assertions.require(root.value[0].value.coefficient == -1)
+            }
+            null
+        }
+
+        // Nested arrays, arrays of objects and objects that contain arrays.
+        nestedSource: "[" + arraySource(33) + "," + arraySource(0) + "," + arraySource(65) + "," + arraySource(32) + "]"
+        nested: JSON.parse(nestedSource)
+        Assertions.require(nested.value.size() == 4)
+        checkArray(nested.value[0], 33)
+        checkArray(nested.value[1], 0)
+        checkArray(nested.value[2], 65)
+        checkArray(nested.value[3], 32)
+        Assertions.require(nested.value[1] !== JSON.parse("[]"))
+        holder: JSON.parse("{\"a\":" + arraySource(64) + ",\"b\":[],\"c\":" + arraySource(129) + "}")
+        Assertions.require(holder.kind == "object")
+        checkArray(holder.value["a"], 64)
+        checkArray(holder.value["b"], 0)
+        checkArray(holder.value["c"], 129)
+        deep: JSON.parse("[[[" + arraySource(33) + "]]," + arraySource(31) + "]")
+        checkArray(deep.value[0].value[0].value[0], 33)
+        checkArray(deep.value[1], 31)
+        null
     })
 ]
 tests.freeze()

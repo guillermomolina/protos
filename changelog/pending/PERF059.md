@@ -1,0 +1,5 @@
+- **PERF059.** Reduce intermediate work in the `std:json/json` complete-document parser: String, Number and literal scanners write into one per-parse private result record or answer the canonical value directly instead of allocating a temporary record per token.
+- Scan ordinary String content with a single read, classification and append per octet, and recognize the empty String without allocating or decoding.
+- Read each octet once in Number digit loops and in whitespace skipping.
+- Accumulate Array elements in fixed 32-element blocks and materialize each Array once at its close, replacing binary-carry chunk merging; the dynamically selected public Array constructor is still invoked exactly once per Array.
+- Extend JSON parser coverage for empty, long, mixed-escape and Unicode Strings, token-result reuse, dynamic String/Number constructor selection with reentrant parsing, digit-run terminators, string errors after long prefixes, block-boundary Array lengths and structural errors at block boundaries.
