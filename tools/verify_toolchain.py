@@ -518,6 +518,24 @@ PROTOS_SHARD_LISTING = ('bin/protos test --list-cases --shard-count "$PROTOS_TES
 PROTOS_EXIT_TRAP = "trap 'printf \"%s\\n\" \"$?\" > target/ci-logs/protos-suite.exit' EXIT"
 
 
+# GITHUB029: static scope-specific Protos shard counts. Each entry binds the
+# top-level variable, its fixed value, the selector argument and the
+# independently configured aggregate argument.
+PROTOS_SCOPE_COUNTS = (
+    ("PROTOS_CORE_TEST_SHARD_COUNT", "2", "--core-shard-count", "--protos-core-shard-count"),
+    ("PROTOS_LIBRARIES_TEST_SHARD_COUNT", "6", "--libraries-shard-count", "--protos-libraries-shard-count"),
+    ("PROTOS_LIBRARY_TEST_SHARD_COUNT", "4", "--library-shard-count", "--protos-library-shard-count"),
+)
+PROTOS_MATRIX_COUNT_BINDING = "      PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}\n"
+PROTOS_LEGACY_AGGREGATE_COUNT = '--protos-shard-count "$PROTOS_TEST_SHARD_COUNT"'
+
+
+def exactly_once(text, argument, value):
+    """True when `argument "$value"` appears once and the argument nowhere else."""
+    return (len(re.findall(r"(?<![\w-])%s(?![\w-])" % re.escape(argument), text)) == 1
+            and text.count('%s "$%s"' % (argument, value)) == 1)
+
+
 def step_with(blocks, token):
     found = [index for index, block in enumerate(blocks) if token in block]
     return found[0] if len(found) == 1 else None
@@ -545,13 +563,17 @@ def scope_selection_contract(path):
             "github.event.pull_request.base.sha || github.event.before",
             "github.event.pull_request.head.sha || github.sha",
             '--base "$IMPACT_BASE" --head "$IMPACT_HEAD"',
-            '--shard-count "$PROTOS_TEST_SHARD_COUNT"',
             "--ci-output target/validation-requirements/requirements.json", '--exhaustive',
             '>> "$GITHUB_OUTPUT"')):
         return False
     commands = [line.strip() for line in blocks[selector].splitlines()
                 if "python3 scripts/validation_impact.py" in line]
     if len(commands) != 1 or re.search(r"\|\||;|&&|set \+", commands[0]):
+        return False
+    # Every scope-specific count is passed exactly once from its top-level variable.
+    if not all(exactly_once(commands[0], argument, name) for name, _, argument, _ in PROTOS_SCOPE_COUNTS):
+        return False
+    if re.search(r"(?<![\w-])--shard-count(?![\w-])", blocks[selector]):
         return False
     if not all(token in blocks[upload] for token in (
             "uses: actions/upload-artifact@v4", "if-no-files-found: error",
@@ -569,6 +591,11 @@ def scope_selection_contract(path):
         if len(re.findall(r"(?m)^    needs:", body)) != 1:
             return False
         if len(re.findall(r"(?m)^        include:", body)) != 1:
+            return False
+        # The matrix entry supplies the count: exactly one binding, never fixed.
+        if body.count(PROTOS_MATRIX_COUNT_BINDING) != 1:
+            return False
+        if len(re.findall(r"(?m)^\s*PROTOS_TEST_SHARD_COUNT:", body)) != 1:
             return False
     return True
 
@@ -677,6 +704,13 @@ def aggregate_evidence_contract(path):
             "VALIDATION_EVENT: ${{ github.event_name }}", '--event "$VALIDATION_EVENT"'))
         valid = valid and PR_AGGREGATE_NAME in job
         valid = valid and not re.search(r"--protos-plan target/protos-test-shards/", blocks[gate])
+        # Expected counts are configured independently of the requirements artifact.
+        valid = valid and all(exactly_once(blocks[gate], argument, name)
+                              for name, _, _, argument in PROTOS_SCOPE_COUNTS)
+        valid = valid and "--protos-shard-count" not in blocks[gate]
+    else:
+        valid = valid and PROTOS_LEGACY_AGGREGATE_COUNT in blocks[gate]
+        valid = valid and not any(argument in blocks[gate] for _, _, _, argument in PROTOS_SCOPE_COUNTS)
     return valid
 
 
@@ -712,12 +746,14 @@ def workflow_job_test_command(path, job_id):
     needs = re.search(r"(?m)^    needs: \[([^\]]+)\]$", aggregate)
     valid = valid and bool(needs) and [v.strip() for v in needs.group(1).split(",")] == list(CI_MAVEN_JOBS)
     valid = valid and "    if: always()" in aggregate
+    scoped = scoped_workflow(path)
+    count_tokens = (tuple('%s "$%s"' % (argument, name) for name, _, _, argument in PROTOS_SCOPE_COUNTS)
+                    if scoped else (PROTOS_LEGACY_AGGREGATE_COUNT,))
     for token in ("tools/ci_validation_aggregate.py", "--plan", "--results", "--dependencies",
                   "${{ toJSON(needs) }}", "actions/download-artifact@v4", "java-plan-${{ github.sha }}",
                   "java-evidence-*-${{ github.sha }}",
-                  "protos-plan-[0-9]*-${{ github.sha }}" if scoped_workflow(path) else "protos-plan-${{ github.sha }}",
-                  "protos-evidence-*-${{ github.sha }}", "--protos-plan", "--protos-results",
-                  '--protos-shard-count "$PROTOS_TEST_SHARD_COUNT"'):
+                  "protos-plan-[0-9]*-${{ github.sha }}" if scoped else "protos-plan-${{ github.sha }}",
+                  "protos-evidence-*-${{ github.sha }}", "--protos-plan", "--protos-results") + count_tokens:
         valid = valid and token in aggregate
     valid = valid and protos_evidence_contract(path) and aggregate_evidence_contract(path)
     for name in ("java-parallel", "java-serial"):
@@ -731,21 +767,34 @@ def workflow_job_test_command(path, job_id):
 def workflow_job_test_workers(path, job_id):
     text = read_text(path)
     top = text.split("\njobs:\n", 1)[0]
+    scoped = scoped_workflow(path)
+    common = (("JAVA_TEST_SHARD_COUNT", "4"), ("JAVA_TEST_JOBS", "2"), ("PROTOS_TEST_JOBS", "2"))
+    configured = common + (tuple((name, value) for name, value, _, _ in PROTOS_SCOPE_COUNTS)
+                           if scoped else (("PROTOS_TEST_SHARD_COUNT", "4"),))
     bounded = all(re.search(r'^  %s: "%s"$' % (name, value), top, re.MULTILINE)
-                  for name, value in (("JAVA_TEST_SHARD_COUNT", "4"), ("JAVA_TEST_JOBS", "2"),
-                                      ("PROTOS_TEST_JOBS", "2"), ("PROTOS_TEST_SHARD_COUNT", "4")))
+                  and len(re.findall(r"(?m)^\s*%s:" % name, top)) == 1
+                  for name, value in configured)
     # Reject job-local worker or Protos count overrides that bypass the bounded defaults.
     bounded = bounded and not re.search(
-        r"(?m)^ {6,}(JAVA_TEST_JOBS|PROTOS_TEST_JOBS|PROTOS_TEST_SHARD_COUNT):", text)
+        r"(?m)^ {6,}(JAVA_TEST_JOBS|PROTOS_TEST_JOBS|PROTOS_CORE_TEST_SHARD_COUNT|"
+        r"PROTOS_LIBRARIES_TEST_SHARD_COUNT|PROTOS_LIBRARY_TEST_SHARD_COUNT):", text)
     # The Protos matrix enumerates exactly every index of the declared count,
     # never cancels siblings, and passes each control to the Makefile explicitly.
     suite = workflow_job_text(path, "protos-suite")
-    if scoped_workflow(path):
+    if scoped:
+        # The uniform count is obsolete; only the two matrix-derived bindings
+        # in the planning and suite jobs may define PROTOS_TEST_SHARD_COUNT.
+        bounded = bounded and not re.search(r"(?m)^\s*PROTOS_TEST_SHARD_COUNT:", top)
+        local = re.findall(r"(?m)^ {6,}PROTOS_TEST_SHARD_COUNT:[^\n]*$", text)
+        bounded = bounded and local == [PROTOS_MATRIX_COUNT_BINDING.rstrip("\n")] * 2
+        bounded = bounded and all(workflow_job_text(path, job).count(PROTOS_MATRIX_COUNT_BINDING) == 1
+                                  for job in ("protos-plan", "protos-suite"))
         bounded = bounded and scope_selection_contract(path)
         bounded = bounded and "      PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}\n" in suite
         bounded = bounded and PROTOS_SUITE_MAKE in suite
         bounded = bounded and not re.search(r"(?m)^\s+shard: ", suite)
     else:
+        bounded = bounded and not re.search(r"(?m)^ {6,}PROTOS_TEST_SHARD_COUNT:", text)
         for token in ("    strategy:\n      fail-fast: false\n      matrix:\n        shard: [1, 2, 3, 4]\n",
                       "    env:\n      PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}\n", PROTOS_SUITE_MAKE):
             bounded = bounded and token in suite
@@ -759,10 +808,16 @@ def workflow_job_test_workers(path, job_id):
     for token in ("count: ${{ steps.plan.outputs.count }}", "indices: ${{ steps.plan.outputs.indices }}",
                   "tools/ci_java_test_shards.py outputs", '>> "$GITHUB_OUTPUT"'):
         bounded = bounded and token in prepare
-    return CI_WORKERS_EXPECTED if bounded else "<drift:distributed.workers>"
+    if not bounded:
+        return "<drift:distributed.workers>"
+    return CI_WORKERS_EXPECTED if scoped else CI_WORKERS_LEGACY_EXPECTED
 
 
-CI_WORKERS_EXPECTED = "Java 4 shards; Protos 4 shards; Java=2 Protos=2"
+CI_WORKERS_EXPECTED = ("Java 4 shards; Protos core 2 shards, libraries 6 shards, "
+                       "individual library 4 shards; Java=2 Protos=2")
+# Historical unscoped fixture contract only; it never satisfies the audited
+# scoped workflow row, which compares against CI_WORKERS_EXPECTED.
+CI_WORKERS_LEGACY_EXPECTED = "Java 4 shards; Protos 4 shards; Java=2 Protos=2"
 MAVEN_CACHE_ACTION = "./.github/actions/maven-cache-restore"
 MAVEN_CACHE_SAVE_JOB = "prepare"
 MAVEN_CACHE_EXPECTED = "shared restore; computed key; explicit prepare save"

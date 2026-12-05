@@ -44,15 +44,28 @@ def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, pro
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
-                     protos_results, count, require_exhaustive=False):
-    """Accept exactly the scopes selected for this immutable candidate."""
+                     protos_results, configured_counts, require_exhaustive=False):
+    """Accept exactly the scopes selected for this immutable candidate.
+
+    configured_counts is the independently configured (core, libraries,
+    library) shard-count triple (GITHUB029); the requirements document must
+    agree with it exactly rather than being trusted on its own.
+    """
     check_dependencies(dependencies)
     protos_shards.impact.validate_requirements(requirements)
     if require_exhaustive:
         require(requirements["validation_impact"] == "FULL", "pull request requires exhaustive validation")
     require(requirements.get("revision") == rev, "validation requirements revision mismatch")
-    require(type(requirements.get("shardCount")) is int and requirements["shardCount"] == count,
-            "requirements shard count mismatch")
+    require(isinstance(configured_counts, (tuple, list)) and len(configured_counts) == 3,
+            "missing configured Protos shard counts")
+    expected_counts = protos_shards.impact.scope_shard_counts(requirements, *configured_counts)
+    require("shardCount" not in requirements, "obsolete scalar shard count in scoped requirements")
+    counts = requirements.get("shardCounts")
+    require(isinstance(counts, dict), "missing requirements shard counts")
+    require(set(counts) == set(expected_counts), "requirements shard count scopes mismatch")
+    require(all(type(value) is int and value > 0 for value in counts.values()),
+            "invalid requirements shard count")
+    require(counts == expected_counts, "requirements shard count mismatch")
     scopes = protos_shards.impact.required_scopes(requirements)
     require(requirements.get("scopes") == scopes, "contradictory required scopes")
     require(isinstance(protos_plans, list), "malformed scoped plans")
@@ -70,7 +83,8 @@ def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plan
         require(not assigned_refs.intersection(refs), "overlapping CaseRefs across repository scopes")
         assigned_refs.update(refs)
     coverage = [protos_shards.check_results(by_scope[scope],
-                [r for r in protos_results if r["scope"] == scope], rev, count) for scope in scopes]
+                [r for r in protos_results if r["scope"] == scope], rev, expected_counts[scope])
+                for scope in scopes]
     result = java_coverage(plan, results, rev)
     result.update(schema="protos.ci.validation-result/v2",
                   dependencies={n: dependencies[n]["result"] for n in LANES},
@@ -214,7 +228,11 @@ def main():
     parser.add_argument("--dependencies", required=True)
     parser.add_argument("--protos-plan", required=True, type=Path)
     parser.add_argument("--protos-results", required=True, type=Path)
-    parser.add_argument("--protos-shard-count", required=True, type=int)
+    parser.add_argument("--protos-shard-count", type=int,
+                        help="legacy unscoped aggregation only")
+    parser.add_argument("--protos-core-shard-count", type=int)
+    parser.add_argument("--protos-libraries-shard-count", type=int)
+    parser.add_argument("--protos-library-shard-count", type=int)
     parser.add_argument("--revision")
     parser.add_argument("--requirements", type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -232,7 +250,13 @@ def main():
         files = sorted(args.results.rglob("result.json"))
         results = [read_json(file) for file in files]
         rev = revision(args.revision)
+        configured = (args.protos_core_shard_count, args.protos_libraries_shard_count,
+                      args.protos_library_shard_count)
         if args.requirements:
+            require(args.protos_shard_count is None,
+                    "scoped aggregation rejects the legacy uniform Protos shard count")
+            require(all(count is not None for count in configured),
+                    "scoped aggregation requires core, libraries and library Protos shard counts")
             requirements = read_json(args.requirements)
             protos_plans, protos_results = [], []
             for path in sorted(args.protos_plan.rglob("plan.json")):
@@ -246,9 +270,13 @@ def main():
                 require(isinstance(artifact, dict) and artifact.get("scope") in expected_scopes,
                         "unexpected scope artifact")
             result = scoped_aggregate(plan, results, dependencies, rev, requirements,
-                                      protos_plans, protos_results, args.protos_shard_count,
+                                      protos_plans, protos_results, configured,
                                       require_exhaustive=require_exhaustive)
         else:
+            require(all(count is None for count in configured),
+                    "unscoped aggregation rejects scope-specific Protos shard counts")
+            require(args.protos_shard_count is not None,
+                    "unscoped aggregation requires the Protos shard count")
             protos_plan, protos_results = read_protos_evidence(args.protos_plan, args.protos_results, rev)
             result = aggregate(plan, results, dependencies, rev,
                                protos_plan, protos_results, args.protos_shard_count)

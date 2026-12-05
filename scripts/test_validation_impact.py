@@ -453,25 +453,65 @@ class ValidationImpactTest(unittest.TestCase):
                      "protos/tools/test/Discovery.protos", "tools/ci_protos_test_shards.py"):
             self.assert_full([path])
 
-    def run_selector_main(self, *arguments):
-        """Run the real selector entry point with a narrow classified delta."""
+    SHARD_COUNT_ARGUMENTS = ("--core-shard-count", "2", "--libraries-shard-count", "6",
+                             "--library-shard-count", "4")
+
+    def run_selector_main(self, *arguments, **options):
+        """Run the real selector entry point and capture its GitHub outputs.
+
+        options: selection (the classified delta, CORE by default) and
+        counts (the shard-count arguments, the CI configuration by default).
+        """
         import io
         from unittest import mock
-        narrow = IMPACT.Selection("CORE", "ALL", "complete ordinary affected coverage", True)
+        narrow = options.get("selection") or IMPACT.Selection(
+            "CORE", "ALL", "complete ordinary affected coverage", True)
+        counts = options.get("counts", self.SHARD_COUNT_ARGUMENTS)
         candidate = "a" * 40
         with tempfile.TemporaryDirectory() as directory:
             output_path = os.path.join(directory, "requirements.json")
-            argv = ["--base", "b" * 40, "--head", "c" * 40, "--shard-count", "2",
-                    "--ci-output", output_path] + list(arguments)
+            argv = (["--base", "b" * 40, "--head", "c" * 40] + list(counts)
+                    + ["--ci-output", output_path] + list(arguments))
+            stdout = io.StringIO()
             with mock.patch.object(IMPACT, "classify_delta", return_value=narrow) as classify, \
                     mock.patch.dict(os.environ, {"GITHUB_SHA": candidate}), \
-                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                    mock.patch("sys.stdout", new=stdout):
                 self.assertEqual(0, IMPACT.main(argv))
             with open(output_path) as stream:
                 document = json.load(stream)
         IMPACT.validate_requirements(document)
         self.assertEqual(candidate, document["revision"])
+        outputs = {}
+        for line in stdout.getvalue().splitlines():
+            name, value = line.split("=", 1)
+            self.assertNotIn(name, outputs)
+            outputs[name] = json.loads(value)
+        self.assertEqual({"scopes", "planning_matrix", "matrix"}, set(outputs))
+        self.assertEqual(document["scopes"], outputs["scopes"])
+        self.outputs = outputs
         return document, classify
+
+    def assert_static_matrices(self, document, expected_counts):
+        """Both matrices derive from one exact scope-to-count mapping."""
+        scopes = list(expected_counts)
+        self.assertEqual(scopes, document["scopes"])
+        self.assertEqual(expected_counts, document["shardCounts"])
+        self.assertNotIn("shardCount", document)
+        planning, matrix = self.outputs["planning_matrix"], self.outputs["matrix"]
+        self.assertEqual([dict(scope=s, scopeIndex=i, shardCount=expected_counts[s])
+                          for i, s in enumerate(scopes)], planning)
+        self.assertEqual(len(scopes), len(planning))
+        expected = [dict(scope=s, scopeIndex=i, shardCount=expected_counts[s], shard=n)
+                    for i, s in enumerate(scopes) for n in range(1, expected_counts[s] + 1)]
+        self.assertEqual(expected, matrix)
+        self.assertEqual(sum(expected_counts.values()), len(matrix))
+        keys = [json.dumps(entry, sort_keys=True) for entry in matrix]
+        self.assertEqual(len(keys), len(set(keys)))
+        for i, scope in enumerate(scopes):
+            entries = [entry for entry in matrix if entry["scope"] == scope]
+            self.assertTrue(all(e["scopeIndex"] == i and e["shardCount"] == expected_counts[scope]
+                                for e in entries))
+            self.assertEqual(list(range(1, expected_counts[scope] + 1)), [e["shard"] for e in entries])
 
     def test_pull_request_event_selects_full_over_narrow_classification(self):
         document, classify = self.run_selector_main("--event", "pull_request")
@@ -496,6 +536,61 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual("FULL", document["validation_impact"])
         self.assertEqual("explicit exhaustive validation", document["reason"])
         self.assertEqual(["core", "libraries"], document["scopes"])
+
+    def test_full_static_shard_configuration(self):
+        document, _ = self.run_selector_main("--event", "pull_request")
+        self.assertEqual("a" * 40, document["revision"])
+        self.assertEqual("FULL", document["validation_impact"])
+        self.assertEqual(["core", "libraries"], IMPACT.required_scopes(document))
+        self.assert_static_matrices(document, {"core": 2, "libraries": 6})
+        self.assertEqual(2, len(self.outputs["planning_matrix"]))
+        self.assertEqual(8, len(self.outputs["matrix"]))
+
+    def test_core_static_shard_configuration(self):
+        document, _ = self.run_selector_main("--event", "push")
+        self.assertEqual("CORE", document["validation_impact"])
+        self.assert_static_matrices(document, {"core": 2})
+        self.assertEqual(1, len(self.outputs["planning_matrix"]))
+        self.assertEqual(2, len(self.outputs["matrix"]))
+
+    def test_selective_static_shard_configuration(self):
+        selective = IMPACT.classify_paths(["protos/lib/semver/module.protos",
+                                           "protos/lib/toml/module.protos"])
+        self.assertEqual(["semver", "toml"], selective.libraries)
+        document, _ = self.run_selector_main("--event", "push", selection=selective)
+        self.assertEqual("SELECTIVE", document["validation_impact"])
+        self.assert_static_matrices(document, {"core": 2, "library:semver": 4, "library:toml": 4})
+        self.assertNotIn("libraries", document["scopes"])
+        self.assertEqual(10, len(self.outputs["matrix"]))
+
+    def test_invalid_shard_count_configuration_is_rejected(self):
+        import io
+        from unittest import mock
+        complete = list(self.SHARD_COUNT_ARGUMENTS)
+        variants = []
+        for index in (0, 2, 4):
+            variants.append(complete[:index] + complete[index + 2:])
+            for value in ("0", "-1", "2.5", "two", "true"):
+                variant = list(complete)
+                variant[index + 1] = value
+                variants.append(variant)
+        variants.append(["--shard-count", "4"])
+        for counts in variants:
+            with self.subTest(counts=counts), self.assertRaises(SystemExit), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.run_selector_main("--event", "pull_request", counts=counts)
+
+    def test_scope_shard_counts_helper(self):
+        full = IMPACT.Selection("FULL", "ALL", "explicit exhaustive validation", False).to_dict()
+        self.assertEqual({"core": 2, "libraries": 6}, IMPACT.scope_shard_counts(full, 2, 6, 4))
+        selective = IMPACT.classify_paths(["protos/lib/toml/module.protos"]).to_dict()
+        self.assertEqual({"core": 2, "library:toml": 4}, IMPACT.scope_shard_counts(selective, 2, 6, 4))
+        for counts in ((True, 6, 4), (2, False, 4), (2, 6, True), (0, 6, 4), (2, -6, 4),
+                       (2, 6, 4.0), (2, "6", 4), (None, 6, 4)):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                IMPACT.scope_shard_counts(full, *counts)
+        with self.assertRaises(ValueError):
+            IMPACT.scope_shard_counts(dict(full, library_validation="none"), 2, 6, 4)
 
     def test_malformed_requirements_fail_closed(self):
         import copy

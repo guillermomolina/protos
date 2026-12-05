@@ -42,7 +42,10 @@ env:
   JAVA_TEST_SHARD_COUNT: "4"
   JAVA_TEST_JOBS: "2"
   PROTOS_TEST_JOBS: "2"
-  PROTOS_TEST_SHARD_COUNT: "4"
+  # GITHUB029: static scope-specific Protos shard counts, never load-derived.
+  PROTOS_CORE_TEST_SHARD_COUNT: "2"
+  PROTOS_LIBRARIES_TEST_SHARD_COUNT: "6"
+  PROTOS_LIBRARY_TEST_SHARD_COUNT: "4"
 
 defaults:
   run:
@@ -121,7 +124,7 @@ jobs:
           if [ "$IMPACT_EVENT" = schedule ] || { [ "$IMPACT_EVENT" = workflow_dispatch ] && [ "$IMPACT_EXHAUSTIVE" != false ]; }; then
             args+=(--exhaustive)
           fi
-          python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" "${args[@]}" --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
+          python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" "${args[@]}" --core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT" --libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT" --library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
       - name: Upload validation requirements
         uses: actions/upload-artifact@v4
         with:
@@ -444,6 +447,7 @@ jobs:
         include: ${{ fromJSON(needs.prepare.outputs.protos_planning_matrix) }}
     env:
       PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}
+      PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -494,7 +498,9 @@ jobs:
       - name: Obtain complete authoritative Case listing
         run: |
           mkdir -p target/protos-test-shards target/ci-logs
+          listing_start=$(date +%s)
           bin/protos test --list-cases > target/protos-test-shards/listing.json 2> target/ci-logs/protos-plan.log
+          printf 'PROTOS_PLAN_LISTING_SECONDS=%s\n' "$(( $(date +%s) - listing_start ))"
       - name: Validate revision-bound Protos plan
         run: >-
           python3 tools/ci_protos_test_shards.py plan
@@ -537,6 +543,7 @@ jobs:
         include: ${{ fromJSON(needs.prepare.outputs.protos_matrix) }}
     env:
       PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}
+      PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
       PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
@@ -588,8 +595,12 @@ jobs:
       - name: Obtain authoritative Case listings
         run: |
           mkdir -p target/protos-test-evidence
+          listing_start=$(date +%s)
           bin/protos test --list-cases > target/protos-test-evidence/complete-listing.json
+          printf 'PROTOS_COMPLETE_LISTING_SECONDS=%s\n' "$(( $(date +%s) - listing_start ))"
+          listing_start=$(date +%s)
           bin/protos test --list-cases --shard-count "$PROTOS_TEST_SHARD_COUNT" --shard-run "$PROTOS_TEST_SHARD_INDEX" > target/protos-test-evidence/shard-listing.json
+          printf 'PROTOS_SHARD_LISTING_SECONDS=%s\n' "$(( $(date +%s) - listing_start ))"
       # The EXIT trap records make's real status (pipefail) while the step
       # itself still fails with it.
       - name: Run protos-suite partition
@@ -836,7 +847,9 @@ jobs:
           --requirements target/validation-requirements/requirements.json
           --protos-plan target/protos-test-shards
           --protos-results target/ci-protos-evidence
-          --protos-shard-count "$PROTOS_TEST_SHARD_COUNT"
+          --protos-core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT"
+          --protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"
+          --protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"
           --output target/ci-aggregate/result.json
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload aggregate evidence
