@@ -138,7 +138,7 @@ TLS JUnit image). Each Protos lane packages its own CLI:
 
 ```sh
 make prepare-protos-tests
-make test-protos-suite PROTOS_TEST_SHARD_COUNT=4 PROTOS_TEST_SHARD_INDEX=1 PROTOS_TEST_JOBS=2
+make test-protos-suite PROTOS_REPOSITORY_TEST_SCOPE=core PROTOS_TEST_SHARD_COUNT=2 PROTOS_TEST_SHARD_INDEX=1 PROTOS_TEST_JOBS=2
 # On an independent worker, after the same preparation:
 make test-protos-foreign
 ```
@@ -150,11 +150,21 @@ scope. The shared `scripts/validation_impact.py` selector binds requirements to 
 candidate revision and the complete event delta. Unknown impact or unavailable
 revision ranges require exhaustive coverage. Weekly and default manual runs are
 exhaustive. Every run includes core; affected library owners and conservative
-dependents add scoped matrix entries. The `protos-suite` matrix runs four runners
-per required scope,
-each packaging the same revision, listing and executing the same scope and its assigned Cases with
-`--list-cases --shard-count 4 --shard-run K`, and executing that shard with two
-workers. `fail-fast: false` lets every shard finish when another fails. No
+dependents add scoped matrix entries. Each required scope has a static shard
+count from the workflow's top-level environment: two shards for `core`, six for
+the complete Standard Library scope `libraries`, and four for each individually
+selected `library:<owner>` scope. FULL validation therefore runs eight
+`protos-suite` jobs (two Core and six complete-library jobs); selective
+validation runs two Core jobs plus four jobs per selected library. Each runner
+packages its own CLI for the same revision, obtains its own complete
+authoritative listing and its shard listing with
+`--list-cases --shard-count N --shard-run K` for its scope's count `N`, and
+executes that shard with two workers. The scope-specific count is independent
+of local worker admission (`PROTOS_TEST_JOBS`). Listing durations are logged as
+`PROTOS_PLAN_LISTING_SECONDS`, `PROTOS_COMPLETE_LISTING_SECONDS` and
+`PROTOS_SHARD_LISTING_SECONDS` for observation only: timings never influence
+matrix generation, partition assignment, Case selection or acceptance.
+`fail-fast: false` lets every shard finish when another fails. No
 compiled target directories are transferred between runners. Ordinary local
 `make test` remains unsharded unless shard controls are explicitly supplied.
 Plans and results bind scope, revision, workers, ordered CaseRefs and digest.
@@ -172,8 +182,12 @@ make test-java-parallel JAVA_TEST_SHARD_COUNT=4 JAVA_TEST_SHARD_INDEX=1 JAVA_TES
 `JAVA_TEST_SHARD_COUNT`, `JAVA_TEST_SHARD_INDEX`, and `JAVA_TEST_SHARD_DIR` control
 planning and selection; `JAVA_TEST_JOBS` controls JUnit concurrency independently.
 `PROTOS_TEST_JOBS` controls the existing Test Tool workers. CI defaults live in the
-workflow's top-level environment (four Java partitions, four Protos shards,
-and two workers per runner in each lane). Protos count/index controls are
+workflow's top-level environment (four Java partitions; Protos
+`PROTOS_CORE_TEST_SHARD_COUNT=2`, `PROTOS_LIBRARIES_TEST_SHARD_COUNT=6` and
+`PROTOS_LIBRARY_TEST_SHARD_COUNT=4`; and two workers per runner in each lane).
+The selector writes the resulting per-scope `shardCounts` mapping into the
+revision-bound requirements and each matrix entry; each Protos job binds its
+entry's count to `PROTOS_TEST_SHARD_COUNT`. Protos count/index controls are
 `PROTOS_TEST_SHARD_COUNT` and `PROTOS_TEST_SHARD_INDEX`; they are independent
 of `PROTOS_TEST_JOBS`.
 Changing that initial CI configuration also requires updating its toolchain
@@ -202,7 +216,9 @@ there is no manually maintained helper exemption or automatic coverage waiver.
 The always-running aggregate checks every required dependency and exactly one
 revision/digest-bound result per Java partition plus serial evidence. Missing,
 failed, cancelled, skipped, duplicated or inconsistent evidence fails acceptance.
-For Protos, it also requires exactly one successful result per expected shard,
+For Protos, it independently receives the three configured scope counts,
+requires the requirements `shardCounts` mapping to equal them exactly, and
+requires exactly one successful result per expected shard of every required scope,
 the same revision, complete ordered plan identity, shard count and worker
 configuration. It validates the public `protos.test.cases/v1` listings, rejects
 duplicate or overlapping CaseRefs, checks their complete union and ordered global
@@ -218,13 +234,18 @@ counts; raw XML, evidence and logs are available in revision-named `java-plan-*`
 `protos-evidence-suite-<index>-*`, and lane diagnostic artifacts. Java and Protos
 coverage counts remain separate in the aggregate JSON and GitHub summary.
 Reproduce a failed Protos shard on the same revision with the command above,
-substituting its index; use `PROTOS_TEST_JOBS=1` to investigate serially without
+substituting the same scope, that scope's shard count and the shard index (for
+example `PROTOS_REPOSITORY_TEST_SCOPE=libraries PROTOS_TEST_SHARD_COUNT=6
+PROTOS_TEST_SHARD_INDEX=5`); use `PROTOS_TEST_JOBS=1` to investigate serially without
 changing membership. Preserve its raw listings, log and exit-status evidence.
 Each lane retains a 120-minute timeout and records elapsed time and runner
 resources without adding a test-duration admission threshold.
 
-The initial four-shard/two-worker configuration is not an optimal-performance
-claim. Phase 1 main CI observed 339 seconds for the Protos suite, including
+The static 2/6/4 scope-specific configuration (GITHUB029) is a measured
+optimization candidate, not a guarantee of equal execution duration across
+shards or of an overall CI reduction. It replaced the initial uniform
+four-shard/two-worker configuration, which was likewise not an
+optimal-performance claim. Phase 1 main CI observed 339 seconds for the Protos suite, including
 294 seconds of test execution, and 629 seconds for Native Image. Measure phase 2
 after publication against those observations before claiming any reduction in
 overall CI duration.

@@ -567,8 +567,13 @@ make test-protos-suite PROTOS_REPOSITORY_TEST_SCOPE=library:toml \
     PROTOS_TEST_SHARD_COUNT=4 PROTOS_TEST_SHARD_INDEX=2 PROTOS_TEST_JOBS=1
 ```
 
-All four shards are required to validate that scope. CI obtains listings and
-executes shards with precisely the same scope. Its shared impact selector chooses
+All four shards are required to validate that scope. Repository CI uses a
+static scope-specific shard count: two shards for `core`, six for `libraries`
+and four for each selected `library:<owner>` scope, with two workers per shard.
+CI obtains listings and executes shards with precisely the same scope and that
+scope's count; reproducing a CI shard requires the same revision, scope, count
+and index. Listing timings recorded by CI are diagnostics only and never affect
+partition membership. Its shared impact selector chooses
 core, core plus conservative affected library dependencies, or exhaustive coverage.
 Unknown impact selects exhaustive validation. Scope/revision-bound evidence is
 required at aggregation; libraries outside the selected scope are `NOT SELECTED`.

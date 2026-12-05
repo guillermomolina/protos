@@ -289,8 +289,23 @@ jobs:
 """
 
 
-def scoped_ci_workflow():
-    text = ci_workflow(CI_IMAGE, "make test-java-parallel")
+SCOPED_SELECTOR_COUNTS = ('--core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT" '
+                          '--libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT" '
+                          '--library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"')
+SCOPED_AGGREGATE_COUNTS = ('--protos-core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT" '
+                           '--protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT" '
+                           '--protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"')
+SCOPED_TOP_COUNTS = ('  PROTOS_CORE_TEST_SHARD_COUNT: "2"\n'
+                     '  PROTOS_LIBRARIES_TEST_SHARD_COUNT: "6"\n'
+                     '  PROTOS_LIBRARY_TEST_SHARD_COUNT: "4"\n')
+MATRIX_COUNT_BINDING = "      PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}\n"
+
+
+def scoped_ci_workflow(test_image=CI_IMAGE, test_command="make test-java-parallel",
+                       cache_action="actions/cache/save@v6", workers="2"):
+    """The GITHUB029 scope-selected workflow with static 2/6/4 Protos counts."""
+    text = ci_workflow(test_image, test_command, cache_action, workers)
+    text = text.replace('  PROTOS_TEST_SHARD_COUNT: "4"\n', SCOPED_TOP_COUNTS, 1)
     text = text.replace("      indices: ${{ steps.plan.outputs.indices }}\n",
                         "      indices: ${{ steps.plan.outputs.indices }}\n"
                         "      protos_matrix: ${{ steps.impact.outputs.matrix }}\n"
@@ -301,7 +316,7 @@ def scoped_ci_workflow():
           IMPACT_EVENT: ${{ github.event_name }}
           IMPACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           IMPACT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --exhaustive --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
+        run: python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --exhaustive """ + SCOPED_SELECTOR_COUNTS + """ --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
       - name: Upload requirements
         uses: actions/upload-artifact@v4
         with:
@@ -314,7 +329,7 @@ def scoped_ci_workflow():
     for job, output in (("protos-plan", "protos_planning_matrix"), ("protos-suite", "protos_matrix")):
         matrix = ("    needs: prepare\n    strategy:\n      fail-fast: false\n      matrix:\n"
                   "        include: ${{ fromJSON(needs.prepare.outputs." + output + ") }}\n"
-                  "    env:\n      PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}\n")
+                  "    env:\n      PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}\n" + MATRIX_COUNT_BINDING)
         if job == "protos-suite":
             matrix += "      PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}\n"
             text = text.replace(PROTOS_MATRIX, matrix, 1)
@@ -344,6 +359,7 @@ def scoped_ci_workflow():
     text = text.replace("          DEPENDENCIES: ${{ toJSON(needs) }}\n",
                         "          DEPENDENCIES: ${{ toJSON(needs) }}\n"
                         "          VALIDATION_EVENT: ${{ github.event_name }}\n", 1)
+    text = text.replace('--protos-shard-count "$PROTOS_TEST_SHARD_COUNT"', SCOPED_AGGREGATE_COUNTS, 1)
     return text.replace("--protos-plan target/protos-test-shards/plan.json",
                         "--requirements target/validation-requirements/requirements.json "
                         "--protos-plan target/protos-test-shards")
@@ -457,7 +473,7 @@ actual_version=25.0.5.1
 
     write(
         root / ".github" / "workflows" / "tests.yml",
-        ci_workflow(
+        scoped_ci_workflow(
             test_ci_image,
             test_command,
             test_cache_action,
@@ -766,7 +782,13 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         workflow_cache = module["workflow_job_maven_cache_contract"]
         workflow = tmp / "distributed-fixture.yml"
         good_ci = ci_workflow(CI_IMAGE, "make test-java-parallel")
-        expected_workers = module["CI_WORKERS_EXPECTED"]
+        expected_workers = module["CI_WORKERS_LEGACY_EXPECTED"]
+        scoped_workers = module["CI_WORKERS_EXPECTED"]
+        require(expected_workers != scoped_workers,
+                "legacy unscoped worker contract could satisfy the scoped contract")
+        require(scoped_workers == ("Java 4 shards; Protos core 2 shards, libraries 6 shards, "
+                                   "individual library 4 shards; Java=2 Protos=2"),
+                "scoped worker description drifted")
         write(workflow, good_ci)
         require(workflow_workers(workflow, "java-parallel") == expected_workers,
                 "distributed worker fixture was rejected")
@@ -776,12 +798,11 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         write(workflow, scoped_ci)
         require(workflow_command(workflow, "aggregate") == "distributed validation gates",
                 "scope-bound distributed fixture was rejected")
-        require(workflow_workers(workflow, "java-parallel") == expected_workers,
+        require(workflow_workers(workflow, "java-parallel") == scoped_workers,
                 "scope-bound worker fixture was rejected")
         scoped_drift = (
             ("selector output", "protos_matrix: ${{ steps.impact.outputs.matrix }}", "protos_matrix: []"),
             ("event range", "github.event.pull_request.base.sha || github.event.before", "github.event.before"),
-            ("selector count", '--shard-count "$PROTOS_TEST_SHARD_COUNT"', '--shard-count 1'),
             ("suite matrix", "fromJSON(needs.prepare.outputs.protos_matrix)", "fromJSON('[1,2,3]')"),
             ("planning matrix", "fromJSON(needs.prepare.outputs.protos_planning_matrix)", "fromJSON('[]')"),
             ("scope binding", "PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}", "PROTOS_REPOSITORY_TEST_SCOPE: all"),
@@ -809,6 +830,85 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             write(workflow, changed)
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "unsafe scope wiring accepted: " + label)
+        # GITHUB029: static scope-specific counts. Every drift must be rejected
+        # by the distributed-command contract, the worker contract, or both.
+        plan_binding = ("      PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}\n" + MATRIX_COUNT_BINDING
+                        + "    container:")
+        suite_binding = MATRIX_COUNT_BINDING + "      PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}\n"
+        selector_core = '--core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT"'
+        selector_libraries = '--libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"'
+        selector_library = '--library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"'
+        aggregate_core = '--protos-core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT"'
+        aggregate_libraries = '--protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"'
+        aggregate_library = '--protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"'
+        # (label, before, after, contracts expected to reject: "command", "workers" or both)
+        scoped_count_drift = (
+            ("missing Core count", '  PROTOS_CORE_TEST_SHARD_COUNT: "2"\n', "", ("workers",)),
+            ("incorrect Core count", 'PROTOS_CORE_TEST_SHARD_COUNT: "2"', 'PROTOS_CORE_TEST_SHARD_COUNT: "4"',
+             ("workers",)),
+            ("missing complete-library count", '  PROTOS_LIBRARIES_TEST_SHARD_COUNT: "6"\n', "", ("workers",)),
+            ("incorrect complete-library count", 'PROTOS_LIBRARIES_TEST_SHARD_COUNT: "6"',
+             'PROTOS_LIBRARIES_TEST_SHARD_COUNT: "4"', ("workers",)),
+            ("missing individual-library count", '  PROTOS_LIBRARY_TEST_SHARD_COUNT: "4"\n', "", ("workers",)),
+            ("incorrect individual-library count", 'PROTOS_LIBRARY_TEST_SHARD_COUNT: "4"',
+             'PROTOS_LIBRARY_TEST_SHARD_COUNT: "6"', ("workers",)),
+            ("duplicate top-level count", SCOPED_TOP_COUNTS,
+             SCOPED_TOP_COUNTS + '  PROTOS_CORE_TEST_SHARD_COUNT: "2"\n', ("workers",)),
+            ("obsolete uniform top-level count", SCOPED_TOP_COUNTS,
+             SCOPED_TOP_COUNTS + '  PROTOS_TEST_SHARD_COUNT: "4"\n', ("workers",)),
+            ("missing Core selector argument", selector_core + " ", "", ("command", "workers")),
+            ("missing complete-library selector argument", selector_libraries + " ", "", ("command", "workers")),
+            ("missing individual-library selector argument", selector_library + " ", "", ("command", "workers")),
+            ("incorrectly sourced selector argument", selector_core,
+             '--core-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"', ("command", "workers")),
+            ("fixed selector argument", selector_libraries, "--libraries-shard-count 6", ("command", "workers")),
+            ("duplicate selector argument", selector_core, selector_core + " " + selector_core,
+             ("command", "workers")),
+            ("uniform selector argument", selector_core, selector_core + ' --shard-count "$PROTOS_TEST_SHARD_COUNT"',
+             ("command", "workers")),
+            ("missing planner count binding", plan_binding, plan_binding.replace(MATRIX_COUNT_BINDING, ""),
+             ("command", "workers")),
+            ("missing suite count binding", suite_binding, suite_binding.replace(MATRIX_COUNT_BINDING, ""),
+             ("command", "workers")),
+            ("hardcoded planner count", plan_binding,
+             plan_binding.replace("${{ matrix.shardCount }}", '"2"'), ("command", "workers")),
+            ("hardcoded suite count", suite_binding,
+             suite_binding.replace("${{ matrix.shardCount }}", '"6"'), ("command", "workers")),
+            ("incorrect matrix property", suite_binding,
+             suite_binding.replace("${{ matrix.shardCount }}", "${{ matrix.shard }}"), ("command", "workers")),
+            ("duplicate job-local count binding", suite_binding, MATRIX_COUNT_BINDING + suite_binding,
+             ("command", "workers")),
+            ("extra count override in another job", "          VALIDATION_EVENT: ${{ github.event_name }}\n",
+             "          VALIDATION_EVENT: ${{ github.event_name }}\n"
+             "          PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}\n", ("workers",)),
+            ("scope count override in another job", "          VALIDATION_EVENT: ${{ github.event_name }}\n",
+             "          VALIDATION_EVENT: ${{ github.event_name }}\n"
+             '          PROTOS_LIBRARIES_TEST_SHARD_COUNT: "3"\n', ("workers",)),
+            ("worker override", suite_binding, suite_binding + '      PROTOS_TEST_JOBS: "4"\n', ("workers",)),
+            ("missing aggregate Core argument", aggregate_core + " ", "", ("command",)),
+            ("missing aggregate complete-library argument", aggregate_libraries + " ", "", ("command",)),
+            ("missing aggregate individual-library argument", aggregate_library, "", ("command",)),
+            ("incorrect aggregate count source", aggregate_core,
+             '--protos-core-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"', ("command",)),
+            ("uniform aggregate argument", aggregate_core,
+             aggregate_core + ' --protos-shard-count "$PROTOS_TEST_SHARD_COUNT"', ("command",)),
+            ("uniform aggregate replacement", SCOPED_AGGREGATE_COUNTS,
+             '--protos-shard-count "$PROTOS_TEST_SHARD_COUNT"', ("command",)),
+        )
+        for label, before, after, contracts in scoped_count_drift:
+            changed = scoped_ci.replace(before, after, 1)
+            require(changed != scoped_ci, "scoped count fixture did not apply: " + label)
+            write(workflow, changed)
+            if "command" in contracts:
+                require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                        "scoped count drift accepted by the command contract: " + label)
+            if "workers" in contracts:
+                require(workflow_workers(workflow, "java-parallel") != scoped_workers,
+                        "scoped count drift accepted by the worker contract: " + label)
+        # The historical unscoped fixture never satisfies the scoped worker row.
+        write(workflow, good_ci)
+        require(workflow_workers(workflow, "java-parallel") != scoped_workers,
+                "legacy unscoped workflow satisfied the scoped worker contract")
         write(workflow, good_ci)
         for lane in ("prepare", "compilerability", "java-parallel", "java-serial",
                      "protos-plan", "protos-suite", "protos-foreign", "native-image", "aggregate"):

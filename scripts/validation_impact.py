@@ -171,6 +171,28 @@ def required_scopes(data):
                        ["library:" + owner for owner in libraries] if isinstance(libraries, list) else [])
 
 
+def scope_shard_counts(data, core_count, libraries_count, library_count):
+    """Map every required scope to its static, scope-specific CI shard count.
+
+    GITHUB029: counts are fixed configuration, never derived from corpus size,
+    timing or Case membership. Unsupported scopes fail closed.
+    """
+    for name, value in (("core", core_count), ("libraries", libraries_count), ("library", library_count)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError("invalid " + name + " shard count")
+    counts = {}
+    for scope in required_scopes(data):
+        if scope == "core":
+            counts[scope] = core_count
+        elif scope == "libraries":
+            counts[scope] = libraries_count
+        elif scope.startswith("library:") and scope[len("library:"):] in LIBRARY_OWNERS:
+            counts[scope] = library_count
+        else:
+            raise ValueError("unsupported validation scope: " + scope)
+    return counts
+
+
 def library_owner(path):
     for prefix in ("protos/lib/", "protos/tests/library/", "protos/tests/conformance/library/"):
         if path.startswith(prefix):
@@ -463,7 +485,9 @@ def main(argv=None):
     parser.add_argument("--exhaustive", action="store_true")
     parser.add_argument("--event", help="CI triggering event; pull_request always selects FULL")
     parser.add_argument("--ci-output", help="write revision-bound CI requirements and matrices")
-    parser.add_argument("--shard-count", type=int, default=4)
+    parser.add_argument("--core-shard-count", type=int)
+    parser.add_argument("--libraries-shard-count", type=int)
+    parser.add_argument("--library-shard-count", type=int)
     parser.add_argument("--top-level-closure", action="store_true")
     parser.add_argument("--format", choices=("env", "json"), default="env")
     args = parser.parse_args(argv)
@@ -481,21 +505,26 @@ def main(argv=None):
         except (ValueError, UnicodeError, subprocess.CalledProcessError):
             selection = Selection("FULL", "ALL", "unavailable or malformed revision range", False)
     if args.ci_output:
-        if args.shard_count < 1:
-            parser.error("shard count must be positive")
+        configured = (args.core_shard_count, args.libraries_shard_count, args.library_shard_count)
+        if any(count is None for count in configured):
+            parser.error("CI requires --core-shard-count, --libraries-shard-count and --library-shard-count")
+        if any(count < 1 for count in configured):
+            parser.error("shard counts must be positive")
         candidate = os.environ.get("GITHUB_SHA", args.head or "")
         if len(candidate) != 40 or any(c not in "0123456789abcdef" for c in candidate):
             parser.error("CI requires an exact candidate revision")
-        document = dict(selection.to_dict(), revision=candidate, shardCount=args.shard_count)
+        document = dict(selection.to_dict(), revision=candidate)
         scopes = required_scopes(document)
+        counts = scope_shard_counts(document, *configured)
         document["scopes"] = scopes
+        document["shardCounts"] = counts
         with open(args.ci_output, "w") as stream:
             json.dump(document, stream, sort_keys=True)
         print("scopes=" + json.dumps(scopes, separators=(",", ":")))
-        print("planning_matrix=" + json.dumps([dict(scope=scope, scopeIndex=i)
+        print("planning_matrix=" + json.dumps([dict(scope=scope, scopeIndex=i, shardCount=counts[scope])
               for i, scope in enumerate(scopes)], separators=(",", ":")))
-        print("matrix=" + json.dumps([dict(scope=scope, scopeIndex=i, shard=n)
-              for i, scope in enumerate(scopes) for n in range(1, args.shard_count + 1)], separators=(",", ":")))
+        print("matrix=" + json.dumps([dict(scope=scope, scopeIndex=i, shardCount=counts[scope], shard=n)
+              for i, scope in enumerate(scopes) for n in range(1, counts[scope] + 1)], separators=(",", ":")))
         return 0
 
     if args.format == "json":

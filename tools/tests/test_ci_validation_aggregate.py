@@ -394,6 +394,15 @@ class AggregateTests(unittest.TestCase):
         with patch.object(sys, "argv", argv):
             self.assertEqual(gate.main(), 0)
         self.assertEqual(json.loads(output.read_text())["protos"]["passedCaseCount"], 7)
+        # GITHUB029: the legacy unscoped path rejects scope-specific counts.
+        for extra in (["--protos-core-shard-count", "2"], ["--protos-libraries-shard-count", "6"],
+                      ["--protos-library-shard-count", "4"]):
+            with self.subTest(extra=extra), patch.object(sys, "argv", argv + extra):
+                self.assertEqual(gate.main(), 1)
+        without_count = [a for a in argv if a not in ("--protos-shard-count",)]
+        without_count.remove("4")
+        with patch.object(sys, "argv", without_count):
+            self.assertEqual(gate.main(), 1)
         # The same complete legacy evidence is never acceptable for a pull request.
         summary.unlink()
         with patch.object(sys, "argv", argv + ["--event", "pull_request"]):
@@ -432,25 +441,255 @@ class AggregateTests(unittest.TestCase):
             self.assertEqual(gate.main(), 1)
         self.assertEqual(json.loads(output.read_text())["reason"], "missing Protos shard result")
 
-    def scoped_fixture(self, libraries):
+    # GITHUB029: static scope-specific counts (core, libraries, library).
+    CONFIGURED_COUNTS = (2, 6, 4)
+
+    def scoped_fixture(self, libraries, case_count=None, overlap=False):
+        """Revision-bound requirements with per-scope plans and passing results.
+
+        case_count maps a scope to its Case total (default: one more than its
+        shard count, so the last shards hold fewer Cases); overlap shares the
+        first Core CaseRef with every library scope.
+        """
         profile = "FULL" if libraries == "all" else "CORE" if libraries == "none" else "SELECTIVE"
         requirements = dict(protos.impact.Selection(profile, "ALL", "fixture", profile != "FULL", libraries).to_dict(),
-                            revision=self.rev, shardCount=4)
+                            revision=self.rev)
         requirements["scopes"] = protos.impact.required_scopes(requirements)
+        requirements["shardCounts"] = protos.impact.scope_shard_counts(requirements, *self.CONFIGURED_COUNTS)
         plans, results = [], []
         for scope in requirements["scopes"]:
-            refs = [scope + ":one", scope + ":two"]
-            plans.append(protos.make_plan(listing(refs), 4, 2, self.rev, scope))
-            for index in range(1, 5):
-                retained = refs[index - 1::4]
-                results.append(protos.shard_result(4, index, 2, listing(refs), listing(retained),
+            count = requirements["shardCounts"][scope]
+            total = (case_count or {}).get(scope, count + 1)
+            refs = ["%s:case-%s" % (scope, n) for n in range(1, total + 1)]
+            if overlap and scope != "core":
+                refs[0] = "core:case-1"
+            plans.append(protos.make_plan(listing(refs), count, 2, self.rev, scope))
+            for index in range(1, count + 1):
+                retained = refs[index - 1::count]
+                results.append(protos.shard_result(count, index, 2, listing(refs), listing(retained),
                                "%s passed, 0 failed\n" % len(retained), 0, self.rev, scope))
         return requirements, plans, results
 
-    def accept_scoped(self, requirements, plans, results, require_exhaustive=False):
+    def accept_scoped(self, requirements, plans, results, require_exhaustive=False, configured=None):
         return gate.scoped_aggregate(self.plan, self.results, self.dependencies, self.rev,
-                                     requirements, plans, results, 4,
+                                     requirements, plans, results,
+                                     self.CONFIGURED_COUNTS if configured is None else configured,
                                      require_exhaustive=require_exhaustive)
+
+    def scope_results(self, results, scope):
+        return [r for r in results if r["scope"] == scope]
+
+    def test_static_scope_specific_shard_counts_accepted(self):
+        for libraries, expected in (("all", {"core": 2, "libraries": 6}), ("none", {"core": 2}),
+                                    (["semver", "toml"], {"core": 2, "library:semver": 4, "library:toml": 4})):
+            requirements, plans, results = self.scoped_fixture(libraries)
+            with self.subTest(libraries=libraries):
+                self.assertEqual(expected, requirements["shardCounts"])
+                self.assertEqual(sum(expected.values()), len(results))
+                for scope, count in expected.items():
+                    self.assertEqual(list(range(1, count + 1)),
+                                     [r["shardIndex"] for r in self.scope_results(results, scope)])
+                accepted = self.accept_scoped(requirements, plans, results)
+                self.assertEqual(list(expected), accepted["requiredScopes"])
+                self.assertEqual(expected, {c["scope"]: c["shardCount"] for c in accepted["protosScopes"]})
+                if libraries != "all":
+                    self.assertNotIn("libraries", accepted["requiredScopes"])
+                text = gate.summary(accepted, self.dependencies)
+                for scope, count in expected.items():
+                    self.assertIn("Scope %s:" % scope, text)
+                    self.assertIn("across %s shards." % count, text)
+
+    def test_scoped_valid_empty_shards_accepted(self):
+        requirements, plans, results = self.scoped_fixture(
+            "all", case_count={"core": 1, "libraries": 3})
+        accepted = self.accept_scoped(requirements, plans, results)
+        libraries = [c for c in accepted["protosScopes"] if c["scope"] == "libraries"][0]
+        self.assertEqual([1, 1, 1, 0, 0, 0], [s["plannedCaseCount"] for s in libraries["shards"]])
+        self.assertEqual([], self.scope_results(results, "core")[1]["cases"])
+
+    def test_requirements_shard_counts_must_match_configuration(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        mappings = (
+            ("missing scope", {"core": 2}),
+            ("unexpected scope", {"core": 2, "libraries": 6, "library:toml": 4}),
+            ("zero", {"core": 0, "libraries": 6}),
+            ("negative", {"core": 2, "libraries": -6}),
+            ("boolean", {"core": True, "libraries": 6}),
+            ("string", {"core": "2", "libraries": 6}),
+            ("float", {"core": 2, "libraries": 6.0}),
+            ("differing", {"core": 2, "libraries": 4}),
+            ("uniform", {"core": 4, "libraries": 4}),
+            ("not a mapping", [2, 6]),
+        )
+        for label, counts in mappings:
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                self.accept_scoped(dict(requirements, shardCounts=counts), plans, results)
+        missing = dict(requirements)
+        del missing["shardCounts"]
+        with self.assertRaisesRegex(ValueError, "missing requirements shard counts"):
+            self.accept_scoped(missing, plans, results)
+        for scalar in (4, 6):
+            with self.subTest(scalar=scalar), \
+                    self.assertRaisesRegex(ValueError, "obsolete scalar shard count"):
+                self.accept_scoped(dict(requirements, shardCount=scalar), plans, results)
+
+    def test_independent_configuration_is_required(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        for configured in ((2, 4, 4), (4, 6, 4), (4, 4, 4), (2, 6), (), (True, 6, 4),
+                           (2, 6, 0), (2, "6", 4)):
+            with self.subTest(configured=configured), self.assertRaises(ValueError):
+                self.accept_scoped(requirements, plans, results, configured=configured)
+        # The individual-library count binds only selected library scopes.
+        selective = self.scoped_fixture(["toml"])
+        with self.assertRaisesRegex(ValueError, "requirements shard count mismatch"):
+            self.accept_scoped(*selective, configured=(2, 6, 3))
+
+    def test_scoped_plan_or_result_with_wrong_count(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        refs = plans[1]["cases"]
+        wrong_plans = [plans[0], protos.make_plan(listing(refs), 4, 2, self.rev, "libraries")]
+        with self.assertRaisesRegex(ValueError, "Protos shard count mismatch"):
+            self.accept_scoped(requirements, wrong_plans, results)
+        altered = copy.deepcopy(results)
+        self.scope_results(altered, "libraries")[2]["shardCount"] = 4
+        with self.assertRaisesRegex(ValueError, "configuration mismatch"):
+            self.accept_scoped(requirements, plans, altered)
+
+    def test_scoped_missing_duplicate_and_out_of_range_library_shards(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        sixth = self.scope_results(results, "libraries")[5]
+        self.assertEqual(6, sixth["shardIndex"])
+        with self.assertRaisesRegex(ValueError, "missing Protos shard result"):
+            self.accept_scoped(requirements, plans, [r for r in results if r is not sixth])
+        with self.assertRaisesRegex(ValueError, "unexpected or duplicate Protos result"):
+            self.accept_scoped(requirements, plans, results + [copy.deepcopy(sixth)])
+        for bad in (0, 7):
+            altered = copy.deepcopy(results)
+            self.scope_results(altered, "libraries")[5]["shardIndex"] = bad
+            with self.subTest(index=bad), \
+                    self.assertRaisesRegex(ValueError, "unexpected or duplicate Protos result"):
+                self.accept_scoped(requirements, plans, altered)
+
+    def test_scoped_case_ref_integrity(self):
+        requirements, plans, results = self.scoped_fixture("all", case_count={"libraries": 12})
+        libraries = self.scope_results(results, "libraries")
+        first, second = libraries[0]["cases"], libraries[1]["cases"]
+        for label, change in (
+                ("duplicate within", {0: [first[0], first[0]]}),
+                ("overlap across shards", {0: [first[0], second[0]]}),
+                ("round-robin swap", {0: [second[0], first[1]], 1: [first[0], second[1]]}),
+                ("contiguous", {0: [first[0], second[0]], 1: [first[1], second[1]]})):
+            altered = copy.deepcopy(results)
+            target = self.scope_results(altered, "libraries")
+            for index, cases in change.items():
+                target[index]["cases"] = cases
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                self.accept_scoped(requirements, plans, altered)
+        with self.assertRaisesRegex(ValueError, "overlapping CaseRefs across repository scopes"):
+            self.accept_scoped(*self.scoped_fixture("all", overlap=True))
+
+    def test_scoped_stale_revision_rejected(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        with self.assertRaisesRegex(ValueError, "validation requirements revision mismatch"):
+            self.accept_scoped(dict(requirements, revision="b" * 40), plans, results)
+        altered = copy.deepcopy(results)
+        self.scope_results(altered, "libraries")[3]["revision"] = "b" * 40
+        with self.assertRaises(ValueError):
+            self.accept_scoped(requirements, plans, altered)
+
+    def write_scoped_artifacts(self, requirements, plans, results):
+        """Lay out downloaded artifacts exactly as the scoped aggregate job does."""
+        directory = Path(self.temporary.name) / "scoped"
+        shards.write_json(directory / "plan.json", self.plan)
+        for result in self.results:
+            shards.write_json(directory / "java" / ("%s-%s" % (result["lane"], result["shardIndex"]))
+                              / "result.json", result)
+        shards.write_json(directory / "requirements.json", requirements)
+        for scope_index, plan in enumerate(plans):
+            artifact = directory / "protos-plans" / ("protos-plan-%s" % scope_index)
+            shards.write_json(artifact / "plan.json", plan)
+            (artifact / "listing.json").write_text(listing(plan["cases"]), encoding="utf-8")
+            for result in self.scope_results(results, plan["scope"]):
+                root = directory / "protos" / ("protos-evidence-suite-%s-%s" % (scope_index, result["shardIndex"]))
+                evidence = root / "protos-test-evidence"
+                shards.write_json(evidence / "protos-result.json", result)
+                (evidence / "complete-listing.json").write_text(listing(plan["cases"]), encoding="utf-8")
+                (evidence / "shard-listing.json").write_text(listing(result["cases"]), encoding="utf-8")
+                logs = root / "ci-logs"
+                logs.mkdir()
+                (logs / "protos-suite.log").write_text("%s passed, 0 failed\n" % len(result["cases"]),
+                                                       encoding="utf-8")
+                (logs / "protos-suite.exit").write_text("0\n", encoding="utf-8")
+        return directory
+
+    def test_scoped_cli_requires_independent_scope_counts(self):
+        from unittest.mock import patch
+        requirements, plans, results = self.scoped_fixture("all")
+        directory = self.write_scoped_artifacts(requirements, plans, results)
+        output, summary = directory / "aggregate.json", directory / "summary.md"
+        base = ["aggregate", "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
+                "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
+                "--requirements", str(directory / "requirements.json"),
+                "--protos-plan", str(directory / "protos-plans"),
+                "--protos-results", str(directory / "protos"),
+                "--output", str(output), "--summary", str(summary)]
+        counts = ["--protos-core-shard-count", "2", "--protos-libraries-shard-count", "6",
+                  "--protos-library-shard-count", "4"]
+
+        def run(arguments):
+            with patch.object(sys, "argv", base + arguments):
+                return gate.main()
+
+        self.assertEqual(0, run(counts))
+        accepted = json.loads(output.read_text())
+        self.assertEqual({"core": 2, "libraries": 6},
+                         {c["scope"]: c["shardCount"] for c in accepted["protosScopes"]})
+        self.assertEqual(0, run(counts + ["--event", "pull_request"]))
+        self.assertTrue(json.loads(output.read_text())["exhaustive"])
+        rejected = [
+            ("missing core", counts[2:]),
+            ("missing libraries", counts[:2] + counts[4:]),
+            ("missing library", counts[:4]),
+            ("none", []),
+            ("legacy scalar only", ["--protos-shard-count", "4"]),
+            ("mixed with legacy scalar", counts + ["--protos-shard-count", "4"]),
+            ("incorrect core", ["--protos-core-shard-count", "4"] + counts[2:]),
+            ("incorrect libraries", counts[:2] + ["--protos-libraries-shard-count", "4"] + counts[4:]),
+            ("zero library", counts[:4] + ["--protos-library-shard-count", "0"]),
+        ]
+        for label, arguments in rejected:
+            with self.subTest(label=label):
+                self.assertEqual(1, run(arguments))
+                self.assertEqual("fail", json.loads(output.read_text())["status"])
+        # Raw evidence stays authoritative under the scope-specific counts.
+        log = directory / "protos" / "protos-evidence-suite-1-6" / "ci-logs" / "protos-suite.log"
+        original = log.read_text(encoding="utf-8")
+        log.write_text("0 passed, 0 failed\n", encoding="utf-8")
+        self.assertEqual(1, run(counts))
+        log.write_text(original, encoding="utf-8")
+        missing = directory / "protos" / "protos-evidence-suite-1-6"
+        missing.rename(directory / "removed-sixth")
+        self.assertEqual(1, run(counts))
+        self.assertEqual("missing Protos shard result", json.loads(output.read_text())["reason"])
+
+    def test_scoped_cli_rejects_scalar_requirements_document(self):
+        from unittest.mock import patch
+        requirements, plans, results = self.scoped_fixture("all")
+        legacy = dict(requirements, shardCount=4)
+        del legacy["shardCounts"]
+        directory = self.write_scoped_artifacts(legacy, plans, results)
+        output, summary = directory / "aggregate.json", directory / "summary.md"
+        argv = ["aggregate", "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
+                "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
+                "--requirements", str(directory / "requirements.json"),
+                "--protos-plan", str(directory / "protos-plans"),
+                "--protos-results", str(directory / "protos"),
+                "--protos-core-shard-count", "2", "--protos-libraries-shard-count", "6",
+                "--protos-library-shard-count", "4",
+                "--output", str(output), "--summary", str(summary)]
+        with patch.object(sys, "argv", argv):
+            self.assertEqual(1, gate.main())
+        self.assertIn("obsolete scalar shard count", json.loads(output.read_text())["reason"])
 
     def test_pull_request_rejects_valid_narrow_evidence(self):
         for libraries in ("none", ["toml"]):
