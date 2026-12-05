@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 /** Deterministic conformance for Group routing across the I011-19 Actor transport boundary. */
 final class ProtosGroupRemoteTransportTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+    private static final int MAX_REMOTE_ATTEMPTS = 8;
 
     @Test
     void knownRemotePreacceptFailureReroutesSendToAnotherEligibleMember() throws Exception {
@@ -140,6 +141,67 @@ final class ProtosGroupRemoteTransportTest {
         assertEquals(0, fallbackCalls.get());
     }
 
+    @Test
+    void persistentSynchronousRemoteSendFailureRemainsBounded() throws Exception {
+        Fixture x = fixture();
+        AtomicInteger calls = new AtomicInteger();
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        FakeRoute route = new FakeRoute();
+        route.failImmediatelyBeforeAcceptance = true;
+        assertTrue(group.addRemoteReadyMemberForRuntime(routedReference(route)));
+
+        ProtosGroupSendOperationValue operation =
+                reference(group).beginSendForRuntime(
+                        sendOperationPrototype(), x.sender.reference(), "ping", List.of());
+
+        assertEquals(1, route.attempts);
+        assertEquals(1, group.pendingOperationCountForTesting());
+        assertEquals(ProtosGroupSendOperationValue.State.ROUTING, operation.stateForTesting());
+        assertNull(operation.selectedActorForTesting());
+        assertNull(operation.selectedMemberForTesting());
+
+        ProtosActor local = ready(x.prelude, pingBehavior(calls));
+        assertTrue(group.addMemberForRuntime(local));
+
+        assertSame(local, operation.selectedActorForTesting());
+        assertEquals(0, group.pendingOperationCountForTesting());
+        assertEquals(ProtosActorDeliveryAttempt.State.ACCEPTED, operation.deliveryStateForTesting());
+        dispatchAccepted(local);
+        assertEquals(1, calls.get());
+        assertEquals(ProtosGroupSendOperationValue.State.COMPLETED, operation.stateForTesting());
+    }
+
+    @Test
+    void persistentSynchronousRemoteRequestFailureRemainsBounded() throws Exception {
+        Fixture x = fixture();
+        ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();
+        FakeRoute route = new FakeRoute();
+        route.failImmediatelyBeforeAcceptance = true;
+        assertTrue(group.addRemoteReadyMemberForRuntime(routedReference(route)));
+
+        ProtosFutureValue future =
+                reference(group).beginRequestForRuntime(
+                        x.sender.reference(),
+                        "echo",
+                        List.of(new ProtosStringValue("ok")),
+                        x.caller);
+
+        assertEquals(1, route.attempts);
+        assertEquals(1, group.pendingOperationCountForTesting());
+        assertEquals(ProtosFutureValue.State.PENDING, future.state());
+
+        ProtosActor local = ready(x.prelude, echoBehavior());
+        assertTrue(group.addMemberForRuntime(local));
+        assertEquals(0, group.pendingOperationCountForTesting());
+        assertEquals(1, local.mailboxForRuntime().size());
+        dispatchAccepted(local);
+
+        assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+        assertEquals(
+                "ok",
+                assertInstanceOf(ProtosStringValue.class, future.resolvedValue().orElseThrow()).value());
+    }
+
     private static Fixture fixture() throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosActor sender = ready(prelude, pingBehavior(new AtomicInteger()));
@@ -215,6 +277,9 @@ final class ProtosGroupRemoteTransportTest {
         private final List<List<Object>> sendSnapshots = new ArrayList<>();
         private DeliveryImpl lastDelivery;
         private RequestObserver lastRequestObserver;
+        /** Test-only mode: every delivery is created already failed before acceptance. */
+        private boolean failImmediatelyBeforeAcceptance;
+        private int attempts;
 
         private FakeRoute() {
             this.targetActor = new ProtosActor(actorRefPrototype());
@@ -232,7 +297,7 @@ final class ProtosGroupRemoteTransportTest {
             assertNotNull(sender);
             assertNotNull(selector);
             sendSnapshots.add(logicalSnapshot);
-            lastDelivery = new DeliveryImpl();
+            lastDelivery = newDelivery();
             lastRequestObserver = null;
             return lastDelivery;
         }
@@ -246,9 +311,21 @@ final class ProtosGroupRemoteTransportTest {
             assertNotNull(sender);
             assertNotNull(selector);
             assertNotNull(logicalSnapshot);
-            lastDelivery = new DeliveryImpl();
+            lastDelivery = newDelivery();
             lastRequestObserver = Objects.requireNonNull(observer, "observer");
             return lastDelivery;
+        }
+
+        /** Counts attempts and fails fast instead of hanging if synchronous retries are unbounded. */
+        private DeliveryImpl newDelivery() {
+            attempts++;
+            if (attempts > MAX_REMOTE_ATTEMPTS) {
+                throw new AssertionError("unbounded synchronous remote retries: " + attempts);
+            }
+            return new DeliveryImpl(
+                    failImmediatelyBeforeAcceptance
+                            ? DeliveryState.FAILED_BEFORE_ACCEPTANCE
+                            : DeliveryState.PENDING);
         }
 
         private void failLastBeforeAcceptance() {
@@ -277,8 +354,11 @@ final class ProtosGroupRemoteTransportTest {
 
     private static final class DeliveryImpl implements ProtosActorTransportRoute.Delivery {
         private final List<ProtosActorTransportRoute.DeliveryObserver> observers = new ArrayList<>();
-        private ProtosActorTransportRoute.DeliveryState state =
-                ProtosActorTransportRoute.DeliveryState.PENDING;
+        private ProtosActorTransportRoute.DeliveryState state;
+
+        private DeliveryImpl(ProtosActorTransportRoute.DeliveryState initial) {
+            this.state = Objects.requireNonNull(initial, "initial");
+        }
 
         @Override
         public synchronized ProtosActorTransportRoute.DeliveryState stateForRuntime() {

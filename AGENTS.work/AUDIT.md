@@ -113,17 +113,18 @@ This is not a generic skip-tests mechanism. Each focal profile MUST name its
 retained executable evidence and its validation-dependency closure. If a slice
 cannot establish those facts, it falls back to the ordinary adaptive selector.
 
-If a maintainer deliberately chooses a Pull Request for a change, the normal PR
-rules still apply:
+All ordinary audit-related changes follow the mandatory Pull Request
+integration boundary defined in `AGENTS.md`:
 
 - use `Closes #N` / `Fixes #N` / `Resolves #N` only for a leaf Issue fully
   completed by merge;
 - use `Refs #N` for parents/related work that must remain open;
-- report the local validation performed;
-- let the repository's PR CI run; and
+- report the applicable focal validation and final local `make check-all`;
+- require successful exhaustive remote `protos-pr-exhaustive` validation
+  for the current-base candidate before merge; and
 - do not call an open PR `PUBLISHED`; publication occurs when the accepted change
   reaches `main`.
 
-`main` is intentionally not PR-only protected at this stage. Reconsider required
-PRs/checks/reviews when sustained external contribution volume or maintainer
-concurrency makes the additional coordination cost worthwhile.
+Focal audit validation does not waive the mandatory exhaustive remote PR
+gate. Branch protection and its activation follow the GITHUB028 publication
+policy in `AGENTS.md`.

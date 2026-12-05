@@ -541,7 +541,8 @@ def scope_selection_contract(path):
             "protos_planning_matrix: ${{ steps.impact.outputs.planning_matrix }}")):
         return False
     if not all(token in blocks[selector] for token in (
-            "id: impact", "github.event.pull_request.base.sha || github.event.before",
+            "id: impact", "IMPACT_EVENT: ${{ github.event_name }}", '--event "$IMPACT_EVENT"',
+            "github.event.pull_request.base.sha || github.event.before",
             "github.event.pull_request.head.sha || github.sha",
             '--base "$IMPACT_BASE" --head "$IMPACT_HEAD"',
             '--shard-count "$PROTOS_TEST_SHARD_COUNT"',
@@ -637,8 +638,13 @@ def protos_evidence_contract(path):
     return valid
 
 
+PR_AGGREGATE_NAME = ("    name: ${{ github.event_name == 'pull_request' && "
+                     "'protos-pr-exhaustive' || 'aggregate' }}\n")
+
+
 def aggregate_evidence_contract(path):
-    blocks = workflow_step_blocks(workflow_job_text(path, "aggregate"))
+    job = workflow_job_text(path, "aggregate")
+    blocks = workflow_step_blocks(job)
     gate = step_with(blocks, "tools/ci_validation_aggregate.py")
     if gate is None or "        if: always()\n" not in blocks[gate]:
         return False
@@ -666,6 +672,10 @@ def aggregate_evidence_contract(path):
         plan_argument, "--protos-results target/ci-protos-evidence"))
     if scoped:
         valid = valid and "--requirements target/validation-requirements/requirements.json" in blocks[gate]
+        # Pull requests are accepted only as FULL under a distinct required-check name.
+        valid = valid and all(token in blocks[gate] for token in (
+            "VALIDATION_EVENT: ${{ github.event_name }}", '--event "$VALIDATION_EVENT"'))
+        valid = valid and PR_AGGREGATE_NAME in job
         valid = valid and not re.search(r"--protos-plan target/protos-test-shards/", blocks[gate])
     return valid
 

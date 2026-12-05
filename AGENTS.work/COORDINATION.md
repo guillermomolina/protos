@@ -493,6 +493,12 @@ fact or semantics. Reconcile stale Issue claims to published authority, and use
 the dedicated status/priority policies for live transitions; Project projection
 follows automatically.
 
+Under the GITHUB028 Pull Request integration boundary, product publication is
+accepted integration into `main`; a pushed PR branch or an open/green Pull
+Request is not yet publication. `PROTOS_REVISION` below names the exact commit
+integrated into `main` (the merge, squash, or rebased commit), not the PR
+branch head.
+
 When a bounded implementation slice is successfully published, its Protos
 publication commit MUST still record every durable artifact owned by
 `guillermomolina/protos` and required by the owning work item (for example

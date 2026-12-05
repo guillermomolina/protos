@@ -394,6 +394,14 @@ class AggregateTests(unittest.TestCase):
         with patch.object(sys, "argv", argv):
             self.assertEqual(gate.main(), 0)
         self.assertEqual(json.loads(output.read_text())["protos"]["passedCaseCount"], 7)
+        # The same complete legacy evidence is never acceptable for a pull request.
+        summary.unlink()
+        with patch.object(sys, "argv", argv + ["--event", "pull_request"]):
+            self.assertEqual(gate.main(), 1)
+        failure = json.loads(output.read_text())
+        self.assertEqual("fail", failure["status"])
+        self.assertIn("pull request requires exhaustive validation", failure["reason"])
+        self.assertTrue(summary.read_text(encoding="utf-8"))
         evidence = directory / "protos" / "protos-evidence-suite-3" / "protos-test-evidence"
         raw_paths = [directory / "listing.json", evidence / "complete-listing.json",
                      evidence / "shard-listing.json", evidence.parent / "ci-logs" / "protos-suite.log",
@@ -439,9 +447,31 @@ class AggregateTests(unittest.TestCase):
                                "%s passed, 0 failed\n" % len(retained), 0, self.rev, scope))
         return requirements, plans, results
 
-    def accept_scoped(self, requirements, plans, results):
+    def accept_scoped(self, requirements, plans, results, require_exhaustive=False):
         return gate.scoped_aggregate(self.plan, self.results, self.dependencies, self.rev,
-                                     requirements, plans, results, 4)
+                                     requirements, plans, results, 4,
+                                     require_exhaustive=require_exhaustive)
+
+    def test_pull_request_rejects_valid_narrow_evidence(self):
+        for libraries in ("none", ["toml"]):
+            requirements, plans, results = self.scoped_fixture(libraries)
+            self.accept_scoped(requirements, plans, results)
+            with self.subTest(libraries=libraries), \
+                    self.assertRaisesRegex(ValueError, "pull request requires exhaustive validation"):
+                self.accept_scoped(requirements, plans, results, require_exhaustive=True)
+
+    def test_pull_request_accepts_only_complete_full_evidence(self):
+        requirements, plans, results = self.scoped_fixture("all")
+        accepted = self.accept_scoped(requirements, plans, results, require_exhaustive=True)
+        self.assertTrue(accepted["exhaustive"])
+        with self.assertRaises((ValueError, KeyError)):
+            self.accept_scoped(requirements, plans[:1],
+                               [r for r in results if r["scope"] == plans[0]["scope"]],
+                               require_exhaustive=True)
+        for libraries in ("none", ["toml"]):
+            with self.subTest(libraries=libraries), self.assertRaises(ValueError):
+                self.accept_scoped(dict(requirements, library_validation=libraries), plans, results,
+                                   require_exhaustive=True)
 
     def test_required_repository_scope_profiles(self):
         for libraries in ("none", ["toml"], ["http", "toml"], "all"):

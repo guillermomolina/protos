@@ -121,7 +121,7 @@ jobs:
           if [ "$IMPACT_EVENT" = schedule ] || { [ "$IMPACT_EVENT" = workflow_dispatch ] && [ "$IMPACT_EXHAUSTIVE" != false ]; }; then
             args+=(--exhaustive)
           fi
-          python3 scripts/validation_impact.py --base "$IMPACT_BASE" --head "$IMPACT_HEAD" "${args[@]}" --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
+          python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" "${args[@]}" --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
       - name: Upload validation requirements
         uses: actions/upload-artifact@v4
         with:
@@ -783,6 +783,7 @@ jobs:
             target/native/*.log
             target/native/*.json
   aggregate:
+    name: ${{ github.event_name == 'pull_request' && 'protos-pr-exhaustive' || 'aggregate' }}
     if: always()
     needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image]
     timeout-minutes: 120
@@ -825,8 +826,10 @@ jobs:
         if: always()
         env:
           DEPENDENCY_RESULTS: ${{ toJSON(needs) }}
+          VALIDATION_EVENT: ${{ github.event_name }}
         run: >-
           python3 tools/ci_validation_aggregate.py
+          --event "$VALIDATION_EVENT"
           --plan target/java-test-shards/plan.json
           --results target/ci-evidence
           --dependencies "$DEPENDENCY_RESULTS"
