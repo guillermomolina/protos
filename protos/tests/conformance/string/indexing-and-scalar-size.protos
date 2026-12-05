@@ -17,6 +17,16 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
 tests: [
+    Test("concatenated mixed width scalar positions", () => {
+        text: "Aé水".concat("😀", "e\u{301}")
+        Assertions.require(text.size() == 6)
+        Assertions.require(text[0] === "A")
+        Assertions.require(text[3] === "😀")
+        Assertions.require(text[5] === "\u{301}")
+        Assertions.signals(Error, () => text[6])
+        Assertions.signals(Error, () => text[9223372036854775807])
+        Assertions.signals(Error, () => text[18446744073709551616])
+    }),
     Test("scalar at exact", () => {
         tool009LegacyCase: () => {
             ok: true

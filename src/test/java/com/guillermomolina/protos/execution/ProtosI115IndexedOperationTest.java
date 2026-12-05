@@ -36,6 +36,61 @@ import org.junit.jupiter.api.Test;
 final class ProtosI115IndexedOperationTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final Path OUTPUT = Path.of("target", "i115-indexed-operations");
+    @Test
+    void stringScalarReadsLengthsAndEqualityAcrossSharedSites() {
+        assertTrue(evalBoolean("""
+                read: (text, index) => { text[index + 0] }
+                length: (text) => { text.size() }
+                equal: (a, b) => { a == b }
+                source: "Aé水😀e\\u{301}"
+                custom: { at: (index) => "custom"; size: () => 99 }
+                ok: (read(source, 0) === "A") && (read(source, 5) === "\\u{301}")
+                ok = ok && (read(custom, 0) === "custom") && (length(custom) == 99)
+                custom.at = (index) => "changed"
+                custom.size = () => 100
+                ok = ok && (read(custom, 0) === "changed") && (length(custom) == 100)
+                ok = ok && (read(source, 3) === "😀") && (length(source) == 6)
+                ok = ok && (read([8], 0) == 8) && (length([8]) == 1)
+                ok = ok && (read(Encoding.UTF8.encode("A"), 0) == 65)
+                ok = ok && equal(source, "Aé水".concat("😀e\\u{301}"))
+                ok = ok && !equal(source, 6) && !equal(source, null)
+                ok = ok && (source !== "Aé水😀é") && ("é" != "e\\u{301}")
+                methods: { compare: (other) => true }
+                overridden: { ...methods.alias("compare", "==") }
+                ok = ok && equal(overridden, source)
+                methods.compare = (other) => false
+                overridden2: { ...methods.alias("compare", "==") }
+                ok && !equal(overridden2, source) && equal(source, source.concat())
+                """));
+        for (String index : List.of("-1", "6", "9223372036854775807", "18446744073709551616", "1.0")) {
+            assertTrue(signals("text: \"Aé水😀e\\u{301}\"\ntext[" + index + "]"));
+        }
+    }
+
+    @Test
+    void capturedStringReceiverUsesFusedSubscriptAndScalarLength() throws Exception {
+        String source = """
+                text: "Aé水😀e\\u{301}"
+                read: (source, k) => {
+                    values: source
+                    keep: () => values
+                    index: k
+                    values[index]
+                }
+                readEmoji: () => { read(text, 3) }
+                readCombining: () => { read(text, 5) }
+                length: () => { text.size() }
+                """;
+        try (ProtosStandaloneHostedSession session = open(source)) {
+            assertEquals("😀", session.prepareTopLevel("readEmoji").executable().execute().asString());
+            assertEquals("\u0301", session.prepareTopLevel("readCombining").executable().execute().asString());
+            assertEquals(6L, session.prepareTopLevel("length").executable().execute().asLong());
+            assertTrue(names(root(session, "read")).stream()
+                    .anyMatch(name -> name.startsWith("c.BinarySubscriptCellLocal")));
+            assertTrue(names(root(session, "length")).stream().anyMatch(name -> name.startsWith("c.GetLen")));
+        }
+    }
+
     private static final String BYTES = "source: Encoding.UTF8.encode(\"jobs\")\n";
     private static final String TRACE = "trace: { value: 0 }\n"
             + "step: (digit, value) => {\n"
@@ -1648,7 +1703,7 @@ final class ProtosI115IndexedOperationTest {
             // c.BinarySubscript. Specialization is shown separately on a
             // standard read of a long-storage Array with a long index and no
             // call between the operands: the same site, executed repeatedly,
-            // must reach its c.BinarySubscript$LongStorage variant. The
+            // must reach a specialized group containing LongStorage. The
             // executions before warm-up may run the generic instruction.
             for (int i = 0; i < 20; i++) {
                 assertEquals(2L, session.prepareTopLevel("readTyped")
@@ -1658,7 +1713,13 @@ final class ProtosI115IndexedOperationTest {
             List<String> typedSubscripts = typed.stream()
                     .filter(name -> name.startsWith("c.BinarySubscript")).toList();
             assertEquals(1, typedSubscripts.size(), typed.toString());
-            assertTrue(typedSubscripts.get(0).startsWith("c.BinarySubscript$LongStorage"),
+            String specializedSubscript = typedSubscripts.get(0);
+            assertTrue(specializedSubscript.startsWith("c.BinarySubscript$")
+                            && java.util.Arrays.asList(
+                                    specializedSubscript.split("[#$]"))
+                                    .contains("LongStorage")
+                            && !specializedSubscript.contains("Selected")
+                            && !specializedSubscript.contains("Fallback"),
                     "readTyped did not quicken to its long-storage variant: " + typed);
             assertTrue(typed.stream().noneMatch(name -> name.startsWith("c.IsStandardIndexedSelection")),
                     "readTyped keeps the external selector: " + typed);

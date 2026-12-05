@@ -18,6 +18,9 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
+import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.ProtosIdentity;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
@@ -36,12 +39,11 @@ import com.oracle.truffle.api.nodes.Node;
 
 /**
  * The ordinary equality send {@code ==}. Primitive specializations execute
- * only while the standard Number equality is the behavior selected for the
- * original receiver under the caller's Prelude, and store the canonical
- * Boolean of the standard numeric equality law directly. The generic
- * specialization re-checks the selection: a standard selection answers
- * canonical false for a non-Number argument and otherwise applies the
- * complete numeric equality kernel; any other selection invokes the selected
+ * only while standard Number equality or the canonical Object equality for a
+ * String is selected under the caller's Prelude. They store the canonical
+ * Boolean of the numeric or exact text equality law directly. The generic
+ * specialization re-checks the selection and answers false for arguments
+ * outside the admitted receiver's domain; any other selection invokes the selected
  * implementation through {@link ProtosNumericOverloadNode}, whose result,
  * possibly a suspended invocation or a non-Boolean value, is the exact
  * ordinary result. Unlike an ordering, the result of a non-standard
@@ -76,6 +78,16 @@ abstract class ProtosRichCompareEqNode extends Node {
         return false;
     }
 
+    @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
+    static boolean doStrings(VirtualFrame frame, LocalAccessor outcome,
+            ProtosStringValue left, ProtosStringValue right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
+            @Shared("equal") @Cached TruffleString.EqualNode equal,
+            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+        outcome.setBoolean(bytecode, frame, equal.execute(left.textForRuntime(), right.textForRuntime(), ProtosStringValue.UTF_32));
+        return false;
+    }
+
     @Fallback
     @StoreBytecodeIndex
     @InliningCutoff
@@ -84,10 +96,14 @@ abstract class ProtosRichCompareEqNode extends Node {
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
+            @Shared("equal") @Cached TruffleString.EqualNode equal,
             @Cached ProtosNumericOverloadNode overload,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         if (selection.execute(frame, SELECTOR, left)) {
-            outcome.setBoolean(bytecode, frame, standardEquals(left, right));
+            outcome.setBoolean(bytecode, frame, left instanceof ProtosStringValue string
+                    ? right instanceof ProtosStringValue other && equal.execute(
+                            string.textForRuntime(), other.textForRuntime(), ProtosStringValue.UTF_32)
+                    : standardEquals(left, right));
             return false;
         }
         return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResult(
@@ -96,11 +112,13 @@ abstract class ProtosRichCompareEqNode extends Node {
     }
 
     /*
-     * The standard Number equality over a Number receiver: canonical false
-     * for any non-Number argument, otherwise the exact numeric law, mixed
-     * representations included.
+     * Non-node counterpart of admitted equality: exact String identity or the
+     * numeric law, including mixed numeric representations and domain rejection.
      */
     static boolean standardEquals(Object left, Object right) {
+        if (left instanceof ProtosStringValue) {
+            return ProtosIdentity.identical(left, right);
+        }
         Object receiver = ProtosNumericValueSupport.guestValue(left);
         Object argument = ProtosNumericValueSupport.guestValue(right);
         return ProtosNumericValueSupport.isCurrentNumber(argument)

@@ -32,6 +32,7 @@ import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedId
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIdentityMapEachCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedMapEachCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedValueEachCall;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.guillermomolina.protos.execution.ProtosStructuredMapQueryCalls.PreparedMapMatchCall;
 import com.guillermomolina.protos.execution.ProtosStructuredMapQueryCalls.PreparedMapReadLookupCall;
 import com.guillermomolina.protos.execution.ProtosStructuredMapUpdateCalls.PreparedMapAtPutCall;
@@ -356,12 +357,12 @@ final class ProtosPreparedCalls {
             return structured != null && structured.stringEach;
         }
 
-        PreparedValueEachCall prepareStructuredStringEach() {
+        PreparedValueEachCall prepareStructuredStringEach(TruffleString.CodePointLengthNode length) {
             if (!isStructuredStringEach()) {
                 throw new IllegalStateException(
                         "prepared Closure call has no structured String.each capability");
             }
-            return PreparedValueEachCall.forString(activation.receiver(), supplied, activation);
+            return PreparedValueEachCall.forString(activation.receiver(), supplied, activation, length);
         }
 
         boolean isStructuredVectorEach() {

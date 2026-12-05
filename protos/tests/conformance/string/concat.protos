@@ -17,6 +17,18 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
 tests: [
+    Test("mixed width binary composition preserves exact identity and hash", () => {
+        text: "Aé水" + "😀e\u{301}"
+        expected: "Aé水😀e\u{301}"
+        Assertions.require(text === expected)
+        Assertions.require(!(text !== expected))
+        Assertions.require(text == expected)
+        Assertions.require(!(text != expected))
+        Assertions.require(text.hash() == expected.hash())
+        Assertions.require(text[3] === "😀")
+        Assertions.require(text[5] === "\u{301}")
+        Assertions.require(("é" + "😀") !== ("e\u{301}" + "😀"))
+    }),
     Test("concat exact", () => {
         tool009LegacyCase: () => {
             ("e\u{301}" + "x") === "e\u{301}x"

@@ -24,7 +24,7 @@ public final class ProtosIdentity {
         if(left instanceof Boolean a && right instanceof Boolean b)return a.booleanValue()==b.booleanValue();
         if(ProtosNumericValueSupport.sameCurrentFamilyIdentity(left,right))return true;
         if(ProtosNumericValueSupport.sameRichNumericIdentity(left,right))return true;
-        if(left instanceof ProtosStringValue a && right instanceof ProtosStringValue b)return a.value().equals(b.value());
+        if(left instanceof ProtosStringValue a && right instanceof ProtosStringValue b)return a.textForRuntime().equalsUncached(b.textForRuntime(), ProtosStringValue.UTF_32);
         if(left instanceof ProtosActorRefValue a && right instanceof ProtosActorRefValue b)return a.denotesSameIncarnation(b);
         if(left instanceof ProtosGroupRefValue a && right instanceof ProtosGroupRefValue b)return a.denotesSameReference(b);
         if(left instanceof ProtosRawForeignValue a && right instanceof ProtosRawForeignValue b)return a.sameForeignIdentity(b);
@@ -35,7 +35,7 @@ public final class ProtosIdentity {
         java.util.Objects.requireNonNull(value,"value");
         if(ProtosNumericValueSupport.isCurrentNumber(value))return ProtosNumericValueSupport.currentNumericIdentityHash(value);
         if(ProtosNumericValueSupport.isRichNumericValue(value))return ProtosNumericValueSupport.richNumericIdentityHash(value);
-        if(value instanceof ProtosStringValue st)return tagged(31,st.value().hashCode());
+        if(value instanceof ProtosStringValue st)return tagged(31,st.textForRuntime().hashCodeUncached(ProtosStringValue.UTF_32));
         if(value instanceof ProtosActorRefValue ref)return tagged(34,Long.hashCode(ref.incarnationIdentityForRuntime()));
         if(value instanceof ProtosGroupRefValue ref)return tagged(35,ref.semanticIdentityForRuntime().hashCode());
         if(value instanceof ProtosRawForeignValue raw)return raw.taggedIdentityHash();

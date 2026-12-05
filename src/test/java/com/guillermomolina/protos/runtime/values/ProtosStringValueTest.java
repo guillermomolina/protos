@@ -22,13 +22,76 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import com.guillermomolina.protos.runtime.ProtosIdentity;
+import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 final class ProtosStringValueTest {
     @Test
-    void validatesAndCachesExactUnicodeScalarCountInOneSemanticValue() {
+    void canonicalTextRoundTripsAndCopiesShareImmutableStorage() throws Exception {
+        InteropLibrary interop = InteropLibrary.getUncached();
+        for (String text : List.of("", "abc", "é", "水", "😀", "Aé水😀e\u0301")) {
+            ProtosStringValue value = new ProtosStringValue(text);
+            ProtosStringValue copy = value.copyForRuntime();
+            assertNotSame(value, copy);
+            assertSame(value.textForRuntime(), copy.textForRuntime());
+            assertSame(value.textForRuntime(), interop.asTruffleString(value));
+            assertEquals(text, interop.asString(value));
+            assertEquals(text, interop.toDisplayString(value, false));
+            assertEquals(value.scalarCountForRuntime(),
+                    value.scalarCountForRuntime(TruffleString.CodePointLengthNode.getUncached()));
+            assertTrue(ProtosIdentity.identical(value, copy));
+            assertEquals(ProtosIdentity.identityHash(value), ProtosIdentity.identityHash(copy));
+            assertNull(value.scalarAtForRuntime(-1));
+            assertNull(value.scalarAtForRuntime(value.scalarCountForRuntime()));
+            if (!text.isEmpty()) {
+                assertEquals(value.scalarAtForRuntime(0).value(),
+                        value.scalarAtForRuntime(0, TruffleString.SubstringNode.getUncached()).value());
+                int last = value.scalarCountForRuntime() - 1;
+                assertEquals(value.scalarAtForRuntime(last).value(),
+                        value.scalarAtForRuntime(last, TruffleString.SubstringNode.getUncached()).value());
+            }
+        }
+    }
+
+    @Test
+    void constructionHistoriesHaveCoherentContentAndHashWithoutNormalization() {
+        ProtosStringValue left = new ProtosStringValue("Aé水");
+        ProtosStringValue right = new ProtosStringValue("😀e\u0301");
+        ProtosStringValue direct = new ProtosStringValue("Aé水😀e\u0301");
+        List<ProtosStringValue> variants = List.of(direct, direct.copyForRuntime(),
+                ProtosStringValue.concatenateForRuntime(left, right),
+                ProtosStringValue.concatenateForRuntime(left, right, TruffleString.ConcatNode.getUncached()),
+                ProtosStringValue.concatenateAllForRuntime(left, List.of(right)),
+                ProtosStringValue.concatenateAllForRuntime(left, List.of(right),
+                        TruffleStringBuilder.AppendStringNode.getUncached(),
+                        TruffleStringBuilder.ToStringNode.getUncached()),
+                ProtosStringValue.concatenateAllForRuntime(left, new Object[] {right},
+                        TruffleStringBuilder.AppendStringNode.getUncached(),
+                        TruffleStringBuilder.ToStringNode.getUncached()));
+        for (ProtosStringValue variant : variants) {
+            assertTrue(ProtosIdentity.identical(direct, variant));
+            assertEquals(ProtosIdentity.identityHash(direct), ProtosIdentity.identityHash(variant));
+            assertEquals(direct.textForRuntime().hashCodeUncached(ProtosStringValue.UTF_32),
+                    TruffleString.HashCodeNode.getUncached().execute(variant.textForRuntime(), ProtosStringValue.UTF_32));
+        }
+        assertFalse(ProtosIdentity.identical(new ProtosStringValue("é"), new ProtosStringValue("e\u0301")));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProtosStringValue.concatenateAllForRuntime(left, List.of(1L)));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProtosStringValue.concatenateAllForRuntime(left, new Object[] {right, 1L},
+                        TruffleStringBuilder.AppendStringNode.getUncached(), TruffleStringBuilder.ToStringNode.getUncached()));
+    }
+
+    @Test
+    void validatesExactUnicodeScalarCountInOneSemanticValue() {
         assertScalarCount("", 0);
         assertScalarCount("abc", 3);
         assertScalarCount("e\u0301", 2);

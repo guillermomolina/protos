@@ -1,4 +1,19 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -31,6 +46,31 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
 class ProtosIdentityMapConformanceTest {
+    @Test
+    void mixedWidthStringKeysShareIdentityAcrossConstructionHistories() throws IOException {
+        ProtosPrelude prelude = core();
+        ProtosActivation activation = prelude.newModuleActivation();
+        ProtosIdentityMapValue map = new ProtosIdentityMapValue(prelude.identityMapPrototype());
+        ProtosStringValue original = new ProtosStringValue("Aé水😀e\u0301");
+        ProtosStringValue aggregate = ProtosStringValue.concatenateAllForRuntime(
+                new ProtosStringValue("Aé水"), List.of(new ProtosStringValue("😀"), new ProtosStringValue("e\u0301")));
+        put(map, original, "first", activation);
+        for (ProtosStringValue key : List.of(original.copyForRuntime(), aggregate,
+                ProtosStringValue.concatenateForRuntime(new ProtosStringValue("Aé水"), new ProtosStringValue("😀e\u0301")))) {
+            assertEquals(ProtosIdentity.identityHash(original), ProtosIdentity.identityHash(key));
+            assertSame(Boolean.TRUE, ProtosInvocation.invokeMessage(map, "containsKey", List.of(key), activation));
+            assertEquals("first", at(map, key, activation));
+            put(map, key, "first", activation);
+            assertEquals(1, map.keyedSnapshot().size());
+        }
+        assertEquals("first", assertInstanceOf(ProtosStringValue.class,
+                ProtosInvocation.invokeMessage(map, "remove", List.of(aggregate), activation)).value());
+        assertSame(Boolean.FALSE, ProtosInvocation.invokeMessage(map, "containsKey", List.of(original), activation));
+        ProtosStringValue scalar = original.scalarAtForRuntime(3);
+        put(map, scalar, "scalar", activation);
+        assertEquals("scalar", at(map, new ProtosStringValue("😀"), activation));
+    }
+
     // Deliberately Java-side: this checks implementation representation and the
     // exact bootstrap binding, not ordinary source-visible IdentityMap behavior.
     @Test

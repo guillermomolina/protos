@@ -31,6 +31,7 @@ import com.guillermomolina.protos.runtime.ProtosVectorValue;
 import com.guillermomolina.protos.runtime.ProtosMatrixValue;
 import java.util.ArrayList;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.strings.TruffleString;
 import java.util.List;
 
 /**
@@ -165,28 +166,36 @@ final class ProtosStructuredEachCalls {
         private final Object receiver;
         private final Object block;
         private final ProtosActivation activation;
-        private final String text;
+        private final ProtosStringValue text;
+        private final int scalarLength;
         private final List<Object> snapshot;
         private int index;
-        private int scalarEnd;
 
         private PreparedValueEachCall(
                 Object receiver, Object block, ProtosActivation activation,
-                String text, List<Object> snapshot) {
+                ProtosStringValue text, int scalarLength, List<Object> snapshot) {
             this.receiver = receiver;
             this.block = block;
             this.activation = activation;
             this.text = text;
+            this.scalarLength = scalarLength;
             this.snapshot = snapshot;
         }
 
         static PreparedValueEachCall forString(
                 Object receiver, Object[] supplied, ProtosActivation activation) {
+            return forString(receiver, supplied, activation, TruffleString.CodePointLengthNode.getUncached());
+        }
+
+        static PreparedValueEachCall forString(
+                Object receiver, Object[] supplied, ProtosActivation activation,
+                TruffleString.CodePointLengthNode length) {
             if (!(receiver instanceof ProtosStringValue value)) {
                 throw ProtosCoreErrors.signal(activation, ProtosCoreErrors.newError(activation));
             }
             Object block = validatedCallback(supplied, activation);
-            return new PreparedValueEachCall(receiver, block, activation, value.value(), null);
+            return new PreparedValueEachCall(receiver, block, activation, value,
+                    value.scalarCountForRuntime(length), null);
         }
 
         static PreparedValueEachCall forVector(
@@ -196,7 +205,7 @@ final class ProtosStructuredEachCalls {
             }
             Object block = validatedCallback(supplied, activation);
             return new PreparedValueEachCall(
-                    receiver, block, activation, null, numericSnapshot(value));
+                    receiver, block, activation, null, 0, numericSnapshot(value));
         }
 
         static PreparedValueEachCall forMatrix(
@@ -206,7 +215,7 @@ final class ProtosStructuredEachCalls {
             }
             Object block = validatedCallback(supplied, activation);
             return new PreparedValueEachCall(
-                    receiver, block, activation, null, numericSnapshot(value));
+                    receiver, block, activation, null, 0, numericSnapshot(value));
         }
 
         /** Copies storage once at entry; per-element snapshot reads remain compilable. */
@@ -228,23 +237,25 @@ final class ProtosStructuredEachCalls {
 
         @Override
         public boolean hasNext() {
-            return text != null ? index < text.length() : index < snapshot.size();
+            return text != null ? index < scalarLength : index < snapshot.size();
+        }
+
+        public boolean isString() {
+            return text != null;
         }
 
         @Override
         public ProtosCallRequest prepareCurrent() {
+            return prepareCurrent(TruffleString.SubstringNode.getUncached());
+        }
+
+        public ProtosCallRequest prepareCurrent(TruffleString.SubstringNode substring) {
             if (!hasNext()) {
                 throw new IllegalStateException("value each callback requested after exhaustion");
             }
             Object element;
             if (text != null) {
-                scalarEnd = index + Character.charCount(text.codePointAt(index));
-                // Copy only this validated scalar's UTF-16 units, keeping general
-                // substring range-diagnostic formatting out of compiled traversal.
-                String scalar = scalarEnd == index + 1
-                        ? String.valueOf(text.charAt(index))
-                        : new String(new char[] {text.charAt(index), text.charAt(index + 1)});
-                element = new ProtosStringValue(scalar);
+                element = text.scalarAtForRuntime(index, substring);
             } else {
                 element = snapshot.get(index);
             }
@@ -256,7 +267,7 @@ final class ProtosStructuredEachCalls {
             if (!hasNext()) {
                 throw new IllegalStateException("value each cursor advanced after exhaustion");
             }
-            index = text != null ? scalarEnd : index + 1;
+            index++;
         }
 
         @Override
