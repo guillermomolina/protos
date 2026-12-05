@@ -46,8 +46,8 @@ cells: (s, maximum: null) => {
     emit: (finish) => {
         Builders.push(parts, Source.slice(s, fragment, finish))
         point: 0
-        if(start < Source.size(s)) { point = Source.entry(s, start).start }
-        if((start == Source.size(s)) && (start > 0)) { point = Source.entry(s, start - 1).end }
+        if(start < Source.size(s)) { point = Source.originStart(s, start) }
+        if((start == Source.size(s)) && (start > 0)) { point = Source.originEnd(s, start - 1) }
         extent: { start: point; end: point }
         if(start < finish) { extent = Positions.span(s, start, finish) }
         Builders.push(result, { subject: Source.trim(Source.combine(Builders.finish(parts))); extent: extent })
@@ -58,7 +58,8 @@ cells: (s, maximum: null) => {
         if(escaped) {
             Builders.push(parts, Source.slice(s, fragment, i))
             origin: Source.entry(s, i + 1)
-            replacement: { scalar: 124; start: Source.entry(s, i).start; end: origin.end; column: origin.column; lineStart: origin.lineStart }
+            opening: Source.originStart(s, i)
+            replacement: { scalar: 124; start: opening; end: origin.end; column: origin.column; lineStart: origin.lineStart }
             Builders.push(parts, Source.fromEntries([replacement]))
             i = i + 2
             fragment = i

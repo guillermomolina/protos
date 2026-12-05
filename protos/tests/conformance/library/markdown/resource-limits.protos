@@ -173,6 +173,36 @@ tests: [
         Assertions.require(measured.nodes == 14)
         Assertions.require(root.children[0].children[1].children.size() == 3)
         Assertions.require(root.children[0].children[1].children[2].children.size() == 0)
+    }),
+    Test("deferred ranges charge exact scalar counts", () => {
+        source: "abc\u{1f600} def"
+        root: Markdown.parse(source)
+        Assertions.require(root.children[0].children[0].value == source)
+        measured: Fixtures.measure(root, source)
+        Assertions.require(measured.text == 8)
+        Assertions.require(measured.nodes == 3)
+    }),
+    Test("entities and escapes charge resulting text not source width", () => {
+        source: "&NotNestedGreaterGreater;\\*\\*"
+        root: Markdown.parse(source)
+        Assertions.require(root.children[0].children[0].value == "\u{2aa2}\u{338}**")
+        Assertions.require(Fixtures.measure(root, source).text == 4)
+    }),
+    Test("coalesced fragments do not change node counts", () => {
+        source: "a&amp;b\\*c `d` e"
+        root: Markdown.parse(source)
+        measured: Fixtures.measure(root, source)
+        Assertions.require(root.children[0].children.size() == 3)
+        Assertions.require(measured.nodes == 5)
+        Assertions.require(measured.text == 9)
+    }),
+    Test("synthesized table cells are counted as final nodes", () => {
+        source: "|a|b|\n|-|-|\n|x|"
+        root: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions")
+        measured: Fixtures.measure(root, source)
+        Assertions.require(measured.nodes == 11)
+        Assertions.require(measured.depth == 4)
+        Assertions.require(measured.text == 3)
     })
 ]
 tests.freeze()

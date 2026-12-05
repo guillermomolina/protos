@@ -40,6 +40,49 @@ tests: [
         Assertions.require(nodes[0].destination == "/99")
         Assertions.require(nodes[2].destination == "/0")
         Assertions.require(nodes[4].destination == "/99")
+    }),
+    Test("thousands of ordinary scalars cross many accumulation chunks", () => {
+        source: Fixtures.repeat("x", 5000)
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+        short: Fixtures.repeat("a ", 3000)
+        fragments: Markdown.parse(short).children[0].children
+        Assertions.require(fragments.size() == 1)
+        Assertions.require(fragments[0].value == Fixtures.repeat("a ", 2999).concat("a"))
+    }),
+    Test("multiline documents keep every soft break", () => {
+        nodes: Markdown.parse(Fixtures.repeat("a\n", 2000)).children[0].children
+        Assertions.require(nodes.size() == 3999)
+        Assertions.require(nodes[3997].kind == "softBreak")
+        Assertions.require(nodes[3998].value == "a")
+    }),
+    Test("unclosed delimiters and invalid HTML candidates stay literal", () => {
+        for(source in [Fixtures.repeat("_a ", 2000).concat("_"), Fixtures.repeat("<x ", 1000).concat("x"), Fixtures.repeat("&ampx; &am; ", 500).concat("&")]) {
+            nodes: Markdown.parse(source).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == source)
+        }
+        null
+    }),
+    Test("repeated reference uses resolve independently", () => {
+        nodes: Markdown.parse(Fixtures.repeat("[r] ", 500).concat("[r]\n\n[r]: /u")).children[0].children
+        Assertions.require(nodes.size() == 1001)
+        i: 0
+        while(i < 1001) {
+            if(i % 2 == 0) {
+                Assertions.require(nodes[i].destination == "/u")
+            } else {
+                Assertions.require(nodes[i].value == " ")
+            }
+            i = i + 1
+        }
+        Assertions.require(nodes[0] !== nodes[2])
+    }),
+    Test("quoted paragraphs compose ranges from many fragments", () => {
+        nodes: Markdown.parse(Fixtures.repeat("> a\n", 1000)).children[0].children[0].children
+        Assertions.require(nodes.size() == 1999)
+        Assertions.require(nodes[1998].value == "a")
     })
 ]
 tests.freeze()

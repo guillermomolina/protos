@@ -20,8 +20,9 @@ Builders: import("./Builders.protos")
 index: (s) => {
     grouped: Map()
     rawEnd: Map()
+    length: Source.size(s)
     i: 0
-    while(i < Source.size(s)) {
+    while(i < length) {
         if(Source.at(s, i) == 96) {
             start: i
             while(Source.at(s, i) == 96) { i = i + 1 }

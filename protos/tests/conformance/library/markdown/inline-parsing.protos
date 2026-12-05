@@ -16,6 +16,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Markdown: import("std:markdown")
+Fixtures: import("./Fixtures.protos")
 
 tests: [
     Test("nested emphasis and strong retain semantic nesting", () => {
@@ -95,6 +96,92 @@ tests: [
         Assertions.require(nodes[2].value == " ")
         Assertions.require(nodes[3].kind == "emphasis")
         Assertions.require(nodes[3].children[0].value == "b")
+    }),
+    Test("long ordinary fragments become one text node", () => {
+        source: Fixtures.repeat("abc", 1000)
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].kind == "text")
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("many small literal fragments coalesce", () => {
+        source: Fixtures.repeat("a!", 500)
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("consecutive text entities and escapes form one text node", () => {
+        nodes: Markdown.parse("a&amp;\\*&lt;b").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].kind == "text")
+        Assertions.require(nodes[0].value == "a&*<b")
+    }),
+    Test("nested emphasis keeps surrounding text in order", () => {
+        node: Markdown.parse("*a **b** c*").children[0].children[0]
+        Assertions.require(node.kind == "emphasis")
+        Assertions.require(node.children.size() == 3)
+        Assertions.require(node.children[0].value == "a ")
+        Assertions.require(node.children[1].kind == "strong")
+        Assertions.require(node.children[1].children.size() == 1)
+        Assertions.require(node.children[1].children[0].value == "b")
+        Assertions.require(node.children[2].value == " c")
+    }),
+    Test("unmatched delimiters incompatible backticks and unresolved brackets stay text", () => {
+        for(source in ["*a _b", "``a`", "[a] b", "a ~~b"]) {
+            nodes: Markdown.parse(source).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "text")
+            Assertions.require(nodes[0].value == source)
+        }
+        null
+    }),
+    Test("brackets committed as links and images drop their delimiter text", () => {
+        nodes: Markdown.parse("x [a](/u) y").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].value == "x ")
+        Assertions.require(nodes[1].kind == "link")
+        Assertions.require(nodes[1].destination == "/u")
+        Assertions.require(nodes[1].children.size() == 1)
+        Assertions.require(nodes[1].children[0].value == "a")
+        Assertions.require(nodes[2].value == " y")
+        image: Markdown.parse("![b](/i)").children[0].children
+        Assertions.require(image.size() == 1)
+        Assertions.require(image[0].kind == "image")
+        Assertions.require(image[0].destination == "/i")
+        Assertions.require(image[0].children.size() == 1)
+        Assertions.require(image[0].children[0].value == "b")
+    }),
+    Test("text merges across partially consumed delimiters", () => {
+        nodes: Markdown.parse("a **b*").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "a *")
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[1].children[0].value == "b")
+        after: Markdown.parse("*a* b").children[0].children
+        Assertions.require(after.size() == 2)
+        Assertions.require(after[0].kind == "emphasis")
+        Assertions.require(after[1].value == " b")
+    }),
+    Test("inline results contain no empty or adjacent text nodes", () => {
+        for(source in ["x [a](/u) y", "a **b*", "*a **b** c*", "[a] *b* `c` &amp; \\*", "![b](/i)[c]"]) {
+            stack: { node: Markdown.parse(source); next: null }
+            while(stack !== null) {
+                node: stack.node
+                stack = stack.next
+                if(node.hasSlot("children")) {
+                    previous: null
+                    for(child in node.children) {
+                        if(child.kind == "text") {
+                            Assertions.require(child.value.size() > 0)
+                            Assertions.require((previous === null) || (previous.kind != "text"))
+                        }
+                        previous = child
+                        stack = { node: child; next: stack }
+                    }
+                }
+            }
+        }
+        null
     })
 ]
 tests.freeze()

@@ -56,6 +56,64 @@ tests: [
         Assertions.require(a.alignments[1] == "right")
         a.alignments[0] = null
         Assertions.require(b.alignments[0] == "left")
+    }),
+    Test("empty and singleton children arrays are independent", () => {
+        root: Markdown.parse("-\n-\n\na\n\nb")
+        items: root.children[0].children
+        Assertions.require(items[0].children.size() == 0)
+        Assertions.require(items[0].children !== items[1].children)
+        Assertions.require(root.children[1].children.size() == 1)
+        Assertions.require(root.children[1].children !== root.children[2].children)
+        root.children[1].children[0] = { kind: "text"; value: "changed" }
+        Assertions.require(root.children[2].children[0].value == "b")
+    }),
+    Test("children arrays beyond one accumulation chunk are exact and fresh", () => {
+        source: "p\n\n"
+        i: 1
+        while(i < 100) { source = source.concat("p\n\n"); i = i + 1 }
+        a: Markdown.parse(source)
+        b: Markdown.parse(source)
+        Assertions.require(a.children.size() == 100)
+        Assertions.require(a.children !== b.children)
+        for(index in [0, 63, 64, 65, 99]) {
+            Assertions.require(a.children[index].kind == "paragraph")
+            Assertions.require(a.children[index] !== b.children[index])
+            Assertions.require(a.children[index].children[0].value == "p")
+        }
+        a.children[64] = null
+        Assertions.require(b.children[64].kind == "paragraph")
+        null
+    }),
+    Test("spans and alignments mutate independently across invocations", () => {
+        source: "|a|b|\n|:-|-:|\n|c|d|"
+        a: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+        b: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+        a.children[0].children[1].children[0].span.start = 99
+        a.children[0].alignments[1] = "left"
+        Assertions.require(b.children[0].children[1].children[0].span.start == 15)
+        Assertions.require(b.children[0].alignments[1] == "right")
+        Assertions.require(a.children[0].alignments !== b.children[0].alignments)
+    }),
+    Test("public nodes expose only specified slots", () => {
+        allowed: ["kind", "children", "value", "info", "level", "ordered", "start", "tight", "task", "destination", "title", "alignments", "span"]
+        source: "# h\n\n> *a* **b** `c` [d](/e \"t\") ![f](/g) <h@i.j> <b>\n\n- [x] k\n\n1. l\n\n```x\ny\n```\n\n<div>\n\n***\n\n|m|\n|-|\n|n|\n\nwww.o.com ~p~ \\\nq"
+        stack: { node: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true); next: null }
+        while(stack !== null) {
+            node: stack.node
+            stack = stack.next
+            for(name in node.slotNames()) {
+                found: false
+                for(candidate in allowed) { if(candidate == name) { found = true } }
+                Assertions.require(found)
+            }
+            if(node.hasSlot("span")) {
+                Assertions.require(node.span.slotNames().size() == 2)
+                Assertions.require(node.span.hasSlot("start"))
+                Assertions.require(node.span.hasSlot("end"))
+            }
+            if(node.hasSlot("children")) { for(child in node.children) { stack = { node: child; next: stack } } }
+        }
+        null
     })
 ]
 tests.freeze()

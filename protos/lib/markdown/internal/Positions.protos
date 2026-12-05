@@ -18,7 +18,9 @@ Source: import("./Source.protos")
 
 span: (subject, start, end) => {
     if(start >= end) { ^null }
-    { start: Source.entry(subject, start).start; end: Source.entry(subject, end - 1).end }
+    first: Source.originStart(subject, start)
+    last: Source.originEnd(subject, end - 1)
+    { start: first; end: last }
 }
 
 attach: (node, enabled, extent) => {

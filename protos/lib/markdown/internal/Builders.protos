@@ -13,33 +13,80 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private geometric Array accumulation and BOM-preserving UTF-8 output.
+//! Private chunked Array accumulation and BOM-preserving UTF-8 output.
 
-array: () => { { chunks: Map(); highest: -1; size: 0; last: null } }
+// A fresh Array of exactly count copies of value, built by doubling halves.
+// Integer and Boolean values therefore populate the Array from the start.
+sized: (count, value: null) => {
+    if(count <= 0) { ^[] }
+    if(count == 1) { ^[value] }
+    bit: 1
+    while(bit * 2 <= count) { bit = bit * 2 }
+    result: [value]
+    bit = bit.div(2)
+    while(bit > 0) {
+        result = Array(...result, ...result)
+        if(count.div(bit) % 2 == 1) { result = Array(...result, value) }
+        bit = bit.div(2)
+    }
+    result
+}
+
+capacity: 64
+blank: sized(capacity)
+blank.freeze()
+
+// size and last are read by other modules. The first value lives in a slot
+// until a second one arrives; the first chunk is a direct reference and only
+// later chunks are keyed by their ordinal in a lazily created Map.
+array: () => { { size: 0; last: null; first: null; head: null; chunks: null; active: null; cursor: 0 } }
 
 push: (builder, value) => {
-    chunk: [value]
-    level: 0
-    while(builder.chunks.containsKey(level)) {
-        chunk = Array(...builder.chunks[level], ...chunk)
-        builder.chunks.remove(level)
-        level = level + 1
+    count: builder.size
+    if(count == 0) {
+        builder.first = value
+    } else {
+        if(count == 1) {
+            chunk: Array(...blank)
+            chunk[0] = builder.first
+            chunk[1] = value
+            builder.head = chunk
+            builder.active = chunk
+            builder.cursor = 2
+        } else {
+            if(builder.cursor == capacity) {
+                chunk: Array(...blank)
+                if(builder.chunks === null) { builder.chunks = Map() }
+                builder.chunks[count.div(capacity)] = chunk
+                builder.active = chunk
+                builder.cursor = 0
+            }
+            builder.active[builder.cursor] = value
+            builder.cursor = builder.cursor + 1
+        }
     }
-    builder.chunks[level] = chunk
-    if(level > builder.highest) { builder.highest = level }
-    builder.size = builder.size + 1
+    builder.size = count + 1
     builder.last = value
     value
 }
 
+// Every call returns a fresh exact-length Array; the builder stays usable.
 finish: (builder) => {
-    result: []
-    level: builder.highest
-    while(level >= 0) {
-        if(builder.chunks.containsKey(level)) {
-            result = Array(...result, ...builder.chunks[level])
+    count: builder.size
+    if(count == 0) { ^[] }
+    if(count == 1) { ^[builder.first] }
+    result: sized(count, builder.first)
+    chunk: builder.head
+    ordinal: 0
+    index: 0
+    while(index < count) {
+        offset: index % capacity
+        if((offset == 0) && (index > 0)) {
+            ordinal = ordinal + 1
+            chunk = builder.chunks[ordinal]
         }
-        level = level - 1
+        result[index] = chunk[offset]
+        index = index + 1
     }
     result
 }
@@ -49,22 +96,22 @@ finish: (builder) => {
 text: () => { Encoding.UTF8.encode("\u{feff}") }
 
 scalar: (output, value) => {
-    if(value < 128) { output.add(value) }
-    if((value >= 128) && (value < 2048)) {
+    if(value < 128) { output.add(value); ^output }
+    if(value < 2048) {
         output.add(192 + value.div(64))
         output.add(128 + value % 64)
+        ^output
     }
-    if((value >= 2048) && (value < 65536)) {
+    if(value < 65536) {
         output.add(224 + value.div(4096))
         output.add(128 + value.div(64) % 64)
         output.add(128 + value % 64)
+        ^output
     }
-    if(value >= 65536) {
-        output.add(240 + value.div(262144))
-        output.add(128 + value.div(4096) % 64)
-        output.add(128 + value.div(64) % 64)
-        output.add(128 + value % 64)
-    }
+    output.add(240 + value.div(262144))
+    output.add(128 + value.div(4096) % 64)
+    output.add(128 + value.div(64) % 64)
+    output.add(128 + value % 64)
     output
 }
 

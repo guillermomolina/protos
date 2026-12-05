@@ -21,33 +21,50 @@ LinkSyntax: import("./LinkSyntax.protos")
 Arrays: import("std:collections/array")
 Entities: import("./Entities.protos")
 
+// A private normalized key: the UTF-8 octets, after the shared synthetic BOM
+// prefix, of the trimmed, space-collapsed, fully case-folded label. UTF-8
+// octet order equals scalar order, so comparing octets preserves the rules.
 key: (subject) => {
     output: Builders.text()
     pending: false
     written: false
+    length: Source.size(subject)
     index: 0
-    while(index < Source.size(subject)) {
-        entry: Source.entry(subject, index)
+    while(index < length) {
+        c: Source.at(subject, index)
         index = index + 1
-        if(Characters.labelSpace(entry.scalar)) { if(written) { pending = true } }
-        Characters.labelSpace(entry.scalar).ifFalse(() => {
-            if(pending) { Builders.scalar(output, 32); pending = false }
-            Builders.append(output, Characters.fold(entry.scalar))
+        if(Characters.labelSpace(c)) {
+            if(written) { pending = true }
+        } else {
+            if(pending) { output.add(32); pending = false }
+            if(c < 128) {
+                if((c >= 65) && (c <= 90)) { output.add(c + 32) } else { output.add(c) }
+            } else {
+                Builders.append(output, Characters.fold(c))
+            }
             written = true
-        })
+        }
     }
-    Source.scan(Builders.string(output))
+    output
 }
 
 compare: (left, right) => {
+    a: left.size()
+    b: right.size()
+    limit: a
+    if(b < limit) { limit = b }
     i: 0
-    while((i < Source.size(left)) && (i < Source.size(right))) {
-        if(Source.entry(left, i).scalar < Source.entry(right, i).scalar) { ^(-1) }
-        if(Source.entry(left, i).scalar > Source.entry(right, i).scalar) { ^1 }
+    while(i < limit) {
+        x: left[i]
+        y: right[i]
+        if(x != y) {
+            if(x < y) { ^(-1) }
+            ^1
+        }
         i = i + 1
     }
-    if(Source.size(left) < Source.size(right)) { ^(-1) }
-    if(Source.size(left) > Source.size(right)) { ^1 }
+    if(a < b) { ^(-1) }
+    if(a > b) { ^1 }
     0
 }
 
