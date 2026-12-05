@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -165,6 +166,190 @@ final class ProtosStandardEncodingProtocolTest {
                 () ->
                         ProtosInvocation.invokeMessage(
                                 descriptor(prelude, "Latin1"), "encode", List.of(new ProtosStringValue("\u20ac")), a));
+    }
+
+    @Test
+    void portableEncodingProducesExactOctetsForEveryScalarClass() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        String text = "A\u00e9\u20ac\uD83D\uDE00";
+        assertArrayEquals(
+                new byte[] {0x41, (byte) 0xc3, (byte) 0xa9, (byte) 0xe2, (byte) 0x82, (byte) 0xac,
+                    (byte) 0xf0, (byte) 0x9f, (byte) 0x98, (byte) 0x80},
+                encode(descriptor(prelude, "UTF8"), text, a).octetSnapshot());
+        assertArrayEquals(
+                new byte[] {0x41, 0, (byte) 0xe9, 0, (byte) 0xac, 0x20,
+                    0x3d, (byte) 0xd8, 0x00, (byte) 0xde},
+                encode(descriptor(prelude, "UTF16LE"), text, a).octetSnapshot());
+        assertArrayEquals(
+                new byte[] {0, 0x41, 0, (byte) 0xe9, 0x20, (byte) 0xac,
+                    (byte) 0xd8, 0x3d, (byte) 0xde, 0x00},
+                encode(descriptor(prelude, "UTF16BE"), text, a).octetSnapshot());
+        for (String name : List.of("UTF8", "UTF16LE", "UTF16BE", "Latin1")) {
+            Object encoding = descriptor(prelude, name);
+            assertEquals(0, encode(encoding, "", a).indexedSize(), name);
+            assertEquals("", decode(encoding, octets(bytesPrototype(prelude, a)), a), name);
+            assertEquals("Az", decode(encoding, encode(encoding, "Az", a), a), name);
+        }
+        // An initial U+FEFF in text is ordinary text, never a suppressed BOM.
+        assertArrayEquals(
+                new byte[] {(byte) 0xef, (byte) 0xbb, (byte) 0xbf, 0x41},
+                encode(descriptor(prelude, "UTF8"), "\ufeffA", a).octetSnapshot());
+    }
+
+    @Test
+    void latin1CoversAllOctetsAndRejectsWiderScalars() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        Object latin1 = descriptor(prelude, "Latin1");
+        byte[] all = new byte[256];
+        StringBuilder text = new StringBuilder();
+        for (int octet = 0; octet < 256; octet++) {
+            all[octet] = (byte) octet;
+            text.append((char) octet);
+        }
+        assertEquals(text.toString(), decode(latin1, new ProtosBytesValue(bytesPrototype(prelude, a), all), a));
+        assertArrayEquals(all, encode(latin1, text.toString(), a).octetSnapshot());
+        for (String unrepresentable : List.of("\u0100", "a\u20ac", "\uD83D\uDE00")) {
+            assertEncodingError(a, () -> encode(latin1, unrepresentable, a));
+        }
+    }
+
+    @Test
+    void encodedBytesAreFreshAndIndependent() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        for (String name : List.of("UTF8", "UTF16LE", "UTF16BE", "Latin1")) {
+            Object encoding = descriptor(prelude, name);
+            ProtosBytesValue emptyFirst = encode(encoding, "", a);
+            ProtosBytesValue emptySecond = encode(encoding, "", a);
+            assertNotSame(emptyFirst, emptySecond, name);
+            emptyFirst.indexedAdd(Long.valueOf(1));
+            assertEquals(0, emptySecond.indexedSize(), name);
+
+            ProtosBytesValue first = encode(encoding, "ab", a);
+            ProtosBytesValue second = encode(encoding, "ab", a);
+            assertNotSame(first, second, name);
+            byte[] expected = second.octetSnapshot();
+            first.indexedPut(0, Long.valueOf(0x7a));
+            first.indexedAdd(Long.valueOf(0x7a));
+            assertArrayEquals(expected, second.octetSnapshot(), name);
+        }
+    }
+
+    @Test
+    void decodedStringsAreCanonicalAndDetachedFromInputBytes() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        String text = "k\u00e9\u20ac\uD83D\uDE00";
+        ProtosStringValue literal = new ProtosStringValue(text);
+        for (String name : List.of("UTF8", "UTF16LE", "UTF16BE")) {
+            Object encoding = descriptor(prelude, name);
+            ProtosBytesValue source = encode(encoding, text, a);
+            ProtosStringValue decoded = decodeValue(encoding, source, a);
+            source.indexedPut(0, Long.valueOf(0x21));
+            source.indexedAdd(Long.valueOf(0x21));
+            assertEquals(text, decoded.value(), name);
+            assertTrue(decoded.textForRuntime().isCompatibleToUncached(ProtosStringValue.UTF_32), name);
+            assertEquals(literal.textForRuntime(), decoded.textForRuntime(), name);
+            assertEquals(literal.textForRuntime().hashCode(), decoded.textForRuntime().hashCode(), name);
+        }
+    }
+
+    @Test
+    void strictMalformedPortableInputIsAnEncodingError() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        ProtosObjectValue prototype = bytesPrototype(prelude, a);
+        int[][] utf8 = {
+            {0xc0, 0xaf}, {0xe0, 0x80, 0xaf}, {0xf0, 0x80, 0x80, 0xaf},
+            {0xed, 0xa0, 0x80}, {0xed, 0xbf, 0xbf},
+            {0xf4, 0x90, 0x80, 0x80}, {0xf5, 0x80, 0x80, 0x80},
+            {0x80}, {0x41, 0xbf},
+            {0xc3}, {0xe2, 0x82}, {0xf0, 0x9f, 0x98},
+        };
+        for (int[] octets : utf8) {
+            assertEncodingError(a, () -> decode(descriptor(prelude, "UTF8"), octets(prototype, octets), a));
+        }
+        int[][] utf16le = {{0x41}, {0x41, 0x00, 0x42}, {0x3d, 0xd8}, {0x00, 0xde}, {0x3d, 0xd8, 0x41, 0x00}};
+        int[][] utf16be = {{0x41}, {0x00, 0x41, 0x42}, {0xd8, 0x3d}, {0xde, 0x00}, {0xd8, 0x3d, 0x00, 0x41}};
+        for (int[] octets : utf16le) {
+            assertEncodingError(a, () -> decode(descriptor(prelude, "UTF16LE"), octets(prototype, octets), a));
+        }
+        for (int[] octets : utf16be) {
+            assertEncodingError(a, () -> decode(descriptor(prelude, "UTF16BE"), octets(prototype, octets), a));
+        }
+    }
+
+    @Test
+    void initialMatchingBomIsConsumedOnceAndInteriorBomIsText() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        ProtosObjectValue prototype = bytesPrototype(prelude, a);
+        Object utf8 = descriptor(prelude, "UTF8");
+        assertEquals("A", decode(utf8, octets(prototype, 0xef, 0xbb, 0xbf, 0x41), a));
+        assertEquals("", decode(utf8, octets(prototype, 0xef, 0xbb, 0xbf), a));
+        assertEquals("\ufeffA", decode(utf8, octets(prototype, 0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x41), a));
+        assertEquals("A\ufeff", decode(utf8, octets(prototype, 0x41, 0xef, 0xbb, 0xbf), a));
+        Object le = descriptor(prelude, "UTF16LE");
+        assertEquals("A", decode(le, octets(prototype, 0xff, 0xfe, 0x41, 0x00), a));
+        assertEquals("", decode(le, octets(prototype, 0xff, 0xfe), a));
+        assertEquals("\ufeff", decode(le, octets(prototype, 0xff, 0xfe, 0xff, 0xfe), a));
+        // A BOM of the other byte order never switches the selected Encoding.
+        assertEquals("\ufffe", decode(le, octets(prototype, 0xfe, 0xff), a));
+        Object be = descriptor(prelude, "UTF16BE");
+        assertEquals("A", decode(be, octets(prototype, 0xfe, 0xff, 0x00, 0x41), a));
+        assertEquals("A\ufeff", decode(be, octets(prototype, 0x00, 0x41, 0xfe, 0xff), a));
+        // Latin1 has no BOM: the octets are ordinary text.
+        assertEquals("\u00ef\u00bb\u00bf", decode(descriptor(prelude, "Latin1"), octets(prototype, 0xef, 0xbb, 0xbf), a));
+    }
+
+    @Test
+    void invalidReceiverArgumentAndArityRemainOrdinaryErrors() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ProtosActivation a = prelude.newModuleActivation();
+        Object utf8 = descriptor(prelude, "UTF8");
+        ProtosBytesValue octets = octets(bytesPrototype(prelude, a), 0x41);
+        ProtosStringValue text = new ProtosStringValue("A");
+
+        ProtosObjectValue copied = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        copied.createLocalSlot("encode", prelude.encodingPrototype().readLocalSlot("encode").orElseThrow());
+        copied.createLocalSlot("decode", prelude.encodingPrototype().readLocalSlot("decode").orElseThrow());
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(copied, "encode", List.of(text), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(copied, "decode", List.of(octets), a));
+
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "encode", List.of(octets), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "decode", List.of(text), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "encode", List.of(), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "decode", List.of(), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "encode", List.of(text, text), a));
+        assertOrdinaryError(a, () -> ProtosInvocation.invokeMessage(utf8, "decode", List.of(octets, octets), a));
+    }
+
+    private static ProtosBytesValue encode(Object encoding, String text, ProtosActivation a) {
+        return assertInstanceOf(
+                ProtosBytesValue.class,
+                ProtosInvocation.invokeMessage(encoding, "encode", List.of(new ProtosStringValue(text)), a));
+    }
+
+    private static ProtosStringValue decodeValue(Object encoding, ProtosBytesValue bytes, ProtosActivation a) {
+        return assertInstanceOf(
+                ProtosStringValue.class, ProtosInvocation.invokeMessage(encoding, "decode", List.of(bytes), a));
+    }
+
+    private static ProtosBytesValue octets(ProtosObjectValue prototype, int... octets) {
+        ProtosBytesValue bytes = new ProtosBytesValue(prototype);
+        for (int octet : octets) {
+            bytes.indexedAdd(Long.valueOf(octet));
+        }
+        return bytes;
+    }
+
+    private static void assertOrdinaryError(ProtosActivation a, Runnable operation) {
+        ProtosSignalException signal = assertThrows(ProtosSignalException.class, operation::run);
+        assertSame(
+                ProtosCoreErrors.prototype(a, ProtosCoreErrors.StandardError.ERROR),
+                signal.error().parent().orElseThrow());
     }
 
     private static Object descriptor(ProtosPrelude prelude, String name) {

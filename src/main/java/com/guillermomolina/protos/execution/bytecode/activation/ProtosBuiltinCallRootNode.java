@@ -63,6 +63,11 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     @Child private TruffleStringBuilder.AppendStringNode stringAppend;
     @Child private TruffleStringBuilder.ToStringNode stringFinish;
     @Child private TruffleString.HashCodeNode stringHash;
+    @Child private TruffleString.FromByteArrayNode encodedFromBytes;
+    @Child private TruffleString.IsValidNode encodedIsValid;
+    @Child private TruffleString.SwitchEncodingNode encodingSwitch;
+    @Child private TruffleString.CopyToByteArrayNode encodedToBytes;
+    @Child private TruffleString.GetCodeRangeNode textCodeRange;
     @Child private IndirectCallNode structuredCall = IndirectCallNode.create();
 
     ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosNativeClosureBody body) {
@@ -83,6 +88,16 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         }
         if (ProtosStandardHashSupport.isStringHashBody(body)) {
             stringHash = TruffleString.HashCodeNode.create();
+        }
+        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
+            encodingSwitch = TruffleString.SwitchEncodingNode.create();
+            encodedToBytes = TruffleString.CopyToByteArrayNode.create();
+            textCodeRange = TruffleString.GetCodeRangeNode.create();
+        }
+        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
+            encodedFromBytes = TruffleString.FromByteArrayNode.create();
+            encodedIsValid = TruffleString.IsValidNode.create();
+            encodingSwitch = TruffleString.SwitchEncodingNode.create();
         }
     }
 
@@ -208,6 +223,19 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         if (ProtosStandardHashSupport.isStringHashBody(body)) {
             return ProtosStandardHashSupport.executeStringHash(
                     activation, activation.suppliedArgumentCountForRuntime(), stringHash);
+        }
+        // Portable Encoding conversion runs on owned codec nodes, outside the generic native boundary.
+        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return ProtosStandardEncodingProtocol.encode(body, activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    encodingSwitch, encodedToBytes, textCodeRange);
+        }
+        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return ProtosStandardEncodingProtocol.decode(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    encodedFromBytes, encodedIsValid, encodingSwitch);
         }
         List<?> supplied = activation.suppliedArgumentsForRuntime();
         if (body instanceof ProtosSuspensionCapableNativeClosureBody suspensionCapable

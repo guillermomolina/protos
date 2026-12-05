@@ -46,6 +46,27 @@ tests: [
         Assertions.signals(Error, () => {
             Encoding.UTF8.encode(1)
         })
+    }),
+    Test("decode wrong arity error", () => {
+        Assertions.signals(Error, () => {
+            Encoding.UTF8.decode()
+        })
+    }),
+    Test("encode wrong arity error", () => {
+        Assertions.signals(Error, () => {
+            Encoding.UTF8.encode("a", "b")
+        })
+    }),
+    Test("delegated decode receiver error", () => {
+        Assertions.signals(Error, () => {
+            Fake: Encoding.UTF16LE {}
+            Fake.decode(Encoding.UTF8.encode("x"))
+        })
+    }),
+    Test("empty encode results are fresh for every encoding", () => {
+        Assertions.require(Encoding.UTF16LE.encode("") !== Encoding.UTF16LE.encode(""))
+        Assertions.require(Encoding.UTF16BE.encode("") !== Encoding.UTF16BE.encode(""))
+        Assertions.require(Encoding.Latin1.encode("") !== Encoding.Latin1.encode(""))
     })
 ]
 tests.freeze()

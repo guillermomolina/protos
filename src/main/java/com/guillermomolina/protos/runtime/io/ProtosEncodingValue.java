@@ -22,6 +22,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.strings.TruffleString;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -200,8 +201,65 @@ public final class ProtosEncodingValue implements ProtosRepresentedValue {
         return Objects.requireNonNull(codec.newEncoder(), "codec returned null streaming encoder");
     }
 
+    /**
+     * Host-facing one-shot encoding of host text. Portable descriptors validate the host text at
+     * this ingress and then use the same canonical conversion as guest String encoding.
+     */
     public byte[] encodeForRuntime(String text) throws ConversionFailure {
         Objects.requireNonNull(text, "text");
+        if (portableKind == null) {
+            return encodeThroughHostCodec(text);
+        }
+        final ProtosStringValue validated;
+        try {
+            validated = new ProtosStringValue(text);
+        } catch (IllegalArgumentException failure) {
+            throw new ConversionFailure("text is not representable in selected Encoding", failure);
+        }
+        return encodePortableOctets(
+                validated.textForRuntime(),
+                TruffleString.SwitchEncodingNode.getUncached(),
+                TruffleString.CopyToByteArrayNode.getUncached(),
+                TruffleString.GetCodeRangeNode.getUncached());
+    }
+
+    /** One-shot encoding of a guest String into fresh, independently mutable Bytes. */
+    public ProtosBytesValue encodeForRuntime(
+            ProtosStringValue text,
+            Object bytesPrototype,
+            TruffleString.SwitchEncodingNode switchEncoding,
+            TruffleString.CopyToByteArrayNode copyToBytes,
+            TruffleString.GetCodeRangeNode codeRange) throws ConversionFailure {
+        if (portableKind == null) {
+            return new ProtosBytesValue(bytesPrototype, encodeThroughHostCodec(text.value()));
+        }
+        byte[] encoded = encodePortableOctets(
+                text.textForRuntime(), switchEncoding, copyToBytes, codeRange);
+        return ProtosBytesValue.adoptOwnedEncodedOctetsForRuntime(bytesPrototype, encoded);
+    }
+
+    /**
+     * Canonical portable encoding into a newly allocated array. Valid scalar input is guaranteed
+     * by the String invariant; Latin1 representability is checked before transcoding because the
+     * transcoder would otherwise substitute unrepresentable characters. No BOM is emitted.
+     */
+    private byte[] encodePortableOctets(
+            TruffleString text,
+            TruffleString.SwitchEncodingNode switchEncoding,
+            TruffleString.CopyToByteArrayNode copyToBytes,
+            TruffleString.GetCodeRangeNode codeRange) throws ConversionFailure {
+        TruffleString.Encoding target = truffleEncoding(portableKind);
+        if (portableKind == PortableKind.LATIN1
+                && codeRange.execute(text, ProtosStringValue.UTF_32)
+                        .isSupersetOf(TruffleString.CodeRange.BMP)) {
+            throw new ConversionFailure("text is not representable in selected Encoding");
+        }
+        return copyToBytes.execute(switchEncoding.execute(text, target), target);
+    }
+
+    /** Explicit host Encoding boundary: one independent flow, body then finish. */
+    @TruffleBoundary
+    private byte[] encodeThroughHostCodec(String text) throws ConversionFailure {
         StreamingEncoder encoder = newStreamingEncoderForRuntime();
         EncodePreview body = encoder.encode(text);
         EncodePreview finish = body.nextEncoder().finish();
@@ -218,8 +276,78 @@ public final class ProtosEncodingValue implements ProtosRepresentedValue {
         return result;
     }
 
+    /**
+     * Host-facing one-shot decoding of caller-owned octets, which are copied at this ingress.
+     * Portable descriptors use the same canonical conversion as guest Bytes decoding.
+     */
     public String decodeForRuntime(byte[] bytes) throws ConversionFailure {
-        byte[] source = Objects.requireNonNull(bytes, "bytes").clone();
+        byte[] owned = Objects.requireNonNull(bytes, "bytes").clone();
+        if (portableKind == null) {
+            return decodeThroughStreamingDecoder(owned);
+        }
+        return decodePortableOwned(
+                owned,
+                TruffleString.FromByteArrayNode.getUncached(),
+                TruffleString.IsValidNode.getUncached(),
+                TruffleString.SwitchEncodingNode.getUncached()).value();
+    }
+
+    /** One-shot decoding of the current octets of guest Bytes into a canonical String. */
+    public ProtosStringValue decodeForRuntime(
+            ProtosBytesValue bytes,
+            TruffleString.FromByteArrayNode fromBytes,
+            TruffleString.IsValidNode isValid,
+            TruffleString.SwitchEncodingNode switchEncoding) throws ConversionFailure {
+        byte[] owned = bytes.octetSnapshot();
+        if (portableKind == null) {
+            return hostString(decodeThroughStreamingDecoder(owned));
+        }
+        return decodePortableOwned(owned, fromBytes, isValid, switchEncoding);
+    }
+
+    /**
+     * Canonical portable decoding of an exclusively owned snapshot. At most one matching initial
+     * BOM is consumed or preserved per the descriptor; it never selects another Encoding. Only the
+     * explicitly configured replacement policy decodes malformed input, through its
+     * maximal-subpart implementation.
+     */
+    private ProtosStringValue decodePortableOwned(
+            byte[] owned,
+            TruffleString.FromByteArrayNode fromBytes,
+            TruffleString.IsValidNode isValid,
+            TruffleString.SwitchEncodingNode switchEncoding) throws ConversionFailure {
+        int offset = 0;
+        if (initialBomPolicy == InitialBomPolicy.CONSUME) {
+            byte[] bom = matchingBom(portableKind);
+            if (bom.length > 0 && commonPrefix(owned, bom) == bom.length) {
+                offset = bom.length;
+            }
+        }
+        int length = owned.length - offset;
+        boolean wide = portableKind == PortableKind.UTF16LE || portableKind == PortableKind.UTF16BE;
+        if (!wide || (length & 1) == 0) {
+            ProtosStringValue decoded = ProtosStringValue.fromOwnedEncodedOctetsForRuntime(
+                    owned, offset, length, truffleEncoding(portableKind),
+                    fromBytes, isValid, switchEncoding);
+            if (decoded != null) {
+                return decoded;
+            }
+        }
+        if (decodingErrorPolicy == DecodingErrorPolicy.REPLACE) {
+            return hostString(decodeThroughStreamingDecoder(owned));
+        }
+        throw new ConversionFailure("bytes are malformed for selected Encoding");
+    }
+
+    /** Host text produced by a decoder is validated again at String ingress. */
+    @TruffleBoundary
+    private static ProtosStringValue hostString(String text) {
+        return new ProtosStringValue(text);
+    }
+
+    /** Complete-flow decoding through one independent streaming decoder. */
+    @TruffleBoundary
+    private String decodeThroughStreamingDecoder(byte[] source) throws ConversionFailure {
         DecodePreview preview = newStreamingDecoderForRuntime().preview(source, true);
         if (preview.status() == DecodeStatus.MALFORMED) {
             throw new ConversionFailure("bytes are malformed for selected Encoding");
@@ -550,12 +678,28 @@ public final class ProtosEncodingValue implements ProtosRepresentedValue {
         };
     }
 
+    /** Exact physical encoding of each portable descriptor; never a platform default. */
+    private static TruffleString.Encoding truffleEncoding(PortableKind kind) {
+        return switch (kind) {
+            case UTF8 -> TruffleString.Encoding.UTF_8;
+            case UTF16LE -> TruffleString.Encoding.UTF_16LE;
+            case UTF16BE -> TruffleString.Encoding.UTF_16BE;
+            case LATIN1 -> TruffleString.Encoding.ISO_8859_1;
+        };
+    }
+
+    /* Shared read-only BOM octets; never exposed or mutated. */
+    private static final byte[] UTF8_BOM = {(byte) 0xef, (byte) 0xbb, (byte) 0xbf};
+    private static final byte[] UTF16LE_BOM = {(byte) 0xff, (byte) 0xfe};
+    private static final byte[] UTF16BE_BOM = {(byte) 0xfe, (byte) 0xff};
+    private static final byte[] NO_BOM = {};
+
     private static byte[] matchingBom(PortableKind kind) {
         return switch (kind) {
-            case UTF8 -> new byte[] {(byte) 0xef, (byte) 0xbb, (byte) 0xbf};
-            case UTF16LE -> new byte[] {(byte) 0xff, (byte) 0xfe};
-            case UTF16BE -> new byte[] {(byte) 0xfe, (byte) 0xff};
-            case LATIN1 -> new byte[0];
+            case UTF8 -> UTF8_BOM;
+            case UTF16LE -> UTF16LE_BOM;
+            case UTF16BE -> UTF16BE_BOM;
+            case LATIN1 -> NO_BOM;
         };
     }
 

@@ -19,12 +19,78 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
+import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
+import com.oracle.truffle.api.strings.TruffleString;
 import java.util.List;
 import java.util.Objects;
 
 /** Installs the standard Encoding semantic-family one-shot conversion boundary. */
 public final class ProtosStandardEncodingProtocol {
+    /** The encode body of one installation; it carries that installation's Bytes prototype. */
+    private static final class EncodeBody implements ProtosNativeClosureBody {
+        private final ProtosObjectValue bytesPrototype;
+
+        private EncodeBody(ProtosObjectValue bytesPrototype) {
+            this.bytesPrototype = bytesPrototype;
+        }
+
+        @Override
+        public Object execute(ProtosActivation activation, List<?> supplied) {
+            int count = supplied.size();
+            return encode(this, activation, count, count == 1 ? supplied.get(0) : null,
+                    TruffleString.SwitchEncodingNode.getUncached(),
+                    TruffleString.CopyToByteArrayNode.getUncached(),
+                    TruffleString.GetCodeRangeNode.getUncached());
+        }
+    }
+
+    private static final ProtosNativeClosureBody STANDARD_DECODE_BODY =
+            (activation, supplied) -> {
+                int count = supplied.size();
+                return decode(activation, count, count == 1 ? supplied.get(0) : null,
+                        TruffleString.FromByteArrayNode.getUncached(),
+                        TruffleString.IsValidNode.getUncached(),
+                        TruffleString.SwitchEncodingNode.getUncached());
+            };
+
     private ProtosStandardEncodingProtocol() {}
+
+    static boolean isEncodeBody(ProtosNativeClosureBody body) { return body instanceof EncodeBody; }
+    static boolean isDecodeBody(ProtosNativeClosureBody body) { return body == STANDARD_DECODE_BODY; }
+
+    /** The transport operand is inspected only after receiver and arity validation. */
+    static Object encode(ProtosNativeClosureBody body, ProtosActivation activation,
+            int suppliedCount, Object argument,
+            TruffleString.SwitchEncodingNode switchEncoding,
+            TruffleString.CopyToByteArrayNode copyToBytes,
+            TruffleString.GetCodeRangeNode codeRange) {
+        ProtosEncodingValue encoding = requireReceiver(activation);
+        if (suppliedCount != 1 || !(argument instanceof ProtosStringValue text)) {
+            throw invalid(activation);
+        }
+        try {
+            return encoding.encodeForRuntime(text, ((EncodeBody) body).bytesPrototype,
+                    switchEncoding, copyToBytes, codeRange);
+        } catch (ProtosEncodingValue.ConversionFailure failure) {
+            throw encodingError(activation);
+        }
+    }
+
+    /** The transport operand is inspected only after receiver and arity validation. */
+    static Object decode(ProtosActivation activation, int suppliedCount, Object argument,
+            TruffleString.FromByteArrayNode fromBytes,
+            TruffleString.IsValidNode isValid,
+            TruffleString.SwitchEncodingNode switchEncoding) {
+        ProtosEncodingValue encoding = requireReceiver(activation);
+        if (suppliedCount != 1 || !(argument instanceof ProtosBytesValue bytes)) {
+            throw invalid(activation);
+        }
+        try {
+            return encoding.decodeForRuntime(bytes, fromBytes, isValid, switchEncoding);
+        } catch (ProtosEncodingValue.ConversionFailure failure) {
+            throw encodingError(activation);
+        }
+    }
 
     public static void install(
             ProtosObjectValue encodingPrototype, ProtosObjectValue bytesPrototype) {
@@ -56,40 +122,9 @@ public final class ProtosStandardEncodingProtocol {
                         encodingPrototype, ProtosEncodingValue.PortableKind.LATIN1));
 
         encodingPrototype.createLocalSlot(
-                "encode",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosEncodingValue encoding = requireReceiver(activation);
-                            if (supplied.size() != 1
-                                    || !(supplied.get(0) instanceof ProtosStringValue text)) {
-                                throw invalid(activation);
-                            }
-                            final byte[] converted;
-                            try {
-                                converted = encoding.encodeForRuntime(text.value());
-                            } catch (ProtosEncodingValue.ConversionFailure failure) {
-                                throw encodingError(activation);
-                            }
-                            return new ProtosBytesValue(bytesPrototype, converted);
-                        }));
-
+                "encode", ProtosClosureValue.nativeClosure(new EncodeBody(bytesPrototype)));
         encodingPrototype.createLocalSlot(
-                "decode",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosEncodingValue encoding = requireReceiver(activation);
-                            if (supplied.size() != 1
-                                    || !(supplied.get(0) instanceof ProtosBytesValue bytes)) {
-                                throw invalid(activation);
-                            }
-                            final String converted;
-                            try {
-                                converted = encoding.decodeForRuntime(bytes.octetSnapshot());
-                            } catch (ProtosEncodingValue.ConversionFailure failure) {
-                                throw encodingError(activation);
-                            }
-                            return new ProtosStringValue(converted);
-                        }));
+                "decode", ProtosClosureValue.nativeClosure(STANDARD_DECODE_BODY));
 
         encodingPrototype.freeze();
     }

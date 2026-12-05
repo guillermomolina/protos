@@ -40,6 +40,20 @@ public final class ProtosBytesValue extends ProtosObjectValue{
   this.length=source.length;
  }
 
+ /**
+  * Fresh open Bytes adopting {@code owned} without copying. Reserved for the portable one-shot
+  * encoder: {@code owned} must be a newly produced array that no other party references, and it
+  * is never exposed afterward.
+  */
+ static ProtosBytesValue adoptOwnedEncodedOctetsForRuntime(Object parent, byte[] owned){
+  ProtosBytesValue result=new ProtosBytesValue(parent);
+  if(owned.length!=0){
+   result.values=owned;
+   result.length=owned.length;
+  }
+  return result;
+ }
+
  public int indexedSize(){return length;}
 
  /** The unsigned semantic Integer octet at {@code i}. */
