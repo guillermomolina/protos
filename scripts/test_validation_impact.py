@@ -453,6 +453,50 @@ class ValidationImpactTest(unittest.TestCase):
                      "protos/tools/test/Discovery.protos", "tools/ci_protos_test_shards.py"):
             self.assert_full([path])
 
+    def run_selector_main(self, *arguments):
+        """Run the real selector entry point with a narrow classified delta."""
+        import io
+        from unittest import mock
+        narrow = IMPACT.Selection("CORE", "ALL", "complete ordinary affected coverage", True)
+        candidate = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = os.path.join(directory, "requirements.json")
+            argv = ["--base", "b" * 40, "--head", "c" * 40, "--shard-count", "2",
+                    "--ci-output", output_path] + list(arguments)
+            with mock.patch.object(IMPACT, "classify_delta", return_value=narrow) as classify, \
+                    mock.patch.dict(os.environ, {"GITHUB_SHA": candidate}), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(0, IMPACT.main(argv))
+            with open(output_path) as stream:
+                document = json.load(stream)
+        IMPACT.validate_requirements(document)
+        self.assertEqual(candidate, document["revision"])
+        return document, classify
+
+    def test_pull_request_event_selects_full_over_narrow_classification(self):
+        document, classify = self.run_selector_main("--event", "pull_request")
+        classify.assert_not_called()
+        self.assertEqual("FULL", document["validation_impact"])
+        self.assertEqual("ALL", document["affected_test_set"])
+        self.assertEqual("REQUIRED", document["full_test_suite"])
+        self.assertEqual("all", document["library_validation"])
+        self.assertEqual(["core", "libraries"], document["scopes"])
+
+    def test_non_pull_request_events_remain_impact_aware(self):
+        for arguments in ((), ("--event", "push"), ("--event", "workflow_dispatch")):
+            with self.subTest(arguments=arguments):
+                document, classify = self.run_selector_main(*arguments)
+                classify.assert_called_once()
+                self.assertEqual("CORE", document["validation_impact"])
+                self.assertEqual(["core"], document["scopes"])
+
+    def test_explicit_exhaustive_selection_is_unchanged(self):
+        document, classify = self.run_selector_main("--exhaustive", "--event", "schedule")
+        classify.assert_not_called()
+        self.assertEqual("FULL", document["validation_impact"])
+        self.assertEqual("explicit exhaustive validation", document["reason"])
+        self.assertEqual(["core", "libraries"], document["scopes"])
+
     def test_malformed_requirements_fail_closed(self):
         import copy
         valid = IMPACT.classify_paths(["protos/lib/toml/module.protos"]).to_dict()

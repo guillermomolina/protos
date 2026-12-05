@@ -259,21 +259,40 @@ references coherently.
 
 ## Publication and repository-content safety
 
-The current publication model:
+The current publication model (GITHUB028) supersedes only the direct-to-main
+and optional-maintainer-PR portions of the GITHUB002-C hybrid contract; the
+rest of GITHUB002-C remains historical authority:
 
-- external contributions use a branch/fork + Pull Request + CI/review;
+- every ordinary integration into main requires a Pull Request; maintainer,
+  AI-assisted, and external changes follow the same integration boundary;
 - maintainer/agent interactive work uses the maintainer's current checkout:
-  the agent edits directly, and the human executes commit, push, and
-  publication commands;
-- maintainer Pull Requests are optional and SHOULD be used when their review
-  or audit value justifies the cost; and
-- main is not PR-only protected at this stage.
+  the agent edits directly, and the human executes branch, commit, push, Pull
+  Request, and merge operations;
+- local validation consists of the complete applicable focal checks followed
+  by `make check-all`; exhaustive functional acceptance belongs to the
+  required remote PR gate (the `protos-pr-exhaustive` check, which accepts
+  only FULL validation evidence for the exact candidate);
+- ordinary maintainer Pull Requests do not require a mandatory second
+  reviewer; external contributions retain appropriate substantive review and
+  the AI-assistance disclosure requirements of CONTRIBUTING.md;
+- a Pull Request is not publication: publication is accepted integration into
+  main; and
+- a stale candidate MUST be updated against current main and remotely
+  revalidated before integration.
 
-<!-- GITHUB002-C HYBRID-CONTRIBUTION-PUBLICATION-CONTRACT -->
+Branch protection (mandatory PR plus the strict required `protos-pr-exhaustive`
+status check) is established by the human through GitHub settings only after
+the workflow is published and its genuine PR check has been observed. Until
+the human reports that activation, do not assume GitHub enforces it; the
+policy above applies regardless.
 
-Work from the repository state the human is actually using. Do not create
-temporary branches, temporary worktrees, staging repositories, or
-out-of-checkout publication environments for an ordinary change.
+<!-- GITHUB002-C HYBRID-CONTRIBUTION-PUBLICATION-CONTRACT (superseded in part by GITHUB028) -->
+
+Work from the repository state the human is actually using. Ordinary named
+Pull Request branches are necessary and permitted, created and pushed only by
+the human. Do not create temporary branches, temporary worktrees, staging
+repositories, launcher mechanisms, or out-of-checkout publication environments
+for an ordinary change.
 
 Before each edit, inspect the current changed-path set and the current
 content of every path the edit owns. Existing tracked or untracked work
@@ -284,8 +303,9 @@ transformation preserves them; otherwise stop and report the overlap.
 The staged set must be exactly the patch-owned paths: provide explicit
 `git add <path>` lines in the commands handed to the human; never `git add
 -A` or `git add .`. Never force-push. Never modify repository history. Never
-create or push temporary remote branches. Do not create releases, tags,
-branches, or pull requests unless explicitly requested.
+create or push temporary remote branches. The agent does not itself create
+releases, tags, branches, or pull requests; the ordinary PR branch and Pull
+Request are human-executed operations the agent may hand over as commands.
 
 Commit messages the agent suggests to the human MUST be a single line
 (`<ID>: <summary>`, in English, matching recent history) with no body and no

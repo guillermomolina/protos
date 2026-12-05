@@ -461,13 +461,16 @@ def main(argv=None):
     parser.add_argument("--base")
     parser.add_argument("--head")
     parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--event", help="CI triggering event; pull_request always selects FULL")
     parser.add_argument("--ci-output", help="write revision-bound CI requirements and matrices")
     parser.add_argument("--shard-count", type=int, default=4)
     parser.add_argument("--top-level-closure", action="store_true")
     parser.add_argument("--format", choices=("env", "json"), default="env")
     args = parser.parse_args(argv)
 
-    if args.exhaustive:
+    if args.event == "pull_request":
+        selection = Selection("FULL", "ALL", "pull request requires exhaustive validation", False)
+    elif args.exhaustive:
         selection = Selection("FULL", "ALL", "explicit exhaustive validation", False)
     else:
         try:

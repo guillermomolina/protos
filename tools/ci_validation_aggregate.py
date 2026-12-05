@@ -44,10 +44,12 @@ def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, pro
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
-                     protos_results, count):
+                     protos_results, count, require_exhaustive=False):
     """Accept exactly the scopes selected for this immutable candidate."""
     check_dependencies(dependencies)
     protos_shards.impact.validate_requirements(requirements)
+    if require_exhaustive:
+        require(requirements["validation_impact"] == "FULL", "pull request requires exhaustive validation")
     require(requirements.get("revision") == rev, "validation requirements revision mismatch")
     require(type(requirements.get("shardCount")) is int and requirements["shardCount"] == count,
             "requirements shard count mismatch")
@@ -217,9 +219,13 @@ def main():
     parser.add_argument("--requirements", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--summary", required=True, type=Path)
+    parser.add_argument("--event", help="CI triggering event; pull_request requires FULL evidence")
     args = parser.parse_args()
+    require_exhaustive = args.event == "pull_request"
     dependencies = {}
     try:
+        require(args.requirements or not require_exhaustive,
+                "pull request requires exhaustive validation requirements")
         dependencies = json.loads(args.dependencies, object_pairs_hook=protos_shards.unique_object)
         require(isinstance(dependencies, dict), "invalid dependency evidence")
         plan = read_json(args.plan)
@@ -240,7 +246,8 @@ def main():
                 require(isinstance(artifact, dict) and artifact.get("scope") in expected_scopes,
                         "unexpected scope artifact")
             result = scoped_aggregate(plan, results, dependencies, rev, requirements,
-                                      protos_plans, protos_results, args.protos_shard_count)
+                                      protos_plans, protos_results, args.protos_shard_count,
+                                      require_exhaustive=require_exhaustive)
         else:
             protos_plan, protos_results = read_protos_evidence(args.protos_plan, args.protos_results, rev)
             result = aggregate(plan, results, dependencies, rev,

@@ -30,11 +30,12 @@ results. Do not describe skipped validation as passing validation.
 
 ## CI and merge readiness
 
-When a Pull Request is used, GitHub Actions provides the repository's remote PR
-validation. Do not treat this PR as published until it is merged into `main`.
+Every Pull Request must pass the exhaustive remote validation check
+`protos-pr-exhaustive` (the `FULL` profile) before merge. Do not treat this PR as
+published until it is merged into `main`.
 
-- [ ] Applicable CI/checks are green, or are still pending and this PR is not being merged yet.
-- [ ] Any relevant branch conflicts/freshness issues have been handled explicitly.
+- [ ] `protos-pr-exhaustive` is green, or is still pending and this PR is not being merged yet.
+- [ ] The branch is current with `main` and the green check belongs to that current-base candidate; a stale branch was updated and revalidated.
 - [ ] Review conversations that block merge are resolved.
 
 ## Review
@@ -64,7 +65,7 @@ List anything deliberately left out, or write `None`.
 - [ ] I kept unrelated changes out of this Pull Request.
 - [ ] I linked the correct leaf Issue and used closing keywords only when merge truly completes it.
 - [ ] I referenced parents/related work without accidentally closing them.
-- [ ] I ran and reported local validation appropriate to the change.
+- [ ] I ran and reported the applicable focal checks and `make check-all`.
 - [ ] I updated documentation/specification owners when the change requires it.
 - [ ] When an entry is required, I added a changelog fragment under `changelog/pending/` and/or `spec/changelog/pending/` instead of editing `pom.xml` or the consolidated changelogs.
 - [ ] I understand that opening this PR is not publication; merge into `main` is the publication event.
