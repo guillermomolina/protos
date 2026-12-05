@@ -74,7 +74,7 @@ import com.oracle.truffle.api.debug.SuspensionFilter;
 public final class ProtosI190AFrontendProbe {
     static final String OBJECT = "protos/lib/core/Object.protos";
     static final String SEED_FILE =
-            "src/main/java/com/guillermomolina/protos/execution/host/embedding/generated/"
+            "src/build/java/com/guillermomolina/protos/execution/host/embedding/generated/"
                     + "GeneratedFrontendSeed.java";
     static final ProtosModuleKey SEED_EMITTER =
             ProtosModuleKey.source("std:source/internal/bootstrap/SeedEmitter.protos");

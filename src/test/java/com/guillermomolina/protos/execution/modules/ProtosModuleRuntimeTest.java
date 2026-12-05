@@ -80,7 +80,6 @@ class ProtosModuleRuntimeTest {
             ProtosClosureValue closure = (ProtosClosureValue)
                     original.readLocalSlot(selector).orElseThrow();
             assertTrue(closure.nativeBody().isEmpty());
-            assertNotNull(closure.definition());
             assertTrue(closure.executionPlan().isPresent());
             for (boolean missing : java.util.List.of(true, false)) {
                 ProtosObjectValue invalid = new ProtosObjectValue(ProtosObjectValue.rootObject());

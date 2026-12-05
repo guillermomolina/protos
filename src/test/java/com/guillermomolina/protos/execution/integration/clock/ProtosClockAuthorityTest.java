@@ -51,7 +51,7 @@ final class ProtosClockAuthorityTest {
         ProtosClosureValue method = assertInstanceOf(ProtosClosureValue.class,
                 protocol.readLocalSlot("epochNanoseconds").orElseThrow());
         assertTrue(method.nativeBody().isEmpty());
-        assertNotNull(method.definition());
+        assertTrue(method.executionPlan().isPresent());
         for (String name : Set.of("Clock", "clock", "_coreClockBridge")) {
             assertFalse(prelude.bindings().hasLocalSlot(name));
         }

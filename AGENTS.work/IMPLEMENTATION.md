@@ -386,13 +386,25 @@ reason is defensible.
 
 ## Protos frontend bootstrap maintenance
 
-Every Protos source is recognized by the Protos-native compiler frontend: the
-production owner `ProtosCompilerFrontend` of each requesting language Context
-bootstraps one private compiler Context from the checked-in generated seed
-`GeneratedFrontendSeed.java` and recognizes through
+The production owner `ProtosCompilerFrontend` of each requesting language
+Context bootstraps one private compiler Context from the prepared Bytecode DSL
+artifact packaged with the product. Ordinary source recognition uses
 `std:source/internal/Frontend.protos`. There is no Java lexer or parser in the
-product. The human-executed launcher `scripts/i190-a.py` is the maintenance
-entry point:
+product.
+
+The checked-in `GeneratedFrontendSeed.java` resides under `src/build/java`
+and is used exclusively during artifact generation and maintenance tests.
+Maven generates the prepared bootstrap during `process-classes`, including
+the initial standard Object code and its post-publication Context-local
+projections. The artifact is packaged under `META-INF/protos/bootstrap`.
+
+Admitted bootstrap sources execute reconstructed Bytecode DSL groups without
+recognition, canonicalization or lowering. Executable groups belong to their
+destination Context; roots and CallTargets are not shared across Contexts.
+Missing, corrupt or incompatible prepared resources fail explicitly without
+falling back to seed factories or ordinary compilation.
+
+The human-executed launcher `scripts/i190-a.py` is the maintenance entry point:
 
 - `python3 scripts/i190-a.py generate --stage0 <exe>` regenerates the
 checked-in `GeneratedFrontendSeed.java` with an explicitly selected
@@ -414,7 +426,9 @@ phases: `focused` (`ProtosCompilerFrontendTest` and
 (whole-inventory self-parse and deterministic regeneration over one owner,
 plus the fresh-process CoreRoot/Object matrix), `native` (implicit-Engine
 Native probe built by the test-only `native-i190-a` profile) and `absence`
-(no handwritten recognizer class in the product classes or JAR).
+(no handwritten recognizer, generated Surface seed or build-time generator
+classes in the product classes or JAR, and presence of the prepared bootstrap
+artifact).
 `--native-probe` reuses an existing executable; a probe whose `contract`
 answer differs is rejected before running.
 

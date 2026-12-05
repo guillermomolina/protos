@@ -129,7 +129,7 @@ public final class ProtosCoreBootstrap {
     private ProtosPrelude bootstrapEntered(
             Path coreDirectory, ProtosModuleResolver moduleResolver) throws IOException {
         requireStandardObject(coreDirectory);
-        publishStandardRoot(coreDirectory);
+        publishStandardRoot();
 
         ProtosObjectValue bootstrapContext =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
@@ -140,72 +140,72 @@ public final class ProtosCoreBootstrap {
                         bootstrapContext);
 
         sourceLoader
-                .load(coreDirectory.resolve("Context.protos"))
+                .loadCore(coreDirectory, "Context.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Number.protos"))
+                .loadCore(coreDirectory, "Number.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Integer.protos"))
+                .loadCore(coreDirectory, "Integer.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("SmallInteger.protos"))
+                .loadCore(coreDirectory, "SmallInteger.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("BigInteger.protos"))
+                .loadCore(coreDirectory, "BigInteger.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Fraction.protos"))
+                .loadCore(coreDirectory, "Fraction.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Float.protos"))
+                .loadCore(coreDirectory, "Float.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Complex.protos"))
+                .loadCore(coreDirectory, "Complex.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Error.protos"))
+                .loadCore(coreDirectory, "Error.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("InvalidReturn.protos"))
+                .loadCore(coreDirectory, "InvalidReturn.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("error_taxonomy.protos"))
+                .loadCore(coreDirectory, "error_taxonomy.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Array.protos"))
+                .loadCore(coreDirectory, "Array.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Any.protos"))
+                .loadCore(coreDirectory, "Any.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Capture.protos"))
+                .loadCore(coreDirectory, "Capture.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("String.protos"))
+                .loadCore(coreDirectory, "String.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Encoding.protos"))
+                .loadCore(coreDirectory, "Encoding.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Map.protos"))
+                .loadCore(coreDirectory, "Map.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("IdentityMap.protos"))
+                .loadCore(coreDirectory, "IdentityMap.protos")
                 .call(bootstrapActivation);
         // D235-B1-F: the source-backed Range and InvertedRange prototypes need only Object,
         // Error, Integer and Array, all loaded above.
         sourceLoader
-                .load(coreDirectory.resolve("Range.protos"))
+                .loadCore(coreDirectory, "Range.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Path.protos"))
+                .loadCore(coreDirectory, "Path.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("network/IpAddress.protos"))
+                .loadCore(coreDirectory, "network/IpAddress.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("network/IpEndpoint.protos"))
+                .loadCore(coreDirectory, "network/IpEndpoint.protos")
                 .call(bootstrapActivation);
         // D241-B: the frozen private listen bridge is a bootstrap-local anchor captured by the
         // source-backed Network.listenTcp; like _coreResolverBridge it stays in this unpublished
@@ -214,19 +214,19 @@ public final class ProtosCoreBootstrap {
                 ProtosStandardNetworkProtocol.LISTEN_BRIDGE_SLOT,
                 ProtosStandardNetworkProtocol.createListenBridge());
         sourceLoader
-                .load(coreDirectory.resolve("network/Network.protos"))
+                .loadCore(coreDirectory, "network/Network.protos")
                 .call(bootstrapActivation);
         bootstrapContext.createLocalSlot(
                 ProtosStandardTcpConnectionProtocol.ABORT_BRIDGE_SLOT,
                 ProtosStandardTcpConnectionProtocol.createAbortBridge());
         sourceLoader
-                .load(coreDirectory.resolve("network/TcpConnection.protos"))
+                .loadCore(coreDirectory, "network/TcpConnection.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("network/TcpListener.protos"))
+                .loadCore(coreDirectory, "network/TcpListener.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("network/TcpAcceptor.protos"))
+                .loadCore(coreDirectory, "network/TcpAcceptor.protos")
                 .call(bootstrapActivation);
         // D223-A1: the frozen private Resolver bridge is a bootstrap-local anchor that the
         // source-backed Resolver methods resolve lexically when they run. Like _corePathKernel it
@@ -237,7 +237,7 @@ public final class ProtosCoreBootstrap {
                 ProtosResolverHostFacility.createBridge());
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("network/Resolver.protos"))
+                    .loadCore(coreDirectory, "network/Resolver.protos")
                     .call(bootstrapActivation);
         } catch (RuntimeException | Error failure) {
             bootstrapContext.removeLocalSlot(ProtosResolverHostFacility.BOOTSTRAP_SLOT);
@@ -250,7 +250,7 @@ public final class ProtosCoreBootstrap {
                 ProtosEntropyHostFacility.createBridge());
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("entropy/Entropy.protos"))
+                    .loadCore(coreDirectory, "entropy/Entropy.protos")
                     .call(bootstrapActivation);
         } catch (RuntimeException | Error failure) {
             bootstrapContext.removeLocalSlot(
@@ -264,7 +264,7 @@ public final class ProtosCoreBootstrap {
                 ProtosClockHostFacility.createBridge());
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("clock/Clock.protos"))
+                    .loadCore(coreDirectory, "clock/Clock.protos")
                     .call(bootstrapActivation);
         } catch (RuntimeException | Error failure) {
             bootstrapContext.removeLocalSlot(
@@ -278,7 +278,7 @@ public final class ProtosCoreBootstrap {
                 ProtosTimingHostFacility.createBridge());
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("timing/Timing.protos"))
+                    .loadCore(coreDirectory, "timing/Timing.protos")
                     .call(bootstrapActivation);
         } catch (RuntimeException | Error failure) {
             bootstrapContext.removeLocalSlot(
@@ -294,7 +294,7 @@ public final class ProtosCoreBootstrap {
         try {
             for (String source : EXECUTION_PROTOCOL_SOURCES) {
                 sourceLoader
-                        .load(coreDirectory.resolve("execution/" + source + ".protos"))
+                        .loadCore(coreDirectory, "execution/" + source + ".protos")
                         .call(bootstrapActivation);
             }
         } catch (RuntimeException | Error failure) {
@@ -303,19 +303,19 @@ public final class ProtosCoreBootstrap {
             throw failure;
         }
         sourceLoader
-                .load(coreDirectory.resolve("Future.protos"))
+                .loadCore(coreDirectory, "Future.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Actor.protos"))
+                .loadCore(coreDirectory, "Actor.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("Process.protos"))
+                .loadCore(coreDirectory, "Process.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("TextReader.protos"))
+                .loadCore(coreDirectory, "TextReader.protos")
                 .call(bootstrapActivation);
         sourceLoader
-                .load(coreDirectory.resolve("TextWriter.protos"))
+                .loadCore(coreDirectory, "TextWriter.protos")
                 .call(bootstrapActivation);
         // The Process module runtime exists before import.protos so that the source-backed import
         // policy can anchor its private bridge; constructing it observes and initializes nothing.
@@ -329,14 +329,14 @@ public final class ProtosCoreBootstrap {
                 ProtosStandardImportProtocol.createImportBridge(moduleRuntime));
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("import.protos"))
+                    .loadCore(coreDirectory, "import.protos")
                     .call(bootstrapActivation);
         } catch (RuntimeException | Error failure) {
             bootstrapContext.removeLocalSlot(ProtosStandardImportProtocol.IMPORT_BRIDGE_SLOT);
             throw failure;
         }
         sourceLoader
-                .load(coreDirectory.resolve("Bytes.protos"))
+                .loadCore(coreDirectory, "Bytes.protos")
                 .call(bootstrapActivation);
         ProtosClosureValue filesystemOpenMethod =
                 loadFilesystemOpenMethod(coreDirectory, bootstrapContext, bootstrapActivation);
@@ -648,7 +648,7 @@ public final class ProtosCoreBootstrap {
                 ProtosObjectValue.rootObject());
         try {
             sourceLoader
-                    .load(coreDirectory.resolve("prelude.protos"))
+                    .loadCore(coreDirectory, "prelude.protos")
                     .call(bootstrapActivation);
         } finally {
             bootstrapContext.removeLocalSlot("_coreRootObject");
@@ -774,7 +774,7 @@ public final class ProtosCoreBootstrap {
                 ProtosStandardFilesystemProtocol.OPEN_BRIDGE_SLOT,
                 ProtosStandardFilesystemProtocol.createOpenBridge());
         sourceLoader
-                .load(coreDirectory.resolve("filesystem/Open.protos"))
+                .loadCore(coreDirectory, "filesystem/Open.protos")
                 .call(bootstrapActivation);
         Object value =
                 bootstrapContext
@@ -1006,20 +1006,14 @@ public final class ProtosCoreBootstrap {
         entered.compilerFrontendForRuntime().requireCompatibleObject(coreDirectory);
     }
 
-    private void publishStandardRoot(Path coreDirectory) throws IOException {
-        Path objectSource = coreDirectory.resolve("Object.protos");
-        try {
-            publishStandardRoot(
-                    () -> {
-                        try {
-                            return sourceLoader.load(objectSource);
-                        } catch (IOException failure) {
-                            throw new java.io.UncheckedIOException(failure);
-                        }
-                    });
-        } catch (java.io.UncheckedIOException failure) {
-            throw failure.getCause();
-        }
+    /**
+     * Publishes the root from the admitted prepared code of the distribution-defined standard
+     * Object, never from the selected Core's own {@code Object.protos}, which is only compared
+     * with it.
+     */
+    private void publishStandardRoot() {
+        publishStandardRoot(
+                () -> ProtosLanguageContext.current().preparedStandardObjectForRuntime());
     }
 
     /**
@@ -1053,6 +1047,11 @@ public final class ProtosCoreBootstrap {
             requireContextLocalRootExecutionProjection(object, "match");
             requireContextLocalRootExecutionProjection(object, "createSlot");
             requireContextLocalRootExecutionProjection(object, "updateSlot");
+            requireContextLocalRootExecutionProjection(object, "ifNull");
+            requireContextLocalRootExecutionProjection(object, "ifNotNull");
+            for (String selector : OBJECT_SOURCE_CLOSURES) {
+                requirePreparedObjectProjection(object, selector);
+            }
             freezeSharedStandardGraph(object);
             validatePublishedRoot(object);
         }
@@ -1118,6 +1117,26 @@ public final class ProtosCoreBootstrap {
         closure.requireContextLocalExecutionProjectionForRuntime();
     }
 
+    /** The source-backed Closures the standard Object publication installs. */
+    private static final List<String> OBJECT_SOURCE_CLOSURES =
+            List.of("init", "==", "match", "createSlot", "updateSlot", "ifNull", "ifNotNull");
+
+    /**
+     * A Closure installed from prepared Object code must have its admitted post-publication
+     * projection; the initial code is never its silent substitute. A Closure compiled from source
+     * has no prepared member and keeps its ordinary projection.
+     */
+    private static void requirePreparedObjectProjection(ProtosObjectValue object, String selector) {
+        ProtosClosureExecutionPlan plan =
+                ((ProtosClosureValue) object.readLocalSlot(selector).orElseThrow())
+                        .preparedExecutionPlanOrNullForRuntime();
+        ProtosPreparedCode.Member member = plan == null ? null : plan.preparedMemberOrNull();
+        if (member != null && member.code().objectProjectionOrNull(member) == null) {
+            throw new IllegalStateException(
+                    "standard Object." + selector + " has no prepared Context-local projection");
+        }
+    }
+
     private static void validateContextLocalRootExecutionProjection(
             ProtosObjectValue object, String selector) {
         Object value = object.readLocalSlot(selector).orElse(null);
@@ -1140,6 +1159,8 @@ public final class ProtosCoreBootstrap {
         validateContextLocalRootExecutionProjection(object, "match");
         validateContextLocalRootExecutionProjection(object, "createSlot");
         validateContextLocalRootExecutionProjection(object, "updateSlot");
+        validateContextLocalRootExecutionProjection(object, "ifNull");
+        validateContextLocalRootExecutionProjection(object, "ifNotNull");
         /*
          * A lowered Boolean control site whose receiver is canonical true or
          * false runs the standard behavior internally; it relies on these

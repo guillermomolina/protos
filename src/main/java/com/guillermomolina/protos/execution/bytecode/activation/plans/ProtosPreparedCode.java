@@ -130,6 +130,12 @@ final class ProtosPreparedCode {
     private final int entryMember;
     private final Group[] groups;
     private final Member[] selectedCallbacks;
+    /*
+     * Only for the prepared standard Object: the admitted inert code of the Context-local
+     * projection of each initial member that the Object publication installs, by member of the
+     * entry group. Assigned once by readObject before this code is returned; empty otherwise.
+     */
+    private volatile Map<Integer, ProtosPreparedCode> objectProjections = Map.of();
 
     private ProtosPreparedCode(
             Source source, int entryMember, Group[] groups, Member[] selectedCallbacks) {
@@ -536,6 +542,69 @@ final class ProtosPreparedCode {
         } catch (IOException incomplete) {
             throw new IllegalArgumentException("incomplete prepared code", incomplete);
         }
+    }
+
+    /**
+     * Admits the prepared standard Object {@code initial} for {@code source} together with its
+     * post-publication {@code projections}, by member of its entry group. Each projection must
+     * be prepared code of the same source content whose entry is a Closure root with the
+     * definition, signature, captures, return-home fact and position of the initial member it
+     * projects. The projections stay inert: no root of them is built here.
+     *
+     * @throws IllegalArgumentException when any of the bytes are invalid or a projection does not
+     *     correspond to its initial member
+     */
+    @TruffleBoundary
+    static ProtosPreparedCode readObject(
+            byte[] initial, Map<Integer, byte[]> projections, Source source) {
+        Objects.requireNonNull(projections, "projections");
+        ProtosPreparedCode code = read(initial, source);
+        Map<Integer, ProtosPreparedCode> admitted = new TreeMap<>();
+        for (Map.Entry<Integer, byte[]> projection : projections.entrySet()) {
+            ProtosPreparedCode variant = read(projection.getValue(), source);
+            code.requireProjection(projection.getKey(), variant);
+            admitted.put(projection.getKey(), variant);
+        }
+        code.objectProjections = Map.copyOf(admitted);
+        return code;
+    }
+
+    private void requireProjection(int member, ProtosPreparedCode projection) {
+        Group initial = groups[0];
+        if (member < 0 || member >= initial.plans.length || initial.plans[member] == null) {
+            throw new IllegalArgumentException("Object projection of member " + member + " without a plan");
+        }
+        Group entry = projection.groups[0];
+        PlanMetadata expected = initial.plans[member];
+        PlanMetadata actual = entry.plans[projection.entryMember];
+        if (actual == null) {
+            throw new IllegalArgumentException("Object projection of member " + member + " has no entry plan");
+        }
+        RootMetadata expectedRoot = initial.roots[member];
+        RootMetadata actualRoot = entry.roots[projection.entryMember];
+        boolean same = expected.definition().span().startOffset() == actual.definition().span().startOffset()
+                && expected.definition().span().endOffset() == actual.definition().span().endOffset()
+                && expected.definition().parameters().equals(actual.definition().parameters())
+                && expected.capturedCellNames().equals(actual.capturedCellNames())
+                && expected.creatorCellIndices().equals(actual.creatorCellIndices())
+                && expected.mayObserveReturnHome() == actual.mayObserveReturnHome()
+                && expectedRoot.kind() == actualRoot.kind()
+                && expectedRoot.sectionStart() == actualRoot.sectionStart()
+                && expectedRoot.sectionLength() == actualRoot.sectionLength();
+        if (!same) {
+            throw new IllegalArgumentException("Object projection of member " + member + " differs from it");
+        }
+    }
+
+    /**
+     * The admitted post-publication projection of the prepared standard Object member {@code
+     * member}, or {@code null} when {@code member} has none.
+     */
+    ProtosPreparedCode objectProjectionOrNull(Member member) {
+        if (member.code() != this || member.group() != 0) {
+            return null;
+        }
+        return objectProjections.get(member.member());
     }
 
     private static final class Reader {

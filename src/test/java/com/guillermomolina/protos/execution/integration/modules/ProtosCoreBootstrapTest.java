@@ -20,7 +20,6 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,7 +107,7 @@ class ProtosCoreBootstrapTest {
                 assertInstanceOf(
                         ProtosClosureValue.class,
                         bindings.readLocalSlot("fail").orElseThrow());
-        assertNotNull(fail.definition());
+        assertTrue(fail.executionPlan().isPresent());
         assertTrue(fail.nativeBody().isEmpty());
         assertTrue(fail.isFrozen());
         ProtosObjectValue invalidReturnPrototype =
@@ -550,7 +549,6 @@ class ProtosCoreBootstrapTest {
                 assertInstanceOf(
                         ProtosClosureValue.class,
                         object.readLocalSlot(selector).orElseThrow());
-        assertNotNull(closure.definition());
         assertTrue(closure.executionPlan().isPresent());
         assertTrue(closure.nativeBody().isEmpty());
         assertTrue(closure.isFrozen());

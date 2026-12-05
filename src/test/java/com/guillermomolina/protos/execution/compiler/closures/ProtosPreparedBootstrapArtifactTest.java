@@ -56,8 +56,8 @@ final class ProtosPreparedBootstrapArtifactTest {
     void theGeneratedArtifactIsCompleteIntactAndPathFree() throws Exception {
         assertTrue(Files.isDirectory(ARTIFACT), "process-classes generates " + ARTIFACT);
         assertFalse(Files.exists(Path.of("target", "generated-bootstrap.staging")), "no staging remains");
-        ProtosCompilerFrontend.SeedAdmission admitted =
-                ProtosCompilerFrontend.SeedAdmission.admit(TRUSTED_ROOT);
+        ProtosBootstrapArtifactGenerator.SeedAdmission admitted =
+                ProtosBootstrapArtifactGenerator.SeedAdmission.admit(TRUSTED_ROOT);
         byte[] manifest = Files.readAllBytes(TRUSTED_ROOT.resolve(ProtosCompilerFrontend.MANIFEST));
         List<String> inventory = List.of(new String(manifest, StandardCharsets.UTF_8).split("\n"));
 
@@ -177,7 +177,7 @@ final class ProtosPreparedBootstrapArtifactTest {
     }
 
     private static ProtosPreparedCode read(
-            ProtosCompilerFrontend.SeedAdmission admitted, String identity, String payload) throws Exception {
+            ProtosBootstrapArtifactGenerator.SeedAdmission admitted, String identity, String payload) throws Exception {
         String characters = new String(admitted.exactBytes(identity), StandardCharsets.UTF_8);
         Source source = Source.newBuilder(ProtosLanguage.ID, characters, identity).build();
         return ProtosPreparedCode.read(Files.readAllBytes(ARTIFACT.resolve(payload)), source);

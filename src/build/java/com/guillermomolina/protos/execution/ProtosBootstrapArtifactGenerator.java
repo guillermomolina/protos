@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.bootstrap.generated.GeneratedFrontendSeed;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -28,7 +29,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +58,9 @@ public final class ProtosBootstrapArtifactGenerator {
     /** The contract of the artifact layout and of its index. */
     static final String CONTRACT = "protos-prepared-bootstrap 1";
     static final String INDEX = "index";
+
+    /** The generated Surface constructor contract the build admits. */
+    static final String SURFACE_CONTRACT = "protos-surface-ast 1";
 
     /** The slots of the source-backed Closures Object publishes; used only to obtain them. */
     static final List<String> OBJECT_SOURCE_CLOSURES =
@@ -87,8 +93,8 @@ public final class ProtosBootstrapArtifactGenerator {
         deleteTree(staging);
         Files.createDirectories(staging);
 
-        ProtosCompilerFrontend.SeedAdmission admitted =
-                ProtosCompilerFrontend.SeedAdmission.admit(trustedRoot);
+        SeedAdmission admitted =
+                SeedAdmission.admit(trustedRoot);
         byte[] manifest = Files.readAllBytes(
                 trustedRoot.resolve(ProtosCompilerFrontend.MANIFEST));
         List<String> inventory = List.of(
@@ -154,11 +160,11 @@ public final class ProtosBootstrapArtifactGenerator {
 
     /** One generation inside the entered generator Context. */
     private static final class Generation {
-        private final ProtosCompilerFrontend.SeedAdmission admitted;
+        private final SeedAdmission admitted;
         private final ProtosSourceCompiler compiler = new ProtosSourceCompiler();
         private final ProtosLanguageContext context = ProtosLanguageContext.current();
 
-        Generation(ProtosCompilerFrontend.SeedAdmission admitted) {
+        Generation(SeedAdmission admitted) {
             this.admitted = admitted;
         }
 
@@ -321,6 +327,129 @@ public final class ProtosBootstrapArtifactGenerator {
                 && left.isAvailable() && right.isAvailable()
                 && left.getCharIndex() == right.getCharIndex()
                 && left.getCharLength() == right.getCharLength();
+    }
+
+    // Trusted seed admission ------------------------------------------------------------------
+
+    /**
+     * Build-time exact admission of the trusted bootstrap inventory and its generated seed. The
+     * inventory bytes must have the generated digest and equal the LF-ended sequence of generated
+     * entry identities; every entry must carry the admitted contract and a unique identity below
+     * the trusted root. A factory is selected only for an exact trusted path whose strict UTF-8
+     * content has the generated digest.
+     *
+     * <p>Every file read is physically confined: as in the Standard Library resolver, the real
+     * path of the file must lie below the real path of the trusted root, so a symbolic link
+     * escaping the root is refused whatever its content digest.
+     */
+    static final class SeedAdmission {
+        private final Path root;
+        private final Path realRoot;
+        private final Map<String, GeneratedFrontendSeed.Entry> entries;
+
+        private SeedAdmission(Path root, Path realRoot, Map<String, GeneratedFrontendSeed.Entry> entries) {
+            this.root = root;
+            this.realRoot = realRoot;
+            this.entries = entries;
+        }
+
+        static SeedAdmission admit(Path trustedRoot) throws IOException {
+            Path root = trustedRoot.toAbsolutePath().normalize();
+            Path realRoot = root.toRealPath();
+            if (!SURFACE_CONTRACT.equals(GeneratedFrontendSeed.CONTRACT)) {
+                throw new IllegalStateException("generated frontend seed has a stale contract");
+            }
+            byte[] manifest = Files.readAllBytes(confined(realRoot, root.resolve(ProtosCompilerFrontend.MANIFEST)));
+            if (!GeneratedFrontendSeed.MANIFEST_SHA256.equals(ProtosCompilerFrontend.sha256(manifest))) {
+                throw new IllegalStateException("packaged frontend inventory differs from the generated seed");
+            }
+            Map<String, GeneratedFrontendSeed.Entry> entries = new LinkedHashMap<>();
+            StringBuilder canonical = new StringBuilder();
+            for (GeneratedFrontendSeed.Entry entry : GeneratedFrontendSeed.entries()) {
+                if (!SURFACE_CONTRACT.equals(entry.contract())) {
+                    throw new IllegalStateException("stale seed contract for " + entry.identity());
+                }
+                if (entries.put(entry.identity(), entry) != null) {
+                    throw new IllegalStateException("duplicate seed identity " + entry.identity());
+                }
+                canonical.append(entry.identity()).append('\n');
+            }
+            byte[] generated = canonical.toString().getBytes(StandardCharsets.UTF_8);
+            if (!GeneratedFrontendSeed.MANIFEST_SHA256.equals(ProtosCompilerFrontend.sha256(generated))
+                    || !Arrays.equals(generated, manifest)) {
+                throw new IllegalStateException("generated seed entries differ from the packaged inventory");
+            }
+            SeedAdmission admission = new SeedAdmission(root, realRoot, Map.copyOf(entries));
+            for (String identity : entries.keySet()) {
+                if (!identity.equals(admission.trustedIdentity(admission.pathOf(identity)))) {
+                    throw new IllegalStateException("seed identity outside the trusted root " + identity);
+                }
+            }
+            return admission;
+        }
+
+        /**
+         * The identity of a trusted file, or {@code null} when the file lies outside the trusted
+         * root lexically or physically.
+         */
+        String trustedIdentity(Path path) {
+            Path exact = path.toAbsolutePath().normalize();
+            if (!exact.startsWith(root) || exact.equals(root)) {
+                return null;
+            }
+            if (Files.exists(exact)) {
+                try {
+                    confined(realRoot, exact);
+                } catch (IOException outside) {
+                    return null;
+                }
+            }
+            return ProtosCompilerFrontend.IDENTITY_PREFIX + root.relativize(exact).toString().replace('\\', '/');
+        }
+
+        /** The real path of {@code path}, required to lie below {@code realRoot}. */
+        private static Path confined(Path realRoot, Path path) throws IOException {
+            Path real = path.toRealPath();
+            if (!real.startsWith(realRoot) || real.equals(realRoot)) {
+                throw new IOException("trusted source outside the trusted root: " + path);
+            }
+            return real;
+        }
+
+        Path pathOf(String identity) {
+            if (!identity.startsWith(ProtosCompilerFrontend.IDENTITY_PREFIX)) {
+                throw new IllegalStateException("not a trusted identity " + identity);
+            }
+            return root.resolve(identity.substring(ProtosCompilerFrontend.IDENTITY_PREFIX.length()))
+                    .toAbsolutePath().normalize();
+        }
+
+        /** The exact bytes of an admitted inventory source whose content has its generated digest. */
+        byte[] exactBytes(String identity) {
+            GeneratedFrontendSeed.Entry entry = entries.get(identity);
+            if (entry == null) {
+                throw new IllegalStateException("unexpected trusted source " + identity);
+            }
+            byte[] bytes;
+            try {
+                bytes = Files.readAllBytes(confined(realRoot, pathOf(identity)));
+            } catch (IOException unavailable) {
+                throw new IllegalStateException(
+                        "missing or unconfined trusted source " + identity, unavailable);
+            }
+            if (!entry.sha256().equals(ProtosCompilerFrontend.sha256(bytes))) {
+                throw new IllegalStateException("changed trusted source " + identity);
+            }
+            return bytes;
+        }
+
+        /** The generated Surface tree of an admitted source whose characters are its admitted bytes. */
+        SurfaceSequence seedSurface(String identity, String characters) {
+            if (!ProtosCompilerFrontend.strictUtf8Unchecked(exactBytes(identity)).equals(characters)) {
+                throw new IllegalStateException("trusted source content differs from its admitted bytes " + identity);
+            }
+            return Objects.requireNonNull(entries.get(identity).factory().get(), "seed factory result");
+        }
     }
 
     private static void deleteTree(Path path) throws IOException {

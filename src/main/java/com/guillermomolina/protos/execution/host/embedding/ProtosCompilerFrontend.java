@@ -19,7 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.LexicalProjection;
 import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
-import com.guillermomolina.protos.execution.bootstrap.generated.GeneratedFrontendSeed;
 import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
@@ -31,6 +30,7 @@ import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.source.SourceSpan;
+import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint;
@@ -47,14 +47,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -62,12 +68,13 @@ import java.util.function.Supplier;
  *
  * <p>On the first recognition demand the owner creates one private inner Truffle Context of the
  * same language, without I/O, thread, process or native permission and with null streams. Inside
- * it the ordinary Core is bootstrapped by the single {@link ProtosCoreBootstrap}; every bootstrap
- * source is compiled from an admitted generated seed factory through the single
- * compile-from-Surface tail, and the private {@code Frontend} source of the Standard Library
- * source tooling is loaded through the ordinary module runtime with a confined resolver. From
- * then on every source of the owner is recognized by that Protos frontend and projected to inert
- * typed host data while the private Context is entered; no guest value ever leaves it.
+ * it the ordinary Core is bootstrapped by the single {@link ProtosCoreBootstrap}, and the private
+ * {@code Frontend} source of the Standard Library source tooling is loaded through the ordinary
+ * module runtime with a confined resolver. Every bootstrap source runs the prepared code the
+ * build produced for it, admitted from the private artifact packaged with the product; nothing of
+ * the bootstrap is recognized or lowered. From then on every source of the owner is recognized by
+ * that Protos frontend and projected to inert typed host data while the private Context is
+ * entered; no guest value ever leaves it.
  *
  * <p>The private Context hosts no Process, RootActor, Task or carrier and never owns a frontend
  * of its own: it is bound to this owner before it compiles any source. Coordination is
@@ -105,8 +112,6 @@ final class ProtosCompilerFrontend {
         }
     }
 
-    /** The generated Surface constructor contract this owner admits. */
-    static final String CONTRACT = "protos-surface-ast 1";
     static final String IDENTITY_PREFIX = "protos/";
     static final String MANIFEST =
             ProtosCoreResource.LIBRARY_DIRECTORY + "/source/internal/bootstrap/sources.txt";
@@ -139,8 +144,8 @@ final class ProtosCompilerFrontend {
     private volatile Compiler compiler;
     /** The private Context while it is being bootstrapped; released once the owner is terminal. */
     private volatile TruffleContext initializing;
-    /** The admitted packaged inventory; its seed factories are dropped at readiness. */
-    private volatile SeedAdmission admission;
+    /** The admitted prepared bootstrap artifact; inert metadata only. */
+    private volatile PreparedAdmission admission;
 
     ProtosCompilerFrontend(ProtosLanguageContext owner) {
         this.owner = Objects.requireNonNull(owner, "owner");
@@ -207,7 +212,7 @@ final class ProtosCompilerFrontend {
         byte[] selectedBytes = Files.readAllBytes(selected);
         String selectedText = strictUtf8(selectedBytes);
         boolean same = withCompilerEntered(() -> {
-            SeedAdmission admitted = admission;
+            PreparedAdmission admitted = admission;
             Path standardPath = admitted.pathOf(STANDARD_OBJECT);
             byte[] standardBytes = admitted.exactBytes(STANDARD_OBJECT);
             if (selected.equals(standardPath) && Arrays.equals(standardBytes, selectedBytes)) {
@@ -290,7 +295,7 @@ final class ProtosCompilerFrontend {
         TruffleContext created = null;
         try {
             Path root = ProtosCoreResource.unpackedRootForRuntime(owner.env());
-            admission = SeedAdmission.admit(root);
+            admission = PreparedAdmission.admit(root);
             created = owner.env()
                     .newInnerContextBuilder(ProtosLanguage.ID)
                     .initializeCreatorContext(true)
@@ -311,7 +316,6 @@ final class ProtosCompilerFrontend {
             } finally {
                 created.leave(null, previous);
             }
-            admission = admission.withoutFactories();
             compiler = ready;
             initializing = null;
             state = State.READY;
@@ -391,10 +395,10 @@ final class ProtosCompilerFrontend {
     // Recognition inside the private Context ---------------------------------------------------
 
     /**
-     * Recognition of the private Context itself. Before readiness only an exact trusted
-     * inventory source with matching content selects its generated factory; afterwards only
-     * trusted packaged sources are recognized, by the Protos frontend of this same Context, and
-     * no factory is ever selected again.
+     * Recognition of the private Context itself, after readiness only: a trusted packaged source
+     * outside the prepared inventory is recognized by the Protos frontend of this same Context.
+     * Inventory sources never reach recognition: {@link #preparedInCompiler} selects their
+     * prepared code first.
      */
     @TruffleBoundary
     SurfaceSequence recognizeInCompiler(Source source) {
@@ -402,17 +406,117 @@ final class ProtosCompilerFrontend {
         if (!lock.isHeldByCurrentThread()) {
             throw new IllegalStateException("the private compiler Context is used outside its owner");
         }
-        SeedAdmission admitted = admission;
+        if (state != State.READY) {
+            throw new IllegalStateException("the private compiler Context recognizes no source while " + state);
+        }
+        Path path = sourcePath(source);
+        if (path == null || admission.trustedIdentity(path) == null) {
+            throw new IllegalStateException("the private compiler Context compiles trusted sources only");
+        }
+        return parseEntered(admitHostSource(source.getCharacters()));
+    }
+
+    /**
+     * The prepared code of a source compiled in the private Context, selected before any
+     * recognition: only for a trusted physical file of the admitted inventory whose bytes have
+     * the admitted digest and whose characters are exactly those bytes, while the owner lock is
+     * held. During initialization every source must be such an entry; after readiness a trusted
+     * source outside the inventory answers {@code null} and is recognized ordinarily. The standard
+     * Object is selected only by its publication.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedInCompiler(ProtosLanguageContext compilerContext, Source source) {
+        Objects.requireNonNull(source, "source");
+        if (!lock.isHeldByCurrentThread()) {
+            throw new IllegalStateException("the private compiler Context is used outside its owner");
+        }
+        State current = state;
+        if (current != State.INITIALIZING && current != State.READY) {
+            throw new IllegalStateException("the private compiler Context compiles no source while " + current);
+        }
+        PreparedAdmission admitted = admission;
         Path path = sourcePath(source);
         String identity = path == null ? null : admitted.trustedIdentity(path);
         if (identity == null) {
             throw new IllegalStateException("the private compiler Context compiles trusted sources only");
         }
-        String characters = admitHostSource(source.getCharacters());
-        if (state == State.INITIALIZING) {
-            return admitted.seedSurface(identity, characters);
+        if (!admitted.contains(identity)) {
+            if (current == State.INITIALIZING) {
+                throw new IllegalStateException("no prepared bootstrap code for " + identity);
+            }
+            return null;
         }
-        return parseEntered(characters);
+        if (STANDARD_OBJECT.equals(identity)) {
+            throw new IllegalStateException("the standard Object is prepared only for its publication");
+        }
+        String characters = admitHostSource(source.getCharacters());
+        if (!strictUtf8Unchecked(admitted.exactBytes(identity)).equals(characters)) {
+            throw new IllegalStateException("trusted source content differs from its admitted bytes " + identity);
+        }
+        return entryTarget(compilerContext, admitted.prepared(identity, source));
+    }
+
+    /**
+     * The prepared code of the Core source {@code relative} of the selected application Core
+     * directory, selected by the real bootstrap of the owner Context once this frontend is ready.
+     * The identity is the standard Core identity of {@code relative}; content is compared before
+     * any prepared code is read. A source of the packaged trusted Core must match its admitted
+     * entry exactly. A source of another selected Core that differs from, or has no, standard entry
+     * answers {@code null} and is compiled ordinarily; a matching one runs the prepared code. A
+     * failure to read admitted prepared code fails the bootstrap and never selects recognition.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedForCore(
+            ProtosLanguageContext context, Path coreDirectory, String relative, Source source) {
+        if (state != State.READY) {
+            throw new IllegalStateException(
+                    "Protos compiler frontend is " + state + (failure == null ? "" : ": " + failure));
+        }
+        PreparedAdmission admitted = admission;
+        String identity = IDENTITY_PREFIX + ProtosCoreResource.LIBRARY_DIRECTORY + "/core/"
+                + relative.replace('\\', '/');
+        if (STANDARD_OBJECT.equals(identity)) {
+            throw new IllegalStateException("the standard Object is prepared only for its publication");
+        }
+        byte[] bytes = admitHostSource(source.getCharacters()).getBytes(StandardCharsets.UTF_8);
+        boolean matches = admitted.contains(identity) && admitted.sourceDigest(identity).equals(sha256(bytes));
+        if (admitted.isPackagedCore(coreDirectory)) {
+            Path path = sourcePath(source);
+            if (!matches || path == null || !identity.equals(admitted.trustedIdentity(path))
+                    || !Arrays.equals(admitted.exactBytes(identity), bytes)) {
+                throw new IllegalStateException("packaged Core source differs from its prepared code " + identity);
+            }
+        } else if (!matches) {
+            return null;
+        }
+        return entryTarget(context, admitted.prepared(identity, source));
+    }
+
+    /**
+     * The prepared code of the distribution-defined standard Object for its single publication in
+     * {@code context}: the packaged trusted Object with its admitted Context-local projections.
+     * Only the private Context while it initializes, or a ready owner, obtains it.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedObject(ProtosLanguageContext context) {
+        boolean compiling = context.isCompilerContextForRuntime();
+        if (compiling ? !lock.isHeldByCurrentThread() || state != State.INITIALIZING : state != State.READY) {
+            throw new IllegalStateException("the standard Object is prepared only for its publication");
+        }
+        PreparedAdmission admitted = admission;
+        byte[] bytes = admitted.exactBytes(STANDARD_OBJECT);
+        Source source = context.materializeFileSource(
+                admitted.pathOf(STANDARD_OBJECT), strictUtf8Unchecked(bytes));
+        return entryTarget(context, admitted.preparedObject(source));
+    }
+
+    /** The rebuilt entry root of {@code code} in {@code context}, through its Context-local groups. */
+    private static RootCallTarget entryTarget(ProtosLanguageContext context, ProtosPreparedCode code) {
+        try {
+            return context.preparedCodeGroups(code).entryRoot().getCallTarget();
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalStateException("invalid prepared bootstrap code", invalid);
+        }
     }
 
     private static Path sourcePath(Source source) {
@@ -551,7 +655,7 @@ final class ProtosCompilerFrontend {
         return -1;
     }
 
-    private static String strictUtf8(byte[] bytes) throws CharacterCodingException {
+    static String strictUtf8(byte[] bytes) throws CharacterCodingException {
         return StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -559,7 +663,7 @@ final class ProtosCompilerFrontend {
                 .toString();
     }
 
-    private static String strictUtf8Unchecked(byte[] bytes) {
+    static String strictUtf8Unchecked(byte[] bytes) {
         try {
             return strictUtf8(bytes);
         } catch (CharacterCodingException malformed) {
@@ -609,71 +713,241 @@ final class ProtosCompilerFrontend {
         initializing = null;
     }
 
-    // Trusted seed admission ------------------------------------------------------------------
+    // Prepared bootstrap admission ------------------------------------------------------------
 
     /**
-     * Exact admission of the trusted packaged bootstrap inventory. The packaged inventory bytes
-     * must have the generated digest and equal the LF-ended sequence of generated entry
-     * identities; every entry must carry the admitted contract and a unique identity below the
-     * trusted root. A factory is selected only for an exact trusted path whose strict UTF-8
-     * content has the generated digest, and only before readiness: {@link #withoutFactories()}
-     * keeps the generated entries but makes every selection fail.
+     * Exact admission of the prepared bootstrap artifact packaged with the product, as private
+     * class resources below {@value #RESOURCES}. The authority is the packaged index: its bytes
+     * must have the packaged digest, carry the known contract and the GraalVM/Truffle version of
+     * the build, and name the SHA-256 of the trusted inventory, which must lie physically below
+     * the trusted root and equal, in order, the LF-ended sequence of the indexed identities. Every
+     * source line carries its consecutive ordinal, a unique identity, the digest of the source
+     * bytes, a unique flat payload name and its digest; every Object projection line names an
+     * initial Object member with a unique payload. Nothing else may follow before the exact end.
      *
-     * <p>Every file read is physically confined: as in the Standard Library resolver, the real
-     * path of the file must lie below the real path of the trusted root, so a symbolic link
+     * <p>Only metadata is retained. A payload is read from its class resource and checked
+     * against its digest each time it is required; it is then read as inert prepared code for
+     * the destination Source. A missing, changed or unreadable payload is a terminal failure.
+     *
+     * <p>Every trusted file read is physically confined: as in the Standard Library resolver, the
+     * real path of the file must lie below the real path of the trusted root, so a symbolic link
      * escaping the root is refused whatever its content digest.
      */
-    static final class SeedAdmission {
+    static final class PreparedAdmission {
+        static final String CONTRACT = "protos-prepared-bootstrap 1";
+        static final String RESOURCES = "/META-INF/protos/bootstrap/";
+        static final String INDEX = "index";
+        static final String INDEX_DIGEST = "index.sha256";
+        static final String EXPECTED_GRAALVM = "graalvm";
+        /** The source-backed Closures of the standard Object, each with one admitted projection. */
+        static final int OBJECT_PROJECTIONS = 7;
+
+        private static final java.util.regex.Pattern DIGEST =
+                java.util.regex.Pattern.compile("[0-9a-f]{64}");
+        private static final java.util.regex.Pattern NUMBER =
+                java.util.regex.Pattern.compile("0|[1-9][0-9]{0,8}");
+        private static final java.util.regex.Pattern PAYLOAD =
+                java.util.regex.Pattern.compile("[a-z0-9][a-z0-9-]*\\.code");
+
+        private record Entry(String identity, String sourceSha256, String payload, String payloadSha256) {}
+
+        private record Projection(int member, String payload, String payloadSha256) {}
+
         private final Path root;
         private final Path realRoot;
-        private final Map<String, GeneratedFrontendSeed.Entry> entries;
-        private final boolean factories;
+        private final Map<String, Entry> entries;
+        private final List<Projection> projections;
+        private final Function<String, byte[]> resources;
 
-        private SeedAdmission(
-                Path root, Path realRoot, Map<String, GeneratedFrontendSeed.Entry> entries, boolean factories) {
+        private PreparedAdmission(
+                Path root,
+                Path realRoot,
+                Map<String, Entry> entries,
+                List<Projection> projections,
+                Function<String, byte[]> resources) {
             this.root = root;
             this.realRoot = realRoot;
             this.entries = entries;
-            this.factories = factories;
+            this.projections = projections;
+            this.resources = resources;
         }
 
-        static SeedAdmission admit(Path trustedRoot) throws IOException {
+        /** Admits the artifact packaged with the product for the trusted root {@code trustedRoot}. */
+        static PreparedAdmission admit(Path trustedRoot) throws IOException {
+            return admit(trustedRoot, PreparedAdmission::packagedResource);
+        }
+
+        /**
+         * Admits the artifact whose resources {@code resources} answers by flat name, {@code null}
+         * for an absent resource. The product always admits its packaged class resources.
+         */
+        static PreparedAdmission admit(Path trustedRoot, Function<String, byte[]> resources)
+                throws IOException {
             Path root = trustedRoot.toAbsolutePath().normalize();
             Path realRoot = root.toRealPath();
-            if (!CONTRACT.equals(GeneratedFrontendSeed.CONTRACT)) {
-                throw new IllegalStateException("generated frontend seed has a stale contract");
+            byte[] indexBytes = required(resources, INDEX);
+            if (!singleLine(required(resources, INDEX_DIGEST)).equals(sha256(indexBytes))) {
+                throw new IllegalStateException("prepared bootstrap index differs from its packaged digest");
             }
+            String expectedVersion = singleLine(required(resources, EXPECTED_GRAALVM));
+            String index = strictUtf8Unchecked(indexBytes);
+            if (!index.endsWith("\n")) {
+                throw new IllegalStateException("prepared bootstrap index is not terminated");
+            }
+            String[] lines = index.substring(0, index.length() - 1).split("\n", -1);
+            int at = 0;
+            requireLine(lines, at++, CONTRACT, "unknown prepared bootstrap contract");
+            requireLine(lines, at++, "graalvm " + expectedVersion,
+                    "prepared bootstrap code of another GraalVM version");
+            String[] manifestLine = fields(lines, at++, "manifest", 2);
+            String manifestDigest = digest(manifestLine[1]);
             byte[] manifest = Files.readAllBytes(confined(realRoot, root.resolve(MANIFEST)));
-            if (!GeneratedFrontendSeed.MANIFEST_SHA256.equals(sha256(manifest))) {
-                throw new IllegalStateException("packaged frontend inventory differs from the generated seed");
+            if (!manifestDigest.equals(sha256(manifest))) {
+                throw new IllegalStateException("packaged bootstrap inventory differs from the prepared index");
             }
-            Map<String, GeneratedFrontendSeed.Entry> entries = new LinkedHashMap<>();
-            StringBuilder canonical = new StringBuilder();
-            for (GeneratedFrontendSeed.Entry entry : GeneratedFrontendSeed.entries()) {
-                if (!CONTRACT.equals(entry.contract())) {
-                    throw new IllegalStateException("stale seed contract for " + entry.identity());
+
+            Map<String, Entry> entries = new LinkedHashMap<>();
+            Set<String> payloads = new HashSet<>();
+            StringBuilder inventory = new StringBuilder();
+            while (at < lines.length && lines[at].startsWith("source ")) {
+                String[] source = fields(lines, at++, "source", 6);
+                if (number(source[1]) != entries.size()) {
+                    throw new IllegalStateException("prepared bootstrap ordinals are not consecutive");
                 }
-                if (entries.put(entry.identity(), entry) != null) {
-                    throw new IllegalStateException("duplicate seed identity " + entry.identity());
+                String identity = source[2];
+                Entry entry = new Entry(identity, digest(source[3]), payload(source[4]), digest(source[5]));
+                if (!identity.startsWith(IDENTITY_PREFIX) || entries.put(identity, entry) != null) {
+                    throw new IllegalStateException("invalid or duplicate prepared identity " + identity);
                 }
-                canonical.append(entry.identity()).append('\n');
+                if (!payloads.add(entry.payload())) {
+                    throw new IllegalStateException("duplicate prepared payload " + entry.payload());
+                }
+                inventory.append(identity).append('\n');
             }
-            byte[] generated = canonical.toString().getBytes(StandardCharsets.UTF_8);
-            if (!GeneratedFrontendSeed.MANIFEST_SHA256.equals(sha256(generated))
-                    || !Arrays.equals(generated, manifest)) {
-                throw new IllegalStateException("generated seed entries differ from the packaged inventory");
+            if (!Arrays.equals(inventory.toString().getBytes(StandardCharsets.UTF_8), manifest)) {
+                throw new IllegalStateException("prepared bootstrap sources differ from the packaged inventory");
             }
-            SeedAdmission admission = new SeedAdmission(root, realRoot, Map.copyOf(entries), true);
+            if (!entries.containsKey(STANDARD_OBJECT)) {
+                throw new IllegalStateException("prepared bootstrap artifact has no standard Object");
+            }
+
+            List<Projection> projections = new ArrayList<>();
+            Set<Integer> members = new HashSet<>();
+            while (at < lines.length && lines[at].startsWith("object-projection ")) {
+                String[] projection = fields(lines, at++, "object-projection", 5);
+                if (number(projection[1]) != 0) {
+                    throw new IllegalStateException("Object projection outside the initial Object group");
+                }
+                int member = number(projection[2]);
+                Projection admitted = new Projection(member, payload(projection[3]), digest(projection[4]));
+                if (!members.add(member)) {
+                    throw new IllegalStateException("duplicate Object projection member " + member);
+                }
+                if (!payloads.add(admitted.payload())) {
+                    throw new IllegalStateException("duplicate prepared payload " + admitted.payload());
+                }
+                projections.add(admitted);
+            }
+            if (projections.size() != OBJECT_PROJECTIONS) {
+                throw new IllegalStateException("prepared bootstrap artifact has an incomplete Object");
+            }
+            requireLine(lines, at, "end", "unknown prepared bootstrap index entry");
+            if (at != lines.length - 1) {
+                throw new IllegalStateException("prepared bootstrap index continues after its end");
+            }
+
+            PreparedAdmission admission = new PreparedAdmission(
+                    root, realRoot, Collections.unmodifiableMap(entries), List.copyOf(projections), resources);
             for (String identity : entries.keySet()) {
                 if (!identity.equals(admission.trustedIdentity(admission.pathOf(identity)))) {
-                    throw new IllegalStateException("seed identity outside the trusted root " + identity);
+                    throw new IllegalStateException("prepared identity outside the trusted root " + identity);
                 }
             }
             return admission;
         }
 
-        SeedAdmission withoutFactories() {
-            return new SeedAdmission(root, realRoot, entries, false);
+        private static byte[] packagedResource(String name) {
+            try (InputStream in = ProtosCompilerFrontend.class.getResourceAsStream(RESOURCES + name)) {
+                return in == null ? null : in.readAllBytes();
+            } catch (IOException unreadable) {
+                throw new IllegalStateException("unreadable prepared bootstrap resource " + name, unreadable);
+            }
+        }
+
+        private static byte[] required(Function<String, byte[]> resources, String name) {
+            byte[] bytes = resources.apply(name);
+            if (bytes == null) {
+                throw new IllegalStateException("missing prepared bootstrap resource " + name);
+            }
+            return bytes;
+        }
+
+        /** The single LF-terminated line of a small metadata resource. */
+        private static String singleLine(byte[] bytes) {
+            String text = strictUtf8Unchecked(bytes);
+            if (!text.endsWith("\n") || text.indexOf('\n') != text.length() - 1 || text.length() == 1) {
+                throw new IllegalStateException("malformed prepared bootstrap metadata");
+            }
+            return text.substring(0, text.length() - 1);
+        }
+
+        private static void requireLine(String[] lines, int at, String expected, String failure) {
+            if (at >= lines.length || !lines[at].equals(expected)) {
+                throw new IllegalStateException(failure);
+            }
+        }
+
+        private static String[] fields(String[] lines, int at, String kind, int count) {
+            String[] fields = at < lines.length ? lines[at].split(" ", -1) : new String[0];
+            if (fields.length != count || !fields[0].equals(kind)) {
+                throw new IllegalStateException("malformed prepared bootstrap index entry " + (at + 1));
+            }
+            return fields;
+        }
+
+        private static String digest(String text) {
+            if (!DIGEST.matcher(text).matches()) {
+                throw new IllegalStateException("malformed prepared bootstrap digest");
+            }
+            return text;
+        }
+
+        private static int number(String text) {
+            if (!NUMBER.matcher(text).matches()) {
+                throw new IllegalStateException("malformed prepared bootstrap number " + text);
+            }
+            return Integer.parseInt(text);
+        }
+
+        private static String payload(String name) {
+            if (!PAYLOAD.matcher(name).matches()) {
+                throw new IllegalStateException("malformed prepared payload name " + name);
+            }
+            return name;
+        }
+
+        /** Whether {@code identity} is a source of the admitted inventory. */
+        boolean contains(String identity) {
+            return entries.containsKey(identity);
+        }
+
+        /** The admitted digest of the bytes of the inventory source {@code identity}. */
+        String sourceDigest(String identity) {
+            return entry(identity).sourceSha256();
+        }
+
+        /** Whether {@code coreDirectory} is the Core directory of the packaged trusted root. */
+        boolean isPackagedCore(Path coreDirectory) {
+            return coreDirectory.toAbsolutePath().normalize()
+                    .equals(root.resolve(ProtosCoreResource.LIBRARY_DIRECTORY).resolve("core"));
+        }
+
+        private Entry entry(String identity) {
+            Entry entry = entries.get(identity);
+            if (entry == null) {
+                throw new IllegalStateException("unexpected trusted source " + identity);
+            }
+            return entry;
         }
 
         /**
@@ -711,12 +985,9 @@ final class ProtosCompilerFrontend {
             return root.resolve(identity.substring(IDENTITY_PREFIX.length())).toAbsolutePath().normalize();
         }
 
-        /** The exact bytes of an admitted inventory source whose content has its generated digest. */
+        /** The exact bytes of an admitted inventory source whose content has its admitted digest. */
         byte[] exactBytes(String identity) {
-            GeneratedFrontendSeed.Entry entry = entries.get(identity);
-            if (entry == null) {
-                throw new IllegalStateException("unexpected trusted source " + identity);
-            }
+            Entry entry = entry(identity);
             byte[] bytes;
             try {
                 bytes = Files.readAllBytes(confined(realRoot, pathOf(identity)));
@@ -724,20 +995,50 @@ final class ProtosCompilerFrontend {
                 throw new IllegalStateException(
                         "missing or unconfined trusted source " + identity, unavailable);
             }
-            if (!entry.sha256().equals(sha256(bytes))) {
+            if (!entry.sourceSha256().equals(sha256(bytes))) {
                 throw new IllegalStateException("changed trusted source " + identity);
             }
             return bytes;
         }
 
-        SurfaceSequence seedSurface(String identity, String characters) {
-            if (!factories) {
-                throw new IllegalStateException("no seed factory is selectable after readiness");
+        private byte[] payloadBytes(String name, String digest) {
+            byte[] bytes = resources.apply(name);
+            if (bytes == null) {
+                throw new IllegalStateException("missing prepared bootstrap payload " + name);
             }
-            if (!strictUtf8Unchecked(exactBytes(identity)).equals(characters)) {
-                throw new IllegalStateException("trusted source content differs from its admitted bytes " + identity);
+            if (!digest.equals(sha256(bytes))) {
+                throw new IllegalStateException("prepared bootstrap payload differs from its digest " + name);
             }
-            return Objects.requireNonNull(entries.get(identity).factory().get(), "seed factory result");
+            return bytes;
+        }
+
+        /** The inert prepared code of the inventory source {@code identity} for {@code source}. */
+        ProtosPreparedCode prepared(String identity, Source source) {
+            Entry entry = entry(identity);
+            byte[] bytes = payloadBytes(entry.payload(), entry.payloadSha256());
+            try {
+                return ProtosPreparedCode.read(bytes, source);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalStateException("invalid prepared bootstrap code of " + identity, invalid);
+            }
+        }
+
+        /**
+         * The inert prepared code of the standard Object for {@code source}, associated with its
+         * admitted post-publication projections by initial member.
+         */
+        ProtosPreparedCode preparedObject(Source source) {
+            Entry entry = entry(STANDARD_OBJECT);
+            Map<Integer, byte[]> variants = new TreeMap<>();
+            for (Projection projection : projections) {
+                variants.put(projection.member(), payloadBytes(projection.payload(), projection.payloadSha256()));
+            }
+            byte[] initial = payloadBytes(entry.payload(), entry.payloadSha256());
+            try {
+                return ProtosPreparedCode.readObject(initial, variants, source);
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalStateException("invalid prepared bootstrap code of the standard Object", invalid);
+            }
         }
     }
 
@@ -772,9 +1073,9 @@ final class ProtosCompilerFrontend {
             ProtosModuleSource source = delegate.loadSource(key);
             Path path = source.physicalPath()
                     .orElseThrow(() -> new IOException("Protos compiler sources are physical"));
-            SeedAdmission admitted = admission;
+            PreparedAdmission admitted = admission;
             String identity = admitted.trustedIdentity(path);
-            if (identity == null || (state == State.INITIALIZING && !admitted.entries.containsKey(identity))) {
+            if (identity == null || (state == State.INITIALIZING && !admitted.contains(identity))) {
                 throw new IOException("unexpected Protos compiler dependency " + key.canonicalId());
             }
             return source;

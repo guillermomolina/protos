@@ -268,6 +268,37 @@ final class ProtosLanguageContext {
         return compilerFrontendForRuntime().recognize(source);
     }
 
+    /**
+     * The prepared code selected for {@code source} before its recognition, or {@code null}. Only
+     * a private compiler Context selects prepared code, through the frontend it serves.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedCodeForCompilation(Source source) {
+        ProtosCompilerFrontend served = servedFrontend;
+        return served == null ? null : served.preparedInCompiler(this, source);
+    }
+
+    /**
+     * The prepared code of the Core source {@code relative} of the selected Core directory {@code
+     * coreDirectory}, materialized as {@code source}, for the real Core bootstrap; {@code null}
+     * when that source is compiled ordinarily.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedCoreCodeOrNull(Path coreDirectory, String relative, Source source) {
+        ProtosCompilerFrontend served = servedFrontend;
+        if (served != null) {
+            return served.preparedInCompiler(this, source);
+        }
+        return compilerFrontendForRuntime().preparedForCore(this, coreDirectory, relative, source);
+    }
+
+    /** The prepared code of the standard Object for its single publication in this Context. */
+    @TruffleBoundary
+    RootCallTarget preparedStandardObjectForRuntime() {
+        ProtosCompilerFrontend served = servedFrontend;
+        return (served != null ? served : compilerFrontendForRuntime()).preparedObject(this);
+    }
+
     /** Closes this Context's compiler frontend, if one was created, while it can still close. */
     void finalizeCompilerFrontend() {
         ProtosCompilerFrontend existing;
@@ -551,12 +582,18 @@ final class ProtosLanguageContext {
          * The projection is lowered for this destination Context's language instance. PLAT067-B:
          * there is one lowering for every Context, so no compilation profile is part of the key.
          * Prepared code is rebuilt instead; a failure to rebuild it never falls back to lowering.
+         * A member of the prepared standard Object that its publication installed has its own
+         * admitted post-publication projection, rebuilt in this Context.
          */
+        ProtosPreparedCode objectProjection =
+                prepared != null ? prepared.code().objectProjectionOrNull(prepared) : null;
         ProtosClosureExecutionPlan rebuilt =
-                prepared != null
-                        ? preparedCodeGroups(prepared.code()).plan(prepared)
-                        : template.rebuildBytecodeForLanguage(
-                                Objects.requireNonNull(definition, "definition"), language);
+                objectProjection != null
+                        ? preparedCodeGroups(objectProjection).entryPlan()
+                        : prepared != null
+                                ? preparedCodeGroups(prepared.code()).plan(prepared)
+                                : template.rebuildBytecodeForLanguage(
+                                        Objects.requireNonNull(definition, "definition"), language);
         sharedBytecodeExecutionPlans.put(template, rebuilt);
         return rebuilt;
     }

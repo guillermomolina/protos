@@ -211,12 +211,12 @@ final class ProtosCompilerFrontendTest {
         assertEquals(7, program.span().endOffset());
     }
 
-    // Seed admission and ownership ---------------------------------------------------------------
+    // Build-time seed admission and ownership ----------------------------------------------------
 
     @Test
     void thePackagedInventoryMatchesTheGeneratedEntries() throws IOException {
-        ProtosCompilerFrontend.SeedAdmission admitted =
-                ProtosCompilerFrontend.SeedAdmission.admit(shared().trustedRoot());
+        ProtosBootstrapArtifactGenerator.SeedAdmission admitted =
+                ProtosBootstrapArtifactGenerator.SeedAdmission.admit(shared().trustedRoot());
         StringBuilder canonical = new StringBuilder();
         for (GeneratedFrontendSeed.Entry entry : GeneratedFrontendSeed.entries()) {
             canonical.append(entry.identity()).append('\n');
@@ -245,15 +245,15 @@ final class ProtosCompilerFrontendTest {
         Path manifest = root.resolve(ProtosCompilerFrontend.MANIFEST);
         Files.writeString(manifest, Files.readString(manifest, StandardCharsets.UTF_8)
                 + "protos/lib/core/Unexpected.protos\n", StandardCharsets.UTF_8);
-        assertThrows(IllegalStateException.class, () -> ProtosCompilerFrontend.SeedAdmission.admit(root));
+        assertThrows(IllegalStateException.class, () -> ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root));
         Files.delete(manifest);
-        assertThrows(IOException.class, () -> ProtosCompilerFrontend.SeedAdmission.admit(root));
+        assertThrows(IOException.class, () -> ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root));
     }
 
     @Test
     void changedMissingAndUnexpectedTrustedSourcesAreRefused() throws IOException {
         Path root = copiedInventory();
-        ProtosCompilerFrontend.SeedAdmission admitted = ProtosCompilerFrontend.SeedAdmission.admit(root);
+        ProtosBootstrapArtifactGenerator.SeedAdmission admitted = ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root);
         String identity = ProtosCompilerFrontend.STANDARD_OBJECT;
         assertThrows(IllegalStateException.class, () -> admitted.exactBytes(identity), "missing source");
         Path object = admitted.pathOf(identity);
@@ -277,13 +277,13 @@ final class ProtosCompilerFrontendTest {
         Files.writeString(outside.resolve("Object.protos"), shared().trustedText(identity), StandardCharsets.UTF_8);
         Path linkedCore = root.resolve("lib").resolve("core");
         Files.createDirectories(linkedCore.getParent());
-        ProtosCompilerFrontend.SeedAdmission admitted =
-                ProtosCompilerFrontend.SeedAdmission.admit(root);
+        ProtosBootstrapArtifactGenerator.SeedAdmission admitted =
+                ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root);
         Files.createSymbolicLink(linkedCore, outside);
 
         IllegalStateException admissionRefused =
                 assertThrows(IllegalStateException.class,
-                        () -> ProtosCompilerFrontend.SeedAdmission.admit(root));
+                        () -> ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root));
         assertTrue(admissionRefused.getMessage().contains(
                 "seed identity outside the trusted root " + identity),
                 admissionRefused.getMessage());
@@ -302,17 +302,19 @@ final class ProtosCompilerFrontendTest {
         Path outside = temporary.resolve("outside-inventory.txt");
         Files.move(manifest, outside);
         Files.createSymbolicLink(manifest, outside);
-        IOException refused = assertThrows(IOException.class, () -> ProtosCompilerFrontend.SeedAdmission.admit(root));
+        IOException refused = assertThrows(IOException.class, () -> ProtosBootstrapArtifactGenerator.SeedAdmission.admit(root));
         assertTrue(refused.getMessage().contains("outside the trusted root"), refused.getMessage());
     }
 
     @Test
-    void noSeedFactoryIsSelectableAfterReadiness() throws IOException {
-        ProtosCompilerFrontend.SeedAdmission ready =
-                ProtosCompilerFrontend.SeedAdmission.admit(shared().trustedRoot()).withoutFactories();
-        String identity = ProtosCompilerFrontend.STANDARD_OBJECT;
-        assertThrows(IllegalStateException.class,
-                () -> ready.seedSurface(identity, shared().trustedText(identity)));
+    void theFrontendInitializesFromThePreparedArtifactWithoutSeedFactories() {
+        shared().recognize("x");
+        assertTrue(shared().isReady(), shared().failure());
+        for (Class<?> nested : ProtosCompilerFrontend.class.getDeclaredClasses()) {
+            assertFalse(nested.getSimpleName().equals("SeedAdmission"), "no runtime seed admission");
+        }
+        assertEquals(null, ProtosCompilerFrontend.class.getResource(
+                "/com/guillermomolina/protos/execution/ProtosCompilerFrontend$SeedAdmission.class"));
     }
 
     @Test

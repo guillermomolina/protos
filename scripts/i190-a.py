@@ -62,7 +62,7 @@ WORK = ROOT / "target" / "i190-a"
 LOGS = WORK / "logs"
 GENERATOR_ENTRY = "protos/lib/source/internal/GenerateBootstrapSeed.protos"
 INVENTORY = "protos/lib/source/internal/bootstrap/sources.txt"
-SEED = ROOT / ("src/main/java/com/guillermomolina/protos/execution/host/embedding/generated/"
+SEED = ROOT / ("src/build/java/com/guillermomolina/protos/execution/host/embedding/generated/"
                "GeneratedFrontendSeed.java")
 STAGED_SEED = "target/i190-a/stage/GeneratedFrontendSeed.java"
 TRAILER = "// END OF GENERATED FRONTEND SEED"
@@ -82,7 +82,7 @@ FOCUSED_TESTS = {
         "changedMissingAndUnexpectedTrustedSourcesAreRefused",
         "aSymbolicLinkEscapingTheTrustedRootIsRefusedDespiteAValidDigest",
         "aSymbolicLinkInventoryEscapingTheTrustedRootIsRefused",
-        "noSeedFactoryIsSelectableAfterReadiness",
+        "theFrontendInitializesFromThePreparedArtifactWithoutSeedFactories",
         "independentContextsOwnIndependentFrontendsAndNoProcess",
         "ordinarySourceFailuresDoNotInvalidateAReadyOwner", "aCompilerContextCannotOwnAnotherFrontend",
         "closingAnIdleParentClosesItsCompilerAndReleasesCustody",
@@ -132,6 +132,10 @@ REMOVED_RECOGNIZERS = ("com/guillermomolina/protos/lexer/ProtosLexer",
                        "com/guillermomolina/protos/lexer/HandwrittenLexerOracle",
                        "com/guillermomolina/protos/parser/HandwrittenParserOracle",
                        "com/guillermomolina/protos/parser/HandwrittenOracleTokenCursor")
+# Build-only classes: the generated Surface seed and the prepared bootstrap generator exist only in
+# the build and test class paths, never in the product classes or the product JAR.
+BUILD_ONLY_CLASSES = ("com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed",
+                      "com/guillermomolina/protos/execution/ProtosBootstrapArtifactGenerator")
 # The acceptance contract a probe executable must answer to `contract` before acceptance.
 PROBE_CONTRACT = "protos-frontend-acceptance-2 production-route execution-gate-1 std-source-layout-1"
 
@@ -481,6 +485,12 @@ class Acceptance:
         return ROOT / "target" / f"{artifact}-{version}.jar"
 
     def absence(self):
+        ok, _ = self.maven(
+            ["-DskipTests", "package"],
+            "absence-package.log"
+        )
+        require(ok, "cannot package the current product JAR")
+
         classes = ROOT / "target" / "classes"
         require(classes.is_dir(), "target/classes is missing: build the product first")
         reasons = []
@@ -493,6 +503,12 @@ class Acceptance:
             if present:
                 reasons.append(f"recognizer class present in product classes: {present[0]}")
         print(f"{'FAIL' if reasons else 'PASS'} product classes contain no handwritten recognizer", flush=True)
+        for build_only in BUILD_ONLY_CLASSES:
+            if (classes / (build_only + ".class")).is_file() or any(classes.glob(build_only + "$*.class")):
+                reasons.append(f"build-only class present in product classes: {build_only}")
+        if not (classes / "META-INF" / "protos" / "bootstrap" / "index").is_file():
+            reasons.append("product classes contain no prepared bootstrap index")
+        print(f"{'FAIL' if reasons else 'PASS'} product classes contain no generated seed", flush=True)
         jar = self.product_jar()
         newest_class = max((path.stat().st_mtime for path in classes.rglob("*.class")), default=0)
         if not jar.is_file():
@@ -504,9 +520,11 @@ class Acceptance:
             entries = output.splitlines()
             if code != 0 or not entries:
                 reasons.append(f"cannot list {jar.name}")
-            for removed in REMOVED_RECOGNIZERS:
+            for removed in REMOVED_RECOGNIZERS + BUILD_ONLY_CLASSES:
                 if any(entry == removed + ".class" or entry.startswith(removed + "$") for entry in entries):
                     reasons.append(f"{jar.name} contains {removed}")
+            if "META-INF/protos/bootstrap/index" not in entries:
+                reasons.append(f"{jar.name} contains no prepared bootstrap index")
             print(f"{'FAIL' if reasons else 'PASS'} product JAR {jar.name} contains no handwritten recognizer",
                   flush=True)
         code, output = run(self.jvm_launch()(["absence"]), "jvm-absence.log", self.options.probe_timeout)
@@ -565,7 +583,7 @@ class Acceptance:
         count = inventory_count()
         require(SEED.is_file(), "the generated seed is missing: run `generate --stage0 <exe>` first")
         require(complete_seed(SEED.read_text(encoding="utf-8"), count), "the generated seed is incomplete")
-        if {"exhaustive", "absence"} & set(selected) and "focused" not in selected:
+        if "exhaustive" in selected and "focused" not in selected:
             ok, _ = self.maven(["-DskipTests", "test-compile"], "build-gate.log")
             require(ok, f"build gate failed; see {LOGS / 'build-gate.log'}")
         for phase in PHASES:

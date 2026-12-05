@@ -32,6 +32,32 @@ public final class ProtosSourceFileLoader {
         Objects.requireNonNull(path, "path");
         String characters = Files.readString(path, StandardCharsets.UTF_8);
 
+        ProtosLanguageContext context = enteredContext();
+        Source source =
+                context.materializeFileSource(path, characters);
+        return context.parsePublic(source);
+    }
+
+    /**
+     * Loads the Core source {@code relative} of the selected Core directory {@code
+     * coreDirectory} for the real Core bootstrap. The file is read and its Source materialized
+     * exactly as by {@link #load}; its admitted prepared code runs when its standard identity
+     * and content select it, and otherwise it is compiled ordinarily.
+     */
+    CallTarget loadCore(Path coreDirectory, String relative) throws IOException {
+        Objects.requireNonNull(coreDirectory, "coreDirectory");
+        Objects.requireNonNull(relative, "relative");
+        Path path = coreDirectory.resolve(relative);
+        String characters = Files.readString(path, StandardCharsets.UTF_8);
+
+        ProtosLanguageContext context = enteredContext();
+        Source source =
+                context.materializeFileSource(path, characters);
+        CallTarget prepared = context.preparedCoreCodeOrNull(coreDirectory, relative, source);
+        return prepared != null ? prepared : context.parsePublic(source);
+    }
+
+    private static ProtosLanguageContext enteredContext() {
         ProtosLanguageContext context =
                 ProtosLanguageContext.currentIfEnteredForRuntime();
         if (context == null
@@ -40,9 +66,6 @@ public final class ProtosSourceFileLoader {
             throw new IllegalStateException(
                     "source-file loading requires an entered Protos host Context");
         }
-
-        Source source =
-                context.materializeFileSource(path, characters);
-        return context.parsePublic(source);
+        return context;
     }
 }

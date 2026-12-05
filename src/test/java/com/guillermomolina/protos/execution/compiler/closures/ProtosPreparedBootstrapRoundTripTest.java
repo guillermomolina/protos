@@ -92,8 +92,8 @@ final class ProtosPreparedBootstrapRoundTripTest {
     }
 
     private static void roundTripInventory() throws Exception {
-        ProtosCompilerFrontend.SeedAdmission admitted =
-                ProtosCompilerFrontend.SeedAdmission.admit(TRUSTED_ROOT);
+        ProtosBootstrapArtifactGenerator.SeedAdmission admitted =
+                ProtosBootstrapArtifactGenerator.SeedAdmission.admit(TRUSTED_ROOT);
         List<String> inventory = Files.readAllLines(
                 TRUSTED_ROOT.resolve(ProtosCompilerFrontend.MANIFEST), StandardCharsets.UTF_8);
         assertTrue(inventory.contains(ProtosCompilerFrontend.STANDARD_OBJECT));
@@ -126,7 +126,7 @@ final class ProtosPreparedBootstrapRoundTripTest {
         }
     }
 
-    private static void roundTrip(ProtosCompilerFrontend.SeedAdmission admitted, String identity) {
+    private static void roundTrip(ProtosBootstrapArtifactGenerator.SeedAdmission admitted, String identity) {
         try {
             String characters = new String(admitted.exactBytes(identity), StandardCharsets.UTF_8);
             Path path = admitted.pathOf(identity);

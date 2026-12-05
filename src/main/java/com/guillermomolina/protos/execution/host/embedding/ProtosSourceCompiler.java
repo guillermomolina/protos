@@ -36,9 +36,9 @@ public final class ProtosSourceCompiler {
      * The single compile-from-Surface tail: canonicalization, binding analysis and Bytecode DSL
      * lowering of an already recognized written tree of {@code source}.
      *
-     * <p>Trees recognized by the Protos compiler frontend and the generated seed factories of its
-     * private bootstrap both reach this same tail; neither is a second canonicalizer or lowering.
-     * The source is compiled through the single proof-optimized Bytecode DSL lowering.
+     * <p>Trees recognized by the Protos compiler frontend, and at build time the trees of the
+     * prepared bootstrap sources, reach this same tail; neither is a second canonicalizer or
+     * lowering. The source is compiled through the single proof-optimized Bytecode DSL lowering.
      */
     @TruffleBoundary
     RootCallTarget compileSurface(Source source, ProtosLanguage language, SurfaceSequence surface) {
@@ -56,14 +56,19 @@ public final class ProtosSourceCompiler {
     }
 
     /**
-     * Compiles {@code source} for the entered language Context {@code context}: the Context's
-     * Protos compiler frontend recognizes the written tree, which reaches the single {@link
-     * #compileSurface} tail.
+     * Compiles {@code source} for the entered language Context {@code context}. A private
+     * compiler Context first selects the admitted prepared code of a trusted bootstrap source,
+     * rebuilt for that Context; otherwise the Context's Protos compiler frontend recognizes the
+     * written tree, which reaches the single {@link #compileSurface} tail.
      */
     @TruffleBoundary
     RootCallTarget compileFor(ProtosLanguageContext context, Source source) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(source, "source");
+        RootCallTarget prepared = context.preparedCodeForCompilation(source);
+        if (prepared != null) {
+            return prepared;
+        }
         return compileSurface(
                 source,
                 context.languageForRuntime(),
