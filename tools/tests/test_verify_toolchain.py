@@ -298,9 +298,10 @@ def scoped_ci_workflow():
     selector = """      - name: Select requirements
         id: impact
         env:
+          IMPACT_EVENT: ${{ github.event_name }}
           IMPACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           IMPACT_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/validation_impact.py --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --exhaustive --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
+        run: python3 scripts/validation_impact.py --event "$IMPACT_EVENT" --base "$IMPACT_BASE" --head "$IMPACT_HEAD" --exhaustive --shard-count "$PROTOS_TEST_SHARD_COUNT" --ci-output target/validation-requirements/requirements.json >> "$GITHUB_OUTPUT"
       - name: Upload requirements
         uses: actions/upload-artifact@v4
         with:
@@ -335,6 +336,14 @@ def scoped_ci_workflow():
           path: target/validation-requirements
       - name: Verify dependencies and coverage
 """)
+    text = text.replace("  aggregate:\n    if: always()\n",
+                        "  aggregate:\n    name: ${{ github.event_name == 'pull_request' && "
+                        "'protos-pr-exhaustive' || 'aggregate' }}\n    if: always()\n", 1)
+    text = text.replace("run: python3 tools/ci_validation_aggregate.py --plan p",
+                        'run: python3 tools/ci_validation_aggregate.py --event "$VALIDATION_EVENT" --plan p', 1)
+    text = text.replace("          DEPENDENCIES: ${{ toJSON(needs) }}\n",
+                        "          DEPENDENCIES: ${{ toJSON(needs) }}\n"
+                        "          VALIDATION_EVENT: ${{ github.event_name }}\n", 1)
     return text.replace("--protos-plan target/protos-test-shards/plan.json",
                         "--requirements target/validation-requirements/requirements.json "
                         "--protos-plan target/protos-test-shards")
@@ -782,6 +791,17 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("required evidence", "--requirements target/validation-requirements/requirements.json", ""),
             ("requirements download", "path: target/validation-requirements", "path: target/wrong-requirements"),
             ("failed selector", '>> "$GITHUB_OUTPUT"', '>> "$GITHUB_OUTPUT" || true'),
+            ("selector event argument", '--event "$IMPACT_EVENT" ', ""),
+            ("missing selector event binding", "          IMPACT_EVENT: ${{ github.event_name }}\n", ""),
+            ("incorrect selector event binding", "IMPACT_EVENT: ${{ github.event_name }}",
+             "IMPACT_EVENT: push"),
+            ("aggregate event argument", '--event "$VALIDATION_EVENT" ', ""),
+            ("missing aggregate event binding", "          VALIDATION_EVENT: ${{ github.event_name }}\n", ""),
+            ("incorrect aggregate event binding", "VALIDATION_EVENT: ${{ github.event_name }}",
+             "VALIDATION_EVENT: push"),
+            ("missing PR aggregate identity",
+             "    name: ${{ github.event_name == 'pull_request' && 'protos-pr-exhaustive' || 'aggregate' }}\n", ""),
+            ("incorrect PR aggregate identity", "'protos-pr-exhaustive'", "'aggregate-pr'"),
         )
         for label, before, after in scoped_drift:
             changed = scoped_ci.replace(before, after)

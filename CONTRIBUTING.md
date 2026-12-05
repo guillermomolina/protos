@@ -472,21 +472,23 @@ apply to the work being performed.
 
 ## Pull requests
 
-Pull Requests are the normal integration boundary for **external
-contributions**:
+Every ordinary integration into `main` goes through a Pull Request. The same
+boundary applies to maintainers, AI-assisted work, and external contributors:
 
 ```text
-Issue → branch/fork → local validation → Pull Request → CI/review → merge
+Issue → branch/fork → local validation → Pull Request → exhaustive remote CI/review → merge
 ```
 
-Contributors without direct repository publication authority should work on a
-branch/fork and open a Pull Request. Do not assume that being able to open an
-Issue grants authority to publish directly to `main`.
+Do not assume that being able to open an Issue grants authority to publish
+directly to `main`. Maintainer/project automation additionally follows the
+operational contract in `AGENTS.md`; this guide does not duplicate it.
 
-Maintainer/project automation follows the separate governed workflow in
-`AGENTS.md`; this contributor-facing guide does not duplicate that operational
-contract. Maintainers may still choose a Pull Request whenever review,
-collaboration, or integration visibility is worth the additional remote/CI cost.
+Before opening or updating a Pull Request, run the complete focal checks that
+apply to your change and then `make check-all`. You do not need to run the
+exhaustive suites (`make test`, `make test-all`) locally merely to duplicate CI:
+every Pull Request is validated remotely with the exhaustive `FULL` profile, and
+the `protos-pr-exhaustive` check succeeds only when that complete validation
+succeeds for the exact candidate.
 
 For every Pull Request that is opened, link Issues deliberately:
 
@@ -502,7 +504,8 @@ entry, add a uniquely named Markdown fragment under `changelog/pending/`
 (implementation) or `spec/changelog/pending/` (normative specification); the
 README in each directory explains the format. Fragments from independent Pull
 Requests never conflict, and maintainers consolidate them during release
-preparation.
+preparation. Explicit release-maintenance changes remain governed by their
+applicable release procedures.
 
 A useful Pull Request description normally contains:
 
@@ -514,15 +517,21 @@ A useful Pull Request description normally contains:
 - known limitations, deferred work, or blockers; and
 - a brief AI-assistance disclosure when AI materially produced the change.
 
-Opening a Pull Request is not publication. External PRs should pass the
-repository's applicable CI and review expectations before merge. The project
-currently keeps `main` unprotected and does not require a mandatory GitHub
-approval count while there is only one regular maintainer; stricter enforcement
-can be introduced when actual contributor volume justifies it.
+Opening a Pull Request is not publication; accepted integration into `main` is.
+A Pull Request is ready to merge only when `protos-pr-exhaustive` is green for a
+candidate that is current with `main`; a stale branch must be updated and
+revalidated. External Pull Requests also need appropriate substantive review.
+Ordinary maintainer Pull Requests do not require a mandatory second approver.
+
+The approved enforcement model is GitHub branch protection on `main` requiring a
+Pull Request and the strict `protos-pr-exhaustive` status check. The maintainer
+activates it after the workflow is published and its genuine PR check has been
+observed; until then the policy above applies even where GitHub does not yet
+enforce it.
 
 Contributions are evaluated on correctness, coherence, reviewability, evidence,
-and maintainability, not on whether the project used the maintainer direct-publish
-path or the contributor PR path.
+and maintainability, not on whether the author is a maintainer or an external
+contributor.
 
 ## Licensing
 

@@ -183,7 +183,22 @@ required gate:
 3. inspect the exact diff; 
 4. run applicable static/style/compile checks; 
 5. run the complete focal/affected regression set; and 
-6. run the integrated full suite only when the adaptive policy requires it. 
+6. complete the final local gate and required remote integration validation
+   according to the policy below.
+
+<!-- GITHUB028 LOCAL-EVIDENCE-AND-REMOTE-ACCEPTANCE -->
+For ordinary Pull Request development (the integration boundary defined in
+`AGENTS.md`), local evidence and remote integration acceptance are distinct:
+
+- local evidence is the applicable static checks and the complete focal/affected
+regression set, followed by a final local `make check-all` on the definitive
+candidate; and
+- integration acceptance is the complete remote `FULL` validation of the Pull
+Request candidate by the required `protos-pr-exhaustive` check before merge.
+
+Do not request local `make test` or `make test-all` merely to duplicate that
+mandatory remote gate. Those targets keep their definitions and remain available
+for explicit diagnostics, controlled investigations, and other authorized uses.
 
 Agents MUST NOT repeatedly request the integrated full suite after every small 
 intermediate edit. A failed earlier gate stops progression to a more expensive 
@@ -320,6 +335,14 @@ the conservative affected dependency closure. A library outside that closure is
 Unrestricted `mvn test` is not the canonical integrated command. Existing Java
 parallel/serial, Native Image and compilerability obligations remain independent;
 `check-truffle-compilation` remains an explicit audit, never an implicit functional gate.
+
+The adaptive selector continues to govern local and non-PR callers (for example
+post-merge push validation). Its impact-aware profiles never weaken the mandatory
+exhaustive remote PR gate: every `pull_request` execution selects `FULL`, and the
+aggregate independently rejects non-`FULL` evidence for Pull Requests. For
+ordinary PR development, the integrated validation an impact profile would
+otherwise require locally is discharged by that remote gate, not by a local
+`make test`/`make test-all`.
 
 Follow **Interactive validation handoff** from cheapest evidence to required
 integrated validation. Accumulate focal evidence and do not repeatedly request
