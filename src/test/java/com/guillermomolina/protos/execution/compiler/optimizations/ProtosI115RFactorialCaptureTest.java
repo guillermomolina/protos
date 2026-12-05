@@ -446,7 +446,9 @@ final class ProtosI115RFactorialCaptureTest {
              * inline body computes '*' and stores result into its local.
              */
             int bind = indexStartingWith(names, "c.CopySuppliedArguments");
-            assertTrue(bind == 1, "Missing parameter binding: " + names);
+            assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
+                    names.toString());
+            assertTrue(bind == 2, "Missing parameter binding: " + names);
             assertTrue(indexStartingWith(names, "c.CreateCell") < 0, names.toString());
             for (String required : List.of(
                     "c.RichCompareGt", "c.RequireCanonicalBooleanResult", "c.NumberMultiply")) {
@@ -1104,7 +1106,9 @@ final class ProtosI115RFactorialCaptureTest {
         int bind = indexStartingWith(names, "c.LoadSuppliedArgument");
         // n is stored into its native storage: the grouped LOCAL copy, or the
         // cell of a CELL binding when a callback captures it.
-        assertTrue(indexStartingWith(names, "c.CopySuppliedArguments") == 1
+        assertEquals(1, indexStartingWith(names, "c.BindLexicalFrameRange"),
+                names.toString());
+        assertTrue(indexStartingWith(names, "c.CopySuppliedArguments") == 2
                         || (bind >= 0 && names.get(bind + 1).startsWith("c.StoreCell")),
                 "Missing parameter binding: " + names);
         for (String required : List.of(
@@ -1202,7 +1206,9 @@ final class ProtosI115RFactorialCaptureTest {
         assertTrue(names.get(0).startsWith("c.EnterRoot"), "factorial prologue: " + names);
         // n (supplied position 0) is a LOCAL bound by the grouped copy: the
         // inline ifTrue body shares the frame, so no cell is created.
-        assertTrue(names.get(1).startsWith("c.CopySuppliedArguments"),
+        assertTrue(names.get(1).startsWith("c.BindLexicalFrameRange"),
+                "generated lexical range: " + names);
+        assertTrue(names.get(2).startsWith("c.CopySuppliedArguments"),
                 "supplied n is bound into its native local: " + names);
         assertEquals(0, countStartingWith(names, "c.CreateCell"), names.toString());
 

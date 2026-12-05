@@ -748,7 +748,9 @@ final class ProtosI115HStaticClosureCallTest {
         // n is bound into its native storage: the grouped LOCAL copy (the
         // inline ifTrue body shares the frame), or a CELL store when captured.
         int load = plain.indexOf("c.LoadSuppliedArgument");
-        assertTrue(plain.indexOf("c.CopySuppliedArguments") == 1
+        assertEquals(1, plain.indexOf("c.BindLexicalFrameRange"),
+                plain::toString);
+        assertTrue(plain.indexOf("c.CopySuppliedArguments") == 2
                         || (load >= 0 && plain.get(load + 1).equals("c.StoreCell")),
                 plain::toString);
         int compare = plain.indexOf(comparison);

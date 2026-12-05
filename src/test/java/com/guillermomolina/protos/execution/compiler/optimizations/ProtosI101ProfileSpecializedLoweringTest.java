@@ -1424,10 +1424,11 @@ final class ProtosI101ProfileSpecializedLoweringTest {
 
                             BytecodeLocal[] locals = new BytecodeLocal[names.length];
                             for (int index = 0; index < names.length; index++) {
-                                locals[index] = builder.createLocal(names[index], null);
+                                locals[index] = builder.createLocal(names[index], Boolean.TRUE);
                             }
                             builder.beginBlock();
 
+                            builder.emitBindLexicalFrameRange(locals);
                             builder.emitCopySuppliedArguments(locals);
 
                             builder.beginReturn();

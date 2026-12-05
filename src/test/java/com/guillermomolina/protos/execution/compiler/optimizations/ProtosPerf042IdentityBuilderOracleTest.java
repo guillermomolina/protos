@@ -127,6 +127,7 @@ final class ProtosPerf042IdentityBuilderOracleTest {
             assertEquals(
                     List.of(
                             "c.EnterRoot",
+                            "c.BindLexicalFrameRange",
                             "c.CopySuppliedArguments",
                             "load.local",
                             "c.EpilogForReturn",

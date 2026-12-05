@@ -217,10 +217,12 @@ final class ProtosI101BLocalBindingBuilderOracleTest {
                             builder.beginSourceSection(bodyStart, bodyLength);
                             builder.beginRoot();
 
-                            BytecodeLocal x = builder.createLocal("x", null);
+                            BytecodeLocal x = builder.createLocal("x", Boolean.TRUE);
                             BytecodeLocal sequenceResult =
                                     builder.createLocal("sequenceResult", null);
                             builder.beginBlock();
+                            builder.emitBindLexicalFrameRange(
+                                    new BytecodeLocal[] {x});
 
                             builder.beginSourceSection(creationStart, "x: 1".length());
                             builder.beginTag(StandardTags.StatementTag.class, StandardTags.ExpressionTag.class);
@@ -272,8 +274,10 @@ final class ProtosI101BLocalBindingBuilderOracleTest {
                             builder.beginSourceSection(bodyStart, bodyLength);
                             builder.beginRoot();
 
-                            BytecodeLocal x = builder.createLocal("x", null);
+                            BytecodeLocal x = builder.createLocal("x", Boolean.TRUE);
                             builder.beginBlock();
+                            builder.emitBindLexicalFrameRange(
+                                    new BytecodeLocal[] {x});
 
                             builder.beginSourceSection(creationStart, "x: 1".length());
                             builder.beginTag(StandardTags.StatementTag.class, StandardTags.ExpressionTag.class);

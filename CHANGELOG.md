@@ -8,6 +8,11 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.286-SNAPSHOT
+
+- **PERF057.** Align independent Bytecode DSL builder oracles with generated lexical ranges: mark semantic locals and bind their generated range before local initialization or supplied-argument copying.
+- Update identity, static Closure call, method-call convergence and factorial bytecode expectations to include `BindLexicalFrameRange` before parameter binding.
+
 ## 0.4.285-SNAPSHOT
 
 - **PERF057.** Replace manually constructed lexical accessors during Bytecode DSL lowering with generated local ranges. Keep immutable semantic binding layouts separate from physical accessors, publish the physical range once per nonempty Closure root, and pass separate generated parameter and own-local ranges to context-observing inline callbacks while preserving prepared callback-plan reuse.

@@ -438,11 +438,13 @@ final class ProtosI101CIndependentBuilderReferenceTest {
                             // The receiver is a real Closure parameter.
                             BytecodeLocal identity =
                                     builder.createLocal(
-                                            "identity", null);
+                                            "identity", Boolean.TRUE);
                             builder.beginBlock();
 
                             // I115: grouped parameter copy directly initializes the
                             // native local without a separate load/store sequence.
+                            builder.emitBindLexicalFrameRange(
+                                    new BytecodeLocal[] {identity});
                             builder.emitCopySuppliedArguments(
                                     new BytecodeLocal[] {identity});
 

@@ -150,6 +150,7 @@ final class ProtosI115H7MethodCallConvergenceTest {
      */
     private static final List<String> IDENTITY_DSL = List.of(
             "c.EnterRoot",
+            "c.BindLexicalFrameRange",
             "c.CopySuppliedArguments",
             "load.local",
             "c.EpilogForReturn",
