@@ -70,14 +70,15 @@ public final class ProtosStandaloneHostedExecution {
      * retained recursive benchmark drivers) runs inline in its source root with no callback
      * CallTarget; other structured invocations and non-eligible callbacks still add their roots.
      * With those artificial per-level root multipliers removed, PERF025-C2D adopts a conservative
-     * fixed 16 MiB budget for the retained 10,000-deep drivers; it is not a claimed minimum. The
+     * fixed 16 MiB budget for the retained 10,000-deep drivers; it is not a claimed minimum.
+     * Temporarily, the budget is 64 MiB to accommodate host stack usage during warmup. The
      * guest carriers that own this budget (the CLI and the Test Tool) never depend on the ambient
      * stack size of whichever thread happens to call in. Since PERF025-F1 (PLAT046 Candidate B) a
      * {@link ProtosStandaloneHostedSession}, and therefore {@link #executeFile}, instead runs guest
      * work on the calling thread. The budget remains a stable, recorded part of this reference
      * runtime's execution identity; see {@code protos/benchmarks/README.md}.
      */
-    public static final long GUEST_CALL_STACK_SIZE_BYTES = 16L * 1024 * 1024;
+    public static final long GUEST_CALL_STACK_SIZE_BYTES = 64L * 1024 * 1024;
 
     private ProtosStandaloneHostedExecution() {}
 
