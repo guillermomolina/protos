@@ -18,7 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosStringValue;
-import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
@@ -81,15 +81,11 @@ abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
             LocalAccessor commitDestination, boolean commitToCell, SourceSection assignmentSection,
             ProtosStringValue left, ProtosStringValue right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
+            @Shared("concat") @Cached TruffleString.ConcatNode concat,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
-                outcome, commitDestination, commitToCell, assignmentSection, concatenate(left, right), frame, bytecode);
-    }
-
-    @TruffleBoundary
-    private static ProtosStringValue concatenate(
-            ProtosStringValue left, ProtosStringValue right) {
-        return ProtosStringValue.concatenateForRuntime(left, right);
+                outcome, commitDestination, commitToCell, assignmentSection,
+                ProtosStringValue.concatenateForRuntime(left, right, concat), frame, bytecode);
     }
 
     @Fallback
@@ -105,6 +101,7 @@ abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
             @Bind Node node,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
+            @Shared("concat") @Cached TruffleString.ConcatNode concat,
             @Cached ProtosNumericOverloadNode overload,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         if (selection.execute(frame, SELECTOR, left)) {
@@ -112,7 +109,7 @@ abstract class ProtosNumberAddNode extends ProtosNumberAddFastPathsBase {
                     && right instanceof ProtosStringValue stringRight) {
                 return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
                         outcome, commitDestination, commitToCell, assignmentSection,
-                        concatenate(stringLeft, stringRight), frame, bytecode);
+                        ProtosStringValue.concatenateForRuntime(stringLeft, stringRight, concat), frame, bytecode);
             }
             return ProtosBytecodeRootNode.StoreAndTestContinuation.storeResultAndCommit(
                     outcome, commitDestination, commitToCell, assignmentSection,

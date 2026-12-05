@@ -55,6 +55,22 @@ import org.junit.jupiter.api.Test;
 final class ProtosI115StringAdditionTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final Path OUTPUT = Path.of("target", "i115-string-addition");
+    @Test
+    void mixedWidthAdditionSurvivesGenericSiteAndMatchesNativeInvocation() {
+        assertTrue(evalBoolean("""
+                add: (a, b) => { a + b }
+                custom: { combine: (b) => "custom" }
+                overridden: { ...custom.alias("combine", "+") }
+                first: add(1, 2)
+                second: add(overridden, null)
+                text: add("Aé水", "😀e\\u{301}")
+                ok: (first == 3) && (second === "custom")
+                ok = ok && (text === "Aé水😀e\\u{301}")
+                ok = ok && (text === "Aé水".concat("😀e\\u{301}"))
+                ok && ((text + "!")[6] === "!")
+                """));
+    }
+
     private static final String TRACE = "trace: { value: 0 }\n"
             + "step: (digit, value) => {\n"
             + "    trace.value = trace.value * 10 + digit\n"
@@ -679,6 +695,55 @@ final class ProtosI115StringAdditionTest {
                 assertEquals(6, afters[0], "the work after each operation runs once" + label);
             }
             string.assignLocalSlot("+", standardPlus);
+        });
+    }
+
+    @Test
+    void mutableStringSelectionsInvalidateIndexedAndEqualityAdmission() throws Exception {
+        withEnteredContext(() -> {
+            ProtosPrelude canonical = new ProtosCoreBootstrap().bootstrap(CORE);
+            ProtosObjectValue string = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            for (Map.Entry<String, Object> slot : canonical.stringPrototype().localSlotsSnapshot().entrySet()) {
+                string.createLocalSlot(slot.getKey(), slot.getValue());
+            }
+            ProtosObjectValue bindings = new ProtosObjectValue(canonical.contextPrototype());
+            for (Map.Entry<String, Object> binding : canonical.bindings().localSlotsSnapshot().entrySet()) {
+                bindings.createLocalSlot(binding.getKey(), binding.getKey().equals("String") ? string : binding.getValue());
+            }
+            bindings.freeze();
+            ProtosClosureValue equal = (ProtosClosureValue) ProtosObjectValue.rootObject().readLocalSlot("==").orElseThrow();
+            ProtosPrelude mutable = new ProtosPrelude(bindings, canonical.contextPrototype(),
+                    null, null, null, null, null, null, Map.of(), List.of(), Map.of(),
+                    null, null, null, null, null, null, null, null, equal, null);
+            ProtosActivation module = mutable.newModuleActivation();
+            ProtosClosureValue read = closure("(value, index) => { value[index] }", module);
+            ProtosClosureValue length = closure("value => { value.size() }", module);
+            ProtosClosureValue equality = closure("(a, b) => { a == b }", module);
+            ProtosStringValue text = text("A😀e\u0301");
+            Object standardAt = string.readLocalSlot("at").orElseThrow();
+            Object standardSize = string.readLocalSlot("size").orElseThrow();
+            int[] calls = {0};
+            for (int round = 0; round < 4; round++) {
+                assertEquals("😀", stringOf(call(read, module, text, 1L)));
+                assertEquals(4L, call(length, module, text));
+                assertEquals(Boolean.TRUE, call(equality, module, text, text.copyForRuntime()));
+                string.assignLocalSlot("at", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    calls[0]++;
+                    return text("custom");
+                }));
+                string.assignLocalSlot("size", ProtosClosureValue.nativeClosure((activation, supplied) -> 99L));
+                string.createLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> false));
+                assertEquals("custom", stringOf(call(read, module, text, 1L)));
+                assertEquals(99L, call(length, module, text));
+                assertEquals(Boolean.FALSE, call(equality, module, text, text.copyForRuntime()));
+                string.assignLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> true));
+                assertEquals(Boolean.TRUE, call(equality, module, text, 0L));
+                string.assignLocalSlot("at", standardAt);
+                string.assignLocalSlot("size", standardSize);
+                string.removeLocalSlot("==");
+                assertEquals(Boolean.FALSE, call(equality, module, text, 0L));
+                assertEquals(round + 1, calls[0]);
+            }
         });
     }
 

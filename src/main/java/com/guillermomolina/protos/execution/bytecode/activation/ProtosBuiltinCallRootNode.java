@@ -30,6 +30,8 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
 import com.oracle.truffle.api.nodes.RootNode;
+import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
 import java.util.List;
 import java.util.Objects;
 
@@ -55,11 +57,33 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
     private final ProtosNativeClosureBody body;
+    @Child private TruffleString.CodePointLengthNode stringLength;
+    @Child private TruffleString.SubstringNode stringSubstring;
+    @Child private TruffleString.ConcatNode stringConcat;
+    @Child private TruffleStringBuilder.AppendStringNode stringAppend;
+    @Child private TruffleStringBuilder.ToStringNode stringFinish;
+    @Child private TruffleString.HashCodeNode stringHash;
     @Child private IndirectCallNode structuredCall = IndirectCallNode.create();
 
     ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosNativeClosureBody body) {
         super(language);
         this.body = Objects.requireNonNull(body, "body");
+        if (ProtosStandardStringProtocol.isSizeBody(body) || ProtosStandardStringProtocol.isAtBody(body)) {
+            stringLength = TruffleString.CodePointLengthNode.create();
+        }
+        if (ProtosStandardStringProtocol.isAtBody(body)) {
+            stringSubstring = TruffleString.SubstringNode.create();
+        }
+        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
+            stringConcat = TruffleString.ConcatNode.create();
+        }
+        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
+            stringAppend = TruffleStringBuilder.AppendStringNode.create();
+            stringFinish = TruffleStringBuilder.ToStringNode.create();
+        }
+        if (ProtosStandardHashSupport.isStringHashBody(body)) {
+            stringHash = TruffleString.HashCodeNode.create();
+        }
     }
 
     @Override
@@ -161,6 +185,29 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                         activation,
                         structured);
 
+        }
+        // String kernels consume positional storage, never shared host collection views.
+        if (ProtosStandardStringProtocol.isSizeBody(body)) {
+            return ProtosStandardStringProtocol.size(
+                    activation, activation.suppliedArgumentCountForRuntime(), stringLength);
+        }
+        if (ProtosStandardStringProtocol.isAtBody(body)) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return ProtosStandardStringProtocol.at(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    stringLength, stringSubstring);
+        }
+        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return ProtosStandardStringProtocol.concatenate(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null, stringConcat);
+        }
+        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
+            return ProtosStandardStringProtocol.concatenateAll(activation, activation.suppliedArgumentArrayForRuntime(), stringAppend, stringFinish);
+        }
+        if (ProtosStandardHashSupport.isStringHashBody(body)) {
+            return ProtosStandardHashSupport.executeStringHash(
+                    activation, activation.suppliedArgumentCountForRuntime(), stringHash);
         }
         List<?> supplied = activation.suppliedArgumentsForRuntime();
         if (body instanceof ProtosSuspensionCapableNativeClosureBody suspensionCapable

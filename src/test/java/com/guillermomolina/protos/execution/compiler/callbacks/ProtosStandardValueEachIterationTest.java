@@ -52,6 +52,25 @@ import org.junit.jupiter.api.Test;
 
 /** Real guest calls through the hosted Bytecode DSL and its resumable structured loop. */
 final class ProtosStandardValueEachIterationTest {
+    @Test
+    void mixedWidthStringSuspensionRetainsScalarPosition() throws Exception {
+        inContext(() -> {
+            Module module = new Module(null);
+            ProtosFutureValue gate = module.future();
+            module.bind("gate", gate);
+            Object receiver = module.run("text: \"Aé水😀e\\u{301}\"\ntext");
+            ProtosTask task = module.start("text.each(n => { hook(n); gate.value(); hook(n) })", null);
+            assertTrue(module.domain.dispatchOne());
+            assertEquals(ProtosTask.State.SUSPENDED, task.state());
+            assertEquals(List.of("A"), module.observed());
+            assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation));
+            assertTrue(module.domain.dispatchOne());
+            assertEquals(ProtosTask.State.COMPLETED, task.state());
+            assertSame(receiver, task.result().orElseThrow());
+            assertEquals(List.of("A", "A", "é", "é", "水", "水", "😀", "😀", "e", "e", "\u0301", "\u0301"), module.observed());
+        });
+    }
+
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
@@ -68,10 +87,16 @@ final class ProtosStandardValueEachIterationTest {
     @Test
     void combiningAndFamilyEmojiScalarsUseTheStructuredLoop() throws Exception {
         inContext(() -> {
-            List<String> inputs = List.of("\"e\\u{301}\"", "\"👨‍👩‍👧‍👦\"");
+            List<String> inputs = List.of(
+                    "\"e\\u{301}\"",
+                    "\"👨‍👩‍👧‍👦\"",
+                    "\"\"",
+                    "\"abc\"",
+                    "\"Aé水😀\"");
             List<List<String>> expected = List.of(
                     List.of("e", "\u0301"),
-                    List.of("👨", "\u200D", "👩", "\u200D", "👧", "\u200D", "👦"));
+                    List.of("👨", "\u200D", "👩", "\u200D", "👧", "\u200D", "👦"),
+                    List.of(), List.of("a", "b", "c"), List.of("A", "é", "水", "😀"));
             for (int input = 0; input < inputs.size(); input++) {
                 Module module = new Module(null);
                 Object receiver = module.run("text: " + inputs.get(input) + "\ntext");
@@ -83,7 +108,11 @@ final class ProtosStandardValueEachIterationTest {
                     ProtosStringValue scalar = assertInstanceOf(ProtosStringValue.class, value);
                     assertEquals(1, scalar.scalarCountForRuntime());
                 }
-                assertTrue(module.sawStructuredLoop);
+                if (expected.get(input).isEmpty()) {
+                    assertFalse(module.sawStructuredLoop);
+                } else {
+                    assertTrue(module.sawStructuredLoop);
+                }
             }
         });
     }

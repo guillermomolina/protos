@@ -18,6 +18,10 @@
 package com.guillermomolina.protos.runtime;
 
 import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.strings.TruffleStringBuilderUTF32;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
 
@@ -26,20 +30,19 @@ import java.util.Objects;
 
 @ExportLibrary(InteropLibrary.class)
 public final class ProtosStringValue implements ProtosRepresentedValue {
-    private final String value;
-    private final int scalarCount;
+    /** Logical encoding of every validated guest String representation. */
+    public static final TruffleString.Encoding UTF_32 = TruffleString.Encoding.UTF_32;
+    private final TruffleString text;
 
     /**
      * Forms a semantic String from arbitrary host text.
      *
      * <p>This is the validating ingress boundary: the complete host representation is checked for
-     * the Unicode-scalar-sequence invariant while its semantic scalar count is derived in the same
-     * traversal.
+     * the Unicode-scalar-sequence invariant before transcoding.
      */
     public ProtosStringValue(String value) {
         Objects.requireNonNull(value, "value");
 
-        int count = 0;
         for (int index = 0; index < value.length(); index++) {
             char current = value.charAt(index);
             if (Character.isHighSurrogate(current)) {
@@ -53,78 +56,94 @@ public final class ProtosStringValue implements ProtosRepresentedValue {
                 throw new IllegalArgumentException(
                         "String value contains an unpaired low surrogate");
             }
-            count++;
         }
 
-        this.value = value;
-        this.scalarCount = count;
+        this.text = TruffleString.fromJavaStringUncached(value, UTF_32);
     }
 
-    private ProtosStringValue(String value, int scalarCount) {
-        this.value = Objects.requireNonNull(value, "value");
-        if (scalarCount < 0) {
-            throw new IllegalArgumentException("scalarCount must be non-negative");
-        }
-        this.scalarCount = scalarCount;
+    /** Only scalar-preserving operations on existing validated text may enter here. */
+    private ProtosStringValue(TruffleString text) {
+        this.text = Objects.requireNonNull(text, "text");
+    }
+
+    /** Returns the immutable canonical text without transcoding or copying. */
+    public TruffleString textForRuntime() {
+        return text;
     }
 
     public String value() {
-        return value;
+        return text.toJavaStringUncached();
     }
 
     public int scalarCountForRuntime() {
-        return scalarCount;
+        return scalarCountForRuntime(TruffleString.CodePointLengthNode.getUncached());
+    }
+
+    public int scalarCountForRuntime(TruffleString.CodePointLengthNode lengthNode) {
+        return lengthNode.execute(text, UTF_32);
     }
 
     public ProtosStringValue copyForRuntime() {
-        return new ProtosStringValue(value, scalarCount);
+        return new ProtosStringValue(text);
     }
 
     public ProtosStringValue scalarAtForRuntime(int wanted) {
-        if (wanted < 0 || wanted >= scalarCount) {
+        if (wanted < 0 || wanted >= scalarCountForRuntime()) {
             return null;
         }
 
-        int index = 0;
-        for (int start = 0; start < value.length(); ) {
-            int codePoint = value.codePointAt(start);
-            int end = start + Character.charCount(codePoint);
-            if (index == wanted) {
-                return new ProtosStringValue(value.substring(start, end), 1);
-            }
-            index++;
-            start = end;
-        }
+        return scalarAtForRuntime(wanted, TruffleString.SubstringNode.getUncached());
+    }
 
-        throw new IllegalStateException("cached String scalar count disagrees with value");
+    /** Extracts one scalar at an already bounds-validated physical index. */
+    public ProtosStringValue scalarAtForRuntime(int wanted, TruffleString.SubstringNode substringNode) {
+        return new ProtosStringValue(substringNode.execute(text, wanted, 1, UTF_32, false));
     }
 
     public static ProtosStringValue concatenateForRuntime(
             ProtosStringValue left, ProtosStringValue right) {
-        Objects.requireNonNull(left, "left");
-        Objects.requireNonNull(right, "right");
+        return concatenateForRuntime(left, right, TruffleString.ConcatNode.getUncached());
+    }
 
-        String result = left.value + right.value;
-        int resultScalarCount = Math.addExact(left.scalarCount, right.scalarCount);
-        return new ProtosStringValue(result, resultScalarCount);
+    public static ProtosStringValue concatenateForRuntime(
+            ProtosStringValue left, ProtosStringValue right, TruffleString.ConcatNode concatNode) {
+        return new ProtosStringValue(concatNode.execute(left.text, right.text, UTF_32, false));
     }
 
     public static ProtosStringValue concatenateAllForRuntime(
             ProtosStringValue receiver, List<?> supplied) {
+        return concatenateAllForRuntime(receiver, supplied,
+                TruffleStringBuilder.AppendStringNode.getUncached(),
+                TruffleStringBuilder.ToStringNode.getUncached());
+    }
+
+    public static ProtosStringValue concatenateAllForRuntime(
+            ProtosStringValue receiver, List<?> supplied,
+            TruffleStringBuilder.AppendStringNode appendNode,
+            TruffleStringBuilder.ToStringNode toStringNode) {
+        Objects.requireNonNull(receiver, "receiver");
+        Objects.requireNonNull(supplied, "supplied");
+        return concatenateAllForRuntime(receiver, supplied.toArray(), appendNode, toStringNode);
+    }
+
+    /** Positional invocation storage keeps host collection implementations out of executable kernels. */
+    public static ProtosStringValue concatenateAllForRuntime(
+            ProtosStringValue receiver, Object[] supplied,
+            TruffleStringBuilder.AppendStringNode appendNode,
+            TruffleStringBuilder.ToStringNode toStringNode) {
         Objects.requireNonNull(receiver, "receiver");
         Objects.requireNonNull(supplied, "supplied");
 
-        StringBuilder result = new StringBuilder(receiver.value);
-        int resultScalarCount = receiver.scalarCount;
+        TruffleStringBuilderUTF32 result = TruffleStringBuilder.createUTF32();
+        appendNode.execute(result, receiver.text);
         for (Object value : supplied) {
             if (!(value instanceof ProtosStringValue string)) {
                 throw new IllegalArgumentException(
                         "String concatenation requires ProtosStringValue arguments");
             }
-            result.append(string.value);
-            resultScalarCount = Math.addExact(resultScalarCount, string.scalarCount);
+            appendNode.execute(result, string.text);
         }
-        return new ProtosStringValue(result.toString(), resultScalarCount);
+        return new ProtosStringValue(toStringNode.execute(result));
     }
 
     @Override
@@ -138,12 +157,17 @@ public final class ProtosStringValue implements ProtosRepresentedValue {
     }
 
     @ExportMessage
-    String asString() {
-        return value;
+    String asString(@Cached TruffleString.ToJavaStringNode toJavaStringNode) {
+        return toJavaStringNode.execute(text);
+    }
+
+    @ExportMessage
+    TruffleString asTruffleString() {
+        return text;
     }
 
     @ExportMessage
     String toDisplayString(@SuppressWarnings("unused") boolean allowSideEffects) {
-        return value;
+        return value();
     }
 }

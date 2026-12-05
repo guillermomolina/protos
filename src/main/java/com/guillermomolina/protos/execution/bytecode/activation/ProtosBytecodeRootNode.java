@@ -41,6 +41,8 @@ import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.Prepare
 import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.PreparedLoopCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIndexedEachCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedLocalEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedValueEachCall;
+import com.oracle.truffle.api.strings.TruffleString;
 import com.guillermomolina.protos.execution.ProtosStructuredMapUpdateCalls.PreparedMapInitialDefinition;
 import com.guillermomolina.protos.execution.ProtosFrameLocalBindings.ResolvedLexicalWriteTarget;
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -3664,6 +3666,24 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class BinarySubscript {
         static final String SELECTOR = "at";
 
+        @Specialization(guards = "stringSelection.execute(frame, SELECTOR, string)", limit = "1")
+        public static boolean doString(LocalAccessor outcome, ProtosStringValue string, long index,
+                @Bind VirtualFrame frame,
+                @Cached ProtosNumericSelectionNode stringSelection,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Cached TruffleString.SubstringNode substring,
+                @Bind Node inliningTarget,
+                @Shared("indexError") @Cached InlinedBranchProfile errorProfile,
+                @Bind BytecodeNode bytecode) {
+            int size = string.scalarCountForRuntime(length);
+            if (Long.compareUnsigned(index, size) >= 0) {
+                errorProfile.enter(inliningTarget);
+                throw indexedError(frame);
+            }
+            outcome.setObject(bytecode, frame, string.scalarAtForRuntime((int) index, substring));
+            return false;
+        }
+
         @Specialization(guards = {"array.hasLongStorageForRuntime()",
                 "selection.execute(frame, SELECTOR, array)"})
         public static boolean doLongStorage(
@@ -3843,6 +3863,18 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         abstract boolean executeLong(VirtualFrame frame, LocalAccessor outcome, Object receiver,
                 long index, ProtosBytecodeRootNode root, BytecodeNode bytecode);
+
+        @Specialization(guards = "stringSelection.execute(frame, SELECTOR, string)", limit = "1")
+        static boolean doString(VirtualFrame frame, LocalAccessor outcome, ProtosStringValue string, long index,
+                ProtosBytecodeRootNode root, BytecodeNode bytecode,
+                @Cached ProtosNumericSelectionNode stringSelection,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Cached TruffleString.SubstringNode substring,
+                @Bind Node inliningTarget,
+                @Shared("indexError") @Cached InlinedBranchProfile errorProfile) {
+            return BinarySubscript.doString(outcome, string, index, frame,
+                    stringSelection, length, substring, inliningTarget, errorProfile, bytecode);
+        }
 
         @Specialization(guards = {"array.hasLongStorageForRuntime()",
                 "selection.execute(frame, SELECTOR, array)"})
@@ -4612,6 +4644,31 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class GetLen {
         static final String SELECTOR = "size";
 
+        @Specialization(guards = "stringSelection.execute(frame, SELECTOR, string)", limit = "1")
+        public static boolean doString(LocalAccessor outcome, ProtosStringValue string,
+                @Bind VirtualFrame frame,
+                @Shared("stringSelection") @Cached ProtosNumericSelectionNode stringSelection,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Bind BytecodeNode bytecode) {
+            outcome.setLong(bytecode, frame, string.scalarCountForRuntime(length));
+            return false;
+        }
+
+        @Specialization(
+                guards = "!stringSelection.execute(frame, SELECTOR, string)",
+                limit = "1")
+        @InliningCutoff
+        public static boolean doNonStandardString(
+                LocalAccessor outcome,
+                ProtosStringValue string,
+                @Bind VirtualFrame frame,
+                @Bind ProtosBytecodeRootNode root,
+                @Shared("stringSelection") @Cached ProtosNumericSelectionNode stringSelection,
+                @Shared("selectedCall") @Cached ProtosFunctionCallDispatchers.CallNode call,
+                @Bind BytecodeNode bytecode) {
+            return doSelected(outcome, string, frame, root, call, bytecode);
+        }
+
         @Specialization(guards = "selection.execute(frame, SELECTOR, array)")
         public static boolean doArray(
                 LocalAccessor outcome,
@@ -4642,7 +4699,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 Object receiver,
                 @Bind VirtualFrame frame,
                 @Bind ProtosBytecodeRootNode root,
-                @Cached ProtosFunctionCallDispatchers.CallNode call,
+                @Shared("selectedCall") @Cached ProtosFunctionCallDispatchers.CallNode call,
                 @Bind BytecodeNode bytecode) {
             return StoreAndTestContinuation.storeResult(
                     outcome, invokeSelectedIndexed(
@@ -5249,6 +5306,13 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation
     @ConstantOperand(type = boolean.class, name = "negated")
     public static final class Identity {
+        @Specialization
+        public static Object strings(boolean negated, ProtosStringValue left, ProtosStringValue right,
+                @Cached TruffleString.EqualNode equal) {
+            return equal.execute(left.textForRuntime(), right.textForRuntime(), ProtosStringValue.UTF_32) != negated
+                    ? Boolean.TRUE : Boolean.FALSE;
+        }
+
         @Specialization
         public static Object perform(boolean negated, Object left, Object right) {
             return ProtosIdentity.identical(left, right) != negated
@@ -6917,7 +6981,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation
     public static final class PrepareStructuredLocalEach {
         @Specialization
-        public static Object perform(StructuredNativeInvocation prepared) {
+        public static Object perform(StructuredNativeInvocation prepared,
+                @Cached TruffleString.CodePointLengthNode length) {
             if (prepared.isStructuredArrayEach()) {
                 return prepared.prepareStructuredArrayEach();
             }
@@ -6925,7 +6990,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 return prepared.prepareStructuredBytesEach();
             }
             if (prepared.isStructuredStringEach()) {
-                return prepared.prepareStructuredStringEach();
+                return prepared.prepareStructuredStringEach(length);
             }
             if (prepared.isStructuredVectorEach()) {
                 return prepared.prepareStructuredVectorEach();
@@ -7094,6 +7159,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation
     @ConstantOperand(type = ProtosStructuredPhase.class, name = "phase")
     public static final class StructuredPrepareChildCall {
+        @Specialization(guards = "prepared.isString()")
+        public static ProtosCallRequest stringEach(ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared, @Cached TruffleString.SubstringNode substring) {
+            return prepared.prepareCurrent(substring);
+        }
+
         @Specialization
         public static ProtosCallRequest loop(
                 ProtosStructuredPhase phase,
@@ -7354,6 +7425,24 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = ProtosStructuredPhase.class, name = "phase")
     @ConstantOperand(type = LocalAccessor.class, name = "result")
     public static final class StructuredTryStandardKeyOperation {
+        @Specialization
+        public static boolean doString(ProtosStructuredPhase phase, LocalAccessor result,
+                ProtosStringValue receiver, Object argument, ProtosActivation caller,
+                @Bind VirtualFrame frame, @Bind BytecodeNode bytecode,
+                @Shared("selection") @Cached StandardKeySelectionNode selection,
+                @Cached TruffleString.HashCodeNode hash, @Cached TruffleString.EqualNode equal) {
+            if (!selection.execute(selector(phase), receiver, caller.preludeOrNullForRuntime())) {
+                return false;
+            }
+            if (phase == ProtosStructuredPhase.HASH) {
+                result.setLong(bytecode, frame, ProtosStandardHashSupport.stringHash(receiver, hash));
+            } else {
+                result.setBoolean(bytecode, frame, argument instanceof ProtosStringValue string
+                        && equal.execute(receiver.textForRuntime(), string.textForRuntime(), ProtosStringValue.UTF_32));
+            }
+            return true;
+        }
+
         /* A SmallInteger key: its standard hash is the key itself. */
         @Specialization
         public static boolean doLong(
@@ -7410,7 +7499,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         /*
          * Every other key representation. An admitted hash is computed by the
          * helper of the standard body the admission proved for the key's
-         * domain; an admitted equality is the standard Number equality.
+         * domain; an admitted equality uses that domain's shared equality kernel.
          */
         @Specialization
         public static boolean doOther(
@@ -7679,9 +7768,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         receiver, behavior, home, prelude);
             }
             return ProtosRichCompareEqNode.SELECTOR.equals(selector)
-                    && ProtosNumericValueSupport.isCurrentNumber(receiver)
-                    && ProtosStandardNumberEqualityProtocol.isCanonicalStandardEqualitySelection(
-                            behavior, home, prelude);
+                    && (ProtosNumericSelectionNode.standardStringEquality(receiver, behavior, home, prelude)
+                        || (ProtosNumericValueSupport.isCurrentNumber(receiver)
+                            && ProtosStandardNumberEqualityProtocol.isCanonicalStandardEqualitySelection(
+                                    behavior, home, prelude)));
         }
 
         /*

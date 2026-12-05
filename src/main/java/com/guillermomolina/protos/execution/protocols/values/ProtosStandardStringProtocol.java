@@ -27,8 +27,24 @@ import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import java.util.List;
 import java.util.Objects;
+import com.oracle.truffle.api.strings.TruffleString;
+import com.oracle.truffle.api.strings.TruffleStringBuilder;
 
 public final class ProtosStandardStringProtocol {
+    private static final ProtosNativeClosureBody STANDARD_SIZE_BODY =
+            (activation, supplied) -> size(activation, supplied, TruffleString.CodePointLengthNode.getUncached());
+    private static final ProtosNativeClosureBody STANDARD_AT_BODY =
+            (activation, supplied) -> at(activation, supplied,
+                    TruffleString.CodePointLengthNode.getUncached(), TruffleString.SubstringNode.getUncached());
+    private static final ProtosNativeClosureBody STANDARD_CONCATENATION_BODY =
+            ProtosStandardStringProtocol::concatenate;
+    private static final ProtosNativeClosureBody STANDARD_AGGREGATE_BODY =
+            (activation, supplied) -> concatenateAll(activation, supplied,
+                    TruffleStringBuilder.AppendStringNode.getUncached(),
+                    TruffleStringBuilder.ToStringNode.getUncached());
+    private static final ProtosClosureValue STANDARD_SIZE = ProtosClosureValue.nativeClosure(STANDARD_SIZE_BODY);
+    private static final ProtosClosureValue STANDARD_AT = ProtosClosureValue.nativeClosure(STANDARD_AT_BODY);
+    private static final ProtosClosureValue STANDARD_AGGREGATE = ProtosClosureValue.nativeClosure(STANDARD_AGGREGATE_BODY);
     private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
             ProtosStandardStringProtocol::each;
     private static final ProtosClosureValue STANDARD_EACH =
@@ -46,19 +62,13 @@ public final class ProtosStandardStringProtocol {
         throw new IllegalStateException("standard String.each requires structured dispatch");
     }
 
-    /*
-     * I115: the standard String '+' behavior is one shared constant, like
-     * the standard Array indexed behaviors, so the Bytecode DSL addition
-     * admission can execute String concatenation directly only when the
-     * behavior actually selected on the receiver is exactly this one.
-     */
     private static final ProtosClosureValue STANDARD_CONCATENATION =
-            ProtosClosureValue.nativeClosure(ProtosStandardStringProtocol::concatenate);
+            ProtosClosureValue.nativeClosure(STANDARD_CONCATENATION_BODY);
 
     private ProtosStandardStringProtocol() {}
 
     /**
-     * I115: whether {@code behavior} is exactly the standard String
+     * Whether {@code behavior} is exactly the standard String
      * {@code +} behavior. Identity only: a program-defined, wrapping or
      * otherwise overriding {@code +} is never standard, whatever it does.
      */
@@ -66,15 +76,76 @@ public final class ProtosStandardStringProtocol {
         return behavior == STANDARD_CONCATENATION;
     }
 
+    public static boolean isStandardSizeBehavior(Object behavior) { return behavior == STANDARD_SIZE; }
+    public static boolean isStandardAtBehavior(Object behavior) { return behavior == STANDARD_AT; }
+    static boolean isSizeBody(ProtosNativeClosureBody body) { return body == STANDARD_SIZE_BODY; }
+    static boolean isAtBody(ProtosNativeClosureBody body) { return body == STANDARD_AT_BODY; }
+    static boolean isConcatenationBody(ProtosNativeClosureBody body) { return body == STANDARD_CONCATENATION_BODY; }
+    static boolean isAggregateBody(ProtosNativeClosureBody body) { return body == STANDARD_AGGREGATE_BODY; }
+
+    static Object size(ProtosActivation activation, List<?> supplied, TruffleString.CodePointLengthNode length) {
+        return size(activation, supplied.size(), length);
+    }
+
+    static Object size(ProtosActivation activation, int suppliedCount, TruffleString.CodePointLengthNode length) {
+        ProtosStringValue receiver = requireStringReceiver(activation);
+        requireArity(activation, suppliedCount, 0);
+        return (long) receiver.scalarCountForRuntime(length);
+    }
+
+    static Object at(ProtosActivation activation, List<?> supplied,
+            TruffleString.CodePointLengthNode length, TruffleString.SubstringNode substring) {
+        int count = supplied.size();
+        return at(activation, count, count == 1 ? supplied.get(0) : null, length, substring);
+    }
+
+    /** The transport operand is inspected only after receiver and arity validation. */
+    static Object at(ProtosActivation activation, int suppliedCount, Object argument,
+            TruffleString.CodePointLengthNode length, TruffleString.SubstringNode substring) {
+        ProtosStringValue receiver = requireStringReceiver(activation);
+        requireArity(activation, suppliedCount, 1);
+        long index = requireIndex(activation, argument);
+        if (Long.compareUnsigned(index, receiver.scalarCountForRuntime(length)) >= 0) {
+            throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+        }
+        return receiver.scalarAtForRuntime((int) index, substring);
+    }
+
+    static Object concatenateAll(ProtosActivation activation, List<?> supplied,
+            TruffleStringBuilder.AppendStringNode append, TruffleStringBuilder.ToStringNode finish) {
+        return concatenateAll(activation, supplied.toArray(), append, finish);
+    }
+
+    static Object concatenateAll(ProtosActivation activation, Object[] supplied,
+            TruffleStringBuilder.AppendStringNode append, TruffleStringBuilder.ToStringNode finish) {
+        ProtosStringValue receiver = requireStringReceiver(activation);
+        for (Object value : supplied) {
+            if (!(value instanceof ProtosStringValue)) {
+                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            }
+        }
+        return ProtosStringValue.concatenateAllForRuntime(receiver, supplied, append, finish);
+    }
+
     private static Object concatenate(
             com.guillermomolina.protos.runtime.ProtosActivation activation,
             java.util.List<?> supplied) {
+        return concatenate(activation, supplied, TruffleString.ConcatNode.getUncached());
+    }
+
+    static Object concatenate(ProtosActivation activation, List<?> supplied, TruffleString.ConcatNode concat) {
+        int count = supplied.size();
+        return concatenate(activation, count, count == 1 ? supplied.get(0) : null, concat);
+    }
+
+    /** The transport operand is inspected only after receiver and arity validation. */
+    static Object concatenate(ProtosActivation activation, int suppliedCount, Object argument, TruffleString.ConcatNode concat) {
         ProtosStringValue receiver = requireStringReceiver(activation);
-        requireArity(activation, supplied.size(), 1);
-        if (!(supplied.get(0) instanceof ProtosStringValue right)) {
+        requireArity(activation, suppliedCount, 1);
+        if (!(argument instanceof ProtosStringValue right)) {
             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
         }
-        return ProtosStringValue.concatenateForRuntime(receiver, right);
+        return ProtosStringValue.concatenateForRuntime(receiver, right, concat);
     }
 
     public static void install(ProtosObjectValue stringPrototype) {
@@ -102,51 +173,13 @@ public final class ProtosStandardStringProtocol {
                                     supplied.get(0) instanceof ProtosStringValue);
                         }));
 
-        stringPrototype.createLocalSlot(
-                "size",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosStringValue receiver = requireStringReceiver(activation);
-                            requireArity(activation, supplied.size(), 0);
-                            return ProtosNumericValueSupport.integer(receiver.scalarCountForRuntime());
-                        }));
-
-        stringPrototype.createLocalSlot(
-                "at",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosStringValue receiver = requireStringReceiver(activation);
-                            requireArity(activation, supplied.size(), 1);
-                            int index = requireIntIndex(activation, supplied.get(0));
-                            if (index < 0) {
-                                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-                            }
-                            ProtosStringValue scalar = receiver.scalarAtForRuntime(index);
-                            if (scalar == null) {
-                                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
-                            }
-                            return scalar;
-                        }));
+        stringPrototype.createLocalSlot("size", STANDARD_SIZE);
+        stringPrototype.createLocalSlot("at", STANDARD_AT);
 
         stringPrototype.createLocalSlot("+", STANDARD_CONCATENATION);
         stringPrototype.createLocalSlot("each", STANDARD_EACH);
 
-        stringPrototype.createLocalSlot(
-                "concat",
-                ProtosClosureValue.nativeClosure(
-                        (activation, supplied) -> {
-                            ProtosStringValue receiver = requireStringReceiver(activation);
-
-                            for (Object value : supplied) {
-                                if (!(value instanceof ProtosStringValue)) {
-                                    throw new ProtosSignalException(
-                                            ProtosCoreErrors.newError(activation));
-                                }
-                            }
-
-                            return ProtosStringValue.concatenateAllForRuntime(
-                                    receiver, supplied);
-                        }));
+        stringPrototype.createLocalSlot("concat", STANDARD_AGGREGATE);
     }
 
     private static ProtosStringValue requireStringReceiver(
@@ -166,11 +199,11 @@ public final class ProtosStandardStringProtocol {
         }
     }
 
-    private static int requireIntIndex(
+    private static long requireIndex(
             com.guillermomolina.protos.runtime.ProtosActivation activation,
             Object value) {
-        if (ProtosNumericValueSupport.isIntegerInIntRange(value)) {
-            return ProtosNumericValueSupport.exactInt(value);
+        if (ProtosNumericValueSupport.isIntegerInLongRange(value)) {
+            return ProtosNumericValueSupport.exactLong(value);
         }
         throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
     }

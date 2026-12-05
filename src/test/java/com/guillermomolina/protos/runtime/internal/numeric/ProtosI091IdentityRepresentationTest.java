@@ -114,11 +114,22 @@ final class ProtosI091IdentityRepresentationTest {
     }
 
     @Test
-    void stringIdentityHashIsUnchanged() {
-        ProtosStringValue text = new ProtosStringValue("protos");
-        long expected = (31L << 32) ^ Integer.toUnsignedLong("protos".hashCode());
+    void stringIdentityHashPreservesFamilyAndCanonicalContent() {
+        for (String content : java.util.List.of(
+                "", "protos", "é", "水", "😀", "Aé水😀e\\u0301")) {
+            ProtosStringValue text = new ProtosStringValue(content);
+            ProtosStringValue copy = text.copyForRuntime();
 
-        assertEquals(expected, ProtosIdentity.identityHash(text));
-        assertTrue(ProtosIdentity.identical(text, new ProtosStringValue("protos")));
+            long expected = (31L << 32)
+                    ^ Integer.toUnsignedLong(
+                            text.textForRuntime().hashCodeUncached(
+                                    ProtosStringValue.UTF_32));
+
+            assertEquals(expected, ProtosIdentity.identityHash(text));
+            assertEquals(expected, ProtosIdentity.identityHash(copy));
+            assertTrue(ProtosIdentity.identical(text, copy));
+            assertTrue(ProtosIdentity.identical(
+                    text, new ProtosStringValue(content)));
+        }
     }
 }

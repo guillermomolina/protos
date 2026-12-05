@@ -682,6 +682,9 @@ abstract class ProtosNumericSelectionNode extends Node {
     static boolean standard(String selector, Object receiver, Object behavior,
             ProtosObjectValue home, ProtosPrelude prelude) {
         if ("==".equals(selector)) {
+            if (receiver instanceof ProtosStringValue) {
+                return standardStringEquality(receiver, behavior, home, prelude);
+            }
             // Only a receiver of the standard Number domain selecting the
             // installed Number equality at the Prelude's Number prototype.
             return ProtosNumericValueSupport.isCurrentNumber(receiver)
@@ -689,8 +692,12 @@ abstract class ProtosNumericSelectionNode extends Node {
                             behavior, home, prelude);
         }
         if (receiver instanceof ProtosStringValue) {
-            return "+".equals(selector)
-                    && ProtosStandardStringProtocol.isStandardConcatenationBehavior(behavior);
+            if ("+".equals(selector)) {
+                return ProtosStandardStringProtocol.isStandardConcatenationBehavior(behavior);
+            }
+            return prelude != null && home == prelude.stringPrototype()
+                    && (("size".equals(selector) && ProtosStandardStringProtocol.isStandardSizeBehavior(behavior))
+                        || ("at".equals(selector) && ProtosStandardStringProtocol.isStandardAtBehavior(behavior)));
         }
         if (!(behavior instanceof ProtosClosureValue closure)) {
             return false;
@@ -706,6 +713,15 @@ abstract class ProtosNumericSelectionNode extends Node {
         return ProtosNumericValueSupport.isCurrentFloat(receiver)
                 && ProtosStandardFloatProtocol.canonicalOperationForSelection(
                         closure, home, selector, prelude) != null;
+    }
+
+    /** Shared Object equality proof; callers retain their structural validity protections. */
+    static boolean standardStringEquality(Object receiver, Object behavior,
+            ProtosObjectValue home, ProtosPrelude prelude) {
+        return receiver instanceof ProtosStringValue && prelude != null
+                && home == ProtosObjectValue.rootObject()
+                && prelude.isStandardObjectEqualsForRuntime(behavior)
+                && ProtosBytecodeRootNode.AdmitsStandardLongMatch.frozenCanonicalCall(behavior);
     }
 
     /*
