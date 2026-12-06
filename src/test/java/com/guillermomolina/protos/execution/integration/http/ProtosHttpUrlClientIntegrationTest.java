@@ -704,8 +704,9 @@ final class ProtosHttpUrlClientIntegrationTest {
         byte[] body = largeBinaryBody();
         try (Peer peer = new Peer()) {
             Origin origin = new Origin(binaryResponse(body), true, null);
-            assertBinaryResponse(peer.execute("callBinary", url(origin)), body);
+            Value response = peer.execute("callBinary", url(origin));
             assertEquals("", origin.afterResponse());
+            assertBinaryResponse(response, body);
         }
     }
 
@@ -834,6 +835,7 @@ final class ProtosHttpUrlClientIntegrationTest {
                                         out.write(response);
                                         out.flush();
                                         if (collect) {
+                                            socket.setSoTimeout(RESPONSE_CLOSE_MILLIS);
                                             socket.shutdownOutput();
                                             after.complete(readToEnd(in));
                                         }
