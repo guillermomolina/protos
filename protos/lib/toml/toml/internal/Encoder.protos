@@ -15,6 +15,7 @@
 
 //! Private TOML encoder implementation.
 
+Builders: import("./Builders.protos")
 EncoderScalars: import("./EncoderScalars.protos")
 EncoderTemporal: import("./EncoderTemporal.protos")
 
@@ -22,13 +23,8 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
     output: Encoding.UTF8.encode("")
 
     scalars: EncoderScalars.create(output)
-    emitHexNibble: scalars.slotValue("emitHexNibble")
     emitBasicString: scalars.slotValue("emitBasicString")
-    integerText: scalars.slotValue("integerText")
-    repeatZero: scalars.slotValue("repeatZero")
-    powerInteger: scalars.slotValue("powerInteger")
-    absoluteInteger: scalars.slotValue("absoluteInteger")
-    decimalToken: scalars.slotValue("decimalToken")
+    emitInteger: scalars.slotValue("emitInteger")
     floatText: scalars.slotValue("floatText")
     paddedIntegerText: scalars.slotValue("paddedIntegerText")
     fractionText: scalars.slotValue("fractionText")
@@ -47,28 +43,38 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
         }
     }
 
+    // " = " between an entry's name and its value.
+    emitAssignment: () => {
+        output.add(32)
+        output.add(61)
+        output.add(32)
+    }
+
+    // ", " between the elements of an array or inline table.
+    emitSeparator: () => {
+        output.add(44)
+        output.add(32)
+    }
+
     active: IdentityMap()
     topFrame: null
 
+    // The table's entries in Map iteration order, observed once before any of
+    // them is encoded.
     snapshotTableEntries: (tableValue) => {
-        entries: Map()
-        count: 0
+        entries: Builders.array()
 
         tableValue.each((name, child) => {
             String.recognizes(name).ifFalse(() => {
                 Error().signal()
             })
-            entries[count] = {
+            Builders.push(entries, {
                 name: name
                 child: child
-            }
-            count = count + 1
+            })
         })
 
-        {
-            entries: entries
-            count: count
-        }
+        Builders.finish(entries)
     }
 
     pushValue: (node, parentFrame) => {
@@ -84,7 +90,7 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
 
         if(kind === "integer") {
             ignoredValidation: (selectInteger())(value)
-            emitText(integerText(value))
+            emitInteger(output, value)
             handled = true
         }
 
@@ -97,10 +103,17 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
         if(kind === "boolean") {
             ignoredValidation: (selectBoolean())(value)
             if(value === true) {
-                emitText("true")
+                output.add(116)
+                output.add(114)
+                output.add(117)
+                output.add(101)
             }
             if(value === false) {
-                emitText("false")
+                output.add(102)
+                output.add(97)
+                output.add(108)
+                output.add(115)
+                output.add(101)
             }
             handled = true
         }
@@ -149,14 +162,14 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
             }
             active[node] = true
 
-            snapshot: snapshotTableEntries(value)
+            entries: snapshotTableEntries(value)
             output.add(123)
             topFrame = {
                 frameKind: "table"
                 parent: parentFrame
                 node: node
-                entries: snapshot.entries
-                count: snapshot.count
+                entries: entries
+                count: entries.size()
                 index: 0
             }
             handled = true
@@ -171,14 +184,14 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
         fail()
     })
 
-    rootSnapshot: snapshotTableEntries(rootTable.value)
+    rootEntries: snapshotTableEntries(rootTable.value)
     active[rootTable] = true
     topFrame = {
         frameKind: "root"
         parent: null
         node: rootTable
-        entries: rootSnapshot.entries
-        count: rootSnapshot.count
+        entries: rootEntries
+        count: rootEntries.size()
         index: 0
     }
 
@@ -205,7 +218,7 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
                 frame.index = frame.index + 1
 
                 emitBasicString(entry.name)
-                emitText(" = ")
+                emitAssignment()
                 pushValue(entry.child, frame)
             }
         }
@@ -219,7 +232,7 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
 
             if(frame.index < frame.count) {
                 if(frame.index > 0) {
-                    emitText(", ")
+                    emitSeparator()
                 }
 
                 child: frame.values[frame.index]
@@ -237,14 +250,14 @@ encode: (selectString, selectInteger, selectFloat, selectBoolean, selectLocalDat
 
             if(frame.index < frame.count) {
                 if(frame.index > 0) {
-                    emitText(", ")
+                    emitSeparator()
                 }
 
                 entry: frame.entries[frame.index]
                 frame.index = frame.index + 1
 
                 emitBasicString(entry.name)
-                emitText(" = ")
+                emitAssignment()
                 pushValue(entry.child, frame)
             }
         }

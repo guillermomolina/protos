@@ -409,6 +409,94 @@ tests: [
             })
         })
         null
+    }),
+    Test("TOML 1.0 long CRLF document with comments, keys, multiline values, and tables", () => {
+        TOML: import("std:toml/toml")
+
+        input:
+            "# header comment\r\n" +
+            "title = \"x\" # trailing\r\n" +
+            "\"quoted key\" = 1\r\n" +
+            "a.b.c = 2\r\n" +
+            "list = [\r\n" +
+            "  1, # one\r\n" +
+            "  2,\r\n" +
+            "]\r\n" +
+            "ml = \"\"\"\r\nfirst\r\nsecond \\\r\n   third\"\"\"\r\n" +
+            "lit = '''\r\nraw\\n'''\r\n" +
+            "[implicit.child]\r\n" +
+            "v = 1\r\n" +
+            "[implicit]\r\n" +
+            "w = 2\r\n" +
+            "[[arr]]\r\n" +
+            "n = 1\r\n" +
+            "[[arr]]\r\n" +
+            "n = 2\r\n"
+
+        root: TOML.parseDialect(input, "1.0")
+
+        Assertions.require(root.value["title"].value == "x")
+        Assertions.require(root.value["quoted key"].value == 1)
+        Assertions.require(root.value["a"].value["b"].value["c"].value == 2)
+        Assertions.require(root.value["list"].value.size() == 2)
+        Assertions.require(root.value["list"].value[1].value == 2)
+        Assertions.require(root.value["ml"].value == "first\nsecond third")
+        Assertions.require(root.value["lit"].value == "raw\\n")
+        Assertions.require(root.value["implicit"].value["child"].value["v"].value == 1)
+        Assertions.require(root.value["implicit"].value["w"].value == 2)
+        Assertions.require(root.value["arr"].value.size() == 2)
+        Assertions.require(root.value["arr"].value[1].value["n"].value == 2)
+    }),
+    Test("TOML 1.0 statements never read into the next statement", () => {
+        TOML: import("std:toml/toml")
+
+        // Most statements are intervals of the original document; b and d
+        // contain nested comments and are rebuilt without them.
+        root: TOML.parseDialect(
+            "a = 1\n" +
+            "b = [1, # gone\n 2]\n" +
+            "c = \"next\"\n" +
+            "d = { x = 1, y = [3, # gone\n 4] }\n" +
+            "e = 5\n" +
+            "\"k\" = 'v'\n" +
+            "f = 1979-05-27\n" +
+            "g = 07:32:00\n" +
+            "[t]\n" +
+            "h = 'last'",
+            "1.0"
+        )
+
+        Assertions.require(root.value.size() == 9)
+        Assertions.require(root.value["a"].value == 1)
+        Assertions.require(root.value["b"].value.size() == 2)
+        Assertions.require(root.value["b"].value[1].value == 2)
+        Assertions.require(root.value["c"].value == "next")
+        Assertions.require(root.value["d"].value["x"].value == 1)
+        Assertions.require(root.value["d"].value["y"].value.size() == 2)
+        Assertions.require(root.value["d"].value["y"].value[1].value == 4)
+        Assertions.require(root.value["e"].value == 5)
+        Assertions.require(root.value["k"].value == "v")
+        Assertions.require(root.value["f"].kind === "localDate")
+        Assertions.require(root.value["g"].kind === "localTime")
+        Assertions.require(root.value["t"].value["h"].value == "last")
+    }),
+    Test("TOML 1.0 additional table conflict errors", () => {
+        TOML: import("std:toml/toml")
+
+        inputs: [
+            "[a]\nb.c = 1\n[a.b]\nd = 2\n",
+            "[x]\n[x]\n",
+            "a = 1\na.b = 2\n",
+            "a.b = 1\n[a]\nb = 2\n",
+            "[a.b]\n[a]\nb = 1\n"
+        ]
+
+        inputs.each((input) => {
+            Assertions.signals(Error, () => {
+                TOML.parseDialect(input, "1.0")
+            })
+        })
+        null
     })
 ]
 tests.freeze()

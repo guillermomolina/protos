@@ -13,270 +13,202 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML temporalparser implementation.
+//! Private TOML temporal recognition over octet intervals [first, last).
+//!
+//! Fixed-width components answer -1 when absent or invalid; that sentinel
+//! never leaves this module.
 
-create: (decimalDigit, toml11, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime) => {
-    twoDigitsAt: (token, position) => {
-        valid: position + 1 < token.size()
-        value: 0
+decimalDigit: (octet) => {
+    if((octet >= 48) && (octet <= 57)) { ^octet - 48 }
+    -1
+}
 
-        if(valid) {
-            first: decimalDigit(token[position])
-            second: decimalDigit(token[position + 1])
-            if((first < 0) || (second < 0)) {
-                valid = false
-            }
-            if(valid) {
-                value = first * 10 + second
-            }
-        }
+// The value of the two decimal digits at position, or -1.
+twoDigitsAt: (source, position, last) => {
+    if(position + 1 >= last) { ^ -1 }
+    high: decimalDigit(source[position])
+    low: decimalDigit(source[position + 1])
+    if((high < 0) || (low < 0)) { ^ -1 }
+    high * 10 + low
+}
 
-        {
-            valid: valid
-            value: value
-        }
+// The value of the four decimal digits at position, or -1.
+fourDigitsAt: (source, position, last) => {
+    if(position + 3 >= last) { ^ -1 }
+    value: 0
+    offset: 0
+    while(offset < 4) {
+        digit: decimalDigit(source[position + offset])
+        if(digit < 0) { ^ -1 }
+        value = value * 10 + digit
+        offset = offset + 1
     }
+    value
+}
 
-    fourDigitsAt: (token, position) => {
-        valid: position + 3 < token.size()
-        value: 0
-        offset: 0
-
-        scan: null
-        scan = () => {
-            if(offset < 4) {
-                if(valid) {
-                    digit: decimalDigit(token[position + offset])
-                    if(digit < 0) {
-                        valid = false
-                    }
-                    if(digit >= 0) {
-                        value = value * 10 + digit
-                    }
-                }
-                offset = offset + 1
-                scan()
-            }
-        }
-
-        if(valid) {
-            scan()
-        }
-
-        {
-            valid: valid
-            value: value
-        }
-    }
-
-    timeAt: (token, start) => {
-        tokenLength: token.size()
-        valid: start + 4 < tokenLength
-
-        hour: 0
-        minute: 0
-        second: 0
-        fractionCoefficient: 0
-        fractionDigits: 0
+// A time at start: HH:MM, then :SS (required by TOML 1.0), then an optional
+// fraction of any number of digits, folded in decimal blocks of nine.
+timeAt: (source, start, last, toml11) => {
+    invalidTime: {
+        valid: false
         position: start
+    }
 
-        if(valid) {
-            hourPart: twoDigitsAt(token, start)
-            minutePart: twoDigitsAt(token, start + 3)
+    if(start + 4 >= last) { ^invalidTime }
+    hour: twoDigitsAt(source, start, last)
+    minute: twoDigitsAt(source, start + 3, last)
+    if(source[start + 2] != 58) { ^invalidTime }
+    if((hour < 0) || (minute < 0)) { ^invalidTime }
 
-            (token[start + 2] == 58).ifFalse(() => {
-                valid = false
-            })
-            (hourPart.valid && minutePart.valid).ifFalse(() => {
-                valid = false
-            })
+    position: start + 5
+    secondsPresent: (position < last) && (source[position] == 58)
+    if((toml11 == false) && (secondsPresent == false)) { ^invalidTime }
 
-            if(valid) {
-                hour = hourPart.value
-                minute = minutePart.value
-                position = start + 5
-            }
-        }
+    second: 0
+    fractionCoefficient: 0
+    fractionDigits: 0
 
-        // TOML 1.0 requires the seconds field; TOML 1.1 lets it be omitted.
-        if(valid) {
-            toml11.ifFalse(() => {
-                secondsPresent: false
-                if(position < tokenLength) {
-                    secondsPresent = token[position] == 58
-                }
-                secondsPresent.ifFalse(() => {
-                    valid = false
-                })
-            })
-        }
+    if(secondsPresent) {
+        second = twoDigitsAt(source, position + 1, last)
+        if(second < 0) { ^invalidTime }
+        position = position + 3
 
-        if(valid) {
-            if(position < tokenLength) {
-                if(token[position] == 58) {
-                    secondPart: twoDigitsAt(token, position + 1)
-                    secondPart.valid.ifFalse(() => {
-                        valid = false
-                    })
-                    if(secondPart.valid) {
-                        second = secondPart.value
-                        position = position + 3
-
-                        if(position < tokenLength) {
-                            if(token[position] == 46) {
-                                position = position + 1
-                                fractionStart: position
-
-                                scanningFraction: true
-                                while(scanningFraction && (position < tokenLength)) {
-                                    digit: decimalDigit(token[position])
-                                    if(digit >= 0) {
-                                        fractionCoefficient =
-                                            fractionCoefficient * 10 + digit
-                                        fractionDigits = fractionDigits + 1
-                                        position = position + 1
-                                    }
-                                    if(digit < 0) {
-                                        scanningFraction = false
-                                    }
-                                }
-                                if(position == fractionStart) {
-                                    valid = false
-                                }
-                            }
-                        }
+        if((position < last) && (source[position] == 46)) {
+            position = position + 1
+            block: 0
+            blockScale: 1
+            blockDigits: 0
+            scanning: true
+            while(scanning && (position < last)) {
+                digit: decimalDigit(source[position])
+                if(digit >= 0) {
+                    block = block * 10 + digit
+                    blockScale = blockScale * 10
+                    blockDigits = blockDigits + 1
+                    if(blockDigits == 9) {
+                        fractionCoefficient = fractionCoefficient * 1000000000 + block
+                        block = 0
+                        blockScale = 1
+                        blockDigits = 0
                     }
+                    fractionDigits = fractionDigits + 1
+                    position = position + 1
+                } else {
+                    scanning = false
                 }
             }
-        }
-
-        {
-            valid: valid
-            hour: hour
-            minute: minute
-            second: second
-            fractionCoefficient: fractionCoefficient
-            fractionDigits: fractionDigits
-            position: position
+            if(fractionDigits == 0) { ^invalidTime }
+            fractionCoefficient = fractionCoefficient * blockScale + block
         }
     }
 
-    temporalFromToken: (token) => {
-        tokenLength: token.size()
+    {
+        valid: true
+        hour: hour
+        minute: minute
+        second: second
+        fractionCoefficient: fractionCoefficient
+        fractionDigits: fractionDigits
+        position: position
+    }
+}
+
+// The offset in minutes of a "+HH:MM" or "-HH:MM" offset at position, or null.
+numericOffsetAt: (source, position, last) => {
+    if(position + 5 >= last) { ^null }
+    if(source[position + 3] != 58) { ^null }
+    offsetHour: twoDigitsAt(source, position + 1, last)
+    offsetMinute: twoDigitsAt(source, position + 4, last)
+    if((offsetHour < 0) || (offsetMinute < 0)) { ^null }
+    if((offsetHour > 23) || (offsetMinute > 59)) { ^null }
+    minutes: offsetHour * 60 + offsetMinute
+    if(source[position] == 45) {
+        minutes = 0 - minutes
+    }
+    minutes
+}
+
+create: (toml11, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime) => {
+    temporalFromToken: (source, first, last) => {
+        tokenLength: last - first
         result: {
             valid: false
             value: null
         }
 
-        dateShape: tokenLength >= 10
+        dateShape: (tokenLength >= 10) && (source[first + 4] == 45) && (source[first + 7] == 45)
+        year: -1
+        month: -1
+        day: -1
         if(dateShape) {
-            ((token[4] == 45) && (token[7] == 45)).ifFalse(() => {
+            year = fourDigitsAt(source, first, last)
+            month = twoDigitsAt(source, first + 5, last)
+            day = twoDigitsAt(source, first + 8, last)
+            if((year < 0) || (month < 0) || (day < 0)) {
                 dateShape = false
-            })
+            }
         }
 
         if(dateShape) {
-            yearPart: fourDigitsAt(token, 0)
-            monthPart: twoDigitsAt(token, 5)
-            dayPart: twoDigitsAt(token, 8)
-            (yearPart.valid && monthPart.valid && dayPart.valid).ifFalse(() => {
-                dateShape = false
-            })
+            if(tokenLength == 10) {
+                result.value = publicLocalDate(year, month, day)
+                result.valid = true
+            } else {
+                delimiter: source[first + 10]
+                if((delimiter == 84) || (delimiter == 116) || (delimiter == 32)) {
+                    parsedTime: timeAt(source, first + 11, last, toml11)
+                    if(parsedTime.valid) {
+                        position: parsedTime.position
 
-            if(dateShape) {
-                if(tokenLength == 10) {
-                    result.value =
-                        publicLocalDate(yearPart.value, monthPart.value, dayPart.value)
-                    result.valid = true
-                }
+                        if(position == last) {
+                            result.value =
+                                publicLocalDateTime(
+                                    year,
+                                    month,
+                                    day,
+                                    parsedTime.hour,
+                                    parsedTime.minute,
+                                    parsedTime.second,
+                                    parsedTime.fractionCoefficient,
+                                    parsedTime.fractionDigits
+                                )
+                            result.valid = true
+                        } else {
+                            marker: source[position]
+                            offsetMinutes: null
+                            offsetEnd: position
 
-                if(tokenLength > 10) {
-                    delimiter: token[10]
-                    validDelimiter: delimiter == 84
-                    if(delimiter == 116) { validDelimiter = true }
-                    if(delimiter == 32) { validDelimiter = true }
+                            if((marker == 90) || (marker == 122)) {
+                                offsetMinutes = 0
+                                offsetEnd = position + 1
+                            }
+                            if((marker == 43) || (marker == 45)) {
+                                offsetMinutes = numericOffsetAt(source, position, last)
+                                offsetEnd = position + 6
+                            }
 
-                    if(validDelimiter) {
-                        parsedTime: timeAt(token, 11)
-                        if(parsedTime.valid) {
-                            position: parsedTime.position
-
-                            if(position == tokenLength) {
+                            if((offsetMinutes !== null) && (offsetEnd == last)) {
                                 result.value =
-                                    publicLocalDateTime(
-                                        yearPart.value,
-                                        monthPart.value,
-                                        dayPart.value,
+                                    publicOffsetDateTime(
+                                        year,
+                                        month,
+                                        day,
                                         parsedTime.hour,
                                         parsedTime.minute,
                                         parsedTime.second,
                                         parsedTime.fractionCoefficient,
-                                        parsedTime.fractionDigits
+                                        parsedTime.fractionDigits,
+                                        offsetMinutes
                                     )
                                 result.valid = true
-                            }
-
-                            if(position < tokenLength) {
-                                offsetMinutes: 0
-                                offsetValid: false
-                                offsetEnd: position
-
-                                if((token[position] == 90) ||
-                                    (token[position] == 122)) {
-                                    offsetValid = true
-                                    offsetEnd = position + 1
-                                }
-
-                                if((token[position] == 43) ||
-                                    (token[position] == 45)) {
-                                    if(position + 5 < tokenLength) {
-                                        if(token[position + 3] == 58) {
-                                            offsetHour: twoDigitsAt(token, position + 1)
-                                            offsetMinute: twoDigitsAt(token, position + 4)
-
-                                            if(offsetHour.valid && offsetMinute.valid) {
-                                                if((offsetHour.value <= 23) &&
-                                                    (offsetMinute.value <= 59)) {
-                                                    offsetMinutes =
-                                                        offsetHour.value * 60 +
-                                                        offsetMinute.value
-                                                    if(token[position] == 45) {
-                                                        offsetMinutes =
-                                                            0 - offsetMinutes
-                                                    }
-                                                    offsetEnd = position + 6
-                                                    offsetValid = true
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if(offsetValid && (offsetEnd == tokenLength)) {
-                                    result.value =
-                                        publicOffsetDateTime(
-                                            yearPart.value,
-                                            monthPart.value,
-                                            dayPart.value,
-                                            parsedTime.hour,
-                                            parsedTime.minute,
-                                            parsedTime.second,
-                                            parsedTime.fractionCoefficient,
-                                            parsedTime.fractionDigits,
-                                            offsetMinutes
-                                        )
-                                    result.valid = true
-                                }
                             }
                         }
                     }
                 }
             }
-        }
-
-        dateShape.ifFalse(() => {
-            parsedTime: timeAt(token, 0)
-            if(parsedTime.valid && (parsedTime.position == tokenLength)) {
+        } else {
+            parsedTime: timeAt(source, first, last, toml11)
+            if(parsedTime.valid && (parsedTime.position == last)) {
                 result.value =
                     publicLocalTime(
                         parsedTime.hour,
@@ -287,15 +219,12 @@ create: (decimalDigit, toml11, publicLocalDate, publicLocalTime, publicLocalDate
                     )
                 result.valid = true
             }
-        })
+        }
 
         result
     }
 
     {
-        twoDigitsAt: twoDigitsAt
-        fourDigitsAt: fourDigitsAt
-        timeAt: timeAt
         temporalFromToken: temporalFromToken
     }
 }

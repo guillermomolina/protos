@@ -13,10 +13,13 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML documentparser implementation.
+//! Private TOML document assembly from recognized statements.
+
+Builders: import("./Builders.protos")
 
 create: (documentStatements, syntaxKeyPath, syntaxValue) => {
     documentTable: (text) => {
+        // Every statement of the source is recognized before any is assembled.
         items: documentStatements(text)
 
         node: (kind, value) => {
@@ -32,105 +35,37 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
         states[root] = "root"
         current: root
 
+        // Each array-table node owns a private accumulator; the nodes are
+        // registered in creation order and materialized once at the end.
         arrayTableBuilders: IdentityMap()
-        arrayTableBuilderEntries: Map()
-        arrayTableBuilderCount: 0
+        arrayTableNodes: Builders.array()
 
         appendArrayTableElement: (arrayNode, element) => {
             builder: null
             if(arrayTableBuilders.containsKey(arrayNode)) {
                 builder = arrayTableBuilders[arrayNode]
-            }
-            arrayTableBuilders.containsKey(arrayNode).ifFalse(() => {
-                builder = {
-                    arrayNode: arrayNode
-                    chunks: Map()
-                    maxLevel: -1
-                    last: null
-                }
+            } else {
+                builder = Builders.array()
                 arrayTableBuilders[arrayNode] = builder
-                arrayTableBuilderEntries[arrayTableBuilderCount] = builder
-                arrayTableBuilderCount = arrayTableBuilderCount + 1
-            })
-
-            chunk: Array(element)
-            level: 0
-            carrying: true
-            while(carrying) {
-                present: builder.chunks.containsKey(level)
-                if(present) {
-                    left: builder.chunks[level]
-                    builder.chunks.remove(level)
-                    chunk = Array(...left, ...chunk)
-                    level = level + 1
-                }
-                present.ifFalse(() => {
-                    builder.chunks[level] = chunk
-                    if(level > builder.maxLevel) {
-                        builder.maxLevel = level
-                    }
-                    carrying = false
-                })
+                Builders.push(arrayTableNodes, arrayNode)
             }
-            builder.last = element
-        }
-
-        materializeArrayTableBuilder: (builder) => {
-            result: Array()
-            level: builder.maxLevel
-            while(level >= 0) {
-                if(builder.chunks.containsKey(level)) {
-                    result = Array(...result, ...builder.chunks[level])
-                }
-                level = level - 1
-            }
-            result
+            Builders.push(builder, element)
         }
 
         isSpace: (octet) => {
-            result: octet == 32
-            if(octet == 9) {
-                result = true
-            }
-            result
+            (octet == 32) || (octet == 9)
         }
 
-        decodeRange: (source, start, end) => {
-            buffer: Encoding.UTF8.encode("")
-            position: start
-            while(position < end) {
-                buffer.add(source[position])
-                position = position + 1
+        // Absolute bounds of [first, last) without surrounding spaces and tabs.
+        trimBounds: (source, first, last) => {
+            left: first
+            right: last
+            while((left < right) && isSpace(source[left])) {
+                left = left + 1
             }
-            Encoding.UTF8.decode(buffer)
-        }
-
-        trimBounds: (source) => {
-            left: 0
-            right: source.size()
-
-            trimmingLeft: true
-            while(trimmingLeft && (left < right)) {
-                whitespace: isSpace(source[left])
-                if(whitespace) {
-                    left = left + 1
-                }
-                whitespace.ifFalse(() => {
-                    trimmingLeft = false
-                })
+            while((right > left) && isSpace(source[right - 1])) {
+                right = right - 1
             }
-
-            trimmingRight: true
-            while(trimmingRight && (right > left)) {
-                whitespace: isSpace(source[right - 1])
-                if(whitespace) {
-                    right = right - 1
-                }
-                whitespace.ifFalse(() => {
-                    trimmingRight = false
-                })
-            }
-
             {
                 left: left
                 right: right
@@ -146,24 +81,24 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
         putDotted: (tableNode, parts, ignoredPosition, valueNode) => {
             selected: tableNode
             position: 0
+            count: parts.size()
 
-            while(position < parts.count) {
-                name: parts.entries[position]
-                last: position == parts.count - 1
+            while(position < count) {
+                name: parts[position]
+                last: position == count - 1
                 entries: selected.value
+                present: entries.containsKey(name)
 
                 if(last) {
-                    if(entries.containsKey(name)) {
+                    if(present) {
                         fail()
                     }
                     entries[name] = valueNode
                     markInlineTable(valueNode)
-                    position = parts.count
-                }
-
-                last.ifFalse(() => {
+                    position = count
+                } else {
                     child: null
-                    if(entries.containsKey(name)) {
+                    if(present) {
                         child = entries[name]
                         (child.kind == "table").ifFalse(() => {
                             fail()
@@ -181,17 +116,15 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                         if(state == "implicit") {
                             states[child] = "dotted"
                         }
-                    }
-
-                    entries.containsKey(name).ifFalse(() => {
+                    } else {
                         child = node("table", Map())
                         entries[name] = child
                         states[child] = "dotted"
-                    })
+                    }
 
                     selected = child
                     position = position + 1
-                })
+                }
             }
         }
 
@@ -209,10 +142,10 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                 fail()
             })
             builder: arrayTableBuilders[arrayNode]
-            selected: builder.last
-            if(selected === null) {
+            if(builder.size == 0) {
                 fail()
             }
+            selected: builder.last
             (selected.kind == "table").ifFalse(() => {
                 fail()
             })
@@ -245,10 +178,11 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
         selectHeader: (parts) => {
             selected: root
             position: 0
+            count: parts.size()
 
-            while(position < parts.count) {
-                name: parts.entries[position]
-                last: position == parts.count - 1
+            while(position < count) {
+                name: parts[position]
+                last: position == count - 1
                 entries: selected.value
                 child: null
 
@@ -270,24 +204,19 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                             fail()
                         })
                         selected = child
-                    }
-
-                    last.ifFalse(() => {
+                    } else {
                         selected = existingParent(child)
-                    })
-                }
-
-                entries.containsKey(name).ifFalse(() => {
+                    }
+                } else {
                     child = node("table", Map())
                     entries[name] = child
                     if(last) {
                         states[child] = "header"
-                    }
-                    last.ifFalse(() => {
+                    } else {
                         states[child] = "implicit"
-                    })
+                    }
                     selected = child
-                })
+                }
 
                 position = position + 1
             }
@@ -298,19 +227,21 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
         selectArrayHeader: (parts) => {
             selected: root
             position: 0
+            count: parts.size()
             created: null
 
-            while(position < parts.count) {
-                name: parts.entries[position]
-                last: position == parts.count - 1
+            while(position < count) {
+                name: parts[position]
+                last: position == count - 1
                 entries: selected.value
+                present: entries.containsKey(name)
                 child: null
 
                 if(last) {
                     element: node("table", Map())
                     states[element] = "array-element"
 
-                    if(entries.containsKey(name)) {
+                    if(present) {
                         child = entries[name]
                         (child.kind == "array").ifFalse(() => {
                             fail()
@@ -321,31 +252,25 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                         (states[child] == "array-table").ifFalse(() => {
                             fail()
                         })
-                    }
-
-                    entries.containsKey(name).ifFalse(() => {
+                    } else {
                         child = node("array", Array())
                         entries[name] = child
                         states[child] = "array-table"
-                    })
+                    }
 
                     appendArrayTableElement(child, element)
                     created = element
-                }
-
-                last.ifFalse(() => {
-                    if(entries.containsKey(name)) {
+                } else {
+                    if(present) {
                         child = entries[name]
                         selected = existingParent(child)
-                    }
-
-                    entries.containsKey(name).ifFalse(() => {
+                    } else {
                         child = node("table", Map())
                         entries[name] = child
                         states[child] = "implicit"
                         selected = child
-                    })
-                })
+                    }
+                }
 
                 position = position + 1
             }
@@ -353,22 +278,15 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
             created
         }
 
-        parseHeader: (statement) => {
-            source: Encoding.UTF8.encode(statement)
-            bounds: trimBounds(source)
-            if(bounds.left >= bounds.right) {
-                fail()
-            }
-            (source[bounds.left] == 91).ifFalse(() => {
-                fail()
-            })
-            (source[bounds.right - 1] == 93).ifFalse(() => {
+        // [left, right) is a trimmed statement interval opening with "[".
+        parseHeader: (source, left, right) => {
+            (source[right - 1] == 93).ifFalse(() => {
                 fail()
             })
 
             arrayHeader: false
-            keyStart: bounds.left + 1
-            keyEnd: bounds.right - 1
+            keyStart: left + 1
+            keyEnd: right - 1
 
             if(keyStart < keyEnd) {
                 if(source[keyStart] == 91) {
@@ -384,73 +302,50 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                 }
             }
 
-            keyText: decodeRange(source, keyStart, keyEnd)
-            {
-                array: arrayHeader
-                path: syntaxKeyPath(keyText)
+            path: syntaxKeyPath(source, keyStart, keyEnd)
+            if(arrayHeader) {
+                current = selectArrayHeader(path)
+            } else {
+                current = selectHeader(path)
             }
         }
 
-        parseAssignment: (statement) => {
-            source: Encoding.UTF8.encode(statement)
-            length: source.size()
-            position: 0
+        // Splits [first, last) at the first "=" outside a quoted key.
+        parseAssignment: (source, first, last) => {
+            position: first
             quote: -1
             separator: -1
 
-            while((position < length) && (separator < 0)) {
-                        octet: source[position]
-                        inQuote: quote >= 0
+            while((position < last) && (separator < 0)) {
+                octet: source[position]
 
-                        if(inQuote) {
-                            escaped: quote == 34
-                            (octet == 92).ifFalse(() => {
-                                escaped = false
-                            })
-
-                            if(escaped) {
-                                position = position + 1
-                                if(position >= length) {
-                                    fail()
-                                }
-                                position = position + 1
-                            }
-
-                            escaped.ifFalse(() => {
-                                if(octet == quote) {
-                                    quote = -1
-                                }
-                                position = position + 1
-                            })
+                if(quote >= 0) {
+                    if((quote == 34) && (octet == 92)) {
+                        position = position + 1
+                        if(position >= last) {
+                            fail()
                         }
-
-                        inQuote.ifFalse(() => {
-                            isQuote: octet == 34
-                            if(octet == 39) {
-                                isQuote = true
-                            }
-
-                            if(isQuote) {
-                                quote = octet
-                                position = position + 1
-                            }
-
-                            isQuote.ifFalse(() => {
-                                isNewline: octet == 10
-                                if(octet == 13) {
-                                    isNewline = true
-                                }
-                                if(isNewline) {
-                                    fail()
-                                }
-
-                                if(octet == 61) {
-                                    separator = position
-                                }
-                                position = position + 1
-                            })
-                        })
-
+                        position = position + 1
+                    } else {
+                        if(octet == quote) {
+                            quote = -1
+                        }
+                        position = position + 1
+                    }
+                } else {
+                    if((octet == 34) || (octet == 39)) {
+                        quote = octet
+                        position = position + 1
+                    } else {
+                        if((octet == 10) || (octet == 13)) {
+                            fail()
+                        }
+                        if(octet == 61) {
+                            separator = position
+                        }
+                        position = position + 1
+                    }
+                }
             }
             if(quote >= 0) {
                 fail()
@@ -459,43 +354,29 @@ create: (documentStatements, syntaxKeyPath, syntaxValue) => {
                 fail()
             }
 
-            keyText: decodeRange(source, 0, separator)
-            valueText: decodeRange(source, separator + 1, length)
-            {
-                path: syntaxKeyPath(keyText)
-                value: syntaxValue(valueText)
-            }
+            path: syntaxKeyPath(source, first, separator)
+            value: syntaxValue(source, separator + 1, last)
+            putDotted(current, path, 0, value)
         }
 
         for(statement in items) {
-            source: Encoding.UTF8.encode(statement)
-            bounds: trimBounds(source)
-            if(bounds.left >= bounds.right) {
+            source: statement.bytes
+            bounds: trimBounds(source, statement.first, statement.last)
+            left: bounds.left
+            right: bounds.right
+            if(left >= right) {
                 fail()
             }
 
-            header: source[bounds.left] == 91
-            if(header) {
-                parsedHeader: parseHeader(statement)
-                if(parsedHeader.array) {
-                    current = selectArrayHeader(parsedHeader.path)
-                }
-                parsedHeader.array.ifFalse(() => {
-                    current = selectHeader(parsedHeader.path)
-                })
+            if(source[left] == 91) {
+                parseHeader(source, left, right)
+            } else {
+                parseAssignment(source, left, right)
             }
-
-            header.ifFalse(() => {
-                assignment: parseAssignment(statement)
-                putDotted(current, assignment.path, 0, assignment.value)
-            })
         }
 
-        builderIndex: 0
-        while(builderIndex < arrayTableBuilderCount) {
-            builder: arrayTableBuilderEntries[builderIndex]
-            builder.arrayNode.value = materializeArrayTableBuilder(builder)
-            builderIndex = builderIndex + 1
+        for(arrayNode in Builders.finish(arrayTableNodes)) {
+            arrayNode.value = Builders.finish(arrayTableBuilders[arrayNode])
         }
 
         root
