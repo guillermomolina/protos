@@ -119,29 +119,54 @@ jobs:
           if [ "$behind" -eq 0 ]; then
             echo "PR #$number is already current with main; no update."; exit 0
           fi
-          mergeable=$(jq -r .mergeable <<<"$pr"); canUpdate=$(jq -r .viewerCanUpdateBranch <<<"$pr")
-          if [ "$ahead" -le 0 ] || [ "$mergeable" != MERGEABLE ] || [ "$canUpdate" != true ]; then
-            echo "::warning::PR #$number is blocked (ahead_by=$ahead, mergeable=$mergeable, viewerCanUpdateBranch=$canUpdate); maintainer intervention required. Not updating other PRs."
-            exit 0
-          fi
+          for attempt in {0..12}; do
+            recheck=$(gh api graphql --paginate --slurp -f query="$query")
+            if jq -e 'any(.[]; (.errors // []) | length > 0)' <<<"$recheck" >/dev/null; then
+              echo "::error::GraphQL errors while re-reading PR #$number"
+              exit 1
+            fi
 
-          # Re-read immediately before mutating; stop if anything changed.
-          recheck=$(gh api graphql --paginate --slurp -f query="$query")
-          if jq -e 'any(.[]; (.errors // []) | length > 0)' <<<"$recheck" >/dev/null; then
-            echo "::error::GraphQL errors while re-reading PR #$number"; exit 1
-          fi
-          if ! jq -e --arg repo "$repo" --arg owner "$owner" --argjson previous "$pr" \
-               "[.[].data.repository.pullRequests.nodes[] | $eligible]
-                | sort_by(.autoMergeRequest.enabledAt, .number)
-                | first == \$previous" <<<"$recheck" >/dev/null; then
-            echo "PR #$number changed since selection; stopping without mutation."; exit 0
-          fi
+            candidate=$(jq -c --arg repo "$repo" --arg owner "$owner" \
+              "[.[].data.repository.pullRequests.nodes[] | $eligible]
+               | sort_by(.autoMergeRequest.enabledAt, .number) | first // empty" <<<"$recheck")
 
-          currentBase=$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')
-          if [ "$currentBase" != "$base" ]; then
-            echo "Main changed since selection; stopping without mutation."
-            exit 0
-          fi
+            if [ -z "$candidate" ] || ! jq -e --argjson previous "$pr" \
+              'del(.mergeable) == ($previous | del(.mergeable))' <<<"$candidate" >/dev/null; then
+              echo "PR #$number changed since selection; stopping without mutation."
+              exit 0
+            fi
+
+            currentBase=$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')
+            if [ "$currentBase" != "$base" ]; then
+              echo "Main changed since selection; stopping without mutation."
+              exit 0
+            fi
+
+            mergeable=$(jq -r .mergeable <<<"$candidate")
+            canUpdate=$(jq -r .viewerCanUpdateBranch <<<"$candidate")
+
+            if [ "$ahead" -le 0 ] || [ "$canUpdate" != true ]; then
+              echo "::warning::PR #$number cannot be updated."
+              exit 0
+            fi
+
+            case "$mergeable" in
+              MERGEABLE) break ;;
+              CONFLICTING)
+                echo "::warning::PR #$number has conflicts."
+                exit 0 ;;
+              UNKNOWN)
+                if [ "$attempt" -eq 12 ]; then
+                  echo "::warning::PR #$number mergeability remains UNKNOWN."
+                  exit 0
+                fi
+                echo "PR #$number mergeability UNKNOWN; retrying in 5 seconds."
+                sleep 5 ;;
+              *)
+                echo "::error::Unexpected mergeability: $mergeable"
+                exit 1 ;;
+            esac
+          done
 
           read -r -d '' mutation <<'GRAPHQL' || true
           mutation($id: ID!, $head: GitObjectID!) {
