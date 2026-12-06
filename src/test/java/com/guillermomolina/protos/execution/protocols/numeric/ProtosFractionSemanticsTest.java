@@ -46,6 +46,34 @@ final class ProtosFractionSemanticsTest {
     private static final BigInteger TWO_POW_64 = BigInteger.ONE.shiftLeft(64);
 
     @Test
+    void fractionsRemainExactInEitherComplexComponent() throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        Object[] fractions = {divide(1, 2, prelude), divide(1, 10, prelude)};
+        Object[] floats = {new ProtosFloatValue(0.5), new ProtosFloatValue(0.1)};
+        for (int index = 0; index < fractions.length; index++) {
+            Object exact = fractions[index];
+            Object floating = floats[index];
+            Object real = com.guillermomolina.protos.runtime.ProtosComplexNumericSupport.normalize(
+                    exact, new ProtosFloatValue(-0.0), prelude);
+            Object imaginary = com.guillermomolina.protos.runtime.ProtosComplexNumericSupport.normalize(
+                    Long.valueOf(7L), exact, prelude);
+            Object floatImaginary = com.guillermomolina.protos.runtime.ProtosComplexNumericSupport.normalize(
+                    new ProtosFloatValue(7.0), floating, prelude);
+            assertTrue(ProtosCurrentNumericRelations.numericEquals(real, exact));
+            assertTrue(ProtosCurrentNumericRelations.numericEquals(exact, real));
+            assertEquals(index == 0, ProtosCurrentNumericRelations.numericEquals(real, floating));
+            assertEquals(index == 0, ProtosCurrentNumericRelations.numericEquals(floating, real));
+            assertEquals(index == 0,
+                    ProtosCurrentNumericRelations.numericEquals(imaginary, floatImaginary));
+            assertEquals(index == 0,
+                    ProtosCurrentNumericRelations.numericEquals(floatImaginary, imaginary));
+            assertTrue(ProtosNumericValueSupport.sameInteger(
+                    ProtosCurrentNumericRelations.normalHash(real, prelude),
+                    ProtosCurrentNumericRelations.normalHash(exact, prelude)));
+        }
+    }
+
+    @Test
     void exactQuotientNormalizesSignGcdAndIntegralResults() throws IOException {
         ProtosPrelude prelude = corePrelude();
 

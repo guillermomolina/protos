@@ -57,6 +57,33 @@ final class ProtosComplexSemanticsTest {
     private static final BigInteger TWO_POW_100 = BigInteger.ONE.shiftLeft(100);
 
     @Test
+    void componentEqualityPreservesSpecialValuesAndExactLargeIntegers() throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        ProtosActivation caller = prelude.newModuleActivation();
+        Object large = ProtosNumericValueSupport.integerFromHost(TWO_POW_100, prelude);
+        Object next = ProtosNumericValueSupport.integerFromHost(
+                TWO_POW_100.add(BigInteger.ONE), prelude);
+        Object zero = new ProtosFloatValue(-0.0);
+        assertEquality(true, complex(large, zero, prelude), new ProtosFloatValue(0x1p100), caller);
+        assertEquality(false, complex(next, zero, prelude), new ProtosFloatValue(0x1p100), caller);
+        assertEquality(false, complex(large, Long.valueOf(1L), prelude), large, caller);
+        for (double special : new double[] {
+                Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            Object value = new ProtosFloatValue(special);
+            Object realSpecial = complex(value, zero, prelude);
+            Object imaginarySpecial = complex(Long.valueOf(1L), value, prelude);
+            boolean equal = !Double.isNaN(special);
+            assertEquality(equal, realSpecial, value, caller);
+            assertEquality(equal, imaginarySpecial,
+                    complex(new ProtosFloatValue(1.0), new ProtosFloatValue(special), prelude), caller);
+            assertEquality(false, imaginarySpecial, Long.valueOf(1L), caller);
+            if (equal) {
+                assertSameNormalHash(realSpecial, value, prelude);
+            }
+        }
+    }
+
+    @Test
     void structuralCloseAndFreezeRejectEveryNumberRepresentation()
             throws IOException {
         ProtosPrelude prelude = corePrelude();
