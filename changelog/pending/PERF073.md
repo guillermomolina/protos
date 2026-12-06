@@ -1,0 +1,1 @@
+- Stream packaged JVM validation output with incremental UTF-8 decoding while retaining complete captures, reap interrupted children, and preserve partial timeout output in valid JSON reports without replaying raw output in callers.

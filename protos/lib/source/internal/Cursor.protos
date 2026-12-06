@@ -32,7 +32,12 @@ create: (source) => {
         position: from
         remaining: count
         while((remaining > 0) && (position < byteLimit)) {
-            position = position + Utf8.width(sourceBytes[position])
+            lead: sourceBytes[position]
+            if(lead < 128) {
+                position = position + 1
+            } else {
+                position = position + Utf8.width(lead)
+            }
             remaining = remaining - 1
         }
         if(remaining > 0) {
@@ -69,18 +74,44 @@ create: (source) => {
             }
             result
         }
+        // Current lead byte, or -1 at EOF; ASCII leads are their own scalar values.
+        leadByte: () => {
+            result: -1
+            if(bytePosition < byteLimit) {
+                result = sourceBytes[bytePosition]
+            }
+            result
+        }
+        // Raw byte lookahead, or -1 at EOF. It is scalar lookahead only when
+        // every preceding inspected byte is ASCII.
+        byteAhead: (distance) => {
+            position: bytePosition + distance
+            result: -1
+            if(position < byteLimit) {
+                result = sourceBytes[position]
+            }
+            result
+        }
         // Scalar `distance` scalars ahead (bounded lookahead), or -1.
         peekAt: (distance) => {
             position: skipFrom(bytePosition, distance)
             result: -1
             if((position >= 0) && (position < byteLimit)) {
-                result = Utf8.scalarAt(sourceBytes, position)
+                result = sourceBytes[position]
+                if(result >= 128) {
+                    result = Utf8.scalarAt(sourceBytes, position)
+                }
             }
             result
         }
         advance: () => {
             if(bytePosition < byteLimit) {
-                bytePosition = bytePosition + Utf8.width(sourceBytes[bytePosition])
+                lead: sourceBytes[bytePosition]
+                if(lead < 128) {
+                    bytePosition = bytePosition + 1
+                } else {
+                    bytePosition = bytePosition + Utf8.width(lead)
+                }
                 scalarPosition = scalarPosition + 1
             }
             null

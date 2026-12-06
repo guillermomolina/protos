@@ -91,6 +91,109 @@ tests: [
         Assertions.require(offset.value.offsetMinutes == 137)
         Assertions.require(offset.value.fraction.coefficient == 123)
         Assertions.require(offset.value.fraction.digits == 3)
+    }),
+    Test("semantic constructors keep exact large Integers and long temporal fractions", () => {
+        TOML: import("std:toml/toml")
+
+        big: TOML.integer(123456789012345678901234567890123456789012345678901234567890)
+        long: TOML.localTime(1, 2, 3, 123456789012345678901234567890, 30)
+        widest: TOML.localTime(0, 0, 0, 999999999999999999999999999999, 30)
+        leading: TOML.localDateTime(2024, 1, 1, 0, 0, 0, 5, 25)
+        trailing: TOML.offsetDateTime(2024, 1, 1, 0, 0, 0, 50000, 5, 0)
+        zero: TOML.localTime(0, 0, 0, 0, 1000)
+
+        Assertions.require(big.kind === "integer")
+        Assertions.require(
+            big.value == 123456789012345678901234567890123456789012345678901234567890
+        )
+        Assertions.require(long.kind === "localTime")
+        Assertions.require(long.value.hour == 1)
+        Assertions.require(long.value.minute == 2)
+        Assertions.require(long.value.second == 3)
+        Assertions.require(long.value.fraction.coefficient == 123456789012345678901234567890)
+        Assertions.require(long.value.fraction.digits == 30)
+        Assertions.require(widest.value.fraction.coefficient == 999999999999999999999999999999)
+        Assertions.require(leading.value.fraction.coefficient == 5)
+        Assertions.require(leading.value.fraction.digits == 25)
+        Assertions.require(trailing.value.fraction.coefficient == 50000)
+        Assertions.require(trailing.value.fraction.digits == 5)
+        Assertions.require(trailing.value.offsetMinutes == 0)
+        Assertions.require(zero.value.fraction.coefficient == 0)
+        Assertions.require(zero.value.fraction.digits == 1000)
+    }),
+    Test("semantic constructors accept leap days, second sixty, and offset extremes", () => {
+        TOML: import("std:toml/toml")
+
+        leap2000: TOML.localDate(2000, 2, 29)
+        leap2024: TOML.localDate(2024, 2, 29)
+        sixty: TOML.localDateTime(2016, 12, 31, 23, 59, 60, 0, 0)
+        east: TOML.offsetDateTime(2024, 1, 1, 0, 0, 0, 0, 0, 1439)
+        west: TOML.offsetDateTime(2024, 1, 1, 0, 0, 0, 0, 0, -1439)
+
+        Assertions.require(leap2000.kind === "localDate")
+        Assertions.require(leap2000.value.year == 2000)
+        Assertions.require(leap2000.value.month == 2)
+        Assertions.require(leap2000.value.day == 29)
+        Assertions.require(leap2024.value.day == 29)
+        Assertions.require(sixty.kind === "localDateTime")
+        Assertions.require(sixty.value.second == 60)
+        Assertions.require(sixty.value.fraction.digits == 0)
+        Assertions.require(east.kind === "offsetDateTime")
+        Assertions.require(east.value.offsetMinutes == 1439)
+        Assertions.require(west.value.offsetMinutes == -1439)
+    }),
+    Test("parsed temporal fractions keep every original digit", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.parse(
+            "leading = 00:00:00.000000000000000000001\n" +
+            "trailing = 00:00:00.1000000000000000000000\n" +
+            "zero = 00:00:00.000000000000000000000000000000\n" +
+            "long = 1979-05-27T00:32:00.1234567890123456789012345678901234567890Z\n"
+        )
+
+        Assertions.require(root.value["leading"].value.fraction.coefficient == 1)
+        Assertions.require(root.value["leading"].value.fraction.digits == 21)
+        Assertions.require(
+            root.value["trailing"].value.fraction.coefficient == 1000000000000000000000
+        )
+        Assertions.require(root.value["trailing"].value.fraction.digits == 22)
+        Assertions.require(root.value["zero"].value.fraction.coefficient == 0)
+        Assertions.require(root.value["zero"].value.fraction.digits == 30)
+        Assertions.require(
+            root.value["long"].value.fraction.coefficient ==
+                1234567890123456789012345678901234567890
+        )
+        Assertions.require(root.value["long"].value.fraction.digits == 40)
+        Assertions.require(root.value["long"].value.offsetMinutes == 0)
+    }),
+    Test("temporal constructors keep non-Integer fraction digits", () => {
+        TOML: import("std:toml/toml")
+
+        time: TOML.localTime(1, 2, 3, 5, 2.0)
+        local: TOML.localDateTime(2024, 1, 1, 1, 2, 3, 5, 2.0)
+        offset: TOML.offsetDateTime(2024, 1, 1, 1, 2, 3, 5, 2.0, 0)
+        widest: TOML.localTime(1, 2, 3, 99, 2.0)
+
+        [time, local, offset].each((node) => {
+            Assertions.require(node.value.fraction.coefficient == 5)
+            Assertions.require(Float.recognizes(node.value.fraction.digits))
+            Assertions.require(node.value.fraction.digits == 2.0)
+        })
+        Assertions.require(widest.value.fraction.coefficient == 99)
+        Assertions.require(Float.recognizes(widest.value.fraction.digits))
+        null
+    }),
+    Test("temporal constructor keeps the historical rejection predicates for a NaN coefficient", () => {
+        TOML: import("std:toml/toml")
+
+        // Only the original rejection predicates apply, and none rejects NaN.
+        nan: 0.0 / 0.0
+        time: TOML.localTime(1, 2, 3, nan, 2)
+        coefficient: time.value.fraction.coefficient
+
+        Assertions.require((coefficient == coefficient) === false)
+        Assertions.require(time.value.fraction.digits == 2)
     })
 ]
 tests.freeze()

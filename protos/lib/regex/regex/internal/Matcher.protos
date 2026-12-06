@@ -13,6 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex matcher implementation.
 
 // Prioritized Thompson NFA (Pike VM) over the postfix node table. A thread
@@ -36,35 +37,129 @@
 // An optional iteration that completes without consuming input is selected
 // under the ordinary priority, captures included, but then ends the
 // repetition: it is never followed by another iteration at the same
-// position, which guarantees termination of nullable bodies. `marker` names the outermost active repeat whose current
-// iteration began at the current position (nested iterations start no
-// earlier, so every inner active repeat is then also empty so far), or -1.
-// A mandatory empty iteration of a body that can never consume input jumps
-// straight to `min`: every remaining mandatory iteration would repeat the
-// same zero-width path with the same captures.
+// position, which guarantees termination of nullable bodies. `marker` names
+// the outermost active repeat whose current iteration began at the current
+// position (nested iterations start no earlier, so every inner active repeat
+// is then also empty so far), or -1. A mandatory empty iteration of a body
+// that can never consume input jumps straight to `min`: every remaining
+// mandatory iteration would repeat the same zero-width path with the same
+// captures.
 //
-// All mutable state is local to one execution; the derived tables are
-// frozen and shared by every operation on the Pattern.
+// Captures are an Array of scalar offsets in which -1 marks a group that has
+// not started or did not participate; the sentinel never leaves this module
+// and its consumers, which convert it to null at the public boundary.
+//
+// The derived tables are frozen and shared by every operation on the
+// Pattern. All mutable state lives in a workspace that belongs to one public
+// operation and is reset by every search.
 
-create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
+create: (sized, accumulators, contains, isLineTerminator) => {
+    newAccumulator: accumulators.slotValue("create")
+    add: accumulators.slotValue("add")
+    get: accumulators.slotValue("get")
+    countOf: accumulators.slotValue("size")
+    pop: accumulators.slotValue("pop")
+    clear: accumulators.slotValue("clear")
+    toArray: accumulators.slotValue("toArray")
+
+    // Node operation codes.
+    setCode: 0
+    emptyCode: 1
+    assertCode: 2
+    concatCode: 3
+    alternateCode: 4
+    captureCode: 5
+    repeatCode: 6
+
+    // Assertion kind codes.
+    textStartKind: 1
+    lineStartKind: 2
+    textEndKind: 3
+    endKind: 4
+    lineEndKind: 5
+    wordBoundaryKind: 6
+    notWordBoundaryKind: 7
+
+    codeOf: (op) => {
+        result: repeatCode
+        if(op == "set") {
+            result = setCode
+        } else {
+            if(op == "empty") {
+                result = emptyCode
+            } else {
+                if(op == "assert") {
+                    result = assertCode
+                } else {
+                    if(op == "concat") {
+                        result = concatCode
+                    } else {
+                        if(op == "alternate") {
+                            result = alternateCode
+                        } else {
+                            if(op == "capture") {
+                                result = captureCode
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    kindOf: (kind) => {
+        result: notWordBoundaryKind
+        if(kind == "textStart") {
+            result = textStartKind
+        } else {
+            if(kind == "lineStart") {
+                result = lineStartKind
+            } else {
+                if(kind == "textEnd") {
+                    result = textEndKind
+                } else {
+                    if(kind == "end") {
+                        result = endKind
+                    } else {
+                        if(kind == "lineEnd") {
+                            result = lineEndKind
+                        } else {
+                            if(kind == "wordBoundary") {
+                                result = wordBoundaryKind
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
     newMatcher: (program) => {
         nodes: program.nodes
         nodeCount: nodes.size()
         root: program.root
         groupSlots: 2 * (program.captureCount + 1)
-        parents: sized(nodeCount)
-        positions: sized(nodeCount)
-        depths: sized(nodeCount)
-        consumers: sized(nodeCount)
-        counterSlots: sized(nodeCount)
-        bounds: Map()
+        parents: sized(nodeCount, -1)
+        positions: sized(nodeCount, 0)
+        depths: sized(nodeCount, 0)
+        consumers: sized(nodeCount, false)
+        counterSlots: sized(nodeCount, -1)
+        codes: sized(nodeCount, 0)
+        kinds: sized(nodeCount, 0)
+        bounds: newAccumulator(0)
         counterTotal: 0
         index: 0
         while(index < nodeCount) {
             node: nodes[index]
-            op: node.op
-            consumes: op == "set"
-            if((op == "concat") || (op == "alternate")) {
+            code: codeOf(node.op)
+            codes[index] = code
+            consumes: code == setCode
+            if(code == assertCode) {
+                kinds[index] = kindOf(node.kind)
+            }
+            if((code == concatCode) || (code == alternateCode)) {
                 position: 0
                 for(item in node.items) {
                     parents[item] = index
@@ -73,12 +168,12 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                     consumes = consumes || consumers[item]
                 }
             }
-            if((op == "capture") || (op == "repeat")) {
+            if((code == captureCode) || (code == repeatCode)) {
                 parents[node.item] = index
                 positions[node.item] = 0
                 consumes = consumers[node.item]
             }
-            if(op == "repeat") {
+            if(code == repeatCode) {
                 maximum: node.max
                 consumes = consumes && ((maximum === null) || (maximum > 0))
                 simple: ((maximum !== null) && (maximum <= 1)) || ((maximum === null) && (node.min == 0))
@@ -88,7 +183,7 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                     if(maximum === null) {
                         bound = node.min
                     }
-                    bounds[counterTotal] = bound
+                    add(bounds, bound)
                     counterTotal = counterTotal + 1
                 })
             }
@@ -99,10 +194,11 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
         index = nodeCount - 1
         while(index >= 0) {
             depth: 0
-            (parents[index] === null).ifFalse(() => {
-                depth = depths[parents[index]]
-            })
-            if(nodes[index].op == "repeat") {
+            parent: parents[index]
+            if(parent >= 0) {
+                depth = depths[parent]
+            }
+            if(codes[index] == repeatCode) {
                 depth = depth + 1
             }
             depths[index] = depth
@@ -113,34 +209,40 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
         depths.freeze()
         consumers.freeze()
         counterSlots.freeze()
-        counterBounds: frozenArray(bounds, counterTotal)
+        codes.freeze()
+        kinds.freeze()
+        // Bounds are arbitrary Integers; the Array changes representation on
+        // its own when one does not fit the homogeneous seed.
+        counterBounds: toArray(bounds)
+        counterBounds.freeze()
+        bounds = null
         initialCounters: null
         if(counterTotal > 0) {
-            zeros: sized(counterTotal)
-            index = 0
-            while(index < counterTotal) {
-                zeros[index] = 0
-                index = index + 1
-            }
-            zeros.freeze()
-            initialCounters = zeros
+            initialCounters = sized(counterTotal, 0)
+            initialCounters.freeze()
         }
-        initialCaptures: sized(groupSlots)
+        initialCaptures: sized(groupSlots, -1)
         initialCaptures.freeze()
         markerRange: nodeCount + 1
+        stateCount: 3 * nodeCount
         wordSet: program.wordSet
 
-        // Thread state, captures, and counters are immutable once shared;
-        // updates copy.
+        // Captures and counters are immutable once shared; updates copy,
+        // except when the slot already holds the value.
         replaced: (values, slot, value) => {
-            copy: Array(...values)
-            copy[slot] = value
-            copy.freeze()
-            copy
+            result: values
+            if(values[slot] != value) {
+                copy: Array(...values)
+                copy[slot] = value
+                copy.freeze()
+                result = copy
+            }
+            result
         }
 
         // Mixed-radix identity of everything that can change the future of a
-        // thread at one position; every count lies within its bound.
+        // thread at one position; every count lies within its bound. Exact
+        // and collision free for arbitrarily large Integers.
         keyOf: (state, marker, counters) => {
             key: state * markerRange + marker + 1
             (counters === null).ifFalse(() => {
@@ -153,50 +255,99 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
             key
         }
 
-        (input, from, anchored, toEnd) => {
+        // Mutable execution storage for one public operation. Thread storage
+        // grows in chunks only when needed and keeps its capacity across
+        // positions and searches. `marks` records, per state, the generation
+        // in which a counter-free thread with no marker last reached it;
+        // every other identity is kept in `sparse`, created on first use and
+        // discarded at every position.
+        newWorkspace: () => {
+            created: {
+                pending: newAccumulator()
+                waiting: newAccumulator()
+                stack: newAccumulator()
+                marks: sized(stateCount, 0)
+                generation: 0
+            }
+            created
+        }
+
+        run: (workspace, input, from, anchored, toEnd) => {
             scalars: input.scalars
             size: input.size
+            pending: workspace.pending
+            waiting: workspace.waiting
+            stack: workspace.stack
+            marks: workspace.marks
+            generation: workspace.generation
+            sparse: null
             position: from
             best: null
-            pending: Map()
-            pendingCount: 0
-            visited: null
-            waiting: null
-            waitingCount: 0
-            stack: Map()
-            depth: 0
             cut: false
+            previous: -1
+            current: -1
+            wordsKnown: false
+            previousWord: false
+            currentWord: false
+            clear(pending)
+            clear(waiting)
+            clear(stack)
 
             push: (state, marker, counters, captures) => {
-                stack[depth] = { state: state; marker: marker; counters: counters; captures: captures }
-                depth = depth + 1
+                add(stack, { state: state; marker: marker; counters: counters; captures: captures })
             }
 
-            isWord: (at) => {
-                (at >= 0) && (at < size) && contains(wordSet, scalars[at])
+            // Answers whether this is the first time the thread's identity is
+            // reached at the current position, and records it.
+            firstVisit: (entry) => {
+                state: entry.state
+                marker: entry.marker
+                counters: entry.counters
+                result: true
+                if((marker == -1) && (counters === null)) {
+                    if(marks[state] == generation) {
+                        result = false
+                    } else {
+                        marks[state] = generation
+                    }
+                } else {
+                    if(sparse === null) {
+                        sparse = Map()
+                    }
+                    key: keyOf(state, marker, counters)
+                    if(sparse.containsKey(key)) {
+                        result = false
+                    } else {
+                        sparse[key] = true
+                    }
+                }
+                result
             }
 
             // A CR immediately followed by LF is one line-boundary sequence.
             holds: (kind) => {
                 result: false
-                if((kind == "textStart") || ((kind == "lineStart") && (position == 0))) {
+                if((kind == textStartKind) || ((kind == lineStartKind) && (position == 0))) {
                     result = position == 0
-                }
-                if((kind == "textEnd") || (kind == "end") || ((kind == "lineEnd") && (position == size))) {
-                    result = position == size
-                }
-                if((kind == "lineStart") && (position > 0)) {
-                    previous: scalars[position - 1]
-                    result = isLineTerminator(previous) &&
-                        !((previous == 13) && (position < size) && (scalars[position] == 10))
-                }
-                if((kind == "lineEnd") && (position < size)) {
-                    current: scalars[position]
-                    result = isLineTerminator(current) &&
-                        !((current == 10) && (position > 0) && (scalars[position - 1] == 13))
-                }
-                if((kind == "wordBoundary") || (kind == "notWordBoundary")) {
-                    result = (isWord(position - 1) != isWord(position)) == (kind == "wordBoundary")
+                } else {
+                    if((kind == textEndKind) || (kind == endKind) || ((kind == lineEndKind) && (position == size))) {
+                        result = position == size
+                    } else {
+                        if(kind == lineStartKind) {
+                            result = isLineTerminator(previous) && !((previous == 13) && (current == 10))
+                        } else {
+                            if(kind == lineEndKind) {
+                                result = isLineTerminator(current) && !((current == 10) && (previous == 13))
+                            } else {
+                                wordsKnown.ifFalse(() => {
+                                    previousWord = (position > 0) && contains(wordSet, previous)
+                                    currentWord = (position < size) && contains(wordSet, current)
+                                    wordsKnown = true
+                                })
+                                result = (previousWord != currentWord) == (kind == wordBoundaryKind)
+                            }
+                        }
+                    }
                 }
                 result
             }
@@ -221,39 +372,40 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                 at: state.div(3)
                 phase: state % 3
                 node: nodes[at]
-                op: node.op
+                code: codes[at]
                 if(phase == 0) {
-                    if(op == "set") {
-                        waiting[waitingCount] = entry
-                        waitingCount = waitingCount + 1
+                    if(code == setCode) {
+                        add(waiting, entry)
                     }
-                    if(op == "empty") {
+                    if(code == emptyCode) {
                         push(state + 1, marker, counters, captures)
                     }
-                    if(op == "assert") {
-                        if(holds(node.kind)) {
+                    if(code == assertCode) {
+                        if(holds(kinds[at])) {
                             push(state + 1, marker, counters, captures)
                         }
                     }
-                    if(op == "concat") {
+                    if(code == concatCode) {
                         push(3 * node.items[0], marker, counters, captures)
                     }
-                    if(op == "alternate") {
-                        item: node.items.size() - 1
+                    if(code == alternateCode) {
+                        items: node.items
+                        item: items.size() - 1
                         while(item >= 0) {
-                            push(3 * node.items[item], marker, counters, captures)
+                            push(3 * items[item], marker, counters, captures)
                             item = item - 1
                         }
                     }
-                    if(op == "capture") {
+                    if(code == captureCode) {
                         push(3 * node.item, marker, counters, replaced(captures, 2 * node.group, position))
                     }
-                    if(op == "repeat") {
+                    if(code == repeatCode) {
                         // Counters are reset to 0 whenever a repeat exits.
-                        if((counterSlots[at] === null) && (node.max !== null) && (node.max == 0)) {
+                        simple: counterSlots[at] == -1
+                        if(simple && (node.max !== null) && (node.max == 0)) {
                             push(state + 1, marker, counters, captures)
                         } else {
-                            if((counterSlots[at] === null) && (node.min == 1)) {
+                            if(simple && (node.min == 1)) {
                                 iterate(at, marker, counters, captures)
                             } else {
                                 push(state + 2, marker, counters, captures)
@@ -270,8 +422,8 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                 if((phase == 1) && (at != root)) {
                     parent: parents[at]
                     owner: nodes[parent]
-                    kind: owner.op
-                    if(kind == "concat") {
+                    kind: codes[parent]
+                    if(kind == concatCode) {
                         next: positions[at] + 1
                         if(next < owner.items.size()) {
                             push(3 * owner.items[next], marker, counters, captures)
@@ -279,13 +431,13 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                             push(3 * parent + 1, marker, counters, captures)
                         }
                     }
-                    if(kind == "alternate") {
+                    if(kind == alternateCode) {
                         push(3 * parent + 1, marker, counters, captures)
                     }
-                    if(kind == "capture") {
+                    if(kind == captureCode) {
                         push(3 * parent + 1, marker, counters, replaced(captures, 2 * owner.group + 1, position))
                     }
-                    if(kind == "repeat") {
+                    if(kind == repeatCode) {
                         // One iteration of `parent` is complete.
                         empty: (marker != -1) && (depths[marker] <= depths[parent])
                         rest: marker
@@ -293,7 +445,7 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                             rest = -1
                         }
                         slot: counterSlots[parent]
-                        if(slot === null) {
+                        if(slot == -1) {
                             // `?` and `{1}` always exit; `*` loops back
                             // unless the optional iteration was empty.
                             if(((owner.max !== null) && (owner.max == 1)) || empty) {
@@ -322,15 +474,17 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                     slot: counterSlots[at]
                     canIterate: true
                     canExit: true
-                    exitCounters: counters
-                    (slot === null).ifFalse(() => {
+                    if(slot >= 0) {
                         count: counters[slot]
                         canIterate = (node.max === null) || (count < node.max)
                         canExit = count >= node.min
-                        exitCounters = replaced(counters, slot, 0)
-                    })
+                    }
                     if(node.greedy) {
                         if(canExit) {
+                            exitCounters: counters
+                            if(slot >= 0) {
+                                exitCounters = replaced(counters, slot, 0)
+                            }
                             push(state - 1, marker, exitCounters, captures)
                         }
                         if(canIterate) {
@@ -341,6 +495,10 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                             iterate(at, marker, counters, captures)
                         }
                         if(canExit) {
+                            exitCounters: counters
+                            if(slot >= 0) {
+                                exitCounters = replaced(counters, slot, 0)
+                            }
                             push(state - 1, marker, exitCounters, captures)
                         }
                     }
@@ -348,28 +506,37 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
             }
 
             close: () => {
-                while((depth > 0) && !cut) {
-                    depth = depth - 1
-                    entry: stack[depth]
-                    key: keyOf(entry.state, entry.marker, entry.counters)
-                    visited.containsKey(key).ifFalse(() => {
-                        visited[key] = true
+                while((countOf(stack) > 0) && !cut) {
+                    entry: pop(stack)
+                    if(firstVisit(entry)) {
                         step(entry)
-                    })
+                    }
                 }
-                depth = 0
+                // Threads left behind by a cut are released here.
+                clear(stack)
             }
 
             running: true
             while(running) {
-                visited = Map()
-                waiting = Map()
-                waitingCount = 0
+                // One generation per subject position: every pending thread
+                // and the new start share it.
+                generation = generation + 1
+                sparse = null
                 cut = false
+                wordsKnown = false
+                previous = -1
+                if(position > 0) {
+                    previous = scalars[position - 1]
+                }
+                current = -1
+                if(position < size) {
+                    current = scalars[position]
+                }
+                pendingCount: countOf(pending)
                 entryIndex: 0
                 while((entryIndex < pendingCount) && !cut) {
-                    entry: pending[entryIndex]
-                    push(entry.state, entry.marker, entry.counters, entry.captures)
+                    // A pending thread enters the closure unchanged.
+                    add(stack, get(pending, entryIndex))
                     close()
                     entryIndex = entryIndex + 1
                 }
@@ -377,31 +544,38 @@ create: (sized, frozenArray, contains, isLineTerminator, wordSet) => {
                     push(3 * root, -1, initialCounters, replaced(initialCaptures, 0, position))
                     close()
                 }
-                pending = Map()
-                pendingCount = 0
+                clear(pending)
                 if(position < size) {
-                    scalar: scalars[position]
+                    waitingCount: countOf(waiting)
                     item: 0
                     while(item < waitingCount) {
-                        entry: waiting[item]
-                        if(contains(nodes[entry.state.div(3)].ranges, scalar)) {
+                        entry: get(waiting, item)
+                        if(contains(nodes[entry.state.div(3)].ranges, current)) {
                             // Consuming input ends the freshness of every
                             // active iteration.
-                            pending[pendingCount] = {
+                            add(pending, {
                                 state: entry.state + 1
                                 marker: -1
                                 counters: entry.counters
                                 captures: entry.captures
-                            }
-                            pendingCount = pendingCount + 1
+                            })
                         }
                         item = item + 1
                     }
                 }
+                clear(waiting)
                 position = position + 1
-                running = (pendingCount > 0) || ((best === null) && !anchored && (position <= size))
+                running = (countOf(pending) > 0) || ((best === null) && !anchored && (position <= size))
             }
+            clear(pending)
+            workspace.generation = generation
+            sparse = null
             best
+        }
+
+        {
+            newWorkspace: newWorkspace
+            run: run
         }
     }
 

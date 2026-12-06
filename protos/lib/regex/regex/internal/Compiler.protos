@@ -18,7 +18,7 @@
 CompilerTokens: import("./CompilerTokens.protos")
 CompilerClasses: import("./CompilerClasses.protos")
 
-create: (sized, frozenArray, singleton, union, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern) => {
+create: (sized, accumulators, singleton, union, intersect, complement, subtract, fromPairs, maxScalar, scalarSet, propertySet, isLineTerminator, digitSet, spaceSet, wordSet, dotSet, lineTerminatorSet, caseFolder, isAsciiLetter, isAsciiDigit, hexValue, isPatternWhiteSpace, decodeScalars, newPattern) => {
     compileSource: (source, flags) => {
         String.recognizes(source).ifFalse(() => {
             Error().signal()
@@ -82,6 +82,14 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         // Under `i`, every literal and class leaf is closed under simple case
         // folding before set operations and negation.
 
+        newAccumulator: accumulators.slotValue("create")
+        add: accumulators.slotValue("add")
+        get: accumulators.slotValue("get")
+        sizeOf: accumulators.slotValue("size")
+        pop: accumulators.slotValue("pop")
+        clear: accumulators.slotValue("clear")
+        toArray: accumulators.slotValue("toArray")
+
         scalars: decodeScalars(source)
         length: scalars.size()
         position: 0
@@ -103,13 +111,14 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         // and "repeat" (item, min, max or null when unbounded, greedy). Counted
         // repetition is never expanded. `weight` estimates the expanded
         // automaton size of a node as an unbounded Integer.
-        nodes: Map()
-        nodeCount: 0
+        nodes: newAccumulator()
         addNode: (node) => {
             node.freeze()
-            nodes[nodeCount] = node
-            nodeCount = nodeCount + 1
-            nodeCount - 1
+            add(nodes, node)
+            sizeOf(nodes) - 1
+        }
+        nodeAt: (index) => {
+            get(nodes, index)
         }
 
         setNode: (ranges) => {
@@ -119,7 +128,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         weightOf: (indexes) => {
             total: 0
             for(index in indexes) {
-                total = total + nodes[index].weight
+                total = total + get(nodes, index).weight
             }
             total
         }
@@ -129,27 +138,25 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         usesWordBoundary: false
 
         // Group frames form an explicit stack, so nesting depth never consumes
-        // host stack. `last` is "none", "atom", "assert", or "quantified" and
-        // decides whether a quantifier may follow.
+        // host stack. `items` and `alternatives` accumulate node indexes.
+        // `last` is "none", "atom", "assert", or "quantified" and decides
+        // whether a quantifier may follow.
         newFrame: (group, name) => {
             created: {
                 group: group
                 name: name
-                alternatives: Map()
-                alternativeCount: 0
-                items: Map()
-                itemCount: 0
+                alternatives: newAccumulator(0)
+                items: newAccumulator(0)
                 last: "none"
             }
             created
         }
-        frames: Map()
+        frames: newAccumulator()
         depth: 0
         frame: newFrame(null, null)
 
         pushItem: (node, kind) => {
-            frame.items[frame.itemCount] = node
-            frame.itemCount = frame.itemCount + 1
+            add(frame.items, node)
             frame.last = kind
         }
 
@@ -160,32 +167,34 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
             pushItem(addNode({ op: "assert"; kind: kind; weight: 1 }), "assert")
         }
 
+        // The item storage of a frame is reused by its next sequence.
         finishSequence: (current) => {
-            count: current.itemCount
+            count: sizeOf(current.items)
             result: null
             if(count == 0) {
                 result = addNode({ op: "empty"; weight: 1 })
             }
             if(count == 1) {
-                result = current.items[0]
+                result = get(current.items, 0)
             }
             if(count > 1) {
-                items: frozenArray(current.items, count)
+                items: toArray(current.items)
+                items.freeze()
                 result = addNode({ op: "concat"; items: items; weight: weightOf(items) })
             }
-            current.items = Map()
-            current.itemCount = 0
+            clear(current.items)
             current.last = "none"
             result
         }
 
+        // Alternatives keep their source order, duplicates included.
         finishAlternation: (current) => {
-            current.alternatives[current.alternativeCount] = finishSequence(current)
-            current.alternativeCount = current.alternativeCount + 1
-            count: current.alternativeCount
-            result: current.alternatives[0]
+            add(current.alternatives, finishSequence(current))
+            count: sizeOf(current.alternatives)
+            result: get(current.alternatives, 0)
             if(count > 1) {
-                items: frozenArray(current.alternatives, count)
+                items: toArray(current.alternatives)
+                items.freeze()
                 result = addNode({ op: "alternate"; items: items; weight: weightOf(items) + count - 1 })
             }
             result
@@ -226,7 +235,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
                 }
                 captureNames[name] = group
             })
-            frames[depth] = frame
+            add(frames, frame)
             depth = depth + 1
             frame = newFrame(group, name)
         }
@@ -238,7 +247,8 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
             inner: finishAlternation(frame)
             closed: frame
             depth = depth - 1
-            frame = frames[depth]
+            // The retired frame is no longer referenced by the stack.
+            frame = pop(frames)
             node: inner
             (closed.group === null).ifFalse(() => {
                 node = addNode({
@@ -246,7 +256,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
                     group: closed.group
                     name: closed.name
                     item: inner
-                    weight: nodes[inner].weight + 2
+                    weight: get(nodes, inner).weight + 2
                 })
             })
             pushItem(node, "atom")
@@ -265,7 +275,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         // set escape, which is added to `classFrame` directly.
 
         caseFold: caseFolder(caseInsensitive)
-        tokens: CompilerTokens.create(scalarAt, () => position, (value) => { position = value }, () => frame, nodes, addNode, maxScalar, isAsciiLetter, isAsciiDigit, hexValue, propertySet, caseFold, digitSet, spaceSet, wordSet, complement, extended, isPatternWhiteSpace, length, scalars, isLineTerminator)
+        tokens: CompilerTokens.create(scalarAt, () => position, (value) => { position = value }, () => frame, nodeAt, accumulators, addNode, maxScalar, isAsciiLetter, isAsciiDigit, hexValue, propertySet, caseFold, digitSet, spaceSet, wordSet, complement, extended, isPatternWhiteSpace, length, scalars, isLineTerminator)
         parseCaptureName: tokens.slotValue("parseCaptureName")
         parseDecimal: tokens.slotValue("parseDecimal")
         parseQuantifier: tokens.slotValue("parseQuantifier")
@@ -273,7 +283,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         parseProperty: tokens.slotValue("parseProperty")
         parseEscape: tokens.slotValue("parseEscape")
         skipIgnorable: tokens.slotValue("skipIgnorable")
-        classes: CompilerClasses.create(scalarAt, () => position, (value) => { position = value }, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape)
+        classes: CompilerClasses.create(scalarAt, () => position, (value) => { position = value }, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators)
         literalSet: classes.slotValue("literalSet")
         newClassFrame: classes.slotValue("newClassFrame")
         addNested: classes.slotValue("addNested")
@@ -325,8 +335,7 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
                     closeGroup()
                 }
                 if(kind == "alternate") {
-                    frame.alternatives[frame.alternativeCount] = finishSequence(frame)
-                    frame.alternativeCount = frame.alternativeCount + 1
+                    add(frame.alternatives, finishSequence(frame))
                     position = position + 1
                 }
                 if(kind == "quantifier") {
@@ -387,23 +396,21 @@ create: (sized, frozenArray, singleton, union, intersect, complement, subtract, 
         root: finishAlternation(frame)
         captureNames.freeze()
         groupNames: sized(captureCount + 1)
-        frames = Map()
+        clear(frames)
         frame = null
-        nameIndex: 0
-        while(nameIndex < nodeCount) {
-            node: nodes[nameIndex]
+        nodeTable: toArray(nodes)
+        nodeTable.freeze()
+        for(node in nodeTable) {
             if((node.op == "capture") && (node.name !== null)) {
                 groupNames[node.group] = node.name
             }
-            nameIndex = nameIndex + 1
         }
         groupNames.freeze()
         boundaryWords: null
         if(usesWordBoundary) {
             boundaryWords = wordSet
         }
-        nodeTable: frozenArray(nodes, nodeCount)
-        rootWeight: nodes[root].weight
+        rootWeight: nodeTable[root].weight
 
         // Private compiled program consumed by the matcher.
         program: {

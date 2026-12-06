@@ -115,5 +115,62 @@ tests: [
         Assertions.require(counter[0] == 1)
         Assertions.require(firstNumber(Regex.compile("\\d+"), "none", counter) === null)
         Assertions.require(counter[0] == 1)
+    }),
+    Test("findAll answers zero, one, and many matches across chunk boundaries", () => {
+        Assertions.require(Regex.compile("z").findAll("").size() == 0)
+        requireSpans(Regex.compile("a").findAll("a"), 0, 1)
+        pairs: ""
+        while(pairs.size() < 200) {
+            pairs = pairs + "ab"
+        }
+        hundred: Regex.compile("ab").findAll(pairs)
+        Assertions.require(hundred.size() == 100)
+        Assertions.require((hundred[64].start(0) == 128) && (hundred[99].end(0) == 200))
+        digits: "0123456789"
+        doubled: 0
+        while(doubled < 8) {
+            digits = digits + digits
+            doubled = doubled + 1
+        }
+        thousands: Regex.compile("\\d").findAll(digits)
+        Assertions.require(thousands.size() == 2560)
+        Assertions.require(thousands[2559].group(0) == "9")
+        Assertions.require(thousands[1000].start(0) == 1000)
+        thousands[0] = null
+        Assertions.require(thousands.size() == 2560)
+    }),
+    Test("empty matches progress and captures never leak between matches", () => {
+        requireSpans(Regex.compile("a*").findAll("baab"), 0, 0, 1, 3, 3, 3, 4, 4)
+        mixed: Regex.compile("(a)|(b)").findAll("ab")
+        Assertions.require((mixed[0].group(1) == "a") && (mixed[0].group(2) === null))
+        Assertions.require((mixed[1].group(1) === null) && (mixed[1].group(2) == "b"))
+        Assertions.require(mixed[1].start(1) === null)
+        varied: Regex.compile("(x)?(y)?z").findAll("xzyzz")
+        Assertions.require(varied.size() == 3)
+        Assertions.require((varied[0].group(1) == "x") && (varied[0].group(2) === null))
+        Assertions.require((varied[1].group(1) === null) && (varied[1].group(2) == "y"))
+        Assertions.require((varied[2].group(1) === null) && (varied[2].group(2) === null))
+    }),
+    Test("eachMatch reenters, propagates errors, and stays independent", () => {
+        pattern: Regex.compile("\\w")
+        seen: Array("", "")
+        visits: [0]
+        answer: pattern.eachMatch("ab", (found) => {
+            seen[visits[0]] = found.group(0)
+            visits[0] = visits[0] + 1
+            Assertions.require(pattern.findAll("xyz").size() == 3)
+            pattern.eachMatch("uv", (inner) => {
+                Assertions.require(inner.end(0) <= 2)
+            })
+            "ignored"
+        })
+        Assertions.require(answer === null)
+        Assertions.require((visits[0] == 2) && (seen[0] == "a") && (seen[1] == "b"))
+        Assertions.signals(Error, () => {
+            pattern.eachMatch("ab", (found) => { Error().signal() })
+        })
+        requireSpans(pattern.findAll("ab"), 0, 1, 1, 2)
+        requireSpans(pattern.findAll("a b"), 0, 1, 2, 3)
+        requireSpans(pattern.findAll("ab"), 0, 1, 1, 2)
     })
 ]

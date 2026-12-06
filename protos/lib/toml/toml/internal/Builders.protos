@@ -1,0 +1,114 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private TOML Array construction and chunked accumulation.
+
+chunkCapacity: 64
+
+// A fresh Array of exactly count copies of value, built by doubling halves.
+// The Array starts from value itself, so Integer and Boolean values populate
+// it homogeneously from the beginning.
+sized: (count, value: null) => {
+    if(count <= 0) { ^Array() }
+    if(count == 1) { ^Array(value) }
+    bit: 1
+    while(bit * 2 <= count) {
+        bit = bit * 2
+    }
+    result: Array(value)
+    bit = bit.div(2)
+    while(bit > 0) {
+        result = Array(...result, ...result)
+        if((count.div(bit) % 2) == 1) {
+            result = Array(...result, value)
+        }
+        bit = bit.div(2)
+    }
+    result
+}
+
+// An empty accumulator allocates no storage. The first value lives in a slot,
+// the second materializes the first chunk, and only a second chunk creates the
+// Map that keys later chunks by their ordinal. size and last are read by other
+// TOML modules; the remaining slots are private.
+array: () => {
+    {
+        size: 0
+        last: null
+        head: null
+        firstChunk: null
+        chunks: null
+        active: null
+        position: 0
+    }
+}
+
+push: (builder, value) => {
+    count: builder.size
+    if(count == 0) {
+        builder.head = value
+    } else {
+        if(count == 1) {
+            chunk: sized(chunkCapacity)
+            chunk[0] = builder.head
+            chunk[1] = value
+            builder.firstChunk = chunk
+            builder.active = chunk
+            builder.position = 2
+        } else {
+            position: builder.position
+            if(position == chunkCapacity) {
+                chunk: sized(chunkCapacity)
+                chunk[0] = value
+                if(count == chunkCapacity) {
+                    builder.chunks = Map()
+                }
+                builder.chunks[count.div(chunkCapacity)] = chunk
+                builder.active = chunk
+                builder.position = 1
+            } else {
+                builder.active[position] = value
+                builder.position = position + 1
+            }
+        }
+    }
+    builder.size = count + 1
+    builder.last = value
+    value
+}
+
+// Every call answers a fresh mutable Array of exactly size elements; each
+// populated element is copied once and the builder stays usable.
+finish: (builder) => {
+    count: builder.size
+    if(count == 0) { ^Array() }
+    if(count == 1) { ^Array(builder.head) }
+    result: sized(count)
+    chunk: builder.firstChunk
+    ordinal: 0
+    offset: 0
+    index: 0
+    while(index < count) {
+        if(offset == chunkCapacity) {
+            ordinal = ordinal + 1
+            chunk = builder.chunks[ordinal]
+            offset = 0
+        }
+        result[index] = chunk[offset]
+        offset = offset + 1
+        index = index + 1
+    }
+    result
+}

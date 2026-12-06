@@ -83,5 +83,45 @@ tests: [
         Assertions.require(groups.start(64) == 63)
         Assertions.require(groups.group(64) == "😀")
         Assertions.require(Regex.compile(repeated("(a)?", 6) + "b").search(repeated("a", 6)) === null)
+    }),
+    Test("wide alternations, epsilon chains, and long patterns finish exactly", () => {
+        found: Regex.compile(repeated("x|", 9) + "y").search(repeated("z", 6) + "y")
+        Assertions.require((found.start(0) == 64) && (found.end(0) == 65))
+        chain: "a"
+        depth: 0
+        while(depth < 100) {
+            chain = "(?:" + chain + ")?"
+            depth = depth + 1
+        }
+        Assertions.require(Regex.compile(chain).search("b").end(0) == 0)
+        Assertions.require(Regex.compile(chain).fullMatch("a") !== null)
+        plain: repeated("ab", 8)
+        long: Regex.compile(plain).search("x" + plain)
+        Assertions.require((long.start(0) == 1) && (long.end(0) == 513))
+        captured: Regex.compile(repeated("(a)", 7)).fullMatch(repeated("a", 7))
+        Assertions.require((captured.start(128) == 127) && (captured.group(128) == "a"))
+    }),
+    Test("counters and nullable markers stay exact on longer subjects", () => {
+        subject: ""
+        count: 0
+        while(count < 20) {
+            subject = subject + "aaabb"
+            count = count + 1
+        }
+        Assertions.require(Regex.compile("(?:a{3}b{2}){20}").fullMatch(subject) !== null)
+        Assertions.require(Regex.compile("(?:a{3}b{2}){21}").fullMatch(subject) === null)
+        marked: Regex.compile("(?:(?:a?){2}){50}b").search(repeated("a", 6) + "b")
+        Assertions.require((marked.start(0) == 0) && (marked.end(0) == 65))
+        Assertions.require(Regex.compile("(?:ab){0,340282366920938463463374607431768211456}").fullMatch(repeated("ab", 6)).end(0) == 128)
+        // Every start keeps its own counter, so hundreds of threads stay live.
+        window: Regex.compile("a{0,200}y").search(repeated("a", 8) + "y")
+        Assertions.require((window.start(0) == 56) && (window.end(0) == 257))
+    }),
+    Test("long failures and numerous short or empty matches", () => {
+        Assertions.require(Regex.compile("a+b").search(repeated("a", 10)) === null)
+        Assertions.require(Regex.compile("a").findAll(repeated("a", 11)).size() == 2048)
+        empties: Regex.compile("").findAll(repeated("é", 10))
+        Assertions.require(empties.size() == 1025)
+        Assertions.require(empties[1024].start(0) == 1024)
     })
 ]

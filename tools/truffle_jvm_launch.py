@@ -26,8 +26,11 @@ properties govern the real runtime, and parses the engine compilation trace.
 
 from __future__ import print_function
 
+import codecs
 import os
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -67,14 +70,60 @@ def select_java(explicit: Optional[str]) -> str:
 
 
 def run_cli(root: Path, command: Sequence[str], timeout: int) -> Tuple[int, str, float]:
-    """Runs with PROTOS_HOME=root, stderr merged; subprocess.TimeoutExpired propagates."""
+    """Stream merged output to stderr and return its complete text, exit code and elapsed time.
+
+    Capture bytes independently of the incremental display decoder. TimeoutExpired
+    carries every captured byte after the child has been killed and reaped.
+    """
     environment = dict(os.environ)
     environment["PROTOS_HOME"] = str(root)
     started = time.monotonic()
-    completed = subprocess.run(list(command), cwd=str(root), env=environment, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=timeout, check=False)
+    deadline = started + timeout
+    output = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    # Separate file positions let the child write without pipe backpressure while
+    # the parent drains output, including after timeout or interruption.
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "process.log"
+        with log.open("wb") as sink, log.open("rb") as reader:
+            def display_output(final=False):
+                # Bound each drain to a snapshot so a noisy child cannot keep
+                # us here indefinitely and prevent the deadline check.
+                remaining = os.fstat(reader.fileno()).st_size - reader.tell()
+                while remaining > 0:
+                    chunk = reader.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    output.extend(chunk)
+                    sys.stderr.write(decoder.decode(chunk))
+                if final:
+                    sys.stderr.write(decoder.decode(b"", final=True))
+                sys.stderr.flush()
+
+            with subprocess.Popen(list(command), cwd=str(root), env=environment,
+                                  stdout=sink, stderr=subprocess.STDOUT) as process:
+                try:
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise subprocess.TimeoutExpired(command, timeout)
+                        try:
+                            process.wait(timeout=min(0.2, remaining))
+                            break
+                        except subprocess.TimeoutExpired:
+                            display_output()
+                except BaseException as error:
+                    process.kill()
+                    process.wait()
+                    display_output(final=True)
+                    if isinstance(error, subprocess.TimeoutExpired):
+                        error.output = bytes(output)
+                    raise
+                else:
+                    display_output(final=True)
     elapsed = time.monotonic() - started
-    return completed.returncode, completed.stdout.decode("utf-8", errors="replace"), elapsed
+    return process.returncode, output.decode("utf-8", errors="replace"), elapsed
 
 
 def is_failure_line(line: str) -> bool:

@@ -559,14 +559,15 @@ contributor.
 When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
 `main` (and on manual dispatch):
 
-- only the earliest eligible maintainer PR with active Auto-merge (ordered by
-  Auto-merge activation time, then PR number) is considered;
+- the earliest non-conflicting eligible maintainer PR with active Auto-merge
+  (ordered by Auto-merge activation time, then PR number) is considered;
 - if it is already current with `main`, nothing is updated;
 - otherwise it is rebased through GitHub's native expected-head-guarded branch
   update; the exhaustive PR CI and native Auto-merge remain unchanged and do
   the rest;
-- a conflicted or otherwise blocked queue head is reported and never skipped:
-  it needs maintainer intervention;
+- conflicting PRs are reported and temporarily skipped without modifying
+  their branches or Auto-merge settings;
+- other blocked queue heads still require maintainer intervention;
 - manually dispatching the workflow recovers after a missed event or a
   resolved conflict; and
 - the mechanism serializes automatic updates only, not GitHub's native merge

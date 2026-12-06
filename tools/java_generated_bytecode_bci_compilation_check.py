@@ -52,6 +52,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import List, Optional
@@ -172,9 +173,20 @@ def run(root: Path, java: str, timeout: int, report: Optional[Path], out=sys.std
     except CheckError as error:
         print("generated-bytecode-bci-compilation-check: ERROR: %s" % error, file=out)
         return 1
+    started = time.monotonic()
     try:
         returncode, output, elapsed = run_cli(root, command, timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        output = expired.output or b""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        if report is not None:
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({
+                "elapsed_seconds": round(time.monotonic() - started, 1),
+                "status": "TIMEOUT",
+                "output": output
+            }, indent=2) + "\n", encoding="utf-8")
         print("generated-bytecode-bci-compilation-check: FAIL: timed out after %d s" % timeout, file=out)
         return 1
     result = evaluate(output, returncode)
@@ -196,12 +208,6 @@ def run(root: Path, java: str, timeout: int, report: Optional[Path], out=sys.std
         print("generated-bytecode-bci-compilation-check: FAIL", file=out)
         for failure in result["failures"]:
             print("  " + failure, file=out)
-        for record, kind in ((record, classify_failure(record)) for record in result["records"]):
-            if kind != OTHER_PERMANENT:
-                print(record, file=out)
-        if returncode != 0 or not result["records"]:
-            print("--- program output (tail) ---", file=out)
-            print("\n".join(output.splitlines()[-60:]), file=out)
         return 1
     print("generated-bytecode-bci-compilation-check: PASS", file=out)
     return 0

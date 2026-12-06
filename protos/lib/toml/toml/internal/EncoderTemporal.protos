@@ -13,34 +13,45 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML encodertemporal implementation.
+//! Private TOML temporal spelling. Every spelling first validates its fields
+//! through the selected public constructors.
 
 create: (selectLocalDate, selectLocalTime, selectLocalDateTime, selectOffsetDateTime, paddedIntegerText, fractionText) => {
+    dateSpelling: (year, month, day) => {
+        ignoredValidation: (selectLocalDate())(year, month, day)
+        paddedIntegerText(year, 4).concat(
+            "-",
+            paddedIntegerText(month, 2),
+            "-",
+            paddedIntegerText(day, 2)
+        )
+    }
+
+    timeSpelling: (hour, minute, second, fraction) => {
+        ignoredValidation:
+            (selectLocalTime())(
+                hour,
+                minute,
+                second,
+                fraction.coefficient,
+                fraction.digits
+            )
+
+        paddedIntegerText(hour, 2).concat(
+            ":",
+            paddedIntegerText(minute, 2),
+            ":",
+            paddedIntegerText(second, 2),
+            fractionText(fraction)
+        )
+    }
+
     dateText: (value) => {
-        ignoredValidation: (selectLocalDate())(value.year, value.month, value.day)
-        paddedIntegerText(value.year, 4) +
-            "-" +
-            paddedIntegerText(value.month, 2) +
-            "-" +
-            paddedIntegerText(value.day, 2)
+        dateSpelling(value.year, value.month, value.day)
     }
 
     timeText: (value) => {
-        ignoredValidation:
-            (selectLocalTime())(
-                value.hour,
-                value.minute,
-                value.second,
-                value.fraction.coefficient,
-                value.fraction.digits
-            )
-
-        paddedIntegerText(value.hour, 2) +
-            ":" +
-            paddedIntegerText(value.minute, 2) +
-            ":" +
-            paddedIntegerText(value.second, 2) +
-            fractionText(value.fraction)
+        timeSpelling(value.hour, value.minute, value.second, value.fraction)
     }
 
     localDateTimeText: (value) => {
@@ -56,20 +67,10 @@ create: (selectLocalDate, selectLocalTime, selectLocalDateTime, selectOffsetDate
                 value.fraction.digits
             )
 
-        datePart: {
-            year: value.year
-            month: value.month
-            day: value.day
-        }
-
-        timePart: {
-            hour: value.hour
-            minute: value.minute
-            second: value.second
-            fraction: value.fraction
-        }
-
-        dateText(datePart) + "T" + timeText(timePart)
+        dateSpelling(value.year, value.month, value.day).concat(
+            "T",
+            timeSpelling(value.hour, value.minute, value.second, value.fraction)
+        )
     }
 
     offsetDateTimeText: (value) => {
@@ -86,19 +87,6 @@ create: (selectLocalDate, selectLocalTime, selectLocalDateTime, selectOffsetDate
                 value.offsetMinutes
             )
 
-        datePart: {
-            year: value.year
-            month: value.month
-            day: value.day
-        }
-
-        timePart: {
-            hour: value.hour
-            minute: value.minute
-            second: value.second
-            fraction: value.fraction
-        }
-
         offsetText: "Z"
         (value.offsetMinutes == 0).ifFalse(() => {
             sign: "+"
@@ -108,14 +96,18 @@ create: (selectLocalDate, selectLocalTime, selectLocalDateTime, selectOffsetDate
                 magnitude = 0 - magnitude
             }
 
-            offsetText =
-                sign +
-                paddedIntegerText(magnitude.div(60), 2) +
-                ":" +
+            offsetText = sign.concat(
+                paddedIntegerText(magnitude.div(60), 2),
+                ":",
                 paddedIntegerText(magnitude.mod(60), 2)
+            )
         })
 
-        dateText(datePart) + "T" + timeText(timePart) + offsetText
+        dateSpelling(value.year, value.month, value.day).concat(
+            "T",
+            timeSpelling(value.hour, value.minute, value.second, value.fraction),
+            offsetText
+        )
     }
 
     {

@@ -19,10 +19,14 @@
 
 from __future__ import print_function
 
+import io
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -93,11 +97,54 @@ class EvaluateTest(unittest.TestCase):
         for option in ("AllowExperimentalOptions=true", "CompileImmediately=true", "BackgroundCompilation=false",
                        "CompilationFailureAction=Print"):
             self.assertIn("-Dpolyglot.engine." + option, check.ENGINE_OPTIONS)
+        self.assertFalse(any("CompileOnly" in option for option in check.ENGINE_OPTIONS))
 
     def test_missing_build_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(check.CheckError):
                 check.launcher_command(Path(directory), "java")
+
+
+class RunTest(unittest.TestCase):
+
+    def test_timeout_report_preserves_partial_output_and_real_newline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "nested" / "timeout.json"
+            partial = "compiling \U0001f600\n".encode("utf-8") + b"\xff"
+            expired = subprocess.TimeoutExpired(["java"], 10, output=partial)
+            out = io.StringIO()
+            with mock.patch.object(check, "launcher_command", return_value=["java"]), \
+                    mock.patch.object(check, "run_cli", side_effect=expired), \
+                    mock.patch.object(check.time, "monotonic", side_effect=[100.0, 112.5]):
+                self.assertEqual(check.run(Path(directory), "java", 10, report, out), 1)
+            raw = report.read_text(encoding="utf-8")
+            self.assertTrue(raw.endswith("\n"))
+            result = json.loads(raw)
+            self.assertEqual(result["status"], "TIMEOUT")
+            self.assertEqual(result["elapsed_seconds"], 12.5)
+            self.assertEqual(result["output"], partial.decode("utf-8", errors="replace"))
+            self.assertNotIn("compiling", out.getvalue())
+            self.assertIn("timed out", out.getvalue())
+
+    def test_timeout_without_output_or_report_still_fails(self):
+        expired = subprocess.TimeoutExpired(["java"], 10)
+        with mock.patch.object(check, "launcher_command", return_value=["java"]), \
+                mock.patch.object(check, "run_cli", side_effect=expired):
+            self.assertEqual(check.run(Path("."), "java", 10, None, io.StringIO()), 1)
+
+    def test_success_and_failure_reports_preserve_output_without_replaying_it(self):
+        for code in (0, 7):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                report = Path(directory) / "report.json"
+                out = io.StringIO()
+                output = DONE + "\n" + OUTPUT
+                with mock.patch.object(check, "launcher_command", return_value=["java"]), \
+                        mock.patch.object(check, "run_cli", return_value=(code, output, 2.5)):
+                    self.assertEqual(check.run(Path(directory), "java", 10, report, out), int(code != 0))
+                result = json.loads(report.read_text(encoding="utf-8"))
+                self.assertEqual(result["output"], output)
+                self.assertEqual(result["elapsed_seconds"], 2.5)
+                self.assertNotIn(OUTPUT.strip(), out.getvalue())
 
 
 if __name__ == "__main__":

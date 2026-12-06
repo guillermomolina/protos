@@ -145,5 +145,45 @@ tests: [
         }
         Assertions.signals(Error, () => { pattern.searchFrom("😀", 2) })
         Assertions.require(pattern.searchFrom("😀", 1) === null)
+    }),
+    Test("decoded subjects keep exact scalar content and offsets", () => {
+        requireSpan(Regex.compile("").search(""), 0, 0, "")
+        Assertions.require(Regex.compile("a").search("") === null)
+        ascii: "b"
+        doubled: 0
+        while(doubled < 8) {
+            ascii = ascii + ascii
+            doubled = doubled + 1
+        }
+        requireSpan(Regex.compile("abc").search(ascii + "abc"), 256, 259, "abc")
+        Assertions.require(Regex.compile("z").search(ascii) === null)
+        wide: "é😀"
+        doubled = 0
+        while(doubled < 7) {
+            wide = wide + wide
+            doubled = doubled + 1
+        }
+        requireSpan(Regex.compile("x").search(wide + "x"), 256, 257, "x")
+        requireSpan(Regex.compile("😀x").search(wide + "x"), 255, 257, "😀x")
+        requireSpan(Regex.compile("é€😀").search("xaé€😀y"), 2, 5, "é€😀")
+        requireSpan(Regex.compile(".+").fullMatch("aé€😀"), 0, 4, "aé€😀")
+        requireSpan(Regex.compile("\\u{FEFF}a").search("\u{FEFF}ab"), 0, 2, "\u{FEFF}a")
+        requireSpan(Regex.compile("\\u{FEFF}c").search("ab\u{FEFF}c"), 2, 4, "\u{FEFF}c")
+        requireSpan(Regex.compile("b\\u{FEFF}").search("ab\u{FEFF}c"), 1, 3, "b\u{FEFF}")
+        Assertions.require(Regex.compile("\\u{FEFF}c").search("ab\u{FEFF}c").group(0).size() == 2)
+        requireSpan(Regex.compile("a\\u{0}b").search("x\u{0}a\u{0}b"), 2, 5, "a\u{0}b")
+        requireSpan(Regex.compile("𝄞+").search("a𝄞𝄞b"), 1, 3, "𝄞𝄞")
+        late: Regex.compile("b+").searchFrom(ascii + "a" + ascii, 300)
+        Assertions.require(late.start(0) == 300)
+        Assertions.require(late.end(0) == 513)
+        Assertions.require(late.group(0).size() == 213)
+    }),
+    Test("fullMatch and search select different matches by priority", () => {
+        requireSpan(Regex.compile("a|ab").search("ab"), 0, 1, "a")
+        requireSpan(Regex.compile("a|ab").fullMatch("ab"), 0, 2, "ab")
+        requireSpan(Regex.compile("a*?").search("aa"), 0, 0, "")
+        requireSpan(Regex.compile("a*?").fullMatch("aa"), 0, 2, "aa")
+        Assertions.require(Regex.compile("b").fullMatch("ab") === null)
+        requireSpan(Regex.compile("b").search("ab"), 1, 2, "b")
     })
 ]

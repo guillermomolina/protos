@@ -13,6 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex ranges implementation.
 
 create: (Arrays) => {
@@ -21,26 +22,42 @@ create: (Arrays) => {
     scalarSet.freeze()
     asciiSet: [0, 127]
     asciiSet.freeze()
+    emptySet: []
+    emptySet.freeze()
 
-    // Answers a fresh Array of `count` nulls in O(count): Arrays do not grow,
-    // and doubling halves keeps the copying geometric.
-    sized: null
-    sized = (count) => {
-        result: Array()
-        if(count > 0) {
-            half: sized(count.div(2))
-            result = Array(...half, ...half)
-            if((count % 2) == 1) {
-                result = Array(...result, null)
+    // Answers a fresh Array of `count` copies of `value` in O(count): Arrays
+    // do not grow, and doubling halves keeps the copying geometric. An Integer
+    // or Boolean `value` populates the Array homogeneously from the start.
+    sized: (count, value: null) => {
+        result: null
+        if(count <= 0) {
+            result = []
+        } else {
+            if(count == 1) {
+                result = [value]
+            } else {
+                bit: 1
+                while((bit * 2) <= count) {
+                    bit = bit * 2
+                }
+                result = [value]
+                bit = bit.div(2)
+                while(bit > 0) {
+                    result = Array(...result, ...result)
+                    if((count.div(bit) % 2) == 1) {
+                        result = Array(...result, value)
+                    }
+                    bit = bit.div(2)
+                }
             }
         }
         result
     }
 
-    // Answers a fresh Array of the values stored under keys 0..count-1.
-    // Answers a frozen Array of the values stored under keys 0..count-1.
-    freshArray: (entries, count) => {
-        result: sized(count)
+    // Answers a fresh Array of the values stored under indexes 0..count-1;
+    // `value` seeds the Array before it is filled.
+    freshArray: (entries, count, value: null) => {
+        result: sized(count, value)
         index: 0
         while(index < count) {
             result[index] = entries[index]
@@ -49,32 +66,237 @@ create: (Arrays) => {
         result
     }
 
-    // Character sets are frozen Arrays [lo0, hi0, lo1, hi1, ...] of ascending,
-    // disjoint, non-adjacent inclusive Unicode scalar ranges; surrogates are
-    // never members.
-    frozenArray: (entries, count) => {
-        result: freshArray(entries, count)
+    // Answers a frozen Array of the values stored under indexes 0..count-1.
+    frozenArray: (entries, count, value: null) => {
+        result: freshArray(entries, count, value)
         result.freeze()
         result
     }
 
+    // Indexed accumulation in fixed chunks of `capacity` slots. A lone value
+    // lives in a direct slot; once a second one arrives the first chunk is
+    // referenced directly and later chunks are keyed by their ordinal in a
+    // lazily created Map, so sequential insertion never consults the Map per
+    // element. `fill` seeds every chunk: null for general values, 0 for purely
+    // numeric storage. Clearing keeps the reserved chunks and overwrites every
+    // used slot with `fill`, so no stale value stays reachable.
+    capacity: 64
+
+    newAccumulator: (fill: null) => {
+        created: {
+            fill: fill
+            count: 0
+            first: fill
+            head: null
+            chunks: null
+            active: null
+            cursor: 0
+        }
+        created
+    }
+
+    chunkAt: (accumulator, ordinal) => {
+        chunk: accumulator.head
+        if(ordinal > 0) {
+            chunk = accumulator.chunks[ordinal]
+        }
+        chunk
+    }
+
+    requireIndex: (accumulator, index) => {
+        (Integer.recognizes(index) && (index >= 0) && (index < accumulator.count)).ifFalse(() => {
+            Error().signal()
+        })
+    }
+
+    add: (accumulator, value) => {
+        count: accumulator.count
+        if(accumulator.head === null) {
+            if(count == 0) {
+                accumulator.first = value
+            } else {
+                chunk: sized(capacity, accumulator.fill)
+                chunk[0] = accumulator.first
+                chunk[1] = value
+                accumulator.first = accumulator.fill
+                accumulator.head = chunk
+                accumulator.active = chunk
+                accumulator.cursor = 2
+            }
+        } else {
+            if(accumulator.cursor == capacity) {
+                ordinal: count.div(capacity)
+                if(accumulator.chunks === null) {
+                    accumulator.chunks = Map()
+                }
+                chunk: null
+                if(accumulator.chunks.containsKey(ordinal)) {
+                    chunk = accumulator.chunks[ordinal]
+                } else {
+                    chunk = sized(capacity, accumulator.fill)
+                    accumulator.chunks[ordinal] = chunk
+                }
+                accumulator.active = chunk
+                accumulator.cursor = 0
+            }
+            accumulator.active[accumulator.cursor] = value
+            accumulator.cursor = accumulator.cursor + 1
+        }
+        accumulator.count = count + 1
+        value
+    }
+
+    get: (accumulator, index) => {
+        requireIndex(accumulator, index)
+        result: accumulator.first
+        (accumulator.head === null).ifFalse(() => {
+            result = chunkAt(accumulator, index.div(capacity))[index % capacity]
+        })
+        result
+    }
+
+    put: (accumulator, index, value) => {
+        requireIndex(accumulator, index)
+        if(accumulator.head === null) {
+            accumulator.first = value
+        } else {
+            chunkAt(accumulator, index.div(capacity))[index % capacity] = value
+        }
+        value
+    }
+
+    size: (accumulator) => {
+        accumulator.count
+    }
+
+    // Answers the most recently added value, or null when empty.
+    last: (accumulator) => {
+        result: null
+        if(accumulator.count > 0) {
+            result = get(accumulator, accumulator.count - 1)
+        }
+        result
+    }
+
+    // Removes and answers the last value, releasing its slot.
+    pop: (accumulator) => {
+        count: accumulator.count
+        if(count == 0) {
+            Error().signal()
+        }
+        result: null
+        if(accumulator.head === null) {
+            result = accumulator.first
+            accumulator.first = accumulator.fill
+            accumulator.count = 0
+        } else {
+            offset: accumulator.cursor - 1
+            result = accumulator.active[offset]
+            accumulator.active[offset] = accumulator.fill
+            count = count - 1
+            accumulator.count = count
+            if(offset > 0) {
+                accumulator.cursor = offset
+            } else {
+                if(count == 0) {
+                    accumulator.active = accumulator.head
+                    accumulator.cursor = 0
+                } else {
+                    accumulator.active = chunkAt(accumulator, (count - 1).div(capacity))
+                    accumulator.cursor = capacity
+                }
+            }
+        }
+        result
+    }
+
+    // Empties the accumulator and keeps its reserved chunks.
+    clear: (accumulator) => {
+        count: accumulator.count
+        fill: accumulator.fill
+        accumulator.first = fill
+        (accumulator.head === null).ifFalse(() => {
+            Integer.recognizes(fill).ifFalse(() => {
+                ordinal: 0
+                done: 0
+                while(done < count) {
+                    chunk: chunkAt(accumulator, ordinal)
+                    offset: 0
+                    while((offset < capacity) && (done < count)) {
+                        chunk[offset] = fill
+                        offset = offset + 1
+                        done = done + 1
+                    }
+                    ordinal = ordinal + 1
+                }
+            })
+            accumulator.active = accumulator.head
+            accumulator.cursor = 0
+        })
+        accumulator.count = 0
+    }
+
+    // Answers a fresh exact-length Array of the values, seeded with `fill` so
+    // numeric storage materializes homogeneously; the accumulator stays usable.
+    toArray: (accumulator) => {
+        count: accumulator.count
+        result: null
+        if(count == 0) {
+            result = []
+        } else {
+            if(accumulator.head === null) {
+                result = [accumulator.first]
+            } else {
+                result = sized(count, accumulator.fill)
+                ordinal: 0
+                index: 0
+                while(index < count) {
+                    chunk: chunkAt(accumulator, ordinal)
+                    offset: 0
+                    while((offset < capacity) && (index < count)) {
+                        result[index] = chunk[offset]
+                        offset = offset + 1
+                        index = index + 1
+                    }
+                    ordinal = ordinal + 1
+                }
+            }
+        }
+        result
+    }
+
+    accumulators: {
+        create: newAccumulator
+        add: add
+        get: get
+        put: put
+        last: last
+        size: size
+        pop: pop
+        clear: clear
+        toArray: toArray
+    }
+    accumulators.freeze()
+
+    // Character sets are frozen Arrays [lo0, hi0, lo1, hi1, ...] of ascending,
+    // disjoint, non-adjacent inclusive Unicode scalar ranges; surrogates are
+    // never members.
+
     // Collects ranges supplied in ascending start order, coalescing overlapping
     // and adjacent ranges.
     newRangeWriter: () => {
-        bounds: Map()
-        count: 0
+        bounds: newAccumulator(0)
         low: -2
         high: -2
-        add: (rangeLow, rangeHigh) => {
+        writerAdd: (rangeLow, rangeHigh) => {
             if(rangeLow <= (high + 1)) {
                 if(rangeHigh > high) {
                     high = rangeHigh
                 }
             } else {
                 if(high >= 0) {
-                    bounds[count] = low
-                    bounds[count + 1] = high
-                    count = count + 2
+                    add(bounds, low)
+                    add(bounds, high)
                 }
                 low = rangeLow
                 high = rangeHigh
@@ -82,14 +304,15 @@ create: (Arrays) => {
         }
         finish: () => {
             if(high >= 0) {
-                bounds[count] = low
-                bounds[count + 1] = high
-                count = count + 2
+                add(bounds, low)
+                add(bounds, high)
                 high = -2
             }
-            frozenArray(bounds, count)
+            result: toArray(bounds)
+            result.freeze()
+            result
         }
-        writer: { add: add; finish: finish }
+        writer: { add: writerAdd; finish: finish }
         writer
     }
 
@@ -100,97 +323,216 @@ create: (Arrays) => {
     }
 
     union: (left, right) => {
-        writer: newRangeWriter()
-        leftIndex: 0
-        rightIndex: 0
-        while((leftIndex < left.size()) || (rightIndex < right.size())) {
-            takeLeft: (rightIndex >= right.size()) ||
-                ((leftIndex < left.size()) && (left[leftIndex] <= right[rightIndex]))
-            if(takeLeft) {
-                writer.add(left[leftIndex], left[leftIndex + 1])
-                leftIndex = leftIndex + 2
+        leftSize: left.size()
+        rightSize: right.size()
+        result: null
+        if((left === right) || (rightSize == 0)) {
+            result = left
+        } else {
+            if(leftSize == 0) {
+                result = right
             } else {
-                writer.add(right[rightIndex], right[rightIndex + 1])
-                rightIndex = rightIndex + 2
+                writer: newRangeWriter()
+                leftIndex: 0
+                rightIndex: 0
+                while((leftIndex < leftSize) || (rightIndex < rightSize)) {
+                    takeLeft: (rightIndex >= rightSize) ||
+                        ((leftIndex < leftSize) && (left[leftIndex] <= right[rightIndex]))
+                    if(takeLeft) {
+                        writer.add(left[leftIndex], left[leftIndex + 1])
+                        leftIndex = leftIndex + 2
+                    } else {
+                        writer.add(right[rightIndex], right[rightIndex + 1])
+                        rightIndex = rightIndex + 2
+                    }
+                }
+                result = writer.finish()
             }
         }
-        writer.finish()
+        result
     }
 
     intersect: (left, right) => {
-        writer: newRangeWriter()
-        leftIndex: 0
-        rightIndex: 0
-        while((leftIndex < left.size()) && (rightIndex < right.size())) {
-            low: left[leftIndex]
-            if(right[rightIndex] > low) {
-                low = right[rightIndex]
-            }
-            high: left[leftIndex + 1]
-            if(right[rightIndex + 1] < high) {
-                high = right[rightIndex + 1]
-            }
-            if(low <= high) {
-                writer.add(low, high)
-            }
-            if(left[leftIndex + 1] < right[rightIndex + 1]) {
-                leftIndex = leftIndex + 2
+        leftSize: left.size()
+        rightSize: right.size()
+        result: null
+        if((left === right) || (leftSize == 0)) {
+            result = left
+        } else {
+            if(rightSize == 0) {
+                result = right
             } else {
-                rightIndex = rightIndex + 2
+                writer: newRangeWriter()
+                leftIndex: 0
+                rightIndex: 0
+                while((leftIndex < leftSize) && (rightIndex < rightSize)) {
+                    leftLow: left[leftIndex]
+                    leftHigh: left[leftIndex + 1]
+                    rightLow: right[rightIndex]
+                    rightHigh: right[rightIndex + 1]
+                    low: leftLow
+                    if(rightLow > low) {
+                        low = rightLow
+                    }
+                    high: leftHigh
+                    if(rightHigh < high) {
+                        high = rightHigh
+                    }
+                    if(low <= high) {
+                        writer.add(low, high)
+                    }
+                    if(leftHigh < rightHigh) {
+                        leftIndex = leftIndex + 2
+                    } else {
+                        rightIndex = rightIndex + 2
+                    }
+                }
+                result = writer.finish()
             }
         }
-        writer.finish()
+        result
     }
 
-    // The complement is taken within the Unicode scalar values.
+    // Adds [low, high] to `writer`, split around the surrogate block so no
+    // surrogate ever becomes a member.
+    addScalars: (writer, low, high) => {
+        if((low <= high) && (low <= 55295)) {
+            partHigh: high
+            if(partHigh > 55295) {
+                partHigh = 55295
+            }
+            writer.add(low, partHigh)
+        }
+        if((low <= high) && (high >= 57344)) {
+            partLow: low
+            if(partLow < 57344) {
+                partLow = 57344
+            }
+            writer.add(partLow, high)
+        }
+    }
+
+    // The complement is taken within the Unicode scalar values: every gap is
+    // emitted directly, split around the surrogate block.
     complement: (set) => {
         writer: newRangeWriter()
+        setSize: set.size()
         next: 0
         index: 0
-        while(index < set.size()) {
-            if(set[index] > next) {
-                writer.add(next, set[index] - 1)
-            }
+        while(index < setSize) {
+            addScalars(writer, next, set[index] - 1)
             next = set[index + 1] + 1
             index = index + 2
         }
-        if(next <= maxScalar) {
-            writer.add(next, maxScalar)
-        }
-        intersect(writer.finish(), scalarSet)
-    }
-
-    subtract: (left, right) => {
-        intersect(left, complement(right))
-    }
-
-    // Normalizes `count` unordered [low, high] pairs stored under keys 0..count-1.
-    fromPairs: (pairs, count) => {
-        sorted: Arrays.sort(frozenArray(pairs, count), (first, second) => {
-            first[0] < second[0]
-        })
-        writer: newRangeWriter()
-        for(pair in sorted) {
-            writer.add(pair[0], pair[1])
-        }
+        addScalars(writer, next, maxScalar)
         writer.finish()
+    }
+
+    // One monotonic pass over both normalized sets: every right range that
+    // ends before a left range is skipped, the uncovered parts of the left
+    // range are emitted, and a right range reaching past it is kept for the
+    // next left range.
+    subtract: (left, right) => {
+        leftSize: left.size()
+        rightSize: right.size()
+        result: null
+        if(left === right) {
+            result = emptySet
+        } else {
+            if((leftSize == 0) || (rightSize == 0)) {
+                result = left
+            } else {
+                writer: newRangeWriter()
+                rightIndex: 0
+                leftIndex: 0
+                while(leftIndex < leftSize) {
+                    low: left[leftIndex]
+                    high: left[leftIndex + 1]
+                    while((rightIndex < rightSize) && (right[rightIndex + 1] < low)) {
+                        rightIndex = rightIndex + 2
+                    }
+                    next: low
+                    scan: rightIndex
+                    while((scan < rightSize) && (next <= high) && (right[scan] <= high)) {
+                        rightLow: right[scan]
+                        rightHigh: right[scan + 1]
+                        if(rightLow > next) {
+                            writer.add(next, rightLow - 1)
+                        }
+                        if(rightHigh >= next) {
+                            next = rightHigh + 1
+                        }
+                        if(rightHigh < high) {
+                            scan = scan + 2
+                        }
+                    }
+                    if(next <= high) {
+                        writer.add(next, high)
+                    }
+                    rightIndex = scan
+                    leftIndex = leftIndex + 2
+                }
+                result = writer.finish()
+            }
+        }
+        result
+    }
+
+    // Normalizes the unordered [low, high] pairs held by an accumulator. A
+    // pair whose valid ends enclose the surrogate block is split around it.
+    fromPairs: (pairs) => {
+        count: size(pairs)
+        result: null
+        if(count == 0) {
+            result = emptySet
+        } else {
+            if(count == 1) {
+                pair: get(pairs, 0)
+                low: pair[0]
+                high: pair[1]
+                if((low <= 55295) && (high >= 57344)) {
+                    result = [low, 55295, 57344, high]
+                } else {
+                    result = [low, high]
+                }
+                result.freeze()
+            } else {
+                sorted: Arrays.sort(toArray(pairs), (first, second) => {
+                    first[0] < second[0]
+                })
+                writer: newRangeWriter()
+                for(pair in sorted) {
+                    addScalars(writer, pair[0], pair[1])
+                }
+                result = writer.finish()
+            }
+        }
+        result
     }
 
     // Answers whether `scalar` belongs to `ranges`, by binary search over its
     // ascending disjoint ranges.
     contains: (ranges, scalar) => {
-        low: 0
-        high: ranges.size().div(2) - 1
+        rangesSize: ranges.size()
         found: false
-        while(!found && (low <= high)) {
-            middle: (low + high).div(2)
-            if(scalar < ranges[2 * middle]) {
-                high = middle - 1
-            } else {
-                if(scalar > ranges[2 * middle + 1]) {
-                    low = middle + 1
-                } else {
-                    found = true
+        if(rangesSize == 2) {
+            found = (scalar >= ranges[0]) && (scalar <= ranges[1])
+        } else {
+            if(rangesSize > 2) {
+                low: 0
+                high: rangesSize.div(2) - 1
+                while(!found && (low <= high)) {
+                    middle: (low + high).div(2)
+                    first: ranges[2 * middle]
+                    if(scalar < first) {
+                        high = middle - 1
+                    } else {
+                        if(scalar > ranges[2 * middle + 1]) {
+                            low = middle + 1
+                        } else {
+                            found = true
+                        }
+                    }
                 }
             }
         }
@@ -201,6 +543,7 @@ create: (Arrays) => {
         sized: sized
         freshArray: freshArray
         frozenArray: frozenArray
+        accumulators: accumulators
         newRangeWriter: newRangeWriter
         singleton: singleton
         union: union
