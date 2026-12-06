@@ -163,6 +163,52 @@ tests: [
         Assertions.signals(Error, () => {
             TOML.table(1, TOML.integer(1))
         })
+    }),
+    Test("fraction coefficient at ten to the digits error", () => {
+        TOML: import("std:toml/toml")
+
+        Assertions.signals(Error, () => {
+            TOML.localTime(0, 0, 0, 1000000000000000000000000000000, 30)
+        })
+        Assertions.signals(Error, () => {
+            TOML.localDateTime(2024, 1, 1, 0, 0, 0, 100, 2)
+        })
+        Assertions.signals(Error, () => {
+            TOML.offsetDateTime(2024, 1, 1, 0, 0, 0, 1000, 3, 0)
+        })
+        Assertions.signals(Error, () => {
+            TOML.localTime(0, 0, 0, 1024, 3)
+        })
+    }),
+    Test("negative fraction coefficient and digits errors", () => {
+        TOML: import("std:toml/toml")
+
+        Assertions.signals(Error, () => {
+            TOML.localTime(0, 0, 0, -1, 3)
+        })
+        Assertions.signals(Error, () => {
+            TOML.localTime(0, 0, 0, 0, -1)
+        })
+    }),
+    Test("local date non-leap century February 29 error", () => {
+        TOML: import("std:toml/toml")
+
+        Assertions.signals(Error, () => {
+            TOML.localDate(1900, 2, 29)
+        })
+    }),
+    Test("fraction coefficient at or above the limit with Float digits error", () => {
+        TOML: import("std:toml/toml")
+
+        Assertions.signals(Error, () => {
+            TOML.localTime(1, 2, 3, 100, 2.0)
+        })
+        Assertions.signals(Error, () => {
+            TOML.localDateTime(2024, 1, 1, 1, 2, 3, 101, 2.0)
+        })
+        Assertions.signals(Error, () => {
+            TOML.offsetDateTime(2024, 1, 1, 1, 2, 3, 1000, 3.0, 0)
+        })
     })
 ]
 tests.freeze()

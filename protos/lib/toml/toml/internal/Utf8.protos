@@ -1,0 +1,122 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private TOML UTF-8 helpers over byte intervals of valid UTF-8.
+//!
+//! These helpers decode semantic content (keys and String values). The standard
+//! UTF8 decoder consumes one initial byte order mark, so content that begins
+//! with U+FEFF is decoded behind one synthetic mark and the scalar is kept. The
+//! document-initial mark is handled once by the statement scanner, not here.
+
+emptyBytes: () => {
+    Encoding.UTF8.encode("")
+}
+
+// Appends the exact octet interval [first, last) of source to output.
+appendRange: (output, source, first, last) => {
+    position: first
+    while(position < last) {
+        output.add(source[position])
+        position = position + 1
+    }
+    output
+}
+
+startsWithMark: (source, first, last) => {
+    ((last - first) >= 3) && (source[first] == 239) && (source[first + 1] == 187) &&
+        (source[first + 2] == 191)
+}
+
+// Decodes the octet interval [first, last) of source as semantic content.
+decodeRange: (source, first, last) => {
+    if(first >= last) { ^"" }
+    marked: startsWithMark(source, first, last)
+    if(marked == false) {
+        if((first == 0) && (last == source.size())) {
+            ^Encoding.UTF8.decode(source)
+        }
+    }
+    buffer: emptyBytes()
+    if(marked) {
+        buffer.add(239)
+        buffer.add(187)
+        buffer.add(191)
+    }
+    appendRange(buffer, source, first, last)
+    Encoding.UTF8.decode(buffer)
+}
+
+// Decodes a complete private buffer as semantic content.
+decodeBuffer: (buffer) => {
+    size: buffer.size()
+    if(startsWithMark(buffer, 0, size)) {
+        marked: emptyBytes()
+        marked.add(239)
+        marked.add(187)
+        marked.add(191)
+        appendRange(marked, buffer, 0, size)
+        ^Encoding.UTF8.decode(marked)
+    }
+    Encoding.UTF8.decode(buffer)
+}
+
+// Validates a Unicode scalar and appends its UTF-8 encoding.
+appendScalar: (output, scalar) => {
+    if(scalar < 0) { fail() }
+    if(scalar > 1114111) { fail() }
+    if((scalar >= 55296) && (scalar <= 57343)) { fail() }
+
+    if(scalar < 128) {
+        output.add(scalar)
+    } else {
+        if(scalar < 2048) {
+            output.add(192 + scalar.div(64))
+            output.add(128 + (scalar % 64))
+        } else {
+            if(scalar < 65536) {
+                output.add(224 + scalar.div(4096))
+                output.add(128 + (scalar.div(64) % 64))
+                output.add(128 + (scalar % 64))
+            } else {
+                output.add(240 + scalar.div(262144))
+                output.add(128 + (scalar.div(4096) % 64))
+                output.add(128 + (scalar.div(64) % 64))
+                output.add(128 + (scalar % 64))
+            }
+        }
+    }
+    output
+}
+
+// The value of an ASCII hexadecimal digit octet, or -1.
+hexDigit: (octet) => {
+    if((octet >= 48) && (octet <= 57)) { ^octet - 48 }
+    if((octet >= 65) && (octet <= 70)) { ^octet - 55 }
+    if((octet >= 97) && (octet <= 102)) { ^octet - 87 }
+    -1
+}
+
+// Whether the interval [first, last) of source is exactly the prepared ASCII
+// octets expected.
+matchesAscii: (source, first, last, expected) => {
+    size: expected.size()
+    if((last - first) != size) { ^false }
+    offset: 0
+    while(offset < size) {
+        if(source[first + offset] != expected[offset]) { ^false }
+        offset = offset + 1
+    }
+    true
+}

@@ -206,6 +206,116 @@ tests: [
         Assertions.signals(Error, () => {
             TOML.parseDialect(1, "1.0")
         })
+    }),
+    Test("TOML 1.1 accepts and TOML 1.0 rejects e and x escapes in quoted keys", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.parse("\"k\\x41\" = 1\n\"\\e\" = 2\n")
+
+        Assertions.require(root.value["kA"].value == 1)
+        Assertions.require(root.value["\u{1b}"].value == 2)
+        Assertions.signals(Error, () => {
+            TOML.parseDialect("\"k\\x41\" = 1\n", "1.0")
+        })
+        Assertions.signals(Error, () => {
+            TOML.parseDialect("\"\\e\" = 1\n", "1.0")
+        })
+    }),
+    Test("both dialects share multiline Strings, empty keys, and dotted keys", () => {
+        TOML: import("std:toml/toml")
+
+        input:
+            "m = \"\"\"\na\n  b \\\n   c\"\"\"\n" +
+            "l = '''x''y'''''\n" +
+            "\"\" = 1\n" +
+            "x.\"\".y = 2\n"
+
+        ["1.0", "1.1"].each((version) => {
+            root: TOML.parseDialect(input, version)
+            Assertions.require(root.value["m"].value == "a\n  b c")
+            Assertions.require(root.value["l"].value == "x''y''")
+            Assertions.require(root.value[""].kind === "integer")
+            Assertions.require(root.value["x"].value[""].value["y"].value == 2)
+        })
+        null
+    }),
+    Test("TOML 1.0 inline tables accept internally multiline values", () => {
+        TOML: import("std:toml/toml")
+
+        input: "t = { a = [\n1,\n2\n], s = \"\"\"x\ny\"\"\" }\n"
+
+        ["1.0", "1.1"].each((version) => {
+            root: TOML.parseDialect(input, version)
+            Assertions.require(root.value["t"].value["a"].value.size() == 2)
+            Assertions.require(root.value["t"].value["s"].value == "x\ny")
+        })
+        null
+    }),
+    Test("TOML 1.1 accepts and TOML 1.0 rejects multiline inline tables, trailing commas, and omitted seconds", () => {
+        TOML: import("std:toml/toml")
+
+        inputs: [
+            "t = {\n  a = 1,\n  b = 2\n}\n",
+            "t = { a = 1, }\n",
+            "t = 07:32\n",
+            "t = 1979-05-27T07:32Z\n",
+            "t = 1979-05-27 07:32-01:00\n"
+        ]
+
+        inputs.each((input) => {
+            root: TOML.parse(input)
+            Assertions.require(root.value.containsKey("t"))
+            Assertions.signals(Error, () => {
+                TOML.parseDialect(input, "1.0")
+            })
+        })
+        null
+    }),
+    Test("both dialects consume one document BOM and keep U+FEFF content", () => {
+        TOML: import("std:toml/toml")
+
+        content:
+            "basic = \"\u{feff}x\"\n" +
+            "literal = '\u{feff}x'\n" +
+            "multiBasic = \"\"\"\u{feff}x\"\"\"\n" +
+            "multiLiteral = '''\u{feff}x'''\n" +
+            "escaped = \"\\uFEFFx\"\n" +
+            "repeated = \"\u{feff}\u{feff}\u{feff}x\"\n" +
+            "\"\u{feff}key\" = 1\n" +
+            "inline = { \"\u{feff}inner\" = 2 }\n" +
+            "buffered = \"\u{feff}a\\tb\\\"c\"\n"
+
+        ["1.0", "1.1"].each((version) => {
+            plain: TOML.parseDialect("\u{feff}a = 1\nb = 'x'\n", version)
+            Assertions.require(plain.value.size() == 2)
+            Assertions.require(plain.value["a"].value == 1)
+            Assertions.require(plain.value["b"].value == "x")
+
+            crlf: TOML.parseDialect("\u{feff}a = 1\r\nb = 2\r\n", version)
+            Assertions.require(crlf.value.size() == 2)
+            Assertions.require(crlf.value["a"].value == 1)
+            Assertions.require(crlf.value["b"].value == 2)
+
+            quoted: TOML.parseDialect("\u{feff}\"q\" = 1\n", version)
+            Assertions.require(quoted.value.size() == 1)
+            Assertions.require(quoted.value["q"].value == 1)
+
+            root: TOML.parseDialect(content, version)
+            Assertions.require(root.value.size() == 9)
+            Assertions.require(root.value["basic"].value == "\u{feff}x")
+            Assertions.require(root.value["literal"].value == "\u{feff}x")
+            Assertions.require(root.value["multiBasic"].value == "\u{feff}x")
+            Assertions.require(root.value["multiLiteral"].value == "\u{feff}x")
+            Assertions.require(root.value["escaped"].value == "\u{feff}x")
+            Assertions.require(root.value["repeated"].value == "\u{feff}\u{feff}\u{feff}x")
+            Assertions.require(root.value["repeated"].value.size() == 4)
+            Assertions.require(root.value.containsKey("\u{feff}key"))
+            Assertions.require(root.value["\u{feff}key"].value == 1)
+            Assertions.require(root.value["inline"].value.containsKey("\u{feff}inner"))
+            Assertions.require(root.value["inline"].value["\u{feff}inner"].value == 2)
+            Assertions.require(root.value["buffered"].value == "\u{feff}a\u{9}b\"c")
+        })
+        null
     })
 ]
 tests.freeze()

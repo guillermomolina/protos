@@ -13,343 +13,278 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML statements implementation.
+//! Private TOML statement recognition.
+//!
+//! Each statement is a private record { bytes; first; last } naming a half-open
+//! octet interval. Ordinarily bytes is the UTF-8 encoding of the whole
+//! document; a statement is copied into a private buffer only when a comment
+//! inside a multiline array or inline table must be removed from its middle.
+
+Builders: import("./Builders.protos")
+Utf8: import("./Utf8.protos")
 
 documentStatements: (text) => {
     String.recognizes(text).ifFalse(() => {
         Error().signal()
     })
     source: Encoding.UTF8.encode(text)
-    index: 0
     length: source.size()
+    index: 0
 
-    statementChunks: Map()
-    statementMaxLevel: -1
-    buffer: Encoding.UTF8.encode("")
+    statements: Builders.array()
+    runStart: 0
+    buffer: null
     significant: false
 
-    carryStatementChunk: (initialChunk, initialLevel) => {
-        chunk: initialChunk
-        level: initialLevel
-        carrying: true
-        while(carrying) {
-            present: statementChunks.containsKey(level)
-            if(present) {
-                left: statementChunks[level]
-                statementChunks.remove(level)
-                chunk = Array(...left, ...chunk)
-                level = level + 1
-            }
-            present.ifFalse(() => {
-                statementChunks[level] = chunk
-                if(level > statementMaxLevel) {
-                    statementMaxLevel = level
-                }
-                carrying = false
-            })
-        }
+    // The document-initial byte order mark is not statement content, but it
+    // still makes its first line a statement.
+    if(Utf8.startsWithMark(source, 0, length)) {
+        index = 3
+        runStart = 3
+        significant = true
     }
 
-    collectStatementChunks: (initialLevel, initialResult) => {
-        level: initialLevel
-        result: initialResult
-        while(level >= 0) {
-            if(statementChunks.containsKey(level)) {
-                result = Array(...result, ...statementChunks[level])
-            }
-            level = level - 1
-        }
-        result
-    }
     squareDepth: 0
     braceDepth: 0
     stringQuote: -1
     multiline: false
     comment: false
+    commentStart: 0
 
-    peek: () => {
-        value: -1
-        if(index < length) {
-            value = source[index]
+    finish: (end) => {
+        if(significant) {
+            if(buffer === null) {
+                Builders.push(statements, {
+                    bytes: source
+                    first: runStart
+                    last: end
+                })
+            } else {
+                Utf8.appendRange(buffer, source, runStart, end)
+                Builders.push(statements, {
+                    bytes: buffer
+                    first: 0
+                    last: buffer.size()
+                })
+            }
         }
-        value
+        buffer = null
+        significant = false
     }
 
-    take: () => {
-        if(index >= length) {
-            fail()
+    // Retains [runStart, end) and starts a discontinuity at end.
+    cut: (end) => {
+        if(buffer === null) {
+            buffer = Utf8.emptyBytes()
         }
-        value: source[index]
-        index = index + 1
-        value
+        Utf8.appendRange(buffer, source, runStart, end)
     }
 
-    append: (octet) => {
-        buffer.add(octet)
-        (octet == 32).ifFalse(() => {
-            (octet == 9).ifFalse(() => {
-                significant = true
+    // Consumes the line break at index; a CR must be followed by LF.
+    consumeNewline: () => {
+        if(source[index] == 13) {
+            if(index + 1 >= length) {
+                fail()
+            }
+            (source[index + 1] == 10).ifFalse(() => {
+                fail()
             })
-        })
-    }
-
-    appendQuotes: (quote, count) => {
-        remaining: count
-        while(remaining > 0) {
-            append(quote)
-            remaining = remaining - 1
+            index = index + 2
+        } else {
+            index = index + 1
         }
     }
 
     quoteRun: (quote) => {
         look: index
-        count: 0
-        scanning: true
-
-        while(scanning && (look < length)) {
-            matches: source[look] == quote
-            if(matches) {
-                count = count + 1
-                look = look + 1
-            }
-            matches.ifFalse(() => {
-                scanning = false
-            })
+        while((look < length) && (source[look] == quote)) {
+            look = look + 1
         }
-
-        count
+        look - index
     }
 
-    finish: () => {
-        if(significant) {
-            carryStatementChunk(Array(Encoding.UTF8.decode(buffer)), 0)
-        }
-        buffer = Encoding.UTF8.encode("")
-        significant = false
-    }
+    while(index < length) {
+        octet: source[index]
 
-    appendNewline: (include) => {
-        first: take()
-        if(first == 10) {
-            if(include) { append(10) }
-        }
-        if(first == 13) {
-            (peek() == 10).ifFalse(() => {
-                fail()
-            })
-            second: take()
-            if(include) {
-                append(13)
-                append(second)
-            }
-        }
-        (first == 10).ifFalse(() => {
-            (first == 13).ifFalse(() => {
-                fail()
-            })
-        })
-    }
-
-    step: () => {
-        octet: peek()
-
-        wasComment: comment
-        if(wasComment) {
-            isNewline: octet == 10
-            if(octet == 13) { isNewline = true }
-
-            if(isNewline) {
+        if(comment) {
+            if((octet == 10) || (octet == 13)) {
                 comment = false
-                nested: squareDepth > 0
-                if(braceDepth > 0) { nested = true }
-                if(nested) {
-                    appendNewline(true)
+                if((squareDepth > 0) || (braceDepth > 0)) {
+                    // A nested comment is removed; its line break is kept.
+                    cut(commentStart)
+                    runStart = index
+                    consumeNewline()
+                } else {
+                    finish(commentStart)
+                    consumeNewline()
+                    runStart = index
                 }
-                nested.ifFalse(() => {
-                    appendNewline(false)
-                    finish()
-                })
+            } else {
+                scan: index
+                scanning: true
+                while(scanning && (scan < length)) {
+                    current: source[scan]
+                    if((current == 10) || (current == 13)) {
+                        scanning = false
+                    } else {
+                        if(((current < 32) && (current != 9)) || (current == 127)) {
+                            fail()
+                        }
+                        scan = scan + 1
+                    }
+                }
+                index = scan
             }
-
-            isNewline.ifFalse(() => {
-                forbiddenControl: octet < 32
-                if(octet == 9) {
-                    forbiddenControl = false
-                }
-                if(octet == 127) {
-                    forbiddenControl = true
-                }
-                if(forbiddenControl) {
-                    fail()
-                }
-                index = index + 1
-            })
-        }
-
-        wasComment.ifFalse(() => {
-            wasString: stringQuote >= 0
-            if(wasString) {
-                wasMultiline: multiline
-                if(wasMultiline) {
-                    // Snapshot this before closing mutates stringQuote.
-                    quoteOctet: octet == stringQuote
-                    if(quoteOctet) {
+        } else {
+            if(stringQuote >= 0) {
+                escapedBasic: (stringQuote == 34) && (octet == 92)
+                if(multiline) {
+                    if(octet == stringQuote) {
                         run: quoteRun(stringQuote)
                         if(run >= 3) {
                             if(run > 5) {
                                 fail()
                             }
-                            appendQuotes(stringQuote, run)
-                            index = index + run
                             stringQuote = -1
                             multiline = false
                         }
-                        if(run < 3) {
-                            append(take())
-                        }
-                    }
-
-                    quoteOctet.ifFalse(() => {
-                        escapedBasic: stringQuote == 34
-                        (octet == 92).ifFalse(() => {
-                            escapedBasic = false
-                        })
-
+                        index = index + run
+                    } else {
                         if(escapedBasic) {
-                            append(take())
+                            index = index + 1
                             if(index >= length) {
                                 fail()
                             }
-                            append(take())
+                            index = index + 1
+                        } else {
+                            scan: index + 1
+                            scanning: true
+                            while(scanning && (scan < length)) {
+                                current: source[scan]
+                                if((current == stringQuote) ||
+                                    ((current == 92) && (stringQuote == 34))) {
+                                    scanning = false
+                                } else {
+                                    scan = scan + 1
+                                }
+                            }
+                            index = scan
                         }
-
-                        escapedBasic.ifFalse(() => {
-                            append(take())
-                        })
-                    })
-                }
-
-                wasMultiline.ifFalse(() => {
-                    isNewline: octet == 10
-                    if(octet == 13) { isNewline = true }
-                    if(isNewline) {
+                    }
+                } else {
+                    if((octet == 10) || (octet == 13)) {
                         fail()
                     }
-
-                    escapedBasic: stringQuote == 34
-                    (octet == 92).ifFalse(() => {
-                        escapedBasic = false
-                    })
-
                     if(escapedBasic) {
-                        append(take())
+                        index = index + 1
                         if(index >= length) {
                             fail()
                         }
-                        append(take())
-                    }
-
-                    escapedBasic.ifFalse(() => {
-                        append(take())
+                        index = index + 1
+                    } else {
                         if(octet == stringQuote) {
                             stringQuote = -1
-                        }
-                    })
-                })
-            }
-
-            wasString.ifFalse(() => {
-                if(octet == 35) {
-                    comment = true
-                    index = index + 1
-                }
-
-                (octet == 35).ifFalse(() => {
-                    isQuote: octet == 34
-                    if(octet == 39) { isQuote = true }
-
-                    if(isQuote) {
-                        run: quoteRun(octet)
-                        if(run >= 3) {
-                            appendQuotes(octet, 3)
-                            index = index + 3
-                            stringQuote = octet
-                            multiline = true
-                        }
-                        if(run < 3) {
-                            append(take())
-                            stringQuote = octet
-                            multiline = false
+                            index = index + 1
+                        } else {
+                            scan: index + 1
+                            scanning: true
+                            while(scanning && (scan < length)) {
+                                current: source[scan]
+                                stop: (current == stringQuote) || (current == 10) ||
+                                    (current == 13) || ((current == 92) && (stringQuote == 34))
+                                if(stop) {
+                                    scanning = false
+                                } else {
+                                    scan = scan + 1
+                                }
+                            }
+                            index = scan
                         }
                     }
-
-                    isQuote.ifFalse(() => {
-                        if(octet == 91) {
-                            squareDepth = squareDepth + 1
-                            append(take())
+                }
+            } else {
+                if(octet == 35) {
+                    comment = true
+                    commentStart = index
+                    index = index + 1
+                } else {
+                    if((octet == 34) || (octet == 39)) {
+                        significant = true
+                        run: quoteRun(octet)
+                        stringQuote = octet
+                        if(run >= 3) {
+                            multiline = true
+                            index = index + 3
+                        } else {
+                            multiline = false
+                            index = index + 1
                         }
-                        if(octet == 93) {
-                            if(squareDepth == 0) {
-                                fail()
+                    } else {
+                        if((octet == 10) || (octet == 13)) {
+                            if((squareDepth > 0) || (braceDepth > 0)) {
+                                consumeNewline()
+                            } else {
+                                finish(index)
+                                consumeNewline()
+                                runStart = index
                             }
-                            squareDepth = squareDepth - 1
-                            append(take())
-                        }
-                        if(octet == 123) {
-                            braceDepth = braceDepth + 1
-                            append(take())
-                        }
-                        if(octet == 125) {
-                            if(braceDepth == 0) {
-                                fail()
-                            }
-                            braceDepth = braceDepth - 1
-                            append(take())
-                        }
-
-                        structural: octet == 91
-                        if(octet == 93) { structural = true }
-                        if(octet == 123) { structural = true }
-                        if(octet == 125) { structural = true }
-
-                        structural.ifFalse(() => {
-                            isNewline: octet == 10
-                            if(octet == 13) { isNewline = true }
-
-                            if(isNewline) {
-                                nested: squareDepth > 0
-                                if(braceDepth > 0) { nested = true }
-                                if(nested) {
-                                    appendNewline(true)
+                        } else {
+                            if(octet == 91) {
+                                squareDepth = squareDepth + 1
+                                significant = true
+                                index = index + 1
+                            } else {
+                                if(octet == 93) {
+                                    if(squareDepth == 0) {
+                                        fail()
+                                    }
+                                    squareDepth = squareDepth - 1
+                                    significant = true
+                                    index = index + 1
+                                } else {
+                                    if(octet == 123) {
+                                        braceDepth = braceDepth + 1
+                                        significant = true
+                                        index = index + 1
+                                    } else {
+                                        if(octet == 125) {
+                                            if(braceDepth == 0) {
+                                                fail()
+                                            }
+                                            braceDepth = braceDepth - 1
+                                            significant = true
+                                            index = index + 1
+                                        } else {
+                                            // An ordinary run up to the next octet with structural meaning.
+                                            scan: index
+                                            scanning: true
+                                            while(scanning && (scan < length)) {
+                                                current: source[scan]
+                                                structural: (current == 35) || (current == 34) ||
+                                                    (current == 39) || (current == 10) ||
+                                                    (current == 13) || (current == 91) ||
+                                                    (current == 93) || (current == 123) ||
+                                                    (current == 125)
+                                                if(structural) {
+                                                    scanning = false
+                                                } else {
+                                                    if((current != 32) && (current != 9)) {
+                                                        significant = true
+                                                    }
+                                                    scan = scan + 1
+                                                }
+                                            }
+                                            index = scan
+                                        }
+                                    }
                                 }
-                                nested.ifFalse(() => {
-                                    appendNewline(false)
-                                    finish()
-                                })
                             }
-
-                            isNewline.ifFalse(() => {
-                                append(take())
-                            })
-                        })
-                    })
-                })
-            })
-        })
-
-    }
-
-    visitIndex: 0
-    for(ignoredOctet in source) {
-        if(visitIndex == index) {
-            step()
+                        }
+                    }
+                }
+            }
         }
-        visitIndex = visitIndex + 1
     }
-
-    (index == length).ifFalse(() => {
-        fail()
-    })
 
     if(stringQuote >= 0) {
         fail()
@@ -361,6 +296,10 @@ documentStatements: (text) => {
         fail()
     }
 
-    finish()
-    collectStatementChunks(statementMaxLevel, Array())
+    if(comment) {
+        finish(commentStart)
+    } else {
+        finish(length)
+    }
+    Builders.finish(statements)
 }

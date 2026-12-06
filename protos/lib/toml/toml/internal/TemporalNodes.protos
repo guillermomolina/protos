@@ -15,6 +15,34 @@
 
 //! Private TOML temporalnodes implementation.
 
+// Whether 0 <= coefficient < 10^digits for an already validated positive
+// digits. A zero coefficient always fits; an Integer digits count raises ten
+// by squaring, while any other accepted numeric keeps the stepwise bound.
+fractionFits: (coefficient, digits) => {
+    if(coefficient == 0) { ^true }
+    limit: 1
+    if(Integer.recognizes(digits)) {
+        factor: 10
+        remaining: digits
+        while(remaining > 0) {
+            if((remaining % 2) == 1) {
+                limit = limit * factor
+            }
+            remaining = remaining.div(2)
+            if(remaining > 0) {
+                factor = factor * factor
+            }
+        }
+    } else {
+        index: 0
+        while(index < digits) {
+            limit = limit * 10
+            index = index + 1
+        }
+    }
+    (coefficient >= limit) == false
+}
+
 localDate: (year, month, day) => {
     ignoredYearValidation: 0 + year
     ignoredMonthValidation: 0 + month
@@ -93,15 +121,9 @@ localTime: (hour, minute, second, fractionCoefficient, fractionDigits) => {
         }
     }
     if(fractionDigits > 0) {
-        limit: 1
-        index: 0
-        while(index < fractionDigits) {
-            limit = limit * 10
-            index = index + 1
-        }
-        if(fractionCoefficient >= limit) {
+        fractionFits(fractionCoefficient, fractionDigits).ifFalse(() => {
             Error().signal()
-        }
+        })
     }
 
     fraction: {
@@ -193,15 +215,9 @@ localDateTime: (
         }
     }
     if(fractionDigits > 0) {
-        limit: 1
-        index: 0
-        while(index < fractionDigits) {
-            limit = limit * 10
-            index = index + 1
-        }
-        if(fractionCoefficient >= limit) {
+        fractionFits(fractionCoefficient, fractionDigits).ifFalse(() => {
             Error().signal()
-        }
+        })
     }
 
     fraction: {
@@ -298,15 +314,9 @@ offsetDateTime: (
         }
     }
     if(fractionDigits > 0) {
-        limit: 1
-        index: 0
-        while(index < fractionDigits) {
-            limit = limit * 10
-            index = index + 1
-        }
-        if(fractionCoefficient >= limit) {
+        fractionFits(fractionCoefficient, fractionDigits).ifFalse(() => {
             Error().signal()
-        }
+        })
     }
 
     if((offsetMinutes < -1439) || (offsetMinutes > 1439)) {

@@ -175,6 +175,265 @@ tests: [
             root.value["mixed"].value[2].value["inner"].value.size() == 0
         )
         Assertions.require(root.value["trailing"].value.size() == 1)
+    }),
+    Test("parse many statements, trailing comments, and a very long statement", () => {
+        TOML: import("std:toml/toml")
+
+        input: ""
+        key: ""
+        count: 0
+        while(count < 150) {
+            key = key + "k"
+            input = input + key + " = 1 # trailing comment\n"
+            count = count + 1
+        }
+        long: ""
+        count = 0
+        while(count < 2000) {
+            long = long + "x"
+            count = count + 1
+        }
+        input = input + "long = \"" + long + "\" # after the long value\n"
+
+        root: TOML.parse(input)
+
+        Assertions.require(root.value.size() == 151)
+        Assertions.require(root.value["k"].value == 1)
+        Assertions.require(root.value[key].value == 1)
+        Assertions.require(root.value["long"].value == long)
+        position: 0
+        root.value.each((name, node) => {
+            if(position == 0) {
+                Assertions.require(name == "k")
+            }
+            if(position == 149) {
+                Assertions.require(name == key)
+            }
+            if(position == 150) {
+                Assertions.require(name == "long")
+            }
+            position = position + 1
+        })
+        Assertions.require(position == 151)
+    }),
+    Test("parse comments inside arrays and TOML 1.1 inline tables apart from Strings", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.parse(
+            "a = [ # open\n" +
+            "  1, # one\n" +
+            "  \"#not\", # two\n" +
+            "  [2, 3] # nested\n" +
+            "]\n" +
+            "t = { # open\n" +
+            "  x = 1, # x\n" +
+            "  y = '#y' # y\n" +
+            "}\n" +
+            "s = \"value # not a comment\" # real\n" +
+            "m = \"\"\"line # one\n" +
+            "line two\"\"\" # real\n" +
+            "after = 2\n"
+        )
+
+        a: root.value["a"].value
+        Assertions.require(a.size() == 3)
+        Assertions.require(a[0].value == 1)
+        Assertions.require(a[1].value == "#not")
+        Assertions.require(a[2].value.size() == 2)
+        Assertions.require(a[2].value[1].value == 3)
+        t: root.value["t"].value
+        Assertions.require(t.size() == 2)
+        Assertions.require(t["x"].value == 1)
+        Assertions.require(t["y"].value == "#y")
+        Assertions.require(root.value["s"].value == "value # not a comment")
+        Assertions.require(root.value["m"].value == "line # one\nline two")
+        Assertions.require(root.value["after"].value == 2)
+    }),
+    Test("parse bare, quoted, Unicode, empty, and dotted keys", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.parse(
+            "bare-key_1 = 1\n" +
+            "\"quoted key\" = 2\n" +
+            "'literal.key' = 3\n" +
+            "\"ʞéy\" = 4\n" +
+            "\"\" = 5\n" +
+            "site . \"name\" . 'x' = 6\n" +
+            "\"e\\u0301\" = 7\n" +
+            "\"é\" = 8\n" +
+            "\"\\u00E9\\x41\" = 9\n"
+        )
+
+        Assertions.require(root.value.size() == 9)
+        Assertions.require(root.value["bare-key_1"].value == 1)
+        Assertions.require(root.value["quoted key"].value == 2)
+        Assertions.require(root.value["literal.key"].value == 3)
+        Assertions.require(root.value["ʞéy"].value == 4)
+        Assertions.require(root.value[""].value == 5)
+        Assertions.require(root.value["site"].value["name"].value["x"].value == 6)
+        Assertions.require(root.value["e\u{301}"].value == 7)
+        Assertions.require(root.value["é"].value == 8)
+        Assertions.require(root.value["éA"].value == 9)
+    }),
+    Test("parse heterogeneous arrays longer than one accumulation chunk in order", () => {
+        TOML: import("std:toml/toml")
+
+        items: ""
+        text: ""
+        count: 0
+        while(count < 130) {
+            if(count > 0) {
+                items = items + ", "
+            }
+            if((count % 3) == 0) {
+                items = items + "7"
+            } else {
+                items = items + "\"" + text + "\""
+            }
+            text = text + "x"
+            count = count + 1
+        }
+
+        array: TOML.parse("a = [" + items + "]\n").value["a"].value
+
+        Assertions.require(array.size() == 130)
+        index: 0
+        while(index < 130) {
+            node: array[index]
+            if((index % 3) == 0) {
+                Assertions.require(node.kind === "integer")
+                Assertions.require(node.value == 7)
+            } else {
+                Assertions.require(node.kind === "string")
+                Assertions.require(node.value.size() == index)
+            }
+            index = index + 1
+        }
+    }),
+    Test("parse arrays of tables longer than one chunk with nested last-element selection", () => {
+        TOML: import("std:toml/toml")
+
+        input: ""
+        marker: ""
+        count: 0
+        while(count < 70) {
+            marker = marker + "m"
+            input = input + "[[item]]\nname = \"" + marker + "\"\n"
+            count = count + 1
+        }
+        input = input +
+            "[item.detail]\nlevel = 1\n" +
+            "[[item.sub]]\nv = 1\n" +
+            "[[item.sub]]\nv = 2\n" +
+            "[[other]]\n"
+
+        root: TOML.parse(input)
+        items: root.value["item"].value
+
+        Assertions.require(root.value["item"].kind === "array")
+        Assertions.require(items.size() == 70)
+        index: 0
+        while(index < 70) {
+            Assertions.require(items[index].kind === "table")
+            Assertions.require(items[index].value["name"].value.size() == index + 1)
+            index = index + 1
+        }
+        last: items[69].value
+        Assertions.require(last.size() == 3)
+        Assertions.require(last["detail"].value["level"].value == 1)
+        Assertions.require(last["sub"].value.size() == 2)
+        Assertions.require(last["sub"].value[0].value["v"].value == 1)
+        Assertions.require(last["sub"].value[1].value["v"].value == 2)
+        Assertions.require(items[68].value.containsKey("detail") === false)
+        Assertions.require(items[68].value.containsKey("sub") === false)
+        Assertions.require(root.value["other"].value.size() == 1)
+        Assertions.require(root.value["other"].value[0].value.size() == 0)
+    }),
+    Test("parse exact Integer values across sizes radices and accumulation blocks", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.parse(
+            "small = 7\n" +
+            "min64 = -9223372036854775808\n" +
+            "max64 = 9223372036854775807\n" +
+            "above = 9223372036854775808\n" +
+            "below = -9223372036854775809\n" +
+            "longDecimal = 123456789_123456789_123456789_123456789\n" +
+            "acrossBlocks = 1_000_000_000_000_000_000\n" +
+            "longHex = 0xDEADBEEF_CAFEBABE_0123456789abcdef\n" +
+            "longOctal = 0o1234567_1234567_1234567\n" +
+            "longBinary = 0b1111111111_1111111111_1111111111_1111111111\n" +
+            "hexZeros = 0x0000000000000000000000000000001\n"
+        )
+
+        Assertions.require(root.value["small"].value == 7)
+        Assertions.require(root.value["min64"].value == 0 - 9223372036854775808)
+        Assertions.require(root.value["max64"].value == 9223372036854775807)
+        Assertions.require(root.value["above"].value == 9223372036854775808)
+        Assertions.require(root.value["below"].value == 0 - 9223372036854775809)
+        Assertions.require(
+            root.value["longDecimal"].value == 123456789123456789123456789123456789
+        )
+        Assertions.require(root.value["acrossBlocks"].value == 1000000000000000000)
+        Assertions.require(
+            root.value["longHex"].value == 295990755076957304698161171062762229231
+        )
+        Assertions.require(root.value["longOctal"].value == 1505852261029722487)
+        Assertions.require(root.value["longBinary"].value == 1099511627775)
+        Assertions.require(root.value["hexZeros"].value == 1)
+    }),
+    Test("parse exact Float values with long digits, long exponents, and saturation", () => {
+        TOML: import("std:toml/toml")
+
+        zeros: ""
+        count: 0
+        while(count < 150) {
+            zeros = zeros + "0"
+            count = count + 1
+        }
+        negativeInfinity: 0.0 - (1.0 / 0.0)
+
+        root: TOML.parse(
+            "manyDigits = 3.14159265358979323846264338327950288419716939937510\n" +
+            "acrossBlocks = 123456789_0.5\n" +
+            "longPositive = 1e" + zeros + "300\n" +
+            "longNegative = 1e-" + zeros + "300\n" +
+            "positive = 2.5e+3\n" +
+            "negative = 25e-1\n" +
+            "overflow = 1e999999999999999999999999999999\n" +
+            "negativeOverflow = -1e9_999_999_999_999\n" +
+            "underflow = 1e-999999999999999999999999999999\n" +
+            "negativeUnderflow = -1e-99999999999999\n" +
+            "zeroHuge = 0.0e999999999999999999999\n" +
+            "negativeZeroHuge = -0.0e-999999999999999999999\n" +
+            "positiveZero = +0.0\n" +
+            "negativeZero = -0.0\n" +
+            "positiveInfinity = +inf\n" +
+            "positiveNan = +nan\n" +
+            "negativeNan = -nan\n"
+        )
+
+        value: (name) => { root.value[name].value }
+
+        Assertions.require(value("manyDigits") == 3.141592653589793)
+        Assertions.require(value("acrossBlocks") == 1234567890.5)
+        Assertions.require(value("longPositive") == 1e300)
+        Assertions.require(value("longNegative") == 1e-300)
+        Assertions.require(value("positive") == 2500.0)
+        Assertions.require(value("negative") == 2.5)
+        Assertions.require(value("overflow") == (1.0 / 0.0))
+        Assertions.require(value("negativeOverflow") == negativeInfinity)
+        Assertions.require(value("underflow") == 0.0)
+        Assertions.require((1.0 / value("underflow")) == (1.0 / 0.0))
+        Assertions.require((1.0 / value("negativeUnderflow")) == negativeInfinity)
+        Assertions.require((1.0 / value("zeroHuge")) == (1.0 / 0.0))
+        Assertions.require((1.0 / value("negativeZeroHuge")) == negativeInfinity)
+        Assertions.require((1.0 / value("positiveZero")) == (1.0 / 0.0))
+        Assertions.require((1.0 / value("negativeZero")) == negativeInfinity)
+        Assertions.require(value("positiveInfinity") == (1.0 / 0.0))
+        Assertions.require((value("positiveNan") == value("positiveNan")) === false)
+        Assertions.require((value("negativeNan") == value("negativeNan")) === false)
+        Assertions.require(root.value["overflow"].kind === "float")
     })
 ]
 tests.freeze()
