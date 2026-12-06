@@ -30,6 +30,10 @@ Errors: import("./Errors.protos")
 Builder: import("./ArrayBuilder.protos")
 Utf8: import("./Utf8.protos")
 
+horizontalWhitespace: Kinds.horizontalWhitespaceTable
+operatorCharacters: Kinds.operatorCharacterTable
+identifierContinue: Unicode.asciiIdentifierContinue
+
 newPiece: (pieceKind, first, last, raw, spelling, spans) => {
     {
         kind: pieceKind
@@ -57,6 +61,7 @@ newDiagnostic: (diagnosticCode, first, last) => {
 scan: (source, recover, maxPieces) => {
     cursor: Cursor.create(source)
     bytes: cursor.bytes()
+    byteLimit: cursor.byteSize()
     pieces: Builder.create()
     diagnostics: Builder.create()
 
@@ -114,11 +119,16 @@ scan: (source, recover, maxPieces) => {
     recognizeIdentifier: (startByte, startScalar) => {
         ascii: cursor.peek() < 128
         cursor.advance()
-        while(Unicode.isIdentifierContinue(cursor.peek())) {
-            if(cursor.peek() >= 128) {
+        running: true
+        while(running) {
+            cursor.skipAscii(identifierContinue)
+            running = false
+            next: cursor.peek()
+            if((next >= 128) && Unicode.isIdentifierContinue(next)) {
                 ascii = false
+                cursor.advance()
+                running = true
             }
-            cursor.advance()
         }
         endByte: cursor.byteOffset()
         normalized: true
@@ -163,9 +173,7 @@ scan: (source, recover, maxPieces) => {
     }
 
     recognizeSymbolic: (startByte, startScalar) => {
-        while(Kinds.isOperatorCharacter(cursor.peek())) {
-            cursor.advanceAscii(1)
-        }
+        cursor.skipAscii(operatorCharacters)
         spelling: cursor.text(startByte, cursor.byteOffset())
         if(Kinds.symbolicTokens.containsKey(spelling)) {
             emitKnown(Kinds.symbolicTokens[spelling], startScalar, spelling)
@@ -177,16 +185,7 @@ scan: (source, recover, maxPieces) => {
 
     recognizeBlockComment: (startByte, startScalar) => {
         cursor.advanceAscii(2)
-        closed: false
-        while(!closed && !cursor.atEnd()) {
-            if((cursor.peek() == 42) && (cursor.peekAt(1) == 47)) {
-                cursor.advanceAscii(2)
-                closed = true
-            } else {
-                cursor.advance()
-            }
-        }
-        if(closed) {
+        if(cursor.skipBlockComment()) {
             emitTrivia(Kinds.BLOCK_COMMENT, startByte, startScalar)
         } else {
             malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null)
@@ -199,10 +198,8 @@ scan: (source, recover, maxPieces) => {
         startScalar: cursor.scalarOffset()
         current: cursor.peek()
 
-        if((current == 32) || (current == 9)) {
-            while((cursor.peek() == 32) || (cursor.peek() == 9)) {
-                cursor.advanceAscii(1)
-            }
+        if((current < 128) && horizontalWhitespace[current]) {
+            cursor.skipAscii(horizontalWhitespace)
             emitTrivia(Kinds.HORIZONTAL_WHITESPACE, startByte, startScalar)
         } else {
             if((current == 10) || (current == 13)) {
@@ -211,11 +208,15 @@ scan: (source, recover, maxPieces) => {
                 raw: cursor.text(startByte, cursor.byteOffset())
                 pieces.add(newPiece(Kinds.NEWLINE, startScalar, cursor.scalarOffset(), raw, "\n", Array()))
             } else {
-                next: cursor.peekAt(1)
+                // Raw lookahead is compared only with ASCII and only after
+                // an inspected ASCII delimiter. No continuation byte can match.
+                next: -1
+                if(((current == 47) || (current == 34) || (current == 46)) &&
+                        ((startByte + 1) < byteLimit)) {
+                    next = bytes[startByte + 1]
+                }
                 if((current == 47) && (next == 47)) {
-                    while((cursor.newlineLength() == 0) && !cursor.atEnd()) {
-                        cursor.advance()
-                    }
+                    cursor.skipLine()
                     emitTrivia(Kinds.LINE_COMMENT, startByte, startScalar)
                 } else {
                     if((current == 47) && (next == 42)) {
@@ -237,17 +238,20 @@ scan: (source, recover, maxPieces) => {
                                 } else {
                                     if(current == 34) {
                                         recognizeString(startByte, startScalar,
-                                            (next == 34) && (cursor.peekAt(2) == 34))
+                                            (next == 34) && ((startByte + 2) < byteLimit) &&
+                                                (bytes[startByte + 2] == 34))
                                     } else {
-                                        if((current == 46) && (next == 46) && (cursor.peekAt(2) == 46)) {
+                                        if((current == 46) && (next == 46) && ((startByte + 2) < byteLimit) &&
+                                                (bytes[startByte + 2] == 46)) {
                                             cursor.advanceAscii(3)
-                                            emitSpelled(Kinds.ELLIPSIS, startByte, startScalar)
+                                            emitKnown(Kinds.ELLIPSIS, startScalar, Kinds.ELLIPSIS_SPELLING)
                                         } else {
-                                            if((current < 128) && Kinds.structuralTokens.containsKey(current)) {
+                                            if((current < 128) && Kinds.structuralPunctuation.containsKey(current)) {
+                                                punctuation: Kinds.structuralPunctuation[current]
                                                 cursor.advanceAscii(1)
-                                                emitSpelled(Kinds.structuralTokens[current], startByte, startScalar)
+                                                emitKnown(punctuation.kind, startScalar, punctuation.spelling)
                                             } else {
-                                                if(Kinds.isOperatorCharacter(current)) {
+                                                if((current < 128) && operatorCharacters[current]) {
                                                     recognizeSymbolic(startByte, startScalar)
                                                 } else {
                                                     cursor.advance()

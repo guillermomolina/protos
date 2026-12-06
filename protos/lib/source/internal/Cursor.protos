@@ -85,6 +85,68 @@ create: (source) => {
             }
             null
         }
+        // Consumes the maximal run admitted by a frozen 128-entry Boolean
+        // ASCII table, then updates both offsets once.
+        skipAscii: (table) => {
+            position: bytePosition
+            running: true
+            while(running && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value < 128) && table[value]) {
+                    position = position + 1
+                } else {
+                    running = false
+                }
+            }
+            scalarPosition = scalarPosition + (position - bytePosition)
+            bytePosition = position
+            null
+        }
+        // Stops before CR, LF or EOF. Only ASCII and multibyte lead bytes
+        // count as scalars; continuation bytes are in 128..191.
+        skipLine: () => {
+            position: bytePosition
+            scalars: 0
+            running: true
+            while(running && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value == 10) || (value == 13)) {
+                    running = false
+                } else {
+                    if((value < 128) || (value >= 192)) {
+                        scalars = scalars + 1
+                    }
+                    position = position + 1
+                }
+            }
+            scalarPosition = scalarPosition + scalars
+            bytePosition = position
+            null
+        }
+        // After the opening delimiter, consumes through the first closing
+        // */ and answers true, or through EOF and answers false. ASCII
+        // delimiter bytes cannot occur inside a valid multibyte scalar.
+        skipBlockComment: () => {
+            position: bytePosition
+            scalars: 0
+            closed: false
+            while(!closed && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value == 42) && ((position + 1) < byteLimit) && (sourceBytes[position + 1] == 47)) {
+                    position = position + 2
+                    scalars = scalars + 2
+                    closed = true
+                } else {
+                    if((value < 128) || (value >= 192)) {
+                        scalars = scalars + 1
+                    }
+                    position = position + 1
+                }
+            }
+            scalarPosition = scalarPosition + scalars
+            bytePosition = position
+            closed
+        }
         // Advances over `count` single-byte (ASCII) scalars already inspected.
         advanceAscii: (count) => {
             bytePosition = bytePosition + count
