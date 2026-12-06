@@ -82,77 +82,136 @@ angle: (s, start) => {
     { end: emailEnd + 1; displayStart: begin; displayEnd: emailEnd; destination: "mailto:" + Source.value(s, begin, emailEnd) }
 }
 
-mailEnd: (s, start) => {
+// Private recognition state of one projected text group. mail and url say
+// whether the group can contain mail or URL autolinks at all; run memoizes
+// the last analyzed domain run. Never shared between groups or invocations.
+scan: (mail, url) => { { mail: mail; url: url; run: null } }
+
+// One pass over the maximal run of domain characters starting at start.
+// Trailing dots never count as separators. Positions are absolute indexes of
+// the subject; -1 means absent.
+//   stop       end of the complete run
+//   end        end after discarding trailing dots
+//   last       last scalar before end
+//   lastDot    rightmost dot before end (an internal separator)
+//   doubleDot  first dot of the rightmost pair of consecutive internal dots
+//   underscore rightmost underscore of the last two segments before end
+//   following  scalar immediately after the run
+analyze: (s, start) => {
+    i: start
+    end: start
+    last: -1
+    lastDot: -1
+    doubleDot: -1
+    segmentUnderscore: -1
+    previousUnderscore: -1
+    pending: 0
+    c: Source.at(s, i)
+    while(domainCharacter(c)) {
+        if(c == 46) {
+            pending = pending + 1
+        } else {
+            if(pending > 0) {
+                lastDot = i - 1
+                if(pending > 1) {
+                    doubleDot = i - 2
+                    previousUnderscore = -1
+                } else {
+                    previousUnderscore = segmentUnderscore
+                }
+                segmentUnderscore = -1
+                pending = 0
+            }
+            if(c == 95) { segmentUnderscore = i }
+            last = c
+            end = i + 1
+        }
+        i = i + 1
+        c = Source.at(s, i)
+    }
+    underscore: segmentUnderscore
+    if(previousUnderscore > underscore) { underscore = previousUnderscore }
+    { begin: start; stop: i; end: end; last: last; lastDot: lastDot; doubleDot: doubleDot; underscore: underscore; following: c }
+}
+
+// The analysis of the run containing start: a position inside the memoized
+// run reuses it, because every suffix of a run ends where the run ends.
+domain: (s, start, state) => {
+    if(state === null) { ^analyze(s, start) }
+    run: state.run
+    if((run !== null) && (start >= run.begin) && (start < run.stop)) { ^run }
+    run = analyze(s, start)
+    state.run = run
+    run
+}
+
+// Shared suffix conditions: a non-dot first scalar, an internal dot after it
+// and no consecutive internal dots inside the suffix.
+suffix: (s, start, run) => {
+    c: Source.at(s, start)
+    if((domainCharacter(c) === false) || (c == 46)) { ^false }
+    (run.lastDot > start) && (run.doubleDot < start)
+}
+
+mailEnd: (s, start, state: null) => {
     i: start
     while(mailLocal(Source.at(s, i))) { i = i + 1 }
     if((i == start) || (Source.at(s, i) != 64) || (fresh(s, i) === false)) { ^null }
     begin: i + 1
-    i = begin
-    while(domainCharacter(Source.at(s, i))) { i = i + 1 }
-    if(Source.at(s, i) == 43) { ^null }
-    end: i
-    while(Source.at(s, end - 1) == 46) { end = end - 1 }
-    if((end <= begin) || (Source.at(s, end - 1) == 45) || (Source.at(s, end - 1) == 95)) { ^null }
-    dots: 0
-    segment: 0
-    j: begin
-    while(j < end) {
-        if(Source.at(s, j) == 46) { if(segment == 0) { ^null }; dots = dots + 1; segment = 0 }
-        (Source.at(s, j) == 46).ifFalse(() => { segment = segment + 1 })
-        j = j + 1
-    }
-    if(dots == 0) { ^null }
-    end
+    run: domain(s, begin, state)
+    if(run.following == 43) { ^null }
+    if(suffix(s, begin, run) === false) { ^null }
+    if((run.last == 45) || (run.last == 95)) { ^null }
+    run.end
 }
 
-urlDomainEnd: (s, start) => {
-    i: start
-    while(domainCharacter(Source.at(s, i))) { i = i + 1 }
-    end: i
-    while(Source.at(s, end - 1) == 46) { end = end - 1 }
-    dots: 0
-    length: 0
-    previousUnderscore: false
-    underscore: false
-    j: start
-    while(j < end) {
-        c: Source.at(s, j)
-        if(c == 46) {
-            if(length == 0) { ^null }
-            dots = dots + 1
-            previousUnderscore = underscore
-            underscore = false
-            length = 0
-        }
-        (c == 46).ifFalse(() => { length = length + 1; if(c == 95) { underscore = true } })
-        j = j + 1
-    }
-    if((dots == 0) || (length == 0) || underscore || previousUnderscore) { ^null }
-    end
+urlDomainEnd: (s, start, state: null) => {
+    run: domain(s, start, state)
+    if(suffix(s, start, run) === false) { ^null }
+    if(run.underscore >= start) { ^null }
+    run.end
 }
 
-extended: (s, start) => {
+// A necessary condition for any extended autolink at a scalar given the
+// preceding one and the group's admitted kinds: URL prefixes need their
+// boundary, explicit mail protocols a non-local predecessor, and bare mail a
+// run start not after "@".
+candidate: (initial, before, mail, url) => {
+    if((initial == 119) || (initial == 104)) {
+        if(url && ((before == -1) || (before == 42) || (before == 95) || (before == 126) || (before == 40) || Characters.whitespace(before))) { ^true }
+        ^(mail && (mailLocal(before) === false) && (before != 64))
+    }
+    if((initial == 109) || (initial == 120)) { ^(mail && (mailLocal(before) === false)) }
+    mail && mailLocal(initial) && (mailLocal(before) === false) && (before != 64)
+}
+
+// Recognize at a position already admitted by candidate with the same
+// initial and preceding scalars and the same scan state.
+extended: (s, start, initial, before, state) => {
     if(fresh(s, start) === false) { ^null }
-    before: Source.at(s, start - 1)
-    boundary: (start == 0) || Characters.whitespace(before) || (before == 42) || (before == 95) || (before == 126) || (before == 40)
-    initial: Source.at(s, start)
     www: false
     http: false
     https: false
     mail: false
     xmpp: false
-    if(initial == 119) { www = boundary && rawPrefix(s, start, wwwPrefix) }
-    if(initial == 104) {
-        http = boundary && rawPrefix(s, start, httpPrefix)
-        https = boundary && rawPrefix(s, start, httpsPrefix)
+    if(state.url && ((initial == 119) || (initial == 104))) {
+        boundary: (before == -1) || (before == 42) || (before == 95) || (before == 126) || (before == 40) || Characters.whitespace(before)
+        if(boundary) {
+            if(initial == 119) { www = rawPrefix(s, start, wwwPrefix) }
+            if(initial == 104) {
+                http = rawPrefix(s, start, httpPrefix)
+                if(http === false) { https = rawPrefix(s, start, httpsPrefix) }
+            }
+        }
     }
-    if(initial == 109) { mail = rawPrefix(s, start, mailtoPrefix) }
-    if(initial == 120) { xmpp = rawPrefix(s, start, xmppPrefix) }
+    if(state.mail) {
+        if(initial == 109) { mail = rawPrefix(s, start, mailtoPrefix) }
+        if(initial == 120) { xmpp = rawPrefix(s, start, xmppPrefix) }
+    }
     if(mail || xmpp) {
-        if(mailLocal(before)) { ^null }
         begin: start + 7
         if(xmpp) { begin = start + 5 }
-        end: mailEnd(s, begin)
+        end: mailEnd(s, begin, state)
         if(end === null) { ^null }
         if(xmpp && (Source.at(s, end) == 47)) {
             resource: end + 1
@@ -167,17 +226,18 @@ extended: (s, start) => {
         begin: start + 4
         if(http) { begin = start + 7 }
         if(https) { begin = start + 8 }
-        domain: urlDomainEnd(s, begin)
-        if(domain === null) { ^null }
-        end: domain
+        domainEnd: urlDomainEnd(s, begin, state)
+        if(domainEnd === null) { ^null }
+        end: domainEnd
+        length: Source.size(s)
         balance: 0
-        while((end < Source.size(s)) && (Characters.whitespace(Source.at(s, end)) === false) && (Source.at(s, end) != 60)) {
+        while((end < length) && (Characters.whitespace(Source.at(s, end)) === false) && (Source.at(s, end) != 60)) {
             if(Source.at(s, end) == 40) { balance = balance + 1 }
             if(Source.at(s, end) == 41) { balance = balance - 1 }
             end = end + 1
         }
         trimming: true
-        while((end > domain) && trimming) {
+        while((end > domainEnd) && trimming) {
             c: Source.at(s, end - 1)
             trim: (c == 63) || (c == 33) || (c == 46) || (c == 44) || (c == 58) || (c == 42) || (c == 95) || (c == 126)
             if((c == 41) && (balance < 0)) { trim = true; balance = balance + 1 }
@@ -193,9 +253,9 @@ extended: (s, start) => {
         if(www) { prefix = "http://" }
         ^{ end: end; prefix: prefix }
     }
-    if(mailLocal(before) || (before == 64)) { ^null }
+    if((state.mail === false) || mailLocal(before) || (before == 64)) { ^null }
     if(mailLocal(initial) === false) { ^null }
-    end: mailEnd(s, start)
+    end: mailEnd(s, start, state)
     if(end === null) { ^null }
     { end: end; prefix: "mailto:" }
 }

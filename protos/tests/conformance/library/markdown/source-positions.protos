@@ -208,6 +208,120 @@ tests: [
         Assertions.require(plain[0].value == "www.a.com")
         Assertions.require(plain[0].span.start == 0)
         Assertions.require(plain[0].span.end == 14)
+    }),
+    Test("dense and composite paragraph ranges keep exact offsets", () => {
+        nodes: Markdown.parse("ab\ncd", positions: true).children[0].children
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 2)
+        Assertions.require(nodes[1].span.start == 2)
+        Assertions.require(nodes[1].span.end == 3)
+        Assertions.require(nodes[2].span.start == 3)
+        Assertions.require(nodes[2].span.end == 5)
+    }),
+    Test("multiple CRLF lines keep complete terminator intervals", () => {
+        nodes: Markdown.parse("a\r\nb\r\nc", positions: true).children[0].children
+        Assertions.require(nodes.size() == 5)
+        Assertions.require(nodes[1].span.start == 1)
+        Assertions.require(nodes[1].span.end == 3)
+        Assertions.require(nodes[3].span.start == 4)
+        Assertions.require(nodes[3].span.end == 6)
+        Assertions.require(nodes[4].span.start == 6)
+        Assertions.require(nodes[4].span.end == 7)
+    }),
+    Test("container prefixes and partially consumed tabs keep text offsets", () => {
+        text: Markdown.parse("> a", positions: true).children[0].children[0].children[0]
+        Assertions.require(text.span.start == 2)
+        Assertions.require(text.span.end == 3)
+        text = Markdown.parse(">\tab", positions: true).children[0].children[0].children[0]
+        Assertions.require(text.value == "ab")
+        Assertions.require(text.span.start == 2)
+        Assertions.require(text.span.end == 4)
+    }),
+    Test("coalesced raw and transformed text cover their source", () => {
+        node: Markdown.parse("a b\tc  d", positions: true).children[0].children[0]
+        Assertions.require(node.span.start == 0)
+        Assertions.require(node.span.end == 8)
+        node = Markdown.parse("a\\*b&amp;", positions: true).children[0].children[0]
+        Assertions.require(node.value == "a*b&")
+        Assertions.require(node.span.start == 0)
+        Assertions.require(node.span.end == 9)
+    }),
+    Test("partially consumed delimiters split literal and emphasis spans", () => {
+        nodes: Markdown.parse("**a*", positions: true).children[0].children
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 1)
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[1].span.start == 1)
+        Assertions.require(nodes[1].span.end == 4)
+    }),
+    Test("autolinks inside text groups keep surrounding offsets", () => {
+        nodes: Markdown.parse("x www.e.org y", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].span.end == 2)
+        Assertions.require(nodes[1].span.start == 2)
+        Assertions.require(nodes[1].span.end == 11)
+        Assertions.require(nodes[1].children[0].span.start == 2)
+        Assertions.require(nodes[2].span.start == 11)
+        Assertions.require(nodes[2].span.end == 13)
+    }),
+    Test("escaped and synthesized cells keep exact offsets", () => {
+        table: Markdown.parse("a|b\n-|-\nx\\|y|z\nw", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0]
+        row: table.children[1]
+        Assertions.require(row.children[0].span.start == 8)
+        Assertions.require(row.children[0].span.end == 12)
+        Assertions.require(row.children[0].children[0].value == "x|y")
+        Assertions.require(row.children[0].children[0].span.start == 8)
+        Assertions.require(row.children[0].children[0].span.end == 12)
+        Assertions.require(row.children[1].span.start == 13)
+        Assertions.require(row.children[1].span.end == 14)
+        Assertions.require(table.children[2].children[1].span === null)
+    }),
+    Test("supplementary scalars count as one offset in inline spans", () => {
+        nodes: Markdown.parse("😀 *x*", positions: true).children[0].children
+        Assertions.require(nodes[0].span.end == 2)
+        Assertions.require(nodes[1].span.start == 2)
+        Assertions.require(nodes[1].span.end == 5)
+    }),
+    Test("disabled positions omit spans in extension documents", () => {
+        source: "www.e.org a\\|b\n-|-\n`c`|&amp;\n\n> - x  \n>   y"
+        for(positions in [false, true]) {
+            root: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: positions)
+            stack: { node: root; next: null }
+            while(stack !== null) {
+                node: stack.node
+                stack = stack.next
+                Assertions.require(node.hasSlot("span") === positions)
+                if(node.hasSlot("children")) { for(child in node.children) { stack = { node: child; next: stack } } }
+            }
+        }
+        null
+    }),
+    Test("autolink groups with entities keep exact extents", () => {
+        source: "a&amp;b www.e.org c@d.org"
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(nodes.size() == 4)
+        Assertions.require(nodes[0].value == "a&b ")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 8)
+        Assertions.require(nodes[1].span.start == 8)
+        Assertions.require(nodes[1].span.end == 17)
+        Assertions.require(nodes[2].span.start == 17)
+        Assertions.require(nodes[2].span.end == 18)
+        Assertions.require(nodes[3].span.start == 18)
+        Assertions.require(nodes[3].span.end == 25)
+        Assertions.require(nodes[3].children[0].span.end == 25)
+        for(node in Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children) {
+            Assertions.require(node.hasSlot("span") === false)
+        }
+        null
+    }),
+    Test("angle autolink extents include their brackets", () => {
+        nodes: Markdown.parse("x <a@e.org>", positions: true).children[0].children
+        Assertions.require(nodes[1].span.start == 2)
+        Assertions.require(nodes[1].span.end == 11)
+        Assertions.require(nodes[1].children[0].span.start == 3)
+        Assertions.require(nodes[1].children[0].span.end == 10)
     })
 ]
 tests.freeze()

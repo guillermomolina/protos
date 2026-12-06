@@ -83,6 +83,92 @@ tests: [
         nodes: Markdown.parse(Fixtures.repeat("> a\n", 1000)).children[0].children[0].children
         Assertions.require(nodes.size() == 1999)
         Assertions.require(nodes[1998].value == "a")
+    }),
+    Test("long prose without autolinks keeps one text node", () => {
+        source: Fixtures.repeat("lorem ipsum dolor ", 3000).concat("sit")
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("thousands of admitted groups without matches keep their text", () => {
+        nodes: Markdown.parse(Fixtures.repeat("ab@\n", 2000), profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3999)
+        Assertions.require(nodes[0].value == "ab@")
+        Assertions.require(nodes[3998].value == "ab@")
+    }),
+    Test("mail-local runs long domains and invalid candidates stay text", () => {
+        for(source in [
+            Fixtures.repeat("abc.def-ghi_", 3000),
+            "a@".concat(Fixtures.repeat("b", 20000)),
+            "www.".concat(Fixtures.repeat("x_", 10000)),
+            Fixtures.repeat("www.x @ http:// a@b ", 1500)
+        ]) {
+            nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+        }
+        null
+    }),
+    Test("incompatible backtick runs and unmatched parentheses stay text", () => {
+        source: ""
+        width: 1
+        while(width <= 120) { source = source.concat(Fixtures.repeat("`", width), "a"); width = width + 1 }
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+        parens: "[x](".concat(Fixtures.repeat("(", 20000))
+        Assertions.require(Markdown.parse(parens).children[0].children[0].value == parens)
+    }),
+    Test("many direct destinations resolve independently", () => {
+        nodes: Markdown.parse(Fixtures.repeat("[x](/u) ", 1500)).children[0].children
+        Assertions.require(nodes.size() == 2999)
+        Assertions.require(nodes[0].destination == "/u")
+        Assertions.require(nodes[2998].destination == "/u")
+    }),
+    Test("repeated unknown entities brackets and incomplete HTML stay literal", () => {
+        for(source in [Fixtures.repeat("&zzzz;", 4000), Fixtures.repeat("[a]", 4000), Fixtures.repeat("<a b='", 3000)]) {
+            nodes: Markdown.parse(source).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == source)
+        }
+        // Ordinary text first, so the repeated openers are inline candidates;
+        // the paragraph drops only the final space.
+        nodes: Markdown.parse("x ".concat(Fixtures.repeat("<!-- <? ", 2000))).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].kind == "text")
+        Assertions.require(nodes[0].value == "x ".concat(Fixtures.repeat("<!-- <? ", 1999), "<!-- <?"))
+        null
+    }),
+    Test("an unterminated HTML comment block continues to the end", () => {
+        source: "<!-- ".concat(Fixtures.repeat("a\n\n", 500), "b")
+        root: Markdown.parse(source)
+        Assertions.require(root.children.size() == 1)
+        Assertions.require(root.children[0].kind == "htmlBlock")
+        Assertions.require(root.children[0].value == source)
+    }),
+    Test("invalid table delimiter rows with many separators stay paragraphs", () => {
+        root: Markdown.parse("a|b\n".concat(Fixtures.repeat("-|x", 5000)), profile: "commonmark-0.31.2-gfm-extensions")
+        Assertions.require(root.children.size() == 1)
+        Assertions.require(root.children[0].kind == "paragraph")
+        Assertions.require(root.children[0].children.size() == 3)
+    }),
+    Test("repeated URL candidates share one domain run", () => {
+        source: Fixtures.repeat("www.a_", 2000).concat("www.e.org")
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].destination == "http://".concat(source))
+        invalid: Fixtures.repeat("www.a_", 2000)
+        nodes = Markdown.parse(invalid, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == invalid)
+    }),
+    Test("long consecutive-dot runs and mixed candidates stay linear in outcome", () => {
+        dots: "a@".concat(Fixtures.repeat("b..", 3000))
+        Assertions.require(Markdown.parse(dots, profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0].value == dots)
+        nodes: Markdown.parse(Fixtures.repeat("x@y.z www.q_r.s ", 1000), profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2000)
+        Assertions.require(nodes[0].destination == "mailto:x@y.z")
+        Assertions.require(nodes[1].value == " www.q_r.s ")
+        Assertions.require(nodes[1999].value == " www.q_r.s")
     })
 ]
 tests.freeze()

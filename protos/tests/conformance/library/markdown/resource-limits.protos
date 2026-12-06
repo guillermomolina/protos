@@ -203,6 +203,33 @@ tests: [
         Assertions.require(measured.nodes == 11)
         Assertions.require(measured.depth == 4)
         Assertions.require(measured.text == 3)
+    }),
+    Test("definition-only documents discard provisional paragraphs without errors", () => {
+        root: Markdown.parse(Fixtures.repeat("[r]: /u\n", 5000))
+        Assertions.require(root.children.size() == 0)
+        dimensions: Fixtures.measure(root, "")
+        Assertions.require(dimensions.nodes == 1)
+        Assertions.require(dimensions.text == 0)
+    }),
+    Test("extended autolinks charge display and destination text per occurrence", () => {
+        source: Fixtures.repeat("www.e.org ", 99).concat("www.e.org")
+        dimensions: Fixtures.measure(Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions"), source)
+        Assertions.require(dimensions.nodes == 301)
+        Assertions.require(dimensions.depth == 3)
+        Assertions.require(dimensions.text == 2599)
+    }),
+    Test("repeated reference destinations count at every use", () => {
+        source: "[r] [r]\n\n[r]: /uuu"
+        dimensions: Fixtures.measure(Markdown.parse(source), source)
+        Assertions.require(dimensions.nodes == 7)
+        Assertions.require(dimensions.depth == 3)
+        Assertions.require(dimensions.text == 11)
+    }),
+    Test("merged raw text and admitted groups keep final node counts", () => {
+        source: Fixtures.repeat("a b@ c\n", 100)
+        dimensions: Fixtures.measure(Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions"), source)
+        Assertions.require(dimensions.nodes == 2 + 199)
+        Assertions.require(dimensions.text == 600)
     })
 ]
 tests.freeze()

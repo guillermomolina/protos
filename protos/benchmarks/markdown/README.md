@@ -8,8 +8,12 @@ compares them with the investigation baseline of 90 documents and a largest
 byte identity; record the exact corpus revision and input checksums separately.
 The current checkout is not automatically the pinned historical corpus.
 
-`Workloads.protos` constructs deterministic adversarial inputs and exposes a
-size-doubling series callback. An external authorized harness owns execution,
+`Workloads.protos` constructs deterministic adversarial and representative
+inputs and exposes a size-doubling series callback. Representative families
+cover GFM prose without autolinks, invalid and valid autolink candidates, short
+paragraphs, lists and blockquotes, valid and invalid tables, repeated entities,
+direct links and repeated references; the external harness should run each
+with positions enabled and disabled. An external authorized harness owns execution,
 warmup, repetitions, CPU/allocation measurement and result retention. Nested
 containers, wide tables and fanout may intentionally reach a specified resource
 limit; preserve the resulting Error as evidence. Large workloads do not belong

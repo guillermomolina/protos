@@ -51,6 +51,21 @@ make: (family, size) => {
     if(family == "structural-prefixes") { ^Fixtures.repeat("> ", size).concat("x") }
     if(family == "failed-delimiter-searches") { ^Fixtures.repeat("a_*b** ", size) }
     if(family == "padded-tables") { ^Fixtures.repeat("|a", size).concat("|\n", Fixtures.repeat("|-", size), "|\n", Fixtures.repeat("| x |\n", size)) }
+    if(family == "gfm-prose") { ^Fixtures.repeat("plain words with no links here ", size) }
+    if(family == "invalid-autolink-candidates") { ^Fixtures.repeat("www.x a@b http:/ mailto:c xmpp: @ ", size) }
+    if(family == "mixed-autolinks") { ^Fixtures.repeat("see www.e.org or a@e.org and https://e.org/p now ", size) }
+    if(family == "short-paragraphs") { ^Fixtures.repeat("A short paragraph.\n\n", size) }
+    if(family == "lists-and-quotes") { ^Fixtures.repeat("- item *a*\n  - nested\n> quote `b`\n\n", size) }
+    if(family == "tables") { ^Fixtures.repeat("|a|b|\n|:-|-:|\n|x \\| y|`z`|\n\n", size) }
+    if(family == "invalid-table-rows") { ^"a|b\n".concat(Fixtures.repeat("-|x", size)) }
+    if(family == "repeated-entities") { ^Fixtures.repeat("&amp;&copy;&NotEqualTilde;&zzzz; ", size) }
+    if(family == "direct-links") { ^Fixtures.repeat("[x](/u(v) \"t\") ", size) }
+    if(family == "shared-invalid-domain-suffixes") { ^Fixtures.repeat("www.a_", size) }
+    if(family == "url-only-candidates") { ^Fixtures.repeat("go www.e.org/p or https://e.org now ", size) }
+    if(family == "email-only-candidates") { ^Fixtures.repeat("write a.b@e.org or c@d..e now ", size) }
+    if(family == "mixed-domain-candidates") { ^Fixtures.repeat("x@y.z www.q_r.s a@b..c_www.e.org ", size) }
+    if(family == "large-marker-free-groups") { ^Fixtures.repeat("ordinary words without any markers ", size) }
+    if(family == "repeated-references") { ^"[r]: /u\n\n".concat(Fixtures.repeat("[x][r] [r][] [r] ", size)) }
     Error().signal()
 }
 
