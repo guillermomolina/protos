@@ -56,7 +56,17 @@ if(mode == "contracts") {
     })
     failed
 } else {
-    ((mode == "xid") || (mode == "nfc")).ifFalse(() => { Error().signal() })
-    Conformance: import("./tests/parser/source/whitebox/Conformance.protos")
-    Conformance.run(process)
+    if(mode == "parser-cursor") {
+        Contract: import("./tests/parser/source/whitebox/ParserCursorContract.protos")
+        for(test in Contract.tests) {
+            test.call()
+        }
+        writer: TextWriter(process.stdout(), process.stdoutEncoding())
+        writer.writeLine("PASS parser-cursor contracts").value()
+        null
+    } else {
+        ((mode == "xid") || (mode == "nfc")).ifFalse(() => { Error().signal() })
+        Conformance: import("./tests/parser/source/whitebox/Conformance.protos")
+        Conformance.run(process)
+    }
 }
