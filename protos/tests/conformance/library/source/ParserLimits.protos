@@ -277,6 +277,34 @@ tests: [
         })
         require(!isLimit)
     }),
+    Test("lazy operator paths preserve exact structural admission", () => {
+        exact("42", 2, 2)
+        exact("null", 2, 2)
+        exact("f()", 3, 3)
+        exact("f(g())", 6, 5)
+        exact("- ~ !x", 5, 5)
+        exact("a + (b * c) - d / e", 11, 6)
+        null
+    }),
+    Test("long parameter sequences preserve every reused continuation value", () => {
+        parameters: ""
+        index: 0
+        while(index < 80) {
+            if(index > 0) { parameters = parameters + ", " }
+            parameters = parameters + Support.repeat("p", index + 1)
+            index = index + 1
+        }
+        source: "(" + parameters + ") => x"
+        exact(source, 83, 3)
+        closure: Support.only(source)
+        require(closure.parameters.size() == 80)
+        index = 0
+        while(index < 80) {
+            require(closure.parameters[index].name == Support.repeat("p", index + 1))
+            index = index + 1
+        }
+        null
+    }),
     Test("a failure answers no result and later invocations are independent", () => {
         result: null
         Parser.ParseError.handle(() => {
