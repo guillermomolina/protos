@@ -128,5 +128,55 @@ tests: [
         Assertions.require(replacement == "<${n}>")
         Assertions.require(pattern.source == "(?<n>b)")
         Assertions.require(pattern.search(text).group("n") == "b")
+    }),
+    Test("templates are validated in full even without a match", () => {
+        pattern: Regex.compile("z")
+        Assertions.require(pattern.replaceAll("abc", "x") == "abc")
+        Assertions.require(pattern.replaceFirst("abc", "${0}") == "abc")
+        requireEachSignals(Array("$x", "${1}", "${n}", "${01}", "$", "${"), (template) => {
+            pattern.replaceAll("abc", template)
+        })
+        requireEachSignals(Array("$x", "${1}"), (template) => {
+            pattern.replaceFirst("", template)
+        })
+        named: Regex.compile("(?<n>a)")
+        Assertions.require(named.replaceAll("a", "${n}") == "a")
+        Assertions.signals(Error, () => { named.replaceAll("a", "${\u{FEFF}n}") })
+        Assertions.signals(Error, () => { named.replaceFirst("b", "${\u{FEFF}n}") })
+    }),
+    Test("captures are copied by group, repeated, absent, or empty", () => {
+        Assertions.require(Regex.compile("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)").replaceAll("abcdefghijkl",
+            "${12}${11}${10}${9}${8}${7}${6}${5}${4}${3}${2}${1}") == "lkjihgfedcba")
+        Assertions.require(Regex.compile("(a)").replaceAll("xa", "${1}${1}${0}") == "xaaa")
+        Assertions.require(Regex.compile("(a)|(b)").replaceAll("ab", "[${1}${2}]") == "[a][b]")
+        Assertions.require(Regex.compile("(x*)b").replaceAll("ab", "<${1}>") == "a<>")
+        Assertions.require(Regex.compile("(?:(\\w))+").replaceAll("abc d", "${1}") == "c d")
+        Assertions.require(Regex.compile("").replaceAll("ab", "-") == "-a-b-")
+        Assertions.require(Regex.compile("x*").replaceAll("axxb", "-") == "-a--b-")
+    }),
+    Test("replacement output keeps U+FEFF, NUL, and supplementary scalars", () => {
+        Assertions.require(Regex.compile("😀").replaceAll("a😀b😀", "𝄞") == "a𝄞b𝄞")
+        template: Regex.compile("b").replaceAll("abc", "\u{FEFF}")
+        Assertions.require((template == "a\u{FEFF}c") && (template.size() == 3))
+        Assertions.require(Regex.compile("(\\u{FEFF}.)").replaceAll("x\u{FEFF}y", "[${1}]") == "x[\u{FEFF}y]")
+        leading: Regex.compile("a").replaceFirst("abc", "\u{FEFF}")
+        Assertions.require((leading == "\u{FEFF}bc") && (leading.size() == 3))
+        kept: Regex.compile("^").replaceAll("\u{FEFF}x", "")
+        Assertions.require((kept == "\u{FEFF}x") && (kept.size() == 2))
+        captured: Regex.compile("(\\u{FEFF})").replaceAll("\u{FEFF}a", "${1}${1}")
+        Assertions.require((captured == "\u{FEFF}\u{FEFF}a") && (captured.size() == 3))
+        Assertions.require(Regex.compile("\\u{0}").replaceAll("a\u{0}b", "${0}${0}") == "a\u{0}\u{0}b")
+    }),
+    Test("replaceAll handles thousands of matches in one output", () => {
+        text: "a"
+        doubled: 0
+        while(doubled < 11) {
+            text = text + text
+            doubled = doubled + 1
+        }
+        replaced: Regex.compile("a").replaceAll(text, "bc")
+        Assertions.require(replaced.size() == 4096)
+        Assertions.require(Regex.compile("bc").findAll(replaced).size() == 2048)
+        Assertions.require(Regex.compile("a").replaceFirst(text, "").size() == 2047)
     })
 ]

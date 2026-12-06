@@ -34,7 +34,8 @@ create: (unicode, scalarSet, asciiSet, union, subtract, complement) => {
         "Noncharacter_Code_Point",
         "Default_Ignorable_Code_Point"
     ]
-
+    enumeratedProperties.freeze()
+    binaryProperties.freeze()
 
 
 
@@ -59,10 +60,11 @@ create: (unicode, scalarSet, asciiSet, union, subtract, complement) => {
     includes: (names, candidate) => {
         found: false
         if(candidate !== null) {
-            for(name in names) {
-                if(name == candidate) {
-                    found = true
-                }
+            count: names.size()
+            index: 0
+            while(!found && (index < count)) {
+                found = names[index] == candidate
+                index = index + 1
             }
         }
         found
@@ -72,14 +74,19 @@ create: (unicode, scalarSet, asciiSet, union, subtract, complement) => {
     // that are not Unicode property aliases.
     looseName: (text) => {
         output: Encoding.UTF8.encode("")
-        for(octet in Encoding.UTF8.encode(text)) {
-            ((octet == 32) || (octet == 45) || (octet == 95)).ifFalse(() => {
-                if((octet >= 65) && (octet <= 90)) {
-                    output.add(octet + 32)
-                } else {
+        bytes: Encoding.UTF8.encode(text)
+        count: bytes.size()
+        index: 0
+        while(index < count) {
+            octet: bytes[index]
+            if((octet >= 65) && (octet <= 90)) {
+                output.add(octet + 32)
+            } else {
+                if((octet != 32) && (octet != 45) && (octet != 95)) {
                     output.add(octet)
                 }
-            })
+            }
+            index = index + 1
         }
         Encoding.UTF8.decode(output)
     }

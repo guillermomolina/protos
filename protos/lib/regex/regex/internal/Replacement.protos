@@ -13,22 +13,36 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex replacement implementation.
 
-create: (requireText, decodeScalars, appendScalar, groupTotal, program, frozenArray, newInput, traverse, matchIn) => {
+create: (requireText, decodeScalars, appendScalar, accumulators, newOutput, decodeOutput, groupTotal, program, newInput, newWorkspace, selectSpans, traverseSpans) => {
+    newAccumulator: accumulators.slotValue("create")
+    add: accumulators.slotValue("add")
+    toArray: accumulators.slotValue("toArray")
+
+    // Parses `replacement` into a frozen Array of parts, each a literal
+    // String or a group number, before any output is produced: `$$` is a
+    // literal `$`, and `${N}` (decimal, no leading zero) or `${name}` must
+    // denote a group of this Pattern. Any other `$` signals an Error, even
+    // when the subject has no match. Names resolve to numbers here.
     parseReplacement: (replacement) => {
         requireText(replacement)
         scalars: decodeScalars(replacement)
         size: scalars.size()
-        parts: Map()
-        count: 0
-        literal: Encoding.UTF8.encode("")
-        flushLiteral: () => {
-            if(literal.size() > 0) {
-                parts[count] = Encoding.UTF8.decode(literal)
-                count = count + 1
-                literal = Encoding.UTF8.encode("")
+        parts: newAccumulator()
+        literal: null
+        appendLiteral: (scalar) => {
+            if(literal === null) {
+                literal = newOutput()
             }
+            appendScalar(literal, scalar)
+        }
+        flushLiteral: () => {
+            (literal === null).ifFalse(() => {
+                add(parts, decodeOutput(literal))
+                literal = null
+            })
         }
         index: 0
         while(index < size) {
@@ -39,7 +53,7 @@ create: (requireText, decodeScalars, appendScalar, groupTotal, program, frozenAr
                     marker = scalars[index + 1]
                 }
                 if(marker == 36) {
-                    literal.add(36)
+                    appendLiteral(36)
                     index = index + 2
                 } else {
                     (marker == 123).ifFalse(() => {
@@ -54,17 +68,19 @@ create: (requireText, decodeScalars, appendScalar, groupTotal, program, frozenAr
                         Error().signal()
                     })
                     group: null
-                    if((scalars[first] >= 48) && (scalars[first] <= 57)) {
-                        if((scalars[first] == 48) && (close > (first + 1))) {
+                    leading: scalars[first]
+                    if((leading >= 48) && (leading <= 57)) {
+                        if((leading == 48) && (close > (first + 1))) {
                             Error().signal()
                         }
                         number: 0
                         digit: first
                         while(digit < close) {
-                            ((scalars[digit] >= 48) && (scalars[digit] <= 57)).ifFalse(() => {
+                            value: scalars[digit]
+                            ((value >= 48) && (value <= 57)).ifFalse(() => {
                                 Error().signal()
                             })
-                            number = number * 10 + (scalars[digit] - 48)
+                            number = number * 10 + (value - 48)
                             digit = digit + 1
                         }
                         (number < groupTotal).ifFalse(() => {
@@ -72,73 +88,95 @@ create: (requireText, decodeScalars, appendScalar, groupTotal, program, frozenAr
                         })
                         group = number
                     } else {
-                        nameBytes: Encoding.UTF8.encode("")
+                        nameBytes: newOutput()
                         digit: first
                         while(digit < close) {
                             appendScalar(nameBytes, scalars[digit])
                             digit = digit + 1
                         }
-                        name: Encoding.UTF8.decode(nameBytes)
+                        name: decodeOutput(nameBytes)
                         program.captureNames.containsKey(name).ifFalse(() => {
                             Error().signal()
                         })
                         group = program.captureNames[name]
                     }
                     flushLiteral()
-                    parts[count] = group
-                    count = count + 1
+                    add(parts, group)
                     index = close + 1
                 }
             } else {
-                appendScalar(literal, scalar)
+                appendLiteral(scalar)
                 index = index + 1
             }
         }
         flushLiteral()
-        frozenArray(parts, count)
+        template: toArray(parts)
+        template.freeze()
+        template
     }
 
-    appendText: (output, text) => {
-        for(octet in Encoding.UTF8.encode(text)) {
-            output.add(octet)
-        }
-    }
-
+    // Replaces the first selected match, or every match `traverseSpans`
+    // visits, copying captures straight from the subject octets. `copyFrom`
+    // is the first subject scalar not yet copied; after an empty match at k
+    // it stays k, so the scalar the search skips is still copied. Without a
+    // match the subject itself is answered.
     replace: (text, replacement, every) => {
         requireText(text)
         template: parseReplacement(replacement)
-        input: newInput(text)
-        output: Encoding.UTF8.encode("")
-        copyFrom: 0
-        replaceMatch: (found) => {
-            input.appendSpan(output, copyFrom, found.start(0))
-            for(part in template) {
-                if(String.recognizes(part)) {
-                    appendText(output, part)
-                } else {
-                    captured: found.group(part)
-                    (captured === null).ifFalse(() => {
-                        appendText(output, captured)
-                    })
-                }
+        partCount: template.size()
+        encoded: Array(...template)
+        index: 0
+        while(index < partCount) {
+            part: template[index]
+            if(String.recognizes(part)) {
+                encoded[index] = Encoding.UTF8.encode(part)
             }
-            copyFrom = found.end(0)
+            index = index + 1
         }
+        input: newInput(text)
+        output: null
+        copyFrom: 0
+        replaceMatch: (spans) => {
+            if(output === null) {
+                output = newOutput()
+            }
+            input.appendSpan(output, copyFrom, spans[0])
+            part: 0
+            while(part < partCount) {
+                piece: encoded[part]
+                if(Integer.recognizes(piece)) {
+                    first: spans[2 * piece]
+                    if(first >= 0) {
+                        input.appendSpan(output, first, spans[2 * piece + 1])
+                    }
+                } else {
+                    for(octet in piece) {
+                        output.add(octet)
+                    }
+                }
+                part = part + 1
+            }
+            copyFrom = spans[1]
+        }
+        workspace: newWorkspace()
         if(every) {
-            traverse(input, replaceMatch)
+            traverseSpans(workspace, input, replaceMatch)
         } else {
-            found: matchIn(input, 0, false, false)
-            (found === null).ifFalse(() => {
-                replaceMatch(found)
+            spans: selectSpans(workspace, input, 0, false, false)
+            (spans === null).ifFalse(() => {
+                replaceMatch(spans)
             })
         }
-        input.appendSpan(output, copyFrom, input.size)
-        Encoding.UTF8.decode(output)
+        result: text
+        (output === null).ifFalse(() => {
+            input.appendSpan(output, copyFrom, input.size)
+            result = decodeOutput(output)
+        })
+        result
     }
 
     {
         parseReplacement: parseReplacement
-        appendText: appendText
         replace: replace
     }
 }

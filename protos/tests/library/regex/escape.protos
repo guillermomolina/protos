@@ -84,5 +84,57 @@ tests: [
         Assertions.signals(Error, () => { Regex.escapeReplacement(null) })
         Assertions.signals(Error, () => { Regex.escapeReplacement(Encoding.UTF8.encode("$")) })
         null
+    }),
+    Test("escape spells every documented scalar and keeps the rest", () => {
+        Assertions.require(Regex.escape("\u{B}") == "\\u{B}")
+        Assertions.require(Regex.escape("#$&()*+-.?[\\]^{|} ") == "\\#\\$\\&\\(\\)\\*\\+\\-\\.\\?\\[\\\\\\]\\^\\{\\|\\}\\ ")
+        Assertions.require(Regex.escape("\u{85}") == "\\u{85}")
+        Assertions.require(Regex.escape("\u{200E}\u{200F}") == "\\u{200E}\\u{200F}")
+        Assertions.require(Regex.escape("\u{2028}\u{2029}") == "\\u{2028}\\u{2029}")
+        Assertions.require(Regex.escape("é€😀") == "é€😀")
+        leading: Regex.escape("\u{FEFF}a")
+        Assertions.require((leading == "\u{FEFF}a") && (leading.size() == 2))
+        Assertions.require(Regex.escape("\u{0}") == "\u{0}")
+        Assertions.require(Regex.escape("𝄞.") == "𝄞\\.")
+    }),
+    Test("escape round-trips long and Unicode text under every flag set", () => {
+        few: "a"
+        doubled: 0
+        while(doubled < 10) {
+            few = few + few
+            doubled = doubled + 1
+        }
+        Assertions.require(Regex.escape(few + ".") == few + "\\.")
+        dots: "."
+        doubled = 0
+        while(doubled < 9) {
+            dots = dots + dots
+            doubled = doubled + 1
+        }
+        Assertions.require(Regex.escape(dots).size() == 1024)
+        texts: Array(few + ".", dots, "\u{FEFF}a b", "\u{0}x\u{0}", "𝄞😀é", "\t\u{B}\u{85}\u{2029}#", "aB\u{212A}k")
+        for(flags in Array("", "i", "m", "s", "x", "ix", "sx", "ms", "imsx")) {
+            for(text in texts) {
+                found: Regex.compileWithFlags(Regex.escape(text), flags).fullMatch(text)
+                Assertions.require(found !== null)
+                Assertions.require(found.group(0) == text)
+            }
+        }
+        null
+    }),
+    Test("escapeReplacement reproduces its argument literally", () => {
+        plain: "abc{}\\\u{FEFF}"
+        Assertions.require(Regex.escapeReplacement(plain) == plain)
+        dollars: "$"
+        doubled: 0
+        while(doubled < 7) {
+            dollars = dollars + dollars
+            doubled = doubled + 1
+        }
+        Assertions.require(Regex.escapeReplacement(dollars).size() == 256)
+        for(text in Array(plain, dollars, "\u{FEFF}$1", "${x}\u{0}𝄞", "")) {
+            Assertions.require(Regex.compile("x").replaceAll("x", Regex.escapeReplacement(text)) == text)
+        }
+        null
     })
 ]

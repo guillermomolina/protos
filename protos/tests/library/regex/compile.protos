@@ -112,5 +112,57 @@ tests: [
         Assertions.signals(Error, () => { Regex.compileWithFlags("a", null) })
         Assertions.signals(Error, () => { Regex.compileWithFlags("a", ["i"]) })
         null
+    }),
+    Test("compile accepts large, deep, and named structures", () => {
+        Assertions.require(Regex.compile("").fullMatch("").end(0) == 0)
+        sequence: ""
+        while(sequence.size() < 512) {
+            sequence = sequence + "ab"
+        }
+        accepts(sequence)
+        Assertions.require(Regex.compile(sequence).fullMatch(sequence) !== null)
+        choices: ""
+        while(choices.size() < 1024) {
+            choices = choices + "a|"
+        }
+        accepts(choices + "b")
+        deep: "a"
+        depth: 0
+        while(depth < 200) {
+            deep = "(" + deep + ")"
+            depth = depth + 1
+        }
+        nested: Regex.compile(deep)
+        Assertions.require(nested.captureCount == 200)
+        Assertions.require(nested.fullMatch("a").group(200) == "a")
+        letters: "abcdefghijklmnopqrstuvwxyz"
+        named: ""
+        first: 0
+        while(first < 26) {
+            second: 0
+            while(second < 4) {
+                named = named + "(?<" + letters[first] + letters[second] + ">x)"
+                second = second + 1
+            }
+            first = first + 1
+        }
+        names: Regex.compile(named)
+        Assertions.require(names.captureCount == 104)
+        Assertions.require(names.captureNames.size() == 104)
+        Assertions.require(names.captureNames["aa"] == 1)
+        Assertions.require(names.captureNames["zd"] == 104)
+    }),
+    Test("compile keeps quantifier, Integer, flag, and property rules", () => {
+        for(source in Array("a**", "a+*", "a{2}{3}", "a???", "a*+", "a{2}+", "a?*")) {
+            Assertions.signals(Error, () => { Regex.compile(source) })
+        }
+        accepts("a{18446744073709551616}", "a{0,18446744073709551616}", "a{18446744073709551616,}")
+        for(flags in Array("imsx", "xsmi", "sixm", "mxis")) {
+            Assertions.require(Regex.compileWithFlags("a", flags).flags == "imsx")
+        }
+        Assertions.require(Regex.compileWithFlags("a", "xi").flags == "ix")
+        repeatedProperties: Regex.compile("\\p{L}\\p{L}\\p{Lu}\\P{L}\\p{L}")
+        Assertions.require(repeatedProperties.fullMatch("abC1d") !== null)
+        Assertions.require(repeatedProperties.fullMatch("abc1d") === null)
     })
 ]

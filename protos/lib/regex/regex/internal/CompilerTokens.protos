@@ -15,35 +15,48 @@
 
 //! Private Regex compilertokens implementation.
 
-create: (scalarAt, getPosition, setPosition, getFrame, nodes, addNode, maxScalar, isAsciiLetter, isAsciiDigit, hexValue, propertySet, caseFold, digitSet, spaceSet, wordSet, complement, extended, isPatternWhiteSpace, length, scalars, isLineTerminator) => {
-    propertyCache: Map()
+create: (scalarAt, getPosition, setPosition, getFrame, nodeAt, accumulators, addNode, maxScalar, isAsciiLetter, isAsciiDigit, hexValue, propertySet, caseFold, digitSet, spaceSet, wordSet, complement, extended, isPatternWhiteSpace, length, scalars, isLineTerminator) => {
+    sizeOf: accumulators.slotValue("size")
+    lastOf: accumulators.slotValue("last")
+    put: accumulators.slotValue("put")
+
+    // Local to one compilation; created when the first property is read.
+    propertyCache: null
 
     parseCaptureName: () => {
         bytes: Encoding.UTF8.encode("")
-        (isAsciiLetter(scalarAt(getPosition())) || (scalarAt(getPosition()) == 95)).ifFalse(() => {
+        position: getPosition()
+        current: scalarAt(position)
+        (isAsciiLetter(current) || (current == 95)).ifFalse(() => {
             Error().signal()
         })
-        while(isAsciiLetter(scalarAt(getPosition())) || isAsciiDigit(scalarAt(getPosition())) ||
-            (scalarAt(getPosition()) == 95)) {
-            bytes.add(scalarAt(getPosition()))
-            setPosition(getPosition() + 1)
+        while(isAsciiLetter(current) || isAsciiDigit(current) || (current == 95)) {
+            bytes.add(current)
+            position = position + 1
+            current = scalarAt(position)
         }
-        (scalarAt(getPosition()) == 62).ifFalse(() => {
+        setPosition(position)
+        (current == 62).ifFalse(() => {
             Error().signal()
         })
-        setPosition(getPosition() + 1)
+        setPosition(position + 1)
         Encoding.UTF8.decode(bytes)
     }
 
+    // The value is an unbounded Integer.
     parseDecimal: () => {
-        isAsciiDigit(scalarAt(getPosition())).ifFalse(() => {
+        position: getPosition()
+        current: scalarAt(position)
+        isAsciiDigit(current).ifFalse(() => {
             Error().signal()
         })
         value: 0
-        while(isAsciiDigit(scalarAt(getPosition()))) {
-            value = value * 10 + (scalarAt(getPosition()) - 48)
-            setPosition(getPosition() + 1)
+        while(isAsciiDigit(current)) {
+            value = value * 10 + (current - 48)
+            position = position + 1
+            current = scalarAt(position)
         }
+        setPosition(position)
         value
     }
 
@@ -91,21 +104,21 @@ create: (scalarAt, getPosition, setPosition, getFrame, nodes, addNode, maxScalar
         if(scalarAt(getPosition()) == 43) {
             Error().signal()
         }
-        index: getFrame().itemCount - 1
-        item: getFrame().items[index]
+        items: getFrame().items
+        item: lastOf(items)
         copies: maximum
         if(maximum === null) {
             copies = minimum + 1
         }
-        weight: (nodes[item].weight + 1) * copies + 1
-        getFrame().items[index] = addNode({
+        weight: (nodeAt(item).weight + 1) * copies + 1
+        put(items, sizeOf(items) - 1, addNode({
             op: "repeat"
             item: item
             min: minimum
             max: maximum
             greedy: greedy
             weight: weight
-        })
+        }))
         getFrame().last = "quantified"
     }
 
@@ -116,10 +129,12 @@ create: (scalarAt, getPosition, setPosition, getFrame, nodes, addNode, maxScalar
         setPosition(getPosition() + 1)
         value: 0
         digits: 0
-        while((digits <= 6) && (hexValue(scalarAt(getPosition())) >= 0)) {
-            value = value * 16 + hexValue(scalarAt(getPosition()))
+        digit: hexValue(scalarAt(getPosition()))
+        while((digits <= 6) && (digit >= 0)) {
+            value = value * 16 + digit
             digits = digits + 1
             setPosition(getPosition() + 1)
+            digit = hexValue(scalarAt(getPosition()))
         }
         if((digits < 1) || (digits > 6) || (scalarAt(getPosition()) != 125)) {
             Error().signal()
@@ -172,6 +187,9 @@ create: (scalarAt, getPosition, setPosition, getFrame, nodes, addNode, maxScalar
             value = Encoding.UTF8.decode(valueBytes)
             key = name + "=" + value
         })
+        if(propertyCache === null) {
+            propertyCache = Map()
+        }
         propertyCache.containsKey(key).ifFalse(() => {
             propertyCache[key] = propertySet(name, value)
         })

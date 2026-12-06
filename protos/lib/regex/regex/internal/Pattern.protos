@@ -13,17 +13,25 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex pattern implementation.
 
 Replacement: import("./Replacement.protos")
 
 // Private Pattern construction. The compiled `program` is reachable only
-// from the Closures created here, never from a slot, and every operation
-// keeps its execution state local.
+// from the Closures created here, never from a slot. Every public operation
+// creates its own decoded input and matcher workspace, so concurrent Tasks
+// and reentrant calls never share mutable execution state.
 
-create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, newMatch, newMatcher, transfer) => {
+create: (sized, accumulators, decodeScalars, appendScalar, newOutput, decodeOutput, newInput, newMatch, newMatcher, transfer) => {
+    newAccumulator: accumulators.slotValue("create")
+    add: accumulators.slotValue("add")
+    toArray: accumulators.slotValue("toArray")
+
     newPattern: (patternSource, patternFlags, program) => {
-        execute: newMatcher(program)
+        matcher: newMatcher(program)
+        newWorkspace: matcher.slotValue("newWorkspace")
+        run: matcher.slotValue("run")
         groupTotal: program.captureCount + 1
 
         requireText: (text) => {
@@ -32,60 +40,69 @@ create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, 
             })
         }
 
-        // Answers the selected Match starting at or after `from`, or null.
-        matchIn: (input, from, anchored, toEnd) => {
-            spans: execute(input, from, anchored, toEnd)
-            result: null
-            (spans === null).ifFalse(() => {
-                texts: sized(groupTotal)
-                group: 0
-                while(group < groupTotal) {
-                    (spans[2 * group] === null).ifFalse(() => {
-                        texts[group] = input.slice(spans[2 * group], spans[2 * group + 1])
-                    })
-                    group = group + 1
-                }
-                result = newMatch(program.captureNames, program.groupNames, spans, texts)
-            })
-            result
+        // Answers the private spans of the selected match starting at or
+        // after `from`, or null. Spans hold the start and end scalar offsets
+        // of group g at 2g and 2g + 1, -1 for a group that did not
+        // participate; no String and no Match is built.
+        selectSpans: (workspace, input, from, anchored, toEnd) => {
+            run(workspace, input, from, anchored, toEnd)
         }
 
-        // Visits successive non-overlapping matches of a decoded subject. After
-        // an empty match at k the next search starts at k + 1, so each position
-        // yields at most one empty match and an empty match at the end is the
-        // last one. This is the only search progression: eachMatch, findAll,
-        // replaceAll, and split all consume it. Skipping a scalar only advances
-        // the search; callers that copy input keep their own copy boundary.
-        traverse: (input, visit) => {
+        // Builds the public Match of selected spans: absent groups become
+        // null, empty captures stay empty Strings.
+        materializeMatch: (input, spans) => {
+            bounds: sized(2 * groupTotal)
+            texts: sized(groupTotal)
+            group: 0
+            while(group < groupTotal) {
+                first: spans[2 * group]
+                if(first >= 0) {
+                    last: spans[2 * group + 1]
+                    bounds[2 * group] = first
+                    bounds[2 * group + 1] = last
+                    texts[group] = input.slice(first, last)
+                }
+                group = group + 1
+            }
+            newMatch(program.captureNames, program.groupNames, bounds, texts)
+        }
+
+        // Visits the spans of successive non-overlapping matches of a decoded
+        // subject. After an empty match at k the next search starts at k + 1,
+        // so each position yields at most one empty match and an empty match
+        // at the end is the last one. This is the only search progression:
+        // eachMatch, findAll, replaceAll, and split all consume it. Skipping a
+        // scalar only advances the search; callers that copy input keep their
+        // own copy boundary.
+        traverseSpans: (workspace, input, visit) => {
             from: 0
-            while(from <= input.size) {
-                found: matchIn(input, from, false, false)
-                if(found === null) {
-                    from = input.size + 1
+            limit: input.size
+            while(from <= limit) {
+                spans: selectSpans(workspace, input, from, false, false)
+                if(spans === null) {
+                    from = limit + 1
                 } else {
-                    visit(found)
-                    from = found.end(0)
-                    if(found.start(0) == from) {
+                    visit(spans)
+                    from = spans[1]
+                    if(spans[0] == from) {
                         from = from + 1
                     }
                 }
             }
         }
 
-        // Parses `replacement` into a frozen Array of parts, each a literal
-        // String or a group number, before any output is produced: `$$` is a
-        // literal `$`, and `${N}` (decimal, no leading zero) or `${name}` must
-        // denote a group of this Pattern. Any other `$` signals an Error, even
-        // when the subject has no match. Names resolve to numbers here.
+        // Answers the public Match selected in `text`, or null.
+        selectMatch: (text, from, anchored, toEnd) => {
+            input: newInput(text)
+            spans: selectSpans(newWorkspace(), input, from, anchored, toEnd)
+            result: null
+            (spans === null).ifFalse(() => {
+                result = materializeMatch(input, spans)
+            })
+            result
+        }
 
-        // Replaces the first selected match, or every match `traverse` visits,
-        // reading captures from each selected Match. `copyFrom` is the first
-        // subject scalar not yet copied; after an empty match at k it stays k,
-        // so the scalar the search skips is still copied.
-
-        replacement: Replacement.create(requireText, decodeScalars, appendScalar, groupTotal, program, frozenArray, newInput, traverse, matchIn)
-        parseReplacement: replacement.slotValue("parseReplacement")
-        appendText: replacement.slotValue("appendText")
+        replacement: Replacement.create(requireText, decodeScalars, appendScalar, accumulators, newOutput, decodeOutput, groupTotal, program, newInput, newWorkspace, selectSpans, traverseSpans)
         replace: replacement.slotValue("replace")
 
         searchFrom: (text, offset) => {
@@ -93,7 +110,7 @@ create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, 
             (Integer.recognizes(offset) && (offset >= 0) && (offset <= text.size())).ifFalse(() => {
                 Error().signal()
             })
-            matchIn(newInput(text), offset, false, false)
+            selectMatch(text, offset, false, false)
         }
 
         pattern: {
@@ -103,7 +120,7 @@ create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, 
             captureNames: program.captureNames
             fullMatch: (text) => {
                 requireText(text)
-                matchIn(newInput(text), 0, true, true)
+                selectMatch(text, 0, true, true)
             }
             search: (text) => {
                 searchFrom(text, 0)
@@ -111,20 +128,20 @@ create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, 
             searchFrom: searchFrom
             eachMatch: (text, block) => {
                 requireText(text)
-                traverse(newInput(text), (found) => {
-                    block(found)
+                input: newInput(text)
+                traverseSpans(newWorkspace(), input, (spans) => {
+                    block(materializeMatch(input, spans))
                 })
                 null
             }
             findAll: (text) => {
                 requireText(text)
-                found: Map()
-                count: 0
-                traverse(newInput(text), (match) => {
-                    found[count] = match
-                    count = count + 1
+                input: newInput(text)
+                found: newAccumulator()
+                traverseSpans(newWorkspace(), input, (spans) => {
+                    add(found, materializeMatch(input, spans))
                 })
-                freshArray(found, count)
+                toArray(found)
             }
             replaceFirst: (text, replacement) => {
                 replace(text, replacement, false)
@@ -134,19 +151,19 @@ create: (sized, freshArray, frozenArray, decodeScalars, appendScalar, newInput, 
             }
             // Each match delimits a field; `fieldStart` is independent of the
             // search progression, so a skipped scalar stays in its field.
+            // Only the whole-match span is read: delimiter captures are never
+            // materialized.
             split: (text) => {
                 requireText(text)
                 input: newInput(text)
-                fields: Map()
-                count: 0
+                fields: newAccumulator()
                 fieldStart: 0
-                traverse(input, (found) => {
-                    fields[count] = input.slice(fieldStart, found.start(0))
-                    count = count + 1
-                    fieldStart = found.end(0)
+                traverseSpans(newWorkspace(), input, (spans) => {
+                    add(fields, input.slice(fieldStart, spans[0]))
+                    fieldStart = spans[1]
                 })
-                fields[count] = input.slice(fieldStart, input.size)
-                freshArray(fields, count + 1)
+                add(fields, input.slice(fieldStart, input.size))
+                toArray(fields)
             }
         }
         // Minted as a frozen Regex transfer-family value with these slots.

@@ -89,5 +89,44 @@ tests: [
         Assertions.require(Regex.compile("x{99999999999999999999}").search("xx") === null)
         requireSpan(Regex.compile("x{0,99999999999999999999}y").search("xxy"), 0, 3)
         requireSpan(Regex.compile("(?:(?:a{1000}){1000}){0,1}b").search("ab"), 1, 2)
+    }),
+    Test("counted, saturated, and nested repetitions keep their priority", () => {
+        requireSpan(Regex.compile("a{3}").search("aaaa"), 0, 3)
+        requireSpan(Regex.compile("a{2,}").search("aaaaa"), 0, 5)
+        requireSpan(Regex.compile("a{2,}?").search("aaaaa"), 0, 2)
+        requireSpan(Regex.compile("(?:ab){2,3}").search("abababab"), 0, 6)
+        requireSpan(Regex.compile("(?:a{2}){2}").search("aaaaa"), 0, 4)
+        nested: Regex.compile("(a{1,2}){2}").search("aaa")
+        requireSpan(nested, 0, 3)
+        Assertions.require(nested.start(1) == 2)
+        Assertions.require(nested.group(1) == "a")
+        long: ""
+        while(long.size() < 100) {
+            long = long + "a"
+        }
+        requireSpan(Regex.compile("a{3,}").search(long), 0, 100)
+        requireSpan(Regex.compile("a{3,}?b").search("aaaab"), 0, 5)
+        last: Regex.compile("(?:(x)|y){3}").fullMatch("xyy")
+        Assertions.require(last.group(1) == "x")
+        Assertions.require(last.end(1) == 1)
+    }),
+    Test("empty and nullable bodies terminate under every repetition", () => {
+        requireSpan(Regex.compile("(?:a?){3}").fullMatch(""), 0, 0)
+        requireSpan(Regex.compile("(?:){5}").search("x"), 0, 0)
+        requireSpan(Regex.compile("(?:a*){2,}b").search("b"), 0, 1)
+        requireSpan(Regex.compile("(?:\\b){3}a").search(" a"), 1, 2)
+        requireSpan(Regex.compile("(?:a*?){4,}?b").search("aab"), 0, 3)
+        requireSpan(Regex.compile("(?:(?:a?)*){7}").search("aa"), 0, 2)
+    }),
+    Test("bounds beyond signed 64 bits and several active counters", () => {
+        requireSpan(Regex.compile("a{0,18446744073709551616}").search("aaa"), 0, 3)
+        requireSpan(Regex.compile("(?:a{0,99999999999999999999999}b){2}").search("abb"), 0, 3)
+        Assertions.require(Regex.compile("a{18446744073709551617}").search("aaa") === null)
+        Assertions.require(Regex.compile("(?:ab){9223372036854775808,}?").search("abab") === null)
+        counters: Regex.compile("(a{2})(b{2,3})(c{1,2}?)").search("aabbbcc")
+        requireSpan(counters, 0, 6)
+        Assertions.require(counters.group(2) == "bbb")
+        Assertions.require(counters.group(3) == "c")
+        Assertions.require(counters.start(3) == 5)
     })
 ]
