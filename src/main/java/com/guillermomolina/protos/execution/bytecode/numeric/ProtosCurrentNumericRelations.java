@@ -47,8 +47,18 @@ final class ProtosCurrentNumericRelations {
         boolean leftComplex = ProtosComplexNumericSupport.isComplex(left);
         boolean rightComplex = ProtosComplexNumericSupport.isComplex(right);
         if (leftComplex || rightComplex) {
-            return numericEquals(realPart(left), realPart(right))
-                    && numericEquals(imaginaryPart(left), imaginaryPart(right));
+            return realNumericEquals(realPart(left), realPart(right))
+                    && realNumericEquals(imaginaryPart(left), imaginaryPart(right));
+        }
+
+        return realNumericEquals(left, right);
+    }
+
+    /* Complex components are real; comparing them must not re-enter Complex dispatch. */
+    private static boolean realNumericEquals(Object left, Object right) {
+        if (left instanceof Long leftInteger
+                && right instanceof Long rightInteger) {
+            return leftInteger.longValue() == rightInteger.longValue();
         }
 
         boolean leftFraction = ProtosNumericValueSupport.isFraction(left);

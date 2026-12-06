@@ -30,6 +30,33 @@ import org.junit.jupiter.api.Test;
 final class ProtosCurrentNumericRelationsTest {
 
     @Test
+    void sharedEqualitySiteRetainsSelectedBehaviorAroundComplexOperands() throws IOException {
+        ProtosPrelude prelude = corePrelude();
+        Object result = ProtosTestExecutionSupport.evaluate(
+                """
+                equal: (left, right) => left == right
+                state: { calls: 0 }
+                custom: { equals: (other) => {
+                    state.calls = state.calls + 1
+                    other == 7
+                } }.alias("equals", "==")
+                a: Complex(1 / 2, -0.0)
+                b: Complex(9007199254740993, 1 / 2)
+                rounded: Complex(9007199254740992.0, 0.5)
+                ok: true
+                [1, 2, 3].each((round) => {
+                    ok = ok && equal(a, 0.5) && equal(0.5, a)
+                    ok = ok && !equal(b, rounded) && !equal(rounded, b)
+                    ok = ok && equal(custom, 7) && !equal(custom, 8)
+                    ok = ok && equal(42, 42.0) && !equal(a, "half")
+                })
+                ok && (state.calls == 6)
+                """,
+                prelude.newModuleActivation());
+        assertSame(Boolean.TRUE, result);
+    }
+
+    @Test
     void equalityUsesExactMathematicalValue() {
         Long beyond = Long.valueOf((1L << 53) + 1L);
         ProtosFloatValue rounded =
