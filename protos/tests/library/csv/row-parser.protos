@@ -16,6 +16,84 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+// Scalar-offset half-open String piece [from, to).
+piece: (text, from, to) => {
+    result: ""
+    index: from
+    while(index < to) {
+        result = result.concat(text[index])
+        index = index + 1
+    }
+    result
+}
+
+sameTable: (left, right) => {
+    same: left.size() == right.size()
+    if(same) {
+        rowIndex: 0
+        for(leftRow in left) {
+            rightRow: right[rowIndex]
+            (leftRow.size() == rightRow.size()).ifFalse(() => { same = false })
+            if(same) {
+                fieldIndex: 0
+                for(leftField in leftRow) {
+                    (leftField == rightRow[fieldIndex]).ifFalse(() => { same = false })
+                    fieldIndex = fieldIndex + 1
+                }
+            }
+            rowIndex = rowIndex + 1
+        }
+    }
+    same
+}
+
+// Feed every String of feeds to one fresh parser and answer the emitted rows.
+collect: (feeds) => {
+    CSV: import("std:csv/csv")
+    rows: Map()
+    count: 0
+    parser: CSV.rowParser((row) => {
+        rows[count] = row
+        count = count + 1
+    })
+    for(text in feeds) {
+        parser.feed(text)
+    }
+    parser.finish()
+    result: Array()
+    index: 0
+    while(index < count) {
+        result = Array(...result, rows[index])
+        index = index + 1
+    }
+    result
+}
+
+partitionDocument: "a,,\"q,1\",\"x\"\"y\"\r\n\"\"\"lead\",\"trail\"\"\"\n🙂,é雪\r\"in\r\nside\",\r\n\nlast,🙂z"
+
+partitionRows: () => {
+    Array(
+        Array("a", "", "q,1", "x\"y"),
+        Array("\"lead", "trail\""),
+        Array("🙂", "é雪"),
+        Array("in\r\nside", ""),
+        Array(""),
+        Array("last", "🙂z")
+    )
+}
+
 tests: [
     Test("row parser basic", () => {
         tool009LegacyCase: () => {
@@ -162,6 +240,321 @@ tests: [
             true
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("row parser partition equivalence", () => {
+        expected: partitionRows()
+        document: partitionDocument
+        length: document.size()
+
+        Assertions.require(sameTable(expected, collect(Array(document))))
+
+        scalars: Array()
+        index: 0
+        while(index < length) {
+            scalars = Array(...scalars, document[index])
+            index = index + 1
+        }
+        Assertions.require(sameTable(expected, collect(scalars)))
+
+        split: 0
+        while(split <= length) {
+            left: piece(document, 0, split)
+            right: piece(document, split, length)
+            Assertions.require(sameTable(expected, collect(Array(left, right))))
+            Assertions.require(sameTable(expected, collect(Array("", left, "", "", right, ""))))
+            split = split + 1
+        }
+
+        interleaved: Array()
+        index = 0
+        while(index < length) {
+            interleaved = Array(...interleaved, "", document[index], "")
+            index = index + 1
+        }
+        Assertions.require(sameTable(expected, collect(interleaved)))
+
+        for(step in Array(2, 3, 5, 7, 11)) {
+            irregular: Array()
+            from: 0
+            width: 1
+            while(from < length) {
+                to: from + width
+                if(to > length) { to = length }
+                irregular = Array(...irregular, piece(document, from, to))
+                from = to
+                width = (width % step) + 1
+            }
+            Assertions.require(sameTable(expected, collect(irregular)))
+        }
+        null
+    }),
+    Test("row parser escape and terminator boundaries", () => {
+        // Every boundary around a doubled quote, the closing quote, and CR LF.
+        for(feeds in Array(
+            Array("\"a\"", "\"b\",c\r", "\nd"),
+            Array("\"a", "\"\"b\",c\r", "\nd"),
+            Array("\"a\"\"", "b\",c\r", "\nd"),
+            Array("\"a\"\"b\"", ",c\r", "", "", "\nd"),
+            Array("\"a\"\"b\",c\r", "", "\nd"),
+            Array("\"a\"", "", "\"", "b\"", "", ",c\r", "\n", "d")
+        )) {
+            Assertions.require(sameTable(Array(Array("a\"b", "c"), Array("d")), collect(feeds)))
+        }
+
+        Assertions.require(sameTable(Array(Array("a"), Array(""), Array("b")), collect(Array("a\r", "\r", "b"))))
+        Assertions.require(sameTable(Array(Array("a"), Array("b")), collect(Array("a\r", "b"))))
+        Assertions.require(sameTable(Array(Array("a")), collect(Array("a\r"))))
+        Assertions.require(sameTable(Array(Array("a\r\nb")), collect(Array("\"a\r", "\nb\""))))
+    }),
+    Test("row parser field spanning thousands of feeds", () => {
+        CSV: import("std:csv/csv")
+
+        rows: Map()
+        count: 0
+        parser: CSV.rowParser((row) => {
+            rows[count] = row
+            count = count + 1
+        })
+        parser.feed("x,\"")
+        chunks: 0
+        while(chunks < 3000) {
+            parser.feed("ab")
+            parser.feed("")
+            parser.feed("\"\"")
+            chunks = chunks + 1
+        }
+        Assertions.require(count == 0)
+        parser.feed("\"")
+        parser.feed(",tail\r")
+        Assertions.require(count == 1)
+        parser.feed("\n")
+        parser.feed("u")
+        parser.finish()
+
+        Assertions.require(count == 2)
+        Assertions.require(rows[0].size() == 3)
+        Assertions.require(rows[0][0] == "x")
+        Assertions.require(rows[0][1] == repeat("ab\"", 3000))
+        Assertions.require(rows[0][2] == "tail")
+        Assertions.require(sameTable(Array(Array("u")), Array(rows[1])))
+    }),
+    Test("row parser field accumulator reuse and identity", () => {
+        CSV: import("std:csv/csv")
+
+        wide: (count, prefix) => {
+            text: prefix
+            index: 1
+            while(index < count) {
+                text = text.concat(",", prefix)
+                index = index + 1
+            }
+            text
+        }
+
+        rows: Map()
+        count: 0
+        parser: CSV.rowParser((row) => {
+            rows[count] = row
+            count = count + 1
+            // Mutating the delivered row must not affect later rows.
+            row[0] = "mutated"
+        })
+        parser.feed("a\n")
+        parser.feed("b,c\n")
+        parser.feed(wide(70, "w").concat("\n"))
+        parser.feed("n\n")
+        parser.feed("\n")
+        parser.feed(wide(130, "v").concat("\n"))
+        parser.feed("\n")
+        parser.feed("p,q\n")
+        parser.feed(wide(64, "s").concat("\n"))
+        parser.feed(wide(65, "t"))
+        parser.finish()
+
+        Assertions.require(count == 10)
+        sizes: Array(1, 2, 70, 1, 1, 130, 1, 2, 64, 65)
+        remainingFields: Array("a", "c", "w", "n", "", "v", "", "q", "s", "t")
+        index: 0
+        while(index < count) {
+            row: rows[index]
+            Assertions.require(row.size() == sizes[index])
+            Assertions.require(row[0] == "mutated")
+            fieldIndex: 1
+            while(fieldIndex < row.size()) {
+                Assertions.require(row[fieldIndex] == remainingFields[index])
+                fieldIndex = fieldIndex + 1
+            }
+            index = index + 1
+        }
+        Assertions.require(rows[1][1] == "c")
+        Assertions.require(rows[7][1] == "q")
+
+        // Rows retained by the consumer stay intact and open.
+        rows[2][69] = "changed"
+        retained: collect(Array("x,y\nz"))
+        retained[0][1] = "kept"
+        Assertions.require(retained[0][1] == "kept")
+        Assertions.require(retained[1].size() == 1)
+        Assertions.require(retained[1][0] == "z")
+
+        // Interleaved independent parsers never share accumulated fields.
+        leftRows: Map()
+        leftCount: 0
+        rightRows: Map()
+        rightCount: 0
+        left: CSV.rowParser((row) => {
+            leftRows[leftCount] = row
+            leftCount = leftCount + 1
+        })
+        right: CSV.rowParser((row) => {
+            rightRows[rightCount] = row
+            rightCount = rightCount + 1
+        })
+        left.feed(wide(66, "l").concat(","))
+        right.feed("r1,")
+        left.feed("end\n")
+        right.feed("r2\n")
+        left.feed("solo")
+        right.feed(wide(70, "r"))
+        left.finish()
+        right.finish()
+        Assertions.require(leftCount == 2)
+        Assertions.require(rightCount == 2)
+        Assertions.require(leftRows[0].size() == 67)
+        Assertions.require(leftRows[0][66] == "end")
+        Assertions.require(sameTable(Array(Array("solo")), Array(leftRows[1])))
+        Assertions.require(sameTable(Array(Array("r1", "r2")), Array(rightRows[0])))
+        Assertions.require(rightRows[1].size() == 70)
+    }),
+    Test("row parser extended lifecycle", () => {
+        CSV: import("std:csv/csv")
+
+        // Valid rows before a malformed one in the same feed are delivered once.
+        delivered: Map()
+        deliveredCount: 0
+        mixed: CSV.rowParser((row) => {
+            delivered[deliveredCount] = row
+            deliveredCount = deliveredCount + 1
+        })
+        Assertions.signals(Error, () => { mixed.feed("a,b\nc\r\nd\"e\nf\n") })
+        Assertions.require(deliveredCount == 2)
+        Assertions.require(delivered[0][1] == "b")
+        Assertions.require(delivered[1][0] == "c")
+        Assertions.signals(Error, () => { mixed.feed("g\n") })
+        Assertions.signals(Error, () => { mixed.finish() })
+        Assertions.require(deliveredCount == 2)
+
+        longError: CSV.rowParser((row) => { null })
+        Assertions.signals(Error, () => { longError.feed(repeat("abcdefgh", 1024).concat("\"")) })
+        Assertions.signals(Error, () => { longError.finish() })
+
+        provisional: CSV.rowParser((row) => { null })
+        provisional.feed("\"abc\"")
+        Assertions.signals(Error, () => { provisional.feed("d") })
+        Assertions.signals(Error, () => { provisional.feed(",") })
+
+        // External Error identity survives feed and finish.
+        failure: Error()
+        feedCalls: 0
+        feedFailure: CSV.rowParser((row) => {
+            feedCalls = feedCalls + 1
+            failure.signal()
+        })
+        caught: Assertions.signals(Error, () => { feedFailure.feed("a\nb\n") })
+        Assertions.require(caught === failure)
+        Assertions.require(feedCalls == 1)
+        Assertions.signals(Error, () => { feedFailure.feed("c\n") })
+        Assertions.require(feedCalls == 1)
+
+        finishCalls: 0
+        finishFailure: CSV.rowParser((row) => {
+            finishCalls = finishCalls + 1
+            failure.signal()
+        })
+        finishFailure.feed("tail")
+        caught = Assertions.signals(Error, () => { finishFailure.finish() })
+        Assertions.require(caught === failure)
+        Assertions.require(finishCalls == 1)
+        Assertions.signals(Error, () => { finishFailure.finish() })
+        Assertions.signals(Error, () => { finishFailure.feed("x") })
+        Assertions.require(finishCalls == 1)
+
+        // Reentrant feed and finish signal; a reentrant failure caught inside
+        // the callback lets the outer feed continue.
+        reentrant: null
+        reentrantRows: 0
+        reentrant = CSV.rowParser((row) => {
+            reentrantRows = reentrantRows + 1
+            Assertions.signals(Error, () => { reentrant.feed("x\n") })
+            Assertions.signals(Error, () => { reentrant.finish() })
+        })
+        reentrant.feed("a\nb\n")
+        Assertions.require(reentrantRows == 2)
+        reentrant.finish()
+        Assertions.require(reentrantRows == 2)
+
+        uncaught: null
+        uncaught = CSV.rowParser((row) => { uncaught.feed("x") })
+        Assertions.signals(Error, () => { uncaught.feed("a\n") })
+        Assertions.signals(Error, () => { uncaught.feed("b\n") })
+
+        // A suspended callback still holds the parser exclusively.
+        suspended: null
+        suspendedRows: 0
+        suspended = CSV.rowParser((row) => {
+            suspendedRows = suspendedRows + 1
+            Assertions.signals(Error, () => {
+                (() => { suspended.feed("y\n") }).future().value()
+            })
+        })
+        suspended.feed("a\n")
+        suspended.finish()
+        Assertions.require(suspendedRows == 1)
+
+        // A non-local return from the callback leaves the parser terminal.
+        marker: {}
+        returnedRows: 0
+        returning: null
+        run: () => {
+            returning = CSV.rowParser((row) => {
+                returnedRows = returnedRows + 1
+                ^marker
+            })
+            returning.feed("a\nb\n")
+            null
+        }
+        Assertions.require(run() === marker)
+        Assertions.require(returnedRows == 1)
+        Assertions.signals(Error, () => { returning.feed("c\n") })
+        Assertions.signals(Error, () => { returning.finish() })
+        Assertions.require(returnedRows == 1)
+
+        // Argument failures of feed leave the parser usable.
+        recovering: Map()
+        recoveringCount: 0
+        recover: CSV.rowParser((row) => {
+            recovering[recoveringCount] = row
+            recoveringCount = recoveringCount + 1
+        })
+        recover.feed("\"a")
+        Assertions.signals(Error, () => { recover.feed(42) })
+        Assertions.signals(Error, () => { recover.feed() })
+        recover.feed("\"\"b\",c")
+        recover.finish()
+        Assertions.require(recoveringCount == 1)
+        Assertions.require(sameTable(Array(Array("a\"b", "c")), Array(recovering[0])))
+    }),
+    Test("row parser byte-order mark follows the UTF-8 decoder", () => {
+        decodeAsBefore: (text) => { Encoding.UTF8.decode(Encoding.UTF8.encode(text)) }
+
+        leading: collect(Array("\u{FEFF}abc,x"))
+        Assertions.require(leading[0][0] == decodeAsBefore("\u{FEFF}abc"))
+        interior: collect(Array("a\u{FEFF}b"))
+        Assertions.require(interior[0][0] == decodeAsBefore("a\u{FEFF}b"))
+        quoted: collect(Array("x,\"\u{FEFF}q,r\""))
+        Assertions.require(quoted[0][1] == decodeAsBefore("\u{FEFF}q,r"))
+        spread: collect(Array("\"", "\u{FEFF}", "q", ",r\""))
+        Assertions.require(spread[0][0] == decodeAsBefore("\u{FEFF}q,r"))
     }),
     Test("row parser lifecycle", () => {
         tool009LegacyCase: () => {
