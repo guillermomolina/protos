@@ -544,6 +544,40 @@ Exact optimizing-runtime validation is deliberately separate:
 `com.oracle.truffle.runtime.hotspot.HotSpotTruffleRuntime` proof.
 
 
+## External project Test Tool smoke
+
+`TOOL017` validates `protos test --project` from an installed toolchain. The
+same script and the same public command contract apply to the portable JVM and
+the Native distribution archives:
+
+```sh
+sh dist/smoke/smoke_project_test_tool.sh target/distributions/protos-X.Y.Z-posix-jvm.zip
+sh dist/smoke/smoke_project_test_tool.sh target/distributions/protos-X.Y.Z-native-linux-x86_64.zip
+# or
+make smoke-project-test-tool PROJECT_TEST_ARCHIVE=...
+```
+
+The smoke extracts the archive outside the checkout, creates an ordinary external
+package project in a separate temporary directory from the repository fixtures
+(`protos/tests/package-tool/execution-plan/cases/workspace` plus
+`src/test/resources/tool017-external-project`), and drives only the extracted
+`bin/protos`: listing, default-group execution from outside the project,
+invocation-relative `--file`, shards whose listed references must form a
+complete, disjoint and repeatable partition, explicit Timing, the offline
+Markdown rendering performance workload with `--fixtures` and `--show-output`,
+guest failure classification and invalid project selection.
+
+It also accepts a verified locked external dependency. A fixed small package
+with an independently calculated `protos-package-tree-v2` content identity is
+placed in the extracted distribution's private local materialization store
+(`protos/.package-materializations/<exact key>`, acceptance-fixture preparation
+only, not a public layout). The smoke requires the locked dependency to execute,
+requires a tampered materialization to be rejected, and checks that the store is
+left unchanged: nothing is downloaded or installed. A JVM archive on a
+host outside its runtime contract uses the same disposable-copy optimizer
+isolation as the bundled Test Tool smoke.
+
+
 ## Exact optimizing-runtime smoke
 
 `DIST001-B4B` validates the optimizer path separately from the fallback smokes:

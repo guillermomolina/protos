@@ -16,6 +16,9 @@
 //! Canonical named test descriptors.
 
 /// Constructs one fresh frozen named test value.
+///
+/// Invoking `call` forwards every supplied positional argument to `body` and
+/// returns its result; a zero-argument invocation remains valid.
 this.construct: (name, body) => {
     String.recognizes(name).ifFalse(() => {
         fail()
@@ -27,8 +30,8 @@ this.construct: (name, body) => {
 
     test: {
         name: name
-        call: () => {
-            body()
+        call: (...arguments) => {
+            body(...arguments)
         }
     }
 

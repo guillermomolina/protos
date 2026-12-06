@@ -16,6 +16,17 @@ For the general Tool/Core/Standard-Library/runtime boundary, start with
 > exists now. The repository suite graph that orders its plans is an internal
 > routing structure, not a public CLI selection surface.
 
+The Test Tool has two invocation corpora:
+
+- **repository mode** (no `--project`): the official Protos repository corpora
+  described in most of this chapter;
+- **external project mode** (`--project PATH`): the registered tests of one
+  ordinary package project, described in
+  [Testing an external project](#testing-an-external-project).
+
+Both modes share one logical Case pipeline: discovery, CaseRefs, exact
+selection, sharding, bounded `--jobs` execution, progress and exit status.
+
 ## First use
 
 The ordinary command is:
@@ -24,10 +35,11 @@ The ordinary command is:
 protos test
 ```
 
-The Test Tool currently executes the Protos test corpora selected by the
-installed/repository toolchain. It does **not** recursively discover arbitrary
-`*.protos` files from the current working directory, and the current CLI does not
-take a user-supplied test-root or manifest path.
+Without `--project`, the Test Tool executes the Protos test corpora selected by
+the installed/repository toolchain. It does **not** recursively discover
+arbitrary `*.protos` files from the current working directory. To test your own
+package, select it explicitly with `protos test --project PATH` (see
+[Testing an external project](#testing-an-external-project)).
 
 Today the bundled entry point executes the leaves of the repository suite graph
 ([`RepositorySuite.protos`](../../../protos/tools/test/RepositorySuite.protos))
@@ -60,8 +72,11 @@ tests.freeze()
 ```
 
 - `Test(name, body)` answers a fresh frozen, callable test value with a
-  non-empty `name`. Calling it runs `body()`; a test **passes** when its body
-  completes without an Error.
+  non-empty `name`. Calling it runs `body` with exactly the arguments supplied
+  to the call and answers its result; a test **passes** when its body
+  completes without an Error. Repository Cases are invoked with no arguments;
+  external project Cases are invoked with one environment object. A body that
+  declares no parameter ignores surplus arguments by ordinary Closure binding.
 - `Assertions.require(condition)` answers `null` for `true` and signals an
   `Assertions.AssertionFailure` for `false`. Any non-Boolean signals an Error.
 - `Assertions.signals(errorPrototype, body)` runs `body` and answers the Error
@@ -632,12 +647,202 @@ The integrity check covers two kinds of source differently:
   - Package Tool project data and Java-hosted Package Tool cases;
   - auxiliary modules imported by suite-native sources.
 
+## Testing an external project
+
+`protos test --project PATH` tests one ordinary package project. Selection is
+always explicit: `PATH` is resolved against the invocation working directory
+(absolute paths are accepted), no ancestor directory is searched, nested
+projects are never discovered, and an invalid project fails instead of falling
+back to the repository corpus.
+
+```text
+protos test --project .
+protos test --project . --group performance
+protos test --project . --file tests/MathTest.protos
+protos test --project . --directory tests
+protos test --project . --list-cases
+protos test --project . --case CASE_REF
+protos test --project . --jobs 8
+protos test --project . --shard-count 4 --shard-run 2
+protos test --project . --allow-timing
+protos test --project . --fixtures tests/fixtures
+protos test --project . --show-output
+```
+
+### Project requirements
+
+The project root must contain:
+
+- a valid `package.toml`;
+- a `protos.lock` consistent with it;
+- a `tests.toml` test descriptor directly in the root.
+
+The package is prepared exactly as for `protos run`: the Package Tool validates
+the manifest and lock, and locked external dependencies are taken only from
+already available verified local materializations. The Test Tool never
+installs, downloads, updates or newly resolves a dependency.
+
+### The `tests.toml` descriptor
+
+```toml
+test-manifest-version = 1
+
+[groups]
+default = ["tests/MathTest.protos", "tests/CollectionTest.protos"]
+integration = ["tests/IntegrationTest.protos"]
+performance = ["tests/MarkdownPerformance.protos"]
+```
+
+- The root table has exactly `test-manifest-version` (the Integer `1`) and
+  `groups`.
+- `groups` must contain `default`. A group name starts with a lowercase ASCII
+  letter followed by lowercase ASCII letters, digits or hyphens.
+- Each group is an Array of package-relative SOURCE paths: canonical,
+  `/`-separated, without empty, `.` or `..` components, absolute spellings,
+  backslashes or NUL, ending in `.protos`, and never a `module.protos`
+  initializer. Each path must name a SOURCE of the root package itself; a path
+  beneath a nested package is rejected.
+- A source is registered at most once across all groups. Each group keeps its
+  declared order.
+
+The complete descriptor, including every registered source of every group, is
+validated before the selected group (`--group`, default `default`) is chosen.
+Sources of unselected groups are validated as registrations but their
+declarations are never evaluated. An unknown group is a configuration error.
+
+**Registration is not filtering.** Only registered sources are tests.
+`--file` and `--directory` keep their usual meaning — they select among the
+selected group's registered sources, as a union, relative to the invocation
+working directory — and a file that exists but is not registered in the
+selected group is rejected rather than run.
+
+### Modules and dependencies
+
+Each registered source is evaluated as a root-package SOURCE module through the
+prepared package resolver, with the same import rules as a package application:
+`std:` for the Standard Library, `self:` for root-package MODULEs, relative
+SOURCE imports such as `../support/Helpers.protos` inside the root package, and
+`dep:alias/Export` only for exported MODULEs of locked dependencies. Dependency
+private sources and the Test Tool's own sources are never importable.
+
+### Discovery, identity and selection
+
+Discovery evaluates each selected declaration once without any authority and
+projects its ordered `tests` signature; no Test body runs and no Case
+environment exists. The project corpus identity is derived from the PackageId,
+which the Package Tool treats as an opaque non-empty String:
+
+- `project/corpus/<package-id>` when the PackageId already satisfies the
+  CorpusId grammar (`/`-separated segments of lowercase ASCII letters, digits,
+  `.`, `_` and `-`, each starting with a letter or digit) and does not begin
+  with the reserved `0/`; for example `protos-website` becomes
+  `project/corpus/protos-website`;
+- otherwise `project/corpus/0/` followed by the lowercase hexadecimal UTF-8
+  bytes of the complete PackageId; for example `Org/Example` becomes
+  `project/corpus/0/4f72672f4578616d706c65`. A PackageId beginning with `0/`
+  is always encoded, so a literal PackageId never collides with an encoded one.
+
+CaseRefs derive from that project corpus, the canonical source path and the
+Test name only, so they are stable across checkout locations, project versions, group
+membership and declaration reordering. `--list-cases` prints the usual
+`protos.test.cases/v1` document and executes nothing. `--case`, sharding and
+`--jobs` behave exactly as in repository mode; a valid empty shard succeeds.
+
+### Fresh Process and the Case environment
+
+Every Case runs in a fresh Process with fresh module state. The declaration is
+rematerialized and its complete signature validated before the selected Test
+is invoked as `selected(environment)`. The environment is an ordinary frozen
+object:
+
+| Slot | Present | Value |
+|---|---|---|
+| `stdout` | always | the Case's private captured standard output stream |
+| `stderr` | always | the Case's private captured standard error stream |
+| `timing` | with `--allow-timing` | the monotonic Timing capability |
+| `filesystem` | with `--fixtures DIR` | a read-only Filesystem rooted at `DIR` |
+
+No other authority is ambient: there is no `process`, default Filesystem,
+Network, Clock, Entropy, Resolver or external execution capability, and the
+declaration itself never sees the environment.
+
+```protos
+Test: import("std:test/test")
+Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+
+tests: Array(
+    Test("reads a fixture", (environment) => {
+        text: Files.readAllText(
+            environment.filesystem,
+            Path.relative().child("data.txt"),
+            Encoding.UTF8
+        ).value()
+        TextWriter(environment.stdout, Encoding.UTF8).writeLine(text).value()
+        Assertions.require(text != "")
+    })
+)
+tests.freeze()
+```
+
+`--fixtures DIR` is resolved against the project root and must be a directory at
+or beneath it, reached without symlink aliases. The selection is retained as a
+path relative to the project root directory the Test Tool holds open, and each
+Case selects its own read-only view relative to that open directory without
+following links, so replacing `DIR` with a symlink after selection is rejected.
+Writes and traversal outside `DIR` are rejected. Fixture contents are read
+live; they are not snapshotted.
+
+An empty selected group is a configuration error; a valid empty shard of a
+non-empty selection succeeds.
+
+### Captured output
+
+Without `--show-output` captured output is not printed. With it, after every
+Case finished, the Test Tool prints each Case's captured streams to stdout in
+logical Case order, passing and failing alike, each under a trusted header
+naming the opaque CaseRef and stream. Every captured payload line starts with
+the fixed marker `| `, so guest output can never imitate a header:
+
+```text
+[output] v1.5b2270726f6a656374... stdout
+| markdown-parse-ns 1834201\n
+| [output] v1.forged stdout\n
+[output] v1.5b2270726f6a656374... stderr
+```
+
+Bytes are escaped reversibly: printable ASCII stays readable, a backslash is
+`\\`, LF, CR and TAB are `\n`, `\r` and `\t`, and every other byte is `\xHH`. A
+line break follows each `\n` escape for readability only; removing the `| `
+marker and those line breaks restores the escaped stream. Raw terminal control
+sequences are never emitted. A Case that failed without capture shows nothing.
+
+### Functional and performance groups
+
+Groups separate workloads without changing identity. A performance group is an
+ordinary group whose Tests measure what they need with explicitly granted
+Timing and report it on their own captured stdout; the Test Tool applies no
+thresholds and has no benchmark framework:
+
+```text
+protos test --project . --group performance --allow-timing \
+    --fixtures tests/fixtures --show-output --jobs 1
+```
+
+### Errors and exit status
+
+Results and exit codes are the same as in repository mode: `0` when every Case
+passed, `1` for a guest failure or a configuration/project error (an invalid
+project, lock, descriptor, group, selector or grant), and `3` for an
+infrastructure abort.
+
 ## What `protos test` does not mean yet
 
 With the current published executable surface:
 
 - it does not recursively discover every repository `*.protos` test;
-- it does not select arbitrary current-directory test roots;
+- it does not discover project tests: only `tests.toml` registrations are
+  tests, and `--project` is never inferred;
 - it does not expose the D122 suite graph as a public CLI selection surface;
 - `--jobs` does not mean "number of Actors" or "number of host threads";
 - manifest ordering remains semantically relevant even when cases overlap.

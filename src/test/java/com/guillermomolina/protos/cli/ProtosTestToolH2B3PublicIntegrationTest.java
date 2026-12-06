@@ -271,10 +271,10 @@ final class ProtosTestToolH2B3PublicIntegrationTest {
         assertTrue(main.contains("options: Options.parse(arguments)"));
         assertTrue(main.contains("jobs: options[0]"));
         assertTrue(main.contains("leaves: SuiteGraph.flattenLeaves(RepositorySuite.root)"));
-        assertTrue(main.contains("testCorpusBindings.hasSlot(corpus)"));
-        assertTrue(main.contains("testCorpusBindings.slotValue(corpus)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.hasSlot(requirement)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.slotValue(requirement)"));
+        assertTrue(main.contains("invocation.corpusBindings.hasSlot(corpus)"));
+        assertTrue(main.contains("invocation.corpusBindings.slotValue(corpus)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.hasSlot(requirement)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.slotValue(requirement)"));
         assertTrue(main.contains("Manifest.load(corpusBinding.filesystem)"));
         assertTrue(main.contains("Manifest.loadPackageToml(corpusBinding.filesystem)"));
         assertTrue(main.contains("(planLoader === \"project-tree\")"));

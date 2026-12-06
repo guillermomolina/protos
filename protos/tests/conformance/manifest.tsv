@@ -81,6 +81,7 @@ library/test/assertions-require.protos	suite-native	-
 library/test/assertions-signals.protos	suite-native	-
 library/test/test-value.protos	suite-native	-
 library/test/test-invocation.protos	suite-native	-
+library/test/test-argument-forwarding.protos	suite-native	-
 library/test/public-surface.protos	suite-native	-
 library/json/constructors.protos	suite-native	-
 library/json/constructor-errors.protos	suite-native	-

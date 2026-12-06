@@ -1,0 +1,835 @@
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+package com.guillermomolina.protos.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.guillermomolina.protos.execution.ProtosExactExternalPackageIdentity;
+import com.guillermomolina.protos.execution.ProtosNioReadOnlyTreeFilesystemBackend;
+import com.guillermomolina.protos.execution.ProtosPackageContentIdentity;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * TOOL017 public CLI integration of external project testing through {@code protos test
+ * --project}. Every project is a real package project outside the Protos repository corpus: the
+ * locked local workspace dependency comes from the existing execution-plan workspace case, the
+ * verified external dependency from the existing local exact-materialization provider, and the
+ * test registrations from the {@code tool017-external-project} fixture.
+ *
+ * <p>The source lives under {@code cli/project/} to respect the repository directory file limit
+ * while staying in the {@code cli} package, whose package-private materialization-provider hook
+ * selects the verified local external dependency.
+ */
+@Timeout(value = 300, unit = TimeUnit.SECONDS)
+final class ProtosTestToolExternalProjectPublicIntegrationTest {
+    private static final Path WORKSPACE_CASE =
+            Path.of("protos", "tests", "package-tool", "execution-plan", "cases", "workspace");
+    private static final Path PROJECT_FIXTURE =
+            Path.of("src", "test", "resources", "tool017-external-project");
+    private static final Pattern REF = Pattern.compile("\"ref\":\"(v1\\.[0-9a-f]+)\"");
+    private static final int DEFAULT_CASES = 17;
+
+    private static final String EXTERNAL_MANIFEST =
+            "manifest-version = 1\n\n[package]\nid = \"external-a\"\nversion = \"1.0.0\"\n\n"
+                    + "[exports]\nApi = \"Api\"\n";
+    private static final String EXTERNAL_API = "this.value: \"external-module\"\n";
+    private static final String MIXED_ROOT_MANIFEST =
+            "manifest-version = 1\n\n[package]\nid = \"root\"\nversion = \"1.0.0\"\n\n"
+                    + "[dependencies.reg]\nauthority = \"public\"\npackage = \"pkg\"\n"
+                    + "version = \"1.0.0\"\n";
+
+    @TempDir Path temp;
+
+    private record Result(int code, String stdout, String stderr) {
+        List<String> refs() {
+            ArrayList<String> refs = new ArrayList<>();
+            Matcher matcher = REF.matcher(stdout);
+            while (matcher.find()) {
+                refs.add(matcher.group(1));
+            }
+            return refs;
+        }
+
+        String diagnostics() {
+            return "exit=" + code + "\n--- stdout ---\n" + stdout + "\n--- stderr ---\n" + stderr;
+        }
+    }
+
+    private static Result run(ProtosCli cli, String... arguments) {
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        String[] command = new String[arguments.length + 1];
+        command[0] = "test";
+        System.arraycopy(arguments, 0, command, 1, arguments.length);
+        int code =
+                cli.run(
+                        command,
+                        new ByteArrayInputStream(new byte[0]),
+                        new PrintStream(stdout, true, StandardCharsets.UTF_8),
+                        new PrintStream(stderr, true, StandardCharsets.UTF_8));
+        return new Result(
+                code,
+                stdout.toString(StandardCharsets.UTF_8),
+                stderr.toString(StandardCharsets.UTF_8));
+    }
+
+    private static Result run(String... arguments) {
+        return run(new ProtosCli(), arguments);
+    }
+
+    private static String invocationRelative(Path path) {
+        return Path.of("").toAbsolutePath().normalize().relativize(path).toString();
+    }
+
+    private Path materializeProject(String name) throws Exception {
+        Path project = temp.resolve(name).resolve("project");
+        copyTree(WORKSPACE_CASE, project);
+        copyTree(PROJECT_FIXTURE, project);
+        assumeSecureConfinement(project);
+        return project;
+    }
+
+    private static void requirePassed(Result result, int passed) {
+        assertEquals(0, result.code(), result.diagnostics());
+        assertTrue(
+                result.stderr().contains(passed + " passed, 0 failed"), result.diagnostics());
+        assertTrue(
+                result.stdout().contains("Protos test tool bootstrap"), result.diagnostics());
+    }
+
+    /** Configuration, project and Tool-policy errors: exit 1 and no Case result summary. */
+    private static void requireRejected(Result result) {
+        assertEquals(1, result.code(), result.diagnostics());
+        assertFalse(result.stderr().contains(" passed, "), result.diagnostics());
+        assertFalse(
+                result.stdout().contains("Protos test tool bootstrap"), result.diagnostics());
+    }
+
+    private static final Pattern REF_DISPLAY =
+            Pattern.compile("\"ref\":\"(v1\\.[0-9a-f]+)\",\"display\":\"([^\"]*)\"");
+
+    private static Map<String, String> refsByDisplay(Result listing) {
+        Map<String, String> refs = new java.util.LinkedHashMap<>();
+        Matcher matcher = REF_DISPLAY.matcher(listing.stdout());
+        while (matcher.find()) {
+            refs.put(matcher.group(2), matcher.group(1));
+        }
+        return refs;
+    }
+
+    private static String qstring(String text) {
+        return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /**
+     * Independent oracle of a dependency-free root package lock: the frozen
+     * protos-resolution-input-v1 text for language compatibility "0.1".
+     */
+    private static String rootOnlyLock(String packageId, String version) throws Exception {
+        String input =
+                "protos-resolution-input-v1\n"
+                        + "language \"0.1\"\n"
+                        + "manifest root "
+                        + qstring(packageId)
+                        + " "
+                        + qstring(version)
+                        + " compatibility none\n";
+        String digest =
+                HexFormat.of()
+                        .formatHex(
+                                MessageDigest.getInstance("SHA-256")
+                                        .digest(input.getBytes(StandardCharsets.UTF_8)));
+        return "lock-format 1\n"
+                + "resolver-version 1\n"
+                + "resolution-input protos-resolution-input-v1 sha256:"
+                + digest
+                + "\n\n"
+                + "root workspace "
+                + qstring(packageId)
+                + "\n";
+    }
+
+    private static final String IDENTITY_TESTS =
+            """
+            Test: import("std:test/test")
+
+            tests: Array(
+                Test("alpha", () => null),
+                Test("beta", () => null)
+            )
+            tests.freeze()
+            """;
+
+    private Path rootOnlyProject(String name, String packageId, String version, String tests)
+            throws Exception {
+        Path project = Files.createDirectories(temp.resolve(name).resolve("project"));
+        Files.writeString(
+                project.resolve("package.toml"),
+                "manifest-version = 1\n\n[package]\nid = "
+                        + qstring(packageId)
+                        + "\nversion = "
+                        + qstring(version)
+                        + "\n");
+        Files.writeString(project.resolve("protos.lock"), rootOnlyLock(packageId, version));
+        Files.writeString(
+                project.resolve("tests.toml"),
+                "test-manifest-version = 1\n\n[groups]\n"
+                        + "default = [\"tests/IdentityTest.protos\"]\n");
+        Files.createDirectories(project.resolve("tests"));
+        Files.writeString(project.resolve("tests/IdentityTest.protos"), tests);
+        assumeSecureConfinement(project);
+        return project;
+    }
+
+    @Test
+    void listsTheDefaultGroupWithoutExecutingOrProvisioningCases() throws Exception {
+        Path project = materializeProject("listing");
+
+        Result listing = run("--project", project.toString(), "--list-cases");
+
+        assertEquals(0, listing.code(), listing.diagnostics());
+        String stdout = listing.stdout().strip();
+        assertTrue(stdout.startsWith("{\"schema\":\"protos.test.cases/v1\""), stdout);
+        assertTrue(stdout.endsWith("]}"), stdout);
+        assertEquals(DEFAULT_CASES, listing.refs().size(), stdout);
+        assertTrue(stdout.contains("project/corpus/root:tests/MathTest.protos::"), stdout);
+        assertFalse(stdout.contains("tests/Unregistered.protos"), stdout);
+        assertFalse(stdout.contains("tests/unselected"), stdout);
+        assertFalse(stdout.contains("tool017-stdout-line"), stdout);
+        assertFalse(stdout.contains("[output]"), stdout);
+        assertFalse(stdout.contains("Protos test tool bootstrap"), stdout);
+        assertFalse(listing.stderr().contains("passed"), listing.diagnostics());
+    }
+
+    @Test
+    void runsTheDefaultGroupFromOutsideTheProjectWithAbsoluteAndRelativeSelection()
+            throws Exception {
+        Path project = materializeProject("default");
+
+        requirePassed(run("--project", project.toString()), DEFAULT_CASES);
+        requirePassed(
+                run("--project", invocationRelative(project), "--group", "default", "--jobs", "4"),
+                DEFAULT_CASES);
+    }
+
+    @Test
+    void caseRefsDependOnlyOnPackageSourceAndTestName() throws Exception {
+        Path first = materializeProject("relocated-a");
+        Path second = materializeProject("relocated-b");
+
+        Result firstListing = run("--project", first.toString(), "--list-cases");
+        Result secondListing = run("--project", second.toString(), "--list-cases");
+
+        assertEquals(0, firstListing.code(), firstListing.diagnostics());
+        assertEquals(0, secondListing.code(), secondListing.diagnostics());
+        assertEquals(firstListing.stdout(), secondListing.stdout());
+
+        Result grouped =
+                run("--project", first.toString(), "--group", "failing", "--list-cases");
+        assertEquals(0, grouped.code(), grouped.diagnostics());
+        assertEquals(2, grouped.refs().size(), grouped.diagnostics());
+        for (String ref : grouped.refs()) {
+            assertFalse(firstListing.refs().contains(ref), ref);
+        }
+    }
+
+    @Test
+    void fileDirectoryAndExactSelectionComposeOverRegisteredSources() throws Exception {
+        Path project = materializeProject("selection");
+        String root = project.toString();
+
+        Result file =
+                run(
+                        "--project", root, "--file",
+                        invocationRelative(project.resolve("tests/MathTest.protos")),
+                        "--list-cases");
+        assertEquals(0, file.code(), file.diagnostics());
+        assertEquals(4, file.refs().size(), file.diagnostics());
+
+        Result directory =
+                run(
+                        "--project", root, "--directory",
+                        project.resolve("tests/render").toString(),
+                        "--list-cases");
+        assertEquals(0, directory.code(), directory.diagnostics());
+        assertEquals(2, directory.refs().size(), directory.diagnostics());
+
+        Result union =
+                run(
+                        "--project", root,
+                        "--file", project.resolve("tests/MathTest.protos").toString(),
+                        "--directory", project.resolve("tests/render").toString(),
+                        "--list-cases");
+        assertEquals(0, union.code(), union.diagnostics());
+        assertEquals(6, union.refs().size(), union.diagnostics());
+
+        String selected = file.refs().get(1);
+        Result exact =
+                run(
+                        "--project", root,
+                        "--file", project.resolve("tests/MathTest.protos").toString(),
+                        "--case", selected);
+        requirePassed(exact, 1);
+
+        Result outsideSelectors =
+                run(
+                        "--project", root,
+                        "--directory", project.resolve("tests/render").toString(),
+                        "--case", selected);
+        requireRejected(outsideSelectors);
+
+        Result unregistered =
+                run(
+                        "--project", root,
+                        "--file", project.resolve("tests/Unregistered.protos").toString());
+        requireRejected(unregistered);
+
+        Result otherGroupFile =
+                run(
+                        "--project", root,
+                        "--file", project.resolve("tests/timing/TimingTest.protos").toString());
+        requireRejected(otherGroupFile);
+    }
+
+    @Test
+    void shardsPartitionTheSelectionDeterministicallyAndAcceptEmptyShards() throws Exception {
+        Path project = materializeProject("shards");
+        String root = project.toString();
+
+        Set<String> union = new HashSet<>();
+        int total = 0;
+        for (int shard = 1; shard <= 3; shard++) {
+            Result listing =
+                    run(
+                            "--project", root, "--shard-count", "3",
+                            "--shard-run", Integer.toString(shard), "--list-cases");
+            assertEquals(0, listing.code(), listing.diagnostics());
+            Result again =
+                    run(
+                            "--project", root, "--shard-count", "3",
+                            "--shard-run", Integer.toString(shard), "--list-cases");
+            assertEquals(listing.stdout(), again.stdout());
+            union.addAll(listing.refs());
+            total += listing.refs().size();
+        }
+        assertEquals(DEFAULT_CASES, total);
+        assertEquals(DEFAULT_CASES, union.size());
+
+        Result empty =
+                run(
+                        "--project", root, "--file",
+                        project.resolve("tests/render/RenderTest.protos").toString(),
+                        "--shard-count", "64", "--shard-run", "64");
+        assertEquals(0, empty.code(), empty.diagnostics());
+    }
+
+    @Test
+    void failuresAndCapturedOutputArePresentedInLogicalOrder() throws Exception {
+        Path project = materializeProject("failing");
+
+        Result failing =
+                run(
+                        "--project", project.toString(), "--group", "failing",
+                        "--show-output", "--jobs", "2");
+
+        assertEquals(1, failing.code(), failing.diagnostics());
+        assertTrue(failing.stderr().contains("1 passed, 1 failed"), failing.diagnostics());
+        int pass = failing.stdout().indexOf("tool017-pass-output\\n");
+        int fail = failing.stdout().indexOf("tool017-fail-output\\n");
+        assertTrue(pass >= 0 && fail > pass, failing.diagnostics());
+
+        Result quiet = run("--project", project.toString(), "--group", "failing");
+        assertEquals(1, quiet.code(), quiet.diagnostics());
+        assertFalse(quiet.stdout().contains("[output]"), quiet.diagnostics());
+        assertFalse(quiet.stdout().contains("tool017-pass-output"), quiet.diagnostics());
+    }
+
+    @Test
+    void capturedStreamsStayIndependentAndEscaped() throws Exception {
+        Path project = materializeProject("output");
+
+        Result result =
+                run(
+                        "--project", project.toString(), "--file",
+                        project.resolve("tests/OutputTest.protos").toString(),
+                        "--show-output", "--jobs", "2");
+
+        requirePassed(result, 2);
+        String stdout = result.stdout();
+        int stdoutHeader = stdout.indexOf(" stdout\n| tool017-stdout-line\\n\n");
+        int stderrHeader = stdout.indexOf(" stderr\n| tool017-stderr-line\\n\n");
+        assertTrue(stdoutHeader >= 0 && stderrHeader > stdoutHeader, result.diagnostics());
+        assertTrue(stdout.contains("| \\x1b[31mred\\x1b[0m\\\\\\n"), result.diagnostics());
+        for (String line : stdout.split("\n")) {
+            assertTrue(
+                    line.isEmpty()
+                            || line.startsWith("[output] v1.")
+                            || line.startsWith("| ")
+                            || line.equals("Protos test tool bootstrap")
+                            || line.equals("test"),
+                    "unmarked presentation line: " + line);
+        }
+        assertFalse(stdout.contains("\u001b"), result.diagnostics());
+        assertFalse(result.stderr().contains("tool017-stderr-line"), result.diagnostics());
+    }
+
+    @Test
+    void timingAndFixturesAreGrantedOnlyExplicitly() throws Exception {
+        Path project = materializeProject("grants");
+        String root = project.toString();
+
+        requirePassed(run("--project", root, "--group", "timing", "--allow-timing"), 1);
+        Result ungrantedTiming = run("--project", root, "--group", "timing");
+        assertEquals(1, ungrantedTiming.code(), ungrantedTiming.diagnostics());
+        assertTrue(ungrantedTiming.stderr().contains("0 passed, 1 failed"), ungrantedTiming.diagnostics());
+
+        Path fixtures = project.resolve("tests/fixtures");
+        Path outside = Files.createDirectories(temp.resolve("grants-outside"));
+        Files.writeString(outside.resolve("package.toml"), "outside\n");
+        boolean linked = true;
+        try {
+            Files.createSymbolicLink(fixtures.resolve("outside-link"), outside);
+        } catch (UnsupportedOperationException | java.io.IOException unsupported) {
+            linked = false;
+        }
+        assumeTrue(linked, "symbolic links are unavailable");
+
+        requirePassed(
+                run("--project", root, "--group", "fixtures", "--fixtures", "tests/fixtures"),
+                4);
+        Result ungrantedFixtures = run("--project", root, "--group", "fixtures");
+        assertEquals(1, ungrantedFixtures.code(), ungrantedFixtures.diagnostics());
+        assertTrue(ungrantedFixtures.stderr().contains("0 passed, 4 failed"), ungrantedFixtures.diagnostics());
+        assertFalse(Files.exists(fixtures.resolve("written.txt")));
+
+        requireRejected(
+                run("--project", root, "--group", "fixtures", "--fixtures", ".."));
+        requireRejected(
+                run(
+                        "--project", root, "--group", "fixtures",
+                        "--fixtures", "tests/fixtures/outside-link"));
+        requireRejected(
+                run("--project", root, "--group", "fixtures", "--fixtures", "missing"));
+    }
+
+    @Test
+    void offlineRenderingPerformanceWorkloadReportsMeasuredPhases() throws Exception {
+        Path project = materializeProject("performance");
+
+        Result result =
+                run(
+                        "--project", project.toString(),
+                        "--group", "performance",
+                        "--allow-timing",
+                        "--fixtures", "tests/fixtures",
+                        "--show-output",
+                        "--jobs", "1");
+
+        requirePassed(result, 1);
+        assertTrue(result.stdout().contains("markdown-parse-ns "), result.diagnostics());
+        assertTrue(result.stdout().contains("html-render-ns "), result.diagnostics());
+    }
+
+    @Test
+    void descriptorAndProjectFailuresNeverFallBackToTheRepository() throws Exception {
+        Path project = materializeProject("failures");
+        String root = project.toString();
+
+        requireRejected(run("--project", temp.resolve("missing").toString()));
+        requireRejected(run("--project", root, "--group", "unknown"));
+        requireRejected(run("--project", root, "--group", "unselected"));
+        requireRejected(run("--project", root, "--resource-catalog", "catalog.toml"));
+        requireRejected(run("--project=" + root));
+        requireRejected(run("--group", "default"));
+        requireRejected(run("--allow-timing"));
+        requireRejected(run("--fixtures", "tests/fixtures"));
+
+        Path invalidDescriptor = materializeProject("invalid-descriptor");
+        Files.writeString(
+                invalidDescriptor.resolve("tests.toml"),
+                Files.readString(invalidDescriptor.resolve("tests.toml"))
+                        + "broken = [\"/absolute.protos\"]\n");
+        requireRejected(run("--project", invalidDescriptor.toString()));
+
+        Path missingSource = materializeProject("missing-source");
+        Files.delete(missingSource.resolve("tests/failing/FailingTest.protos"));
+        requireRejected(run("--project", missingSource.toString()));
+
+        Path crossing = materializeProject("crossing");
+        Files.writeString(
+                crossing.resolve("tests.toml"),
+                Files.readString(crossing.resolve("tests.toml"))
+                        + "crossing = [\"libs/a/internal/Secret.protos\"]\n");
+        requireRejected(run("--project", crossing.toString()));
+
+        Path noDescriptor = materializeProject("no-descriptor");
+        Files.delete(noDescriptor.resolve("tests.toml"));
+        requireRejected(run("--project", noDescriptor.toString()));
+
+        Path invalidLock = materializeProject("invalid-lock");
+        Files.writeString(invalidLock.resolve("protos.lock"), "lock-format 1\n");
+        // A host failure inside the lazy acquisition is contained: it is reported once with
+        // its cause and fails the Tool as an ordinary configuration error, and the Tool
+        // invocation still terminates and releases every acquired resource.
+        Result lockFailure = run("--project", invalidLock.toString());
+        requireRejected(lockFailure);
+        assertTrue(lockFailure.stderr().contains("Test tool error: "), lockFailure.diagnostics());
+        requirePassed(run("--project", root, "--file",
+                project.resolve("tests/MathTest.protos").toString()), 4);
+    }
+
+    @Test
+    void verifiedExternalDependencyResolvesThroughThePreparedPackagePlan() throws Exception {
+        Path root = temp.resolve("mixed");
+        Path project = Files.createDirectories(root.resolve("project"));
+        Path external = Files.createDirectories(root.resolve("external-source"));
+        Files.writeString(external.resolve("package.toml"), EXTERNAL_MANIFEST);
+        Files.createDirectories(external.resolve("Api"));
+        Files.writeString(external.resolve("Api/module.protos"), EXTERNAL_API);
+        ProtosPackageContentIdentity content =
+                contentIdentity(
+                        Map.of(
+                                "package.toml", EXTERNAL_MANIFEST,
+                                "Api/module.protos", EXTERNAL_API));
+        ProtosExactExternalPackageIdentity.Registry identity =
+                new ProtosExactExternalPackageIdentity.Registry("external-a", "1.0.0", content);
+
+        Files.writeString(project.resolve("package.toml"), MIXED_ROOT_MANIFEST);
+        Files.writeString(project.resolve("protos.lock"), mixedLock(content));
+        Files.writeString(
+                project.resolve("tests.toml"),
+                "test-manifest-version = 1\n\n[groups]\n"
+                        + "default = [\"tests/ExternalTest.protos\"]\n");
+        Files.createDirectories(project.resolve("tests"));
+        Files.writeString(
+                project.resolve("tests/ExternalTest.protos"),
+                """
+                Assertions: import("std:test/assertions")
+                Test: import("std:test/test")
+                Api: import("dep:reg/Api")
+
+                declarationHadTiming: context.hasSlot("timing") || context.hasSlot("environment")
+
+                tests: Array(
+                    Test("reads the verified external dependency", () => {
+                        Assertions.require(Api.value == "external-module")
+                    }),
+                    Test("declaration and imports receive no Timing", (environment) => {
+                        Assertions.require(declarationHadTiming == false)
+                        Assertions.require(environment.hasSlot("timing"))
+                        Assertions.require(Integer.recognizes(environment.timing.monotonicNanoseconds()))
+                    }),
+                    Test("external dependency private sources stay private", () => {
+                        rejected: false
+                        Error.handle(
+                            () => {
+                                import("dep:reg/Api/module")
+                                null
+                            },
+                            (error) => {
+                                rejected = true
+                                null
+                            }
+                        )
+                        Assertions.require(rejected)
+                    })
+                )
+                tests.freeze()
+                """);
+        assumeSecureConfinement(project);
+
+        ProtosLocalExactPackageMaterializationProvider provider =
+                new ProtosLocalExactPackageMaterializationProvider(root.resolve("store"));
+        Path selectedRoot = provider.locationFor(identity);
+        copyTree(external, selectedRoot);
+        assumeSecureConfinement(selectedRoot);
+
+        ProtosCli cli = new ProtosCli(ignored -> provider);
+        requirePassed(
+                run(cli, "--project", project.toString(), "--jobs", "2", "--allow-timing"), 3);
+        Result ungranted = run(cli, "--project", project.toString());
+        assertEquals(1, ungranted.code(), ungranted.diagnostics());
+        assertTrue(ungranted.stderr().contains("2 passed, 1 failed"), ungranted.diagnostics());
+
+        Files.writeString(
+                selectedRoot.resolve("Api/module.protos"), "this.value: \"tampered\"\n");
+        requireRejected(run(cli, "--project", project.toString(), "--allow-timing"));
+    }
+
+    @Test
+    void declarationAuthorityIsIdenticalInEveryModeAndGrantsReachOnlyTheBody() throws Exception {
+        Path project = materializeProject("authority");
+        String root = project.toString();
+
+        Result listing =
+                run(
+                        "--project", root, "--group", "authority", "--list-cases",
+                        "--allow-timing", "--fixtures", "tests/fixtures");
+        assertEquals(0, listing.code(), listing.diagnostics());
+        assertEquals(1, listing.refs().size(), listing.diagnostics());
+
+        Result ungranted = run("--project", root, "--group", "authority", "--show-output");
+        requirePassed(ungranted, 1);
+        Result granted =
+                run(
+                        "--project", root, "--group", "authority", "--show-output",
+                        "--allow-timing", "--fixtures", "tests/fixtures");
+        requirePassed(granted, 1);
+
+        for (Result result : List.of(ungranted, granted)) {
+            assertTrue(
+                    result.stdout().contains("| declaration 00000000000\\n"),
+                    result.diagnostics());
+            assertTrue(result.stdout().contains("| helper 000000\\n"), result.diagnostics());
+        }
+        assertTrue(ungranted.stdout().contains("| body 00\\n"), ungranted.diagnostics());
+        assertFalse(ungranted.stdout().contains("| passed"), ungranted.diagnostics());
+        assertTrue(granted.stdout().contains("| body 11\\n"), granted.diagnostics());
+        assertTrue(granted.stdout().contains("| passed 1\\n"), granted.diagnostics());
+    }
+
+    @Test
+    void opaquePackageIdsUseTheCanonicalProjectCorpusEncoding() throws Exception {
+        Path project = rootOnlyProject("opaque", "Org Example/Site", "1.0.0", IDENTITY_TESTS);
+
+        Result listing = run("--project", project.toString(), "--list-cases");
+        assertEquals(0, listing.code(), listing.diagnostics());
+        String encoded =
+                "project/corpus/0/"
+                        + HexFormat.of()
+                                .formatHex("Org Example/Site".getBytes(StandardCharsets.UTF_8));
+        assertTrue(
+                listing.stdout().contains(encoded + ":tests/IdentityTest.protos::alpha"),
+                listing.diagnostics());
+        requirePassed(run("--project", project.toString()), 2);
+    }
+
+    @Test
+    void externalCaseRefsSurviveVersionChangesGroupMovesAndReordering() throws Exception {
+        Path first = rootOnlyProject("version-1", "Org Example/Site", "1.0.0", IDENTITY_TESTS);
+        Path second = rootOnlyProject("version-2", "Org Example/Site", "2.0.0", IDENTITY_TESTS);
+        Result firstListing = run("--project", first.toString(), "--list-cases");
+        Result secondListing = run("--project", second.toString(), "--list-cases");
+        assertEquals(0, firstListing.code(), firstListing.diagnostics());
+        assertEquals(0, secondListing.code(), secondListing.diagnostics());
+        assertEquals(firstListing.refs(), secondListing.refs());
+
+        Path reordered =
+                rootOnlyProject(
+                        "reordered",
+                        "Org Example/Site",
+                        "1.0.0",
+                        IDENTITY_TESTS.replace(
+                                "    Test(\"alpha\", () => null),\n    Test(\"beta\", () => null)",
+                                "    Test(\"beta\", () => null),\n    Test(\"alpha\", () => null)"));
+        Result reorderedListing = run("--project", reordered.toString(), "--list-cases");
+        assertEquals(0, reorderedListing.code(), reorderedListing.diagnostics());
+        assertEquals(new HashSet<>(firstListing.refs()), new HashSet<>(reorderedListing.refs()));
+        assertNotEquals(firstListing.refs(), reorderedListing.refs());
+
+        Path moved = materializeProject("group-move");
+        Map<String, String> before =
+                refsByDisplay(run("--project", moved.toString(), "--list-cases"));
+        String descriptor = Files.readString(moved.resolve("tests.toml"));
+        Files.writeString(
+                moved.resolve("tests.toml"),
+                descriptor.replace("    \"tests/MathTest.protos\",\n", "")
+                        + "math = [\"tests/MathTest.protos\"]\n");
+        Map<String, String> after =
+                refsByDisplay(run("--project", moved.toString(), "--group", "math", "--list-cases"));
+        assertEquals(4, after.size(), after.toString());
+        for (Map.Entry<String, String> entry : after.entrySet()) {
+            assertEquals(before.get(entry.getKey()), entry.getValue(), entry.getKey());
+        }
+    }
+
+    @Test
+    void repositoryCaseRefsAreUnchanged() throws Exception {
+        Result listing =
+                run(
+                        "--file",
+                        "protos/tests/conformance/library/test/test-invocation.protos",
+                        "--list-cases");
+        assertEquals(0, listing.code(), listing.diagnostics());
+        assertEquals(
+                "v1.5b5b2270726f746f732f636f727075732f636f6e666f726d616e6365222c226c6962726172792f"
+                        + "746573742f746573742d696e766f636174696f6e2e70726f746f73225d2c2254657374"
+                        + "20696e766f636174696f6e2072657475726e7320657861637420726573756c74225d",
+                refsByDisplay(listing)
+                        .get(
+                                "protos/corpus/conformance:library/test/test-invocation.protos"
+                                        + "::Test invocation returns exact result"),
+                listing.diagnostics());
+    }
+
+    @Test
+    void emptySelectionsFailButValidEmptyShardsSucceed() throws Exception {
+        Path project = materializeProject("empty");
+        String root = project.toString();
+
+        requireRejected(run("--project", root, "--group", "empty"));
+        requireRejected(run("--project", root, "--group", "empty", "--list-cases"));
+
+        // One Case across eight shards: the deterministic partition leaves seven empty shards.
+        String emptyRun = null;
+        int populated = 0;
+        for (int shard = 1; shard <= 8; shard++) {
+            Result listing =
+                    run("--project", root, "--group", "timing", "--list-cases",
+                            "--shard-count", "8", "--shard-run", Integer.toString(shard));
+            assertEquals(0, listing.code(), listing.diagnostics());
+            if (listing.refs().isEmpty()) {
+                emptyRun = Integer.toString(shard);
+            } else {
+                populated++;
+            }
+        }
+        assertEquals(1, populated);
+        assertTrue(emptyRun != null);
+        Result emptyShard =
+                run("--project", root, "--group", "timing", "--allow-timing",
+                        "--shard-count", "8", "--shard-run", emptyRun);
+        assertEquals(0, emptyShard.code(), emptyShard.diagnostics());
+        assertTrue(emptyShard.stderr().contains("0 passed, 0 failed"), emptyShard.diagnostics());
+    }
+
+    @Test
+    void invalidProjectOptionSyntaxNeverSelectsTheRepository() throws Exception {
+        Path project = materializeProject("syntax");
+        String root = project.toString();
+
+        for (String[] arguments :
+                List.of(
+                        new String[] {"--project=" + root},
+                        new String[] {"--project"},
+                        new String[] {"--project", ""},
+                        new String[] {"--project", root, "--project", root},
+                        new String[] {"--project", root, "--group=default"},
+                        new String[] {"--project", root, "--allow-timing=yes"},
+                        new String[] {"--project", root, "--fixtures=tests/fixtures"},
+                        new String[] {"--show-output=yes"},
+                        new String[] {"--group", "default", "--list-cases"},
+                        new String[] {"--allow-timing", "--list-cases"},
+                        new String[] {"--fixtures", "tests/fixtures", "--list-cases"})) {
+            Result result = run(arguments);
+            requireRejected(result);
+            assertFalse(result.stdout().contains("protos/corpus/"), result.diagnostics());
+        }
+    }
+
+    private static String mixedLock(ProtosPackageContentIdentity content) {
+        return "lock-format 1\n"
+                + "resolver-version 1\n"
+                + "resolution-input protos-resolution-input-v1 "
+                + "sha256:"
+                + "6f2526d30fdc07e44c319bdb194eb0e7fafadcd61768eb36fc13917abf2fc2c5\n"
+                + "\n"
+                + "root workspace \"root\"\n"
+                + "registry-node registry \"external-a\" \"1.0.0\" "
+                + "locator \"pkg\" authority \"public\" content "
+                + content.method()
+                + " "
+                + content.algorithm()
+                + ":"
+                + content.hex()
+                + "\n"
+                + "dependency workspace \"root\" alias \"reg\" "
+                + "target registry \"external-a\" \"1.0.0\"\n";
+    }
+
+    /** Independent small-tree oracle of the frozen protos-package-tree-v2 framing. */
+    private static ProtosPackageContentIdentity contentIdentity(Map<String, String> files)
+            throws Exception {
+        TreeMap<String, String> ordered = new TreeMap<>(files);
+        ByteArrayOutputStream canonical = new ByteArrayOutputStream();
+        canonical.writeBytes("protos-package-tree-v2\0".getBytes(StandardCharsets.US_ASCII));
+        for (Map.Entry<String, String> entry : ordered.entrySet()) {
+            byte[] name = entry.getKey().getBytes(StandardCharsets.US_ASCII);
+            byte[] bytes = entry.getValue().getBytes(StandardCharsets.UTF_8);
+            canonical.write(0x01);
+            writeVaruint(canonical, name.length);
+            canonical.writeBytes(name);
+            writeVaruint(canonical, bytes.length);
+            canonical.writeBytes(bytes);
+        }
+        canonical.write(0x00);
+        return new ProtosPackageContentIdentity(
+                "protos-package-tree-v2",
+                "sha256",
+                HexFormat.of()
+                        .formatHex(
+                                MessageDigest.getInstance("SHA-256")
+                                        .digest(canonical.toByteArray())));
+    }
+
+    private static void writeVaruint(ByteArrayOutputStream out, int value) {
+        int remaining = value;
+        do {
+            int low = remaining & 0x7f;
+            remaining >>>= 7;
+            out.write(remaining == 0 ? low : low | 0x80);
+        } while (remaining != 0);
+    }
+
+    private static void copyTree(Path source, Path target) throws Exception {
+        try (Stream<Path> paths = Files.walk(source)) {
+            for (Path current : paths.toList()) {
+                Path destination = target.resolve(source.relativize(current).toString());
+                if (Files.isDirectory(current)) {
+                    Files.createDirectories(destination);
+                } else {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(current, destination, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private static void assumeSecureConfinement(Path root) throws Exception {
+        try (ProtosNioReadOnlyTreeFilesystemBackend backend =
+                new ProtosNioReadOnlyTreeFilesystemBackend(root)) {
+            assumeTrue(
+                    backend.secureConfinementAvailable(),
+                    "host provider has no SecureDirectoryStream");
+        }
+    }
+}

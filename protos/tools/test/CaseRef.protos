@@ -35,6 +35,7 @@
 JSON: import("std:json/json")
 Arrays: import("std:collections/array")
 CasePlan: import("./LogicalCasePlan.protos")
+LowercaseHex: import("./LowercaseHex.protos")
 
 caseRefError: () => {
     Error().signal()
@@ -61,16 +62,6 @@ identityNode = (value) => {
     node
 }
 
-// The std JSON encoder has no public hexadecimal facility to reuse; this
-// nibble mapping is the only local encoding step of the V1 spelling.
-hexDigit: (digit) => {
-    octet: 48 + digit
-    if(digit >= 10) {
-        octet = 87 + digit
-    }
-    octet
-}
-
 derive: (sourceAssociation, selector) => {
     Array.recognizes(sourceAssociation).ifFalse(() => {
         caseRefError()
@@ -92,8 +83,7 @@ derive: (sourceAssociation, selector) => {
 
     output: Encoding.UTF8.encode(versionPrefix)
     for(octet in Encoding.UTF8.encode(payload)) {
-        output.add(hexDigit(octet.div(16)))
-        output.add(hexDigit(octet.mod(16)))
+        LowercaseHex.appendOctet(output, octet)
     }
 
     Encoding.UTF8.decode(output)

@@ -18,6 +18,8 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
@@ -25,6 +27,7 @@ import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -439,6 +442,210 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertEquals(
                     0,
                     runtimeHost.activeProcessContextCountForTesting());
+        }
+    }
+
+    // External project route: prepared package resolver, exact SOURCE entry and the Case
+    // environment, through the same bridge attempt as repository Cases.
+    private static final Path WORKSPACE_CASE =
+            Path.of("protos", "tests", "package-tool", "execution-plan", "cases", "workspace");
+    private static final String PROJECT_SOURCE = "tests/CaseTest.protos";
+    private static final String PROJECT_CASES =
+            """
+            TestValue: import("std:test/test")
+
+            report: (environment, text) => {
+                TextWriter(environment.stdout, Encoding.UTF8).writeLine(text).value()
+            }
+
+            tests: Array(
+                TestValue("second", (environment) => {
+                    report(environment, "BODY-second")
+                }),
+                TestValue("first", (environment) => {
+                    report(environment, "BODY-first")
+                }),
+                TestValue("fixture", (environment) => {
+                    Files: import("std:io/files")
+                    report(
+                        environment,
+                        Files.readAllText(
+                            environment.filesystem,
+                            Path.relative().child("data.txt"),
+                            Encoding.UTF8
+                        ).value()
+                    )
+                })
+            )
+            tests.freeze()
+            """;
+
+    private static ProtosPackageRunDriver.Prepared prepareProject(Path project) throws Exception {
+        try (var paths = Files.walk(WORKSPACE_CASE)) {
+            for (Path current : paths.toList()) {
+                Path destination = project.resolve(WORKSPACE_CASE.relativize(current).toString());
+                if (Files.isDirectory(current)) {
+                    Files.createDirectories(destination);
+                } else {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(current, destination, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+        Files.createDirectories(project.resolve("Main"));
+        Files.writeString(project.resolve("Main/module.protos"), "this.name: \"main\"\n");
+        Files.createDirectories(project.resolve("libs/a/internal/Thing"));
+        Files.writeString(
+                project.resolve("libs/a/internal/Thing/module.protos"), "this.value: 42\n");
+        Files.createDirectories(project.resolve("tests/fixtures"));
+        Files.writeString(project.resolve("tests/fixtures/data.txt"), "inside");
+        Files.writeString(project.resolve(PROJECT_SOURCE), PROJECT_CASES);
+        return ProtosPackageRunDriver.prepare(
+                CORE,
+                PACKAGE_TOOL_ROOT,
+                project,
+                new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY),
+                fallbackResolver(),
+                identity -> {
+                    throw new java.io.IOException("workspace-only project has no external package");
+                });
+    }
+
+    private static ProtosNioReadOnlyTreeFilesystemBackend projectBackend(Path project)
+            throws Exception {
+        ProtosNioReadOnlyTreeFilesystemBackend backend =
+                new ProtosNioReadOnlyTreeFilesystemBackend(project);
+        if (!backend.secureConfinementAvailable()) {
+            backend.close();
+            assumeTrue(false, "host provider has no SecureDirectoryStream");
+        }
+        return backend;
+    }
+
+    private static ProtosTestLogicalCaseAttemptBridge.Request projectRequest(
+            Path project,
+            ProtosPackageRunDriver.Prepared prepared,
+            List<String> signature,
+            String selector,
+            ProtosNioReadOnlyTreeFilesystemBackend fixtureAuthority,
+            List<String> fixture) throws Exception {
+        return ProtosTestLogicalCaseAttemptBridge.Request.project(
+                project.resolve(PROJECT_SOURCE),
+                signature,
+                selector,
+                prepared.entrySource(PROJECT_SOURCE),
+                fixtureAuthority,
+                fixture,
+                false);
+    }
+
+    @Test
+    void projectSignatureMismatchNeverInvokesTheBodyOrProvisionsTheEnvironment(
+            @TempDir Path root) throws Exception {
+        Path project = root.resolve("project");
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+
+            // A closed fixture authority fails any subtree acquisition, so a normal
+            // rematerialization result proves that no fixture capability was opened.
+            ProtosNioReadOnlyTreeFilesystemBackend closedAuthority = projectBackend(project);
+            closedAuthority.close();
+
+            ProtosTestLogicalCaseAttemptBridge.Result mismatch =
+                    bridge.execute(
+                            projectRequest(
+                                    project,
+                                    prepared,
+                                    List.of("first", "second", "fixture"),
+                                    "second",
+                                    closedAuthority,
+                                    List.of("tests", "fixtures")));
+
+            assertEquals(
+                    ProtosTestLogicalCaseAttemptBridge.Phase.REMATERIALIZATION_ERROR,
+                    mismatch.phase());
+            assertEquals(ProtosExecutionOutcome.State.FAILED, mismatch.outcome().state());
+            assertEquals(0, mismatch.stdout().length);
+            assertEquals(0, mismatch.stderr().length);
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+
+            // An unknown selector with an otherwise valid signature is the same classification.
+            ProtosTestLogicalCaseAttemptBridge.Result unknown =
+                    bridge.execute(
+                            projectRequest(
+                                    project,
+                                    prepared,
+                                    List.of("second", "first", "fixture"),
+                                    "missing",
+                                    closedAuthority,
+                                    List.of("tests", "fixtures")));
+
+            assertEquals(
+                    ProtosTestLogicalCaseAttemptBridge.Phase.REMATERIALIZATION_ERROR,
+                    unknown.phase());
+            assertEquals(0, unknown.stdout().length);
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+
+            // The invocation-owned prepared resolver remains usable for the next Case.
+            ProtosTestLogicalCaseAttemptBridge.Result selected =
+                    bridge.execute(
+                            projectRequest(
+                                    project,
+                                    prepared,
+                                    List.of("second", "first", "fixture"),
+                                    "first",
+                                    null,
+                                    null));
+
+            assertEquals(ProtosTestLogicalCaseAttemptBridge.Phase.CASE_EXECUTION, selected.phase());
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, selected.outcome().state());
+            assertEquals("BODY-first\n", new String(selected.stdout(), StandardCharsets.UTF_8));
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        }
+    }
+
+    @Test
+    void projectFixtureIsSelectedFromPinnedCustodyAndRejectsAReplacedDirectory(
+            @TempDir Path root) throws Exception {
+        Path project = root.resolve("project");
+        Path outside = Files.createDirectories(root.resolve("outside"));
+        Files.writeString(outside.resolve("data.txt"), "outside");
+
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosNioReadOnlyTreeFilesystemBackend authority = projectBackend(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            List<String> fixture =
+                    ProtosTestToolFileSelectionFacility.resolveFixtureDirectory(
+                            project, authority, "tests/fixtures");
+            assertEquals(List.of("tests", "fixtures"), fixture);
+
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+            List<String> signature = List.of("second", "first", "fixture");
+
+            ProtosTestLogicalCaseAttemptBridge.Result granted =
+                    bridge.execute(
+                            projectRequest(
+                                    project, prepared, signature, "fixture", authority, fixture));
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, granted.outcome().state());
+            assertEquals("inside\n", new String(granted.stdout(), StandardCharsets.UTF_8));
+
+            // Replace the authorized directory with a symlink to an outside directory.
+            Files.move(project.resolve("tests/fixtures"), project.resolve("tests/moved"));
+            try {
+                Files.createSymbolicLink(project.resolve("tests/fixtures"), outside);
+            } catch (UnsupportedOperationException | java.io.IOException unsupported) {
+                assumeTrue(false, "symbolic links are unavailable");
+            }
+
+            ProtosTestLogicalCaseAttemptBridge.Request replacedRequest =
+                    projectRequest(project, prepared, signature, "fixture", authority, fixture);
+            java.io.IOException rejected =
+                    assertThrows(java.io.IOException.class, () -> bridge.execute(replacedRequest));
+            assertTrue(rejected.getMessage() == null || !rejected.getMessage().contains("outside"));
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
         }
     }
 

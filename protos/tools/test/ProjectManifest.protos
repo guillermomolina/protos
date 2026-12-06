@@ -1,0 +1,186 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! TOOL017 external project test descriptor (tests.toml).
+//!
+//! The descriptor registers suite-native SOURCE files in named groups:
+//!
+//!     test-manifest-version = 1
+//!
+//!     [groups]
+//!     default = ["tests/MathTest.protos"]
+//!     performance = ["tests/MarkdownPerformance.protos"]
+//!
+//! The complete descriptor is validated before any group is selected. Group
+//! order is never derived from Map iteration; each group keeps its declared
+//! source order. Registration never discovers files: nested projects,
+//! dependency tests, unregistered files and glob matches are not registered.
+TOML: import("std:toml/toml")
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+Manifest: import("./Manifest.protos")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
+
+descriptorFileName: "tests.toml"
+sourceExtension: "protos"
+moduleInitializerName: "module.protos"
+
+descriptorError: () => {
+    Error().signal()
+}
+
+tableEntries: (node) => {
+    (node.kind == "table").ifFalse(() => {
+        descriptorError()
+    })
+    node.value
+}
+
+// A group name starts with a lowercase ASCII letter; later characters are
+// lowercase ASCII letters, digits or hyphens.
+validateGroupName: (name) => {
+    octets: Encoding.UTF8.encode(name)
+    if(octets.size() == 0) {
+        descriptorError()
+    }
+    index: 0
+    for(octet in octets) {
+        letter: (octet >= 97) && (octet <= 122)
+        valid: letter
+        if(index > 0) {
+            valid = letter || ((octet >= 48) && (octet <= 57)) || (octet == 45)
+        }
+        valid.ifFalse(() => {
+            descriptorError()
+        })
+        index = index + 1
+    }
+    name
+}
+
+// One exact canonical relative SOURCE path. Manifest.pathValue owns generic
+// canonical relative path validation (no absolute path, empty, "." or ".."
+// component, alternate separator or NUL); this adds the SOURCE file shape.
+validateSourcePath: (node) => {
+    (node.kind == "string").ifFalse(() => {
+        descriptorError()
+    })
+    path: node.value
+    canonical: Manifest.pathValue(path)
+    (Paths.extension(canonical) == sourceExtension).ifFalse(() => {
+        descriptorError()
+    })
+    if(Paths.name(canonical) == moduleInitializerName) {
+        descriptorError()
+    }
+    path
+}
+
+/// Validates one complete descriptor TOML text and answers a frozen record.
+/// Callers select a group only afterwards, through `groupSources`, and read
+/// every registered source through `registeredSources`.
+parse: (text) => {
+    rootEntries: tableEntries(TOML.parseDialect(text, "1.0"))
+
+    rootEntries.each((name, ignored) => {
+        known: name == "test-manifest-version"
+        if(name == "groups") {
+            known = true
+        }
+        known.ifFalse(() => {
+            descriptorError()
+        })
+    })
+
+    rootEntries.containsKey("test-manifest-version").ifFalse(() => {
+        descriptorError()
+    })
+    versionNode: rootEntries["test-manifest-version"]
+    (versionNode.kind == "integer").ifFalse(() => {
+        descriptorError()
+    })
+    (versionNode.value == 1).ifFalse(() => {
+        descriptorError()
+    })
+
+    rootEntries.containsKey("groups").ifFalse(() => {
+        descriptorError()
+    })
+    groupEntries: tableEntries(rootEntries["groups"])
+    groupEntries.containsKey("default").ifFalse(() => {
+        descriptorError()
+    })
+
+    // Every source is registered at most once across the complete descriptor.
+    registered: Map()
+    allSources: ArrayAccumulator.create()
+    groups: Map()
+
+    groupEntries.each((groupName, groupNode) => {
+        validateGroupName(groupName)
+        (groupNode.kind == "array").ifFalse(() => {
+            descriptorError()
+        })
+
+        groupSources: ArrayAccumulator.create()
+        for(sourceNode in groupNode.value) {
+            path: validateSourcePath(sourceNode)
+            if(registered.containsKey(path)) {
+                descriptorError()
+            }
+            registered[path] = groupName
+            ArrayAccumulator.append(groupSources, path)
+            ArrayAccumulator.append(allSources, path)
+        }
+
+        ordered: ArrayAccumulator.finish(groupSources)
+        ordered.freeze()
+        groups[groupName] = ordered
+    })
+
+    sources: ArrayAccumulator.finish(allSources)
+    sources.freeze()
+
+    descriptor: {
+        groups: groups
+        sources: sources
+    }
+    descriptor.freeze()
+}
+
+/// Reads tests.toml through the selected project's read-only planning
+/// Filesystem and validates the complete descriptor.
+load: (filesystem) => {
+    text: Files.readAllText(
+        filesystem,
+        Path.relative().child(descriptorFileName),
+        Encoding.UTF8
+    ).value()
+    parse(text)
+}
+
+/// Every registered source of the descriptor. Their order is used only for
+/// registration validation, never for Case execution order.
+registeredSources: (descriptor) => {
+    descriptor.sources
+}
+
+/// The declared, ordered sources of one group; an unknown group is rejected.
+groupSources: (descriptor, groupName) => {
+    descriptor.groups.containsKey(groupName).ifFalse(() => {
+        descriptorError()
+    })
+    descriptor.groups[groupName]
+}

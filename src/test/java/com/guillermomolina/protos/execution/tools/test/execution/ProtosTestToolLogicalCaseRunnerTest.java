@@ -616,6 +616,112 @@ final class ProtosTestToolLogicalCaseRunnerTest {
         assertTrue(results.isFrozen());
     }
 
+    @Test
+    void externalProjectPlanShapeIsBoundedByTheSameRunner()
+            throws Exception {
+        ProtosBundledToolModuleResolver resolver =
+                new ProtosBundledToolModuleResolver(
+                        "test",
+                        TOOL_ROOT,
+                        SHARED_ROOT,
+                        new ProtosStandardLibraryModuleResolver(
+                                STANDARD_LIBRARY));
+
+        ProtosPrelude prelude =
+                new ProtosCoreBootstrap()
+                        .bootstrap(
+                                CORE,
+                                resolver);
+
+        ProtosActivation activation =
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActivation(prelude, "test");
+
+        ArrayList<String> admissions = new ArrayList<>();
+        Map<String, ProtosFutureValue> pending = new LinkedHashMap<>();
+
+        ProtosClosureValue executorAsync =
+                ProtosClosureValue.nativeClosure(
+                        (caller, arguments) -> {
+                            assertEquals(3, arguments.size());
+                            ProtosArrayValue association =
+                                    assertInstanceOf(ProtosArrayValue.class, arguments.get(0));
+                            assertEquals(2, association.indexedSize());
+                            String key =
+                                    stringAt(association, 0)
+                                            + "|"
+                                            + stringAt(association, 1)
+                                            + ":"
+                                            + assertInstanceOf(
+                                                            ProtosStringValue.class,
+                                                            arguments.get(2))
+                                                    .value();
+                            admissions.add(key);
+                            ProtosFutureValue future =
+                                    new ProtosFutureValue(
+                                            prelude.futurePrototype(),
+                                            caller.executionDomain());
+                            pending.put(key, future);
+                            caller.executionDomain()
+                                    .registerActorNonTaskFutureForRuntime(future);
+                            return future;
+                        });
+
+        activation.context().createLocalSlot("executorAsync", executorAsync);
+
+        String source =
+                """
+                Plan: import("./LogicalCasePlan.protos")
+                ProjectSuite: import("./ProjectSuite.protos")
+                Runner: import("./LogicalCaseRunner.protos")
+
+                corpus: ProjectSuite.corpusId("Org/Example")
+                association: (path) => {
+                    value: Array(corpus, path)
+                    value.freeze()
+                }
+
+                Runner.run(
+                    Array(
+                        Plan.projectionFromSignature(association("tests/A.protos"), Array("x", "y")),
+                        Plan.projectionFromSignature(association("tests/B.protos"), Array("z"))
+                    ),
+                    executorAsync,
+                    1
+                )
+                """;
+
+        ProtosFutureValue run =
+                assertInstanceOf(
+                        ProtosFutureValue.class,
+                        ProtosTestExecutionSupport.evaluate(source, activation));
+
+        String corpus = "project/corpus/0/4f72672f4578616d706c65";
+        String first = corpus + "|tests/A.protos:x";
+        String second = corpus + "|tests/A.protos:y";
+        String third = corpus + "|tests/B.protos:z";
+
+        ProtosTestExecutionSupport.dispatchUntilIdle(activation.executionDomain());
+        assertEquals(List.of(first), admissions, "capacity 1 admits exactly one Case");
+
+        pending.get(first).resolve(new ProtosStringValue("done-x"), activation);
+        ProtosTestExecutionSupport.dispatchUntilIdle(activation.executionDomain());
+        assertEquals(List.of(first, second), admissions);
+
+        pending.get(second).resolve(new ProtosStringValue("done-y"), activation);
+        ProtosTestExecutionSupport.dispatchUntilIdle(activation.executionDomain());
+        assertEquals(List.of(first, second, third), admissions);
+
+        pending.get(third).resolve(new ProtosStringValue("done-z"), activation);
+        dispatchUntilTerminal(run, activation);
+
+        ProtosArrayValue results =
+                assertInstanceOf(ProtosArrayValue.class, run.resolvedValue().orElseThrow());
+        assertEquals(3, results.indexedSize());
+        assertEquals("done-x", stringAt(results, 0));
+        assertEquals("done-y", stringAt(results, 1));
+        assertEquals("done-z", stringAt(results, 2));
+    }
+
     private static String stringAt(
             ProtosArrayValue values,
             int index) {

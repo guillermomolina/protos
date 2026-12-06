@@ -132,6 +132,67 @@ caseOption: CommandLine.option(
     help: null
 )
 
+// External project selection and its explicit Case environment grants.
+projectOption: CommandLine.option(
+    key: "project",
+    long: "project",
+    short: null,
+    minValues: 1,
+    maxValues: 1,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: "PATH",
+    help: null
+)
+
+groupOption: CommandLine.option(
+    key: "group",
+    long: "group",
+    short: null,
+    minValues: 1,
+    maxValues: 1,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: "NAME",
+    help: null
+)
+
+allowTimingOption: CommandLine.option(
+    key: "allowTiming",
+    long: "allow-timing",
+    short: null,
+    minValues: 0,
+    maxValues: 0,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: null,
+    help: null
+)
+
+fixturesOption: CommandLine.option(
+    key: "fixtures",
+    long: "fixtures",
+    short: null,
+    minValues: 1,
+    maxValues: 1,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: "PATH",
+    help: null
+)
+
+showOutputOption: CommandLine.option(
+    key: "showOutput",
+    long: "show-output",
+    short: null,
+    minValues: 0,
+    maxValues: 0,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: null,
+    help: null
+)
+
 commandSpec: CommandLine.command({
     name: "test"
     help: null
@@ -143,17 +204,29 @@ commandSpec: CommandLine.command({
         fileOption,
         directoryOption,
         listCasesOption,
-        caseOption
+        caseOption,
+        projectOption,
+        groupOption,
+        allowTimingOption,
+        fixturesOption,
+        showOutputOption
     ]
     positionals: []
     subcommands: []
 })
 
-// Unsupported attached shard option prefixes; invariant, so built and frozen
-// once at module initialization.
+// Unsupported attached shard and project-selection option prefixes;
+// invariant, so built and frozen once at module initialization. A malformed
+// project-selection form fails instead of being ignored, so it can never fall
+// back to repository execution.
 attachedShardPrefixes: Array(
     Encoding.UTF8.encode("--shard-count="),
-    Encoding.UTF8.encode("--shard-run=")
+    Encoding.UTF8.encode("--shard-run="),
+    Encoding.UTF8.encode("--project="),
+    Encoding.UTF8.encode("--group="),
+    Encoding.UTF8.encode("--fixtures="),
+    Encoding.UTF8.encode("--allow-timing="),
+    Encoding.UTF8.encode("--show-output=")
 )
 for(prefix in attachedShardPrefixes) {
     prefix.freeze()
@@ -171,7 +244,8 @@ attachedShardPrefixes.freeze()
 // second option merely because it begins with "-". Unknown tokens, including
 // "--", attached forms such as --jobs=3 and future foreign options, remain
 // ignored exactly as before, except unsupported attached shard options fail.
-// The selected value-less --list-cases flag is projected alone.
+// The selected value-less --list-cases, --allow-timing and --show-output flags
+// are projected alone.
 projectArguments: (arguments) => {
     builder: ArrayAccumulator.create()
     expectingSelectedValue: false
@@ -192,7 +266,10 @@ projectArguments: (arguments) => {
                 (argument === "--resource-catalog") ||
                 (argument === "--file") ||
                 (argument === "--directory") ||
-                (argument === "--case")
+                (argument === "--case") ||
+                (argument === "--project") ||
+                (argument === "--group") ||
+                (argument === "--fixtures")
 
             // Only unconsumed tokens can be unsupported attached shard options.
             selected.ifFalse(() => {
@@ -216,6 +293,14 @@ projectArguments: (arguments) => {
             }
 
             if(argument === "--list-cases") {
+                ArrayAccumulator.append(builder, argument)
+            }
+
+            if(argument === "--allow-timing") {
+                ArrayAccumulator.append(builder, argument)
+            }
+
+            if(argument === "--show-output") {
                 ArrayAccumulator.append(builder, argument)
             }
         })
@@ -243,6 +328,11 @@ parse: (arguments) => {
     caseRefValues: ArrayAccumulator.create()
     shardCountValue: null
     shardRunValue: null
+    projectPathValue: null
+    groupValue: null
+    allowTimingValue: false
+    fixturesPathValue: null
+    showOutputValue: false
 
     for(occurrence in parsed.command.options) {
         if(occurrence.key == "shardCount") {
@@ -276,6 +366,49 @@ parse: (arguments) => {
         if(occurrence.key == "case") {
             ArrayAccumulator.append(caseRefValues, occurrence.value)
         }
+
+        if(occurrence.key == "project") {
+            projectPathValue = occurrence.value
+        }
+
+        if(occurrence.key == "group") {
+            groupValue = occurrence.value
+        }
+
+        if(occurrence.key == "allowTiming") {
+            allowTimingValue = true
+        }
+
+        if(occurrence.key == "fixtures") {
+            fixturesPathValue = occurrence.value
+        }
+
+        if(occurrence.key == "showOutput") {
+            showOutputValue = true
+        }
+    }
+
+    // TOOL017: project selection is explicit and exact. An empty locator is
+    // malformed; project-only grants and the group selector never authorize
+    // repository execution, and the repository resource catalog is never
+    // activated in project mode.
+    (projectPathValue === null).ifFalse(() => {
+        if(projectPathValue == "") { optionError() }
+        (resourceCatalogPathValue === null).ifFalse(() => { optionError() })
+    })
+    if(projectPathValue === null) {
+        (groupValue === null).ifFalse(() => { optionError() })
+        (fixturesPathValue === null).ifFalse(() => { optionError() })
+        if(allowTimingValue) { optionError() }
+    }
+    (groupValue === null).ifFalse(() => {
+        if(groupValue == "") { optionError() }
+    })
+    (fixturesPathValue === null).ifFalse(() => {
+        if(fixturesPathValue == "") { optionError() }
+    })
+    if(groupValue === null) {
+        groupValue = "default"
     }
 
     if((shardCountValue === null) != (shardRunValue === null)) {
@@ -300,7 +433,12 @@ parse: (arguments) => {
         listCasesValue,
         caseRefValues,
         shardCountValue,
-        shardRunValue
+        shardRunValue,
+        projectPathValue,
+        groupValue,
+        allowTimingValue,
+        fixturesPathValue,
+        showOutputValue
     ]
 }
 
@@ -344,4 +482,30 @@ shardCount: (arguments) => {
 
 shardRun: (arguments) => {
     parse(arguments)[7]
+}
+
+// TOOL017: zero or one explicit --project PATH, returned verbatim. Locator
+// interpretation stays behind the host project acquisition binding.
+projectPath: (arguments) => {
+    parse(arguments)[8]
+}
+
+// TOOL017: the selected tests.toml group, "default" when absent.
+group: (arguments) => {
+    parse(arguments)[9]
+}
+
+// TOOL017: explicit monotonic Timing grant for selected project Cases.
+allowTiming: (arguments) => {
+    parse(arguments)[10]
+}
+
+// TOOL017: zero or one explicit read-only fixture directory PATH.
+fixturesPath: (arguments) => {
+    parse(arguments)[11]
+}
+
+// TOOL017: captured Case output presentation after the run.
+showOutput: (arguments) => {
+    parse(arguments)[12]
 }

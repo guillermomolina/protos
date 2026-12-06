@@ -90,6 +90,28 @@ final class ProtosTestExecutionRequirementRegistry {
         activation.context().createLocalSlot(REGISTRY_SLOT, registry);
     }
 
+    /**
+     * Host-owned ExecutionRequirementId of ordinary external project Cases. No descriptor, CaseRef
+     * or source declaration can create an execution-requirement identifier.
+     */
+    static final String PROJECT_REQUIREMENT_ID = "project/test/ordinary";
+
+    /**
+     * The execution-requirement registry of one external project invocation: exactly the
+     * host-owned project requirement bound to the project's logical Case execution closure. The
+     * legacy {@code executionAsync} protocols are not part of the current logical route.
+     */
+    static ProtosObjectValue projectRegistry(Object logicalCaseExecution) {
+        Objects.requireNonNull(logicalCaseExecution, "logicalCaseExecution");
+        ProtosObjectValue registry = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosObjectValue binding = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        binding.createLocalSlot("logicalCaseExecutionAsync", logicalCaseExecution);
+        binding.freeze();
+        registry.createLocalSlot(PROJECT_REQUIREMENT_ID, binding);
+        registry.freeze();
+        return registry;
+    }
+
     private static void addBinding(
             ProtosObjectValue registry,
             ProtosActivation activation,

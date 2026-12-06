@@ -151,7 +151,8 @@ final class ProtosCliTimingOptionTest {
         assertEquals(2, run("--allow-timing", "--version").code());
         assertEquals(2, run("--allow-timing", "package").code());
         assertEquals(2, run("package", "--allow-timing").code());
-        assertEquals(2, run("test", "--allow-timing").code());
+        assertEquals(1, run("test", "--allow-timing").code());
+        assertEquals(2, run("--allow-timing", "test").code());
         assertEquals(2, run("format", "--allow-timing").code());
         assertEquals(2, run("lint", "--allow-timing").code());
         assertEquals(2, run("language-server", "--allow-timing").code());

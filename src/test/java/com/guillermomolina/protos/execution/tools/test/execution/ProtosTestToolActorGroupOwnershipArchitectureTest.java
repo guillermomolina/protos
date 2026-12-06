@@ -115,8 +115,8 @@ final class ProtosTestToolActorGroupOwnershipArchitectureTest {
                 Files.readString(REQUIREMENT_REGISTRY, StandardCharsets.UTF_8);
 
         assertTrue(main.contains("SuiteGraph.flattenLeaves(RepositorySuite.root)"));
-        assertTrue(main.contains("testCorpusBindings.slotValue(corpus)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.slotValue(requirement)"));
+        assertTrue(main.contains("invocation.corpusBindings.slotValue(corpus)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.slotValue(requirement)"));
         assertTrue(main.contains("corpusBinding.filesystem"));
         // TOOL009-B: repository production is logical-only; Main.protos no
         // longer invokes any requirement binding's resourceExecutionAsync.

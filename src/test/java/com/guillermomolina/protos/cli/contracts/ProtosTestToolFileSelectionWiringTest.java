@@ -84,6 +84,8 @@ final class ProtosTestToolFileSelectionWiringTest {
                     () -> "missing file-selection corpus authority: " + corpusId);
         }
 
+        // The 33 repository corpus roots; an external project root is constructed by its
+        // registration inside the file-selection facility, never here.
         assertEquals(
                 33,
                 occurrences(
@@ -93,9 +95,9 @@ final class ProtosTestToolFileSelectionWiringTest {
         assertTrue(
                 source.contains(
                         "ProtosTestToolFileSelectionFacility.install(\n"
-                                + "                                    session.activation,\n"
-                                + "                                    invocationWorkingDirectory,\n"
-                                + "                                    fileSelectionSourceRoots);"));
+                                + "                session.activation,\n"
+                                + "                invocationWorkingDirectory,\n"
+                                + "                fileSelectionSourceRoots);"));
     }
 
     private static int occurrences(String source, String needle) {
