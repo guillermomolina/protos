@@ -69,6 +69,57 @@ tests: [
             F.error("syntax", () => { XML.parse(source) }, source.size())
         }
         true
+    }),
+    Test("markup prefixes fail at the first incompatible scalar", () => {
+        for(item in [
+            { source: "<r><!-x"; offset: 3 }, { source: "<r><!x"; offset: 3 },
+            { source: "<r><![CDATX"; offset: 3 }, { source: "<r><![cdata["; offset: 3 },
+            { source: "<!doctype"; offset: 0 }, { source: "<!DocType"; offset: 0 }, { source: "<!DOCTYPX"; offset: 0 }
+        ]) {
+            parser: XML.eventParser((event) => null)
+            F.error("syntax", () => { parser.feed(item.source) }, item.offset)
+        }
+        F.error("unsupported", () => { XML.eventParser((event) => null).feed("<!DOCTYPE") }, 0)
+        F.error("unsupported", () => { XML.parse("<?xml version='1.0'?><!DOCTYPE r><r/>") }, 21)
+        incomplete: XML.eventParser((event) => null)
+        incomplete.feed("<!DOCTYP")
+        F.error("syntax", () => { incomplete.finish() }, 8)
+        F.error("syntax", () => { XML.parse("<!-") }, 3)
+        true
+    }),
+    Test("declaration fields compare prepared words and keep their diagnostics", () => {
+        Assertions.require(XML.parse("<?xml version='1.0' standalone='yes'?><r/>").declaration.standalone === true)
+        Assertions.require(XML.parse("<?xml version='1.0' standalone='no'?><r/>").declaration.standalone === false)
+        Assertions.require(XML.parse("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><r/>").declaration.encoding == "ISO-8859-1")
+        F.error("unsupported", () => { XML.parse("<?xml version='1.1'?><r/>") }, 0)
+        F.error("unsupported", () => { XML.parse("<?xml version='1.10'?><r/>") }, 0)
+        for(source in [
+            "<?xml version='1.0' standalone='yes' standalone='no'?><r/>", "<?xml version='1.0' encoding=''?><r/>",
+            "<?xml version='1.0' standalone='Yes'?><r/>", "<?xml version='1.0' standalone='yess'?><r/>",
+            "<?xml Version='1.0'?><r/>", "<?xml versionx='1.0'?><r/>", "<?xml version='1.0' encoding='é'?><r/>"
+        ]) {
+            F.error("syntax", () => { XML.parse(source) }, 0)
+        }
+        true
+    }),
+    Test("entity references resolve predefined names only at their terminator", () => {
+        Assertions.require(XML.textContent(XML.parse("<r>&amp;&lt;&gt;&apos;&quot;</r>").root) == "&<>'\"")
+        Assertions.require(XML.attribute(XML.parse("<r a='&apos;&quot;&lt;'/>").root, null, "a") == "'\"<")
+        for(source in [
+            "<r>&foo;</r>", "<r>&ampx;</r>", "<r>&AMP;</r>", "<r>&quote;</r>", "<r>&am p;</r>", "<r>&;</r>",
+            "<r>&#;</r>", "<r>&#x;</r>", "<r>&#0;</r>", "<r>&#x110000;</r>", "<r>&#xD800;</r>",
+            "<r>&#12a;</r>", "<r>&#X41;</r>", "<r>&#xFFFE;</r>", "<r>&a😀;</r>"
+        ]) {
+            F.error("syntax", () => { XML.parse(source) }, 3)
+        }
+        parser: XML.eventParser((event) => null)
+        parser.feed("<r>&abcd")
+        F.error("syntax", () => { parser.feed(";") }, 3)
+        incomplete: XML.eventParser((event) => null)
+        incomplete.feed("<r>&amp")
+        F.error("syntax", () => { incomplete.finish() }, 7)
+        F.error("syntax", () => { XML.parse("<r a='&foo;'/>") }, 6)
+        true
     })
 ]
 tests.freeze()

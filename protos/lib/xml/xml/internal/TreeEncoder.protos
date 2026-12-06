@@ -21,8 +21,8 @@ create: (errors, records, selectWriter) => {
             records.shape(document, ["kind", "declaration", "prolog", "root", "epilog"])
             if(records.kind(document) != "document") { errors.argument() }
             records.array(document.prolog); records.array(document.epilog); records.element(document.root)
-            output: Builders.text()
-            writer: (selectWriter())((chunk) => { Builders.append(output, chunk) }, limits)
+            output: Builders.array()
+            writer: (selectWriter())((chunk) => { Builders.push(output, chunk) }, limits)
             if(document.declaration !== null) { records.declaration(document.declaration); writer.feed(document.declaration) }
             misc: (items) => {
                 for(item in items) {
@@ -64,7 +64,7 @@ create: (errors, records, selectWriter) => {
                     }
                 }
             }
-            misc(document.epilog); writer.finish(); Builders.string(output)
+            misc(document.epilog); writer.finish(); Builders.joinStrings(output)
         }
     }
 }

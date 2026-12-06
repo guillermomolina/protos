@@ -72,6 +72,24 @@ tests: [
         elementRoot.children = [elementRoot]
         F.error("argument", () => { XML.textContent(elementRoot) })
         true
+    }),
+    Test("textContent joins zero one and many fragments in document order", () => {
+        Assertions.require(XML.textContent(XML.parse("<r><a/><!--c--><?p d?></r>").root) == "")
+        Assertions.require(XML.textContent(XML.parse("<r>abc</r>").root) == "abc")
+        many: XML.parse("<r>".concat(F.repeat("x<a/><!--c--><?p d?>", 5000), "</r>")).root
+        Assertions.require(XML.textContent(many) == F.repeat("x", 5000))
+        deep: XML.parse(F.repeat("<a>t", 200).concat(F.repeat("</a>", 200)), { maxDepth: 200 }).root
+        Assertions.require(XML.textContent(deep) == F.repeat("t", 200))
+        Assertions.require(XML.textContent(XML.parse("<r>\u{feff}<a>😀\u{feff}</a><!--x-->\u{feff}</r>").root) == "\u{feff}😀\u{feff}\u{feff}")
+        leaf: XML.parse("<a>\u{feff}😀</a>").root
+        middle: { kind: "element"; name: leaf.name; attributes: []; namespaceDeclarations: []; children: [leaf, { kind: "comment"; value: "c" }, leaf] }
+        top: { kind: "element"; name: leaf.name; attributes: []; namespaceDeclarations: []; children: [middle, { kind: "text"; value: "-" }, middle] }
+        Assertions.require(XML.textContent(top) == "\u{feff}😀\u{feff}😀-\u{feff}😀\u{feff}😀")
+        middle.children = [leaf, top]
+        F.error("argument", () => { XML.textContent(top) })
+        middle.children = [leaf, { kind: "text"; value: "" }]
+        F.error("argument", () => { XML.textContent(top) })
+        true
     })
 ]
 tests.freeze()

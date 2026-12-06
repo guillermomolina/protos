@@ -29,7 +29,7 @@ create: (errors, characters, budgeting, references, records, namespaces, markup)
             nodes: 0
             scope: namespaces.scope()
             textRun: false
-            textBuffer: Builders.text()
+            textBuffer: null
             textLength: 0
             brackets: 0
             reference: null
@@ -41,17 +41,18 @@ create: (errors, characters, budgeting, references, records, namespaces, markup)
             textScalar: (scalar, position) => {
                 if(phase != "inside") { errors.syntax(position) }
                 if(!textRun) { chargeNode(position); textRun = true }
+                if(textLength == 0) { textBuffer = Builders.text() }
                 Builders.scalar(textBuffer, scalar); textLength = textLength + 1
                 if(textLength == 4096) {
                     event: records.makeValue("text", Builders.string(textBuffer))
-                    textBuffer = Builders.text(); textLength = 0
+                    textBuffer = null; textLength = 0
                     emit(event)
                 }
             }
             flush: () => {
                 if(textLength > 0) {
                     event: records.makeValue("text", Builders.string(textBuffer))
-                    textBuffer = Builders.text(); textLength = 0
+                    textBuffer = null; textLength = 0
                     emit(event)
                 }
                 textRun = false
@@ -61,13 +62,14 @@ create: (errors, characters, budgeting, references, records, namespaces, markup)
                 if(kind == "open") {
                     if(phase == "after") { errors.syntax(opening) }
                     undo: scope.enter(token.namespaceDeclarations, opening)
-                    expanded: scope.resolve(token.lexical, false, opening)
+                    // Markup has already validated every QName of a completed tag.
+                    expanded: scope.expand(token.parts, false, opening)
                     ordinary: Builders.array()
                     for(attribute in token.attributes) {
-                        Builders.push(ordinary, records.makeAttribute(scope.resolve(attribute.lexical, true, opening), attribute.value))
+                        Builders.push(ordinary, records.makeAttribute(scope.expand(attribute.parts, true, opening), attribute.value))
                     }
                     attributes: Builders.finish(ordinary)
-                    scope.attributes(attributes, opening)
+                    scope.distinctAttributes(attributes, opening)
                     budgeting.check(bounds, "maxAttributesPerElement", attributes.size(), position)
                     budgeting.check(bounds, "maxNamespaceDeclarationsPerElement", token.namespaceDeclarations.size(), position)
                     budgeting.check(bounds, "maxDepth", depth + 1, position)
@@ -142,10 +144,21 @@ create: (errors, characters, budgeting, references, records, namespaces, markup)
                     lifecycle = "ACTIVE"
                     completed: false
                     (() => {
-                        for(character in text) {
+                        // Octet indexes are private; every diagnostic uses rawOffset scalars.
+                        bytes: Encoding.UTF8.encode(text)
+                        limit: bytes.size()
+                        index: 0
+                        while(index < limit) {
                             position: rawOffset
                             budgeting.check(bounds, "maxDocumentScalars", rawOffset + 1, position)
-                            c: characters.scalar(character)
+                            lead: bytes[index]
+                            c: lead
+                            if(lead < 128) {
+                                index = index + 1
+                            } else {
+                                c = characters.scalarAt(bytes, index)
+                                index = index + characters.width(lead)
+                            }
                             rawOffset = rawOffset + 1
                             suppress: afterCR && (c == 10)
                             afterCR = c == 13

@@ -15,6 +15,13 @@
 
 //! Incremental one-pass references never re-enter the markup grammar.
 create: (errors, characters, limits) => {
+    // Predefined entity names as base-128 keys of their ASCII scalars.
+    key: (word) => {
+        result: 0
+        for(octet in Encoding.UTF8.encode(word)) { result = result * 128 + octet }
+        result
+    }
+    ampKey: key("amp"); ltKey: key("lt"); gtKey: key("gt"); aposKey: key("apos"); quotKey: key("quot")
     {
         decoder: (bounds, opening) => {
             length: 1
@@ -22,7 +29,8 @@ create: (errors, characters, limits) => {
             radix: 10
             value: 0
             digits: 0
-            named: ""
+            named: 0
+            namedLength: 0
             {
                 charge: (position) => { length = length + 1; limits.check(bounds, "maxTokenScalars", length, position) }
                 accept: (c) => {
@@ -31,11 +39,11 @@ create: (errors, characters, limits) => {
                     if(c == 59) {
                         handled = true
                         if(mode == "named") {
-                            if(named == "amp") { result = 38 }
-                            if(named == "lt") { result = 60 }
-                            if(named == "gt") { result = 62 }
-                            if(named == "apos") { result = 39 }
-                            if(named == "quot") { result = 34 }
+                            if(named == ampKey) { result = 38 }
+                            if(named == ltKey) { result = 60 }
+                            if(named == gtKey) { result = 62 }
+                            if(named == aposKey) { result = 39 }
+                            if(named == quotKey) { result = 34 }
                             if(result === null) { errors.syntax(opening) }
                         }
                         if(mode != "named") {
@@ -50,12 +58,10 @@ create: (errors, characters, limits) => {
                     if(!handled && (mode == "named")) {
                         handled = true
                         // All admitted names are at most four ASCII letters.
-                        if((named.size() >= 4) || !(((c >= 65) && (c <= 90)) || ((c >= 97) && (c <= 122)))) { errors.syntax(opening) }
-                        limits.check(bounds, "maxNameScalars", named.size() + 1, opening + length - 1)
-                        letters: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                        index: c - 65
-                        if(c >= 97) { index = c - 97 + 26 }
-                        named = named.concat(letters[index])
+                        if((namedLength >= 4) || !(((c >= 65) && (c <= 90)) || ((c >= 97) && (c <= 122)))) { errors.syntax(opening) }
+                        limits.check(bounds, "maxNameScalars", namedLength + 1, opening + length - 1)
+                        named = named * 128 + c
+                        namedLength = namedLength + 1
                     }
                     if(!handled && (mode == "numeric")) {
                         mode = "digits"

@@ -61,6 +61,50 @@ tests: [
         document = XML.parse("<r>".concat(F.repeat("&amp;", 8192), "</r>"))
         Assertions.require(XML.encode(document).size() == 40967)
         true
+    }),
+    Test("more than one chunk of children attributes and declarations keep order", () => {
+        mixed: XML.parse("<r>".concat(F.repeat("<a/>t", 130), "</r>")).root
+        Assertions.require(mixed.children.size() == 260)
+        Assertions.require(mixed.children[258].kind == "element")
+        Assertions.require(mixed.children[259].value == "t")
+        Assertions.require(XML.elements(mixed, null, "a").size() == 130)
+        Assertions.require(XML.textContent(mixed) == F.repeat("t", 130))
+        source: "<r"; index: 0
+        while(index < 200) { source = source.concat(" a", F.repeat("b", index), "='", F.repeat("v", index % 7), "'"); index = index + 1 }
+        index = 0
+        while(index < 100) { source = source.concat(" xmlns:n", F.repeat("m", index), "='urn:", F.repeat("x", index + 1), "'"); index = index + 1 }
+        document: XML.parse(source.concat("/>"))
+        Assertions.require(document.root.attributes.size() == 200)
+        Assertions.require(document.root.attributes[199].name.localName == "a".concat(F.repeat("b", 199)))
+        Assertions.require(document.root.attributes[64].value == F.repeat("v", 64 % 7))
+        Assertions.require(document.root.namespaceDeclarations.size() == 100)
+        Assertions.require(document.root.namespaceDeclarations[99].namespaceURI == "urn:".concat(F.repeat("x", 100)))
+        Assertions.require(F.equal(XML.parse(XML.encode(document)), document))
+        prefixed: "p:".concat(F.repeat("n", 1000))
+        named: XML.parse("<".concat(prefixed, " xmlns:p='u'></", prefixed, ">"))
+        Assertions.require(named.root.name.localName == F.repeat("n", 1000))
+        Assertions.require(XML.encode(named) == "<".concat(prefixed, " xmlns:p=\"u\"></", prefixed, ">"))
+        deep: F.repeat("<r>", 256).concat("x", F.repeat("</r>", 256))
+        Assertions.require(XML.encode(XML.parse(deep)) == deep)
+        true
+    }),
+    Test("many text blocks and mixed reference CDATA text stay ordered", () => {
+        blocks: []
+        parser: XML.eventParser((event) => { if(event.kind == "text") { blocks = Array(...blocks, event.value) } })
+        parser.feed("<r>"); parser.feed(F.repeat("ab", 4096 * 5)); parser.feed("</r>"); parser.finish()
+        Assertions.require(blocks.size() == 10)
+        for(block in blocks) { Assertions.require(block == F.repeat("ab", 2048)) }
+        mixed: "<r>".concat(F.repeat("x&amp;<![CDATA[😀]]>", 3000), "</r>")
+        events: F.collect(mixed, [])
+        Assertions.require(events.size() == 5)
+        Assertions.require(events[1].value.size() == 4096)
+        Assertions.require(events[2].value.size() == 4096)
+        Assertions.require(events[3].value.size() == 808)
+        Assertions.require(events[1].value.concat(events[2].value, events[3].value) == F.repeat("x&😀", 3000))
+        document: XML.parse(mixed)
+        Assertions.require(document.root.children.size() == 1)
+        Assertions.require(XML.textContent(document.root) == F.repeat("x&😀", 3000))
+        true
     })
 ]
 tests.freeze()

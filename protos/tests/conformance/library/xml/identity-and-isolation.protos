@@ -69,6 +69,52 @@ tests: [
         Assertions.require(XML.textContent(copy.root) == "😀")
         Assertions.signals(Error, () => { copy.root.name.localName = "changed" })
         true
+    }),
+    Test("empty singleton and multi-chunk public Arrays are fresh and frozen", () => {
+        for(count in [0, 1, 64, 65, 150]) {
+            source: "<r>".concat(F.repeat("<a/>", count), "</r>")
+            first: XML.parse(source); second: XML.parse(source)
+            for(items in [first.root.children, first.root.attributes, first.root.namespaceDeclarations, first.prolog, first.epilog]) {
+                Assertions.require(Array.recognizes(items))
+                Assertions.signals(Error, () => { items.extra: true })
+            }
+            Assertions.require(first.root.children.size() == count)
+            Assertions.require(first.root.children !== second.root.children)
+            Assertions.require(first.root.attributes !== second.root.attributes)
+            Assertions.require(first.prolog !== second.prolog)
+            if(count > 0) {
+                Assertions.signals(Error, () => { first.root.children[count - 1] = null })
+                Assertions.require(first.root.children[count - 1] !== second.root.children[count - 1])
+                Assertions.require(F.equal(first.root.children[count - 1], second.root.children[count - 1]))
+            }
+            found: XML.elements(first.root, null, "a"); again: XML.elements(first.root, null, "a")
+            Assertions.require(found !== again); Assertions.require(found.size() == count)
+            found.extra: true
+            if(count > 0) { found[0] = null; Assertions.require(again[0] === first.root.children[0]) }
+        }
+        true
+    }),
+    Test("events and trees are independent plain records without private state", () => {
+        source: "<r xmlns:p='u' p:a='v' b='w'>".concat(F.repeat("t", 5000), "<!--c--><?p d?></r>")
+        first: F.collect(source, []); second: F.collect(source, [7, 4000])
+        Assertions.require(F.equal(first, second))
+        i: 0
+        while(i < first.size()) { Assertions.require(first[i] !== second[i]); i = i + 1 }
+        Assertions.require(first[0].slotNames().size() == 4)
+        Assertions.require(first[0].name.slotNames().size() == 3)
+        for(attribute in first[0].attributes) { Assertions.require(attribute.slotNames().size() == 2) }
+        document: XML.parse(source)
+        Assertions.require(document.root.children[0].value.size() == 5000)
+        work: { node: document; next: null }
+        while(work !== null) {
+            item: work.node; work = work.next
+            if(Array.recognizes(item)) { for(child in item) { work = { node: child; next: work } } }
+            if(!Array.recognizes(item) && !String.recognizes(item) && (item !== null) && (item !== true) && (item !== false)) {
+                Assertions.require(item.parent() === Object)
+                for(key in item.slotNames()) { child: item.slotValue(key); work = { node: child; next: work } }
+            }
+        }
+        true
     })
 ]
 tests.freeze()
