@@ -22,9 +22,8 @@ create: (errors, characters, records) => {
             active: Map()
             active["xml"] = xmlURI
             key: (prefix) => { result: ""; if(prefix !== null) { result = prefix }; result }
-            resolveName: (lexical, attribute, position) => {
-                parts: characters.qName(lexical)
-                if(parts === null) { errors.namespace(position) }
+            // Expands QName parts that were already validated as NCNames.
+            resolveParts: (parts, attribute, position) => {
                 prefix: parts.prefix
                 if((prefix == "xmlns") || ((prefix === null) && attribute && (parts.localName == "xmlns"))) { errors.namespace(position) }
                 uri: null
@@ -36,23 +35,42 @@ create: (errors, characters, records) => {
                 if((prefix === null) && !attribute && active.containsKey("")) { uri = active[""] }
                 records.makeName(uri, parts.localName, prefix)
             }
+            resolveName: (lexical, attribute, position) => {
+                parts: characters.qName(lexical)
+                if(parts === null) { errors.namespace(position) }
+                resolveParts(parts, attribute, position)
+            }
             lexicalName: (expanded) => {
                 result: expanded.localName
                 if(expanded.prefix !== null) { result = expanded.prefix.concat(":", expanded.localName) }
                 result
             }
             validateName: (expanded, attribute, position) => {
-                actual: resolveName(lexicalName(expanded), attribute, position)
+                // Records.name has validated prefix and localName as NCNames.
+                actual: resolveParts(expanded, attribute, position)
                 if((actual.namespaceURI != expanded.namespaceURI) || (actual.localName != expanded.localName)) { errors.namespace(position) }
+            }
+            // The one expanded-name duplicate check; the table is created on first use.
+            distinct: (buckets, expanded, position) => {
+                table: buckets
+                if(table === null) { table = Map() }
+                uri: expanded.namespaceURI
+                if(!table.containsKey(uri)) { table[uri] = Map() }
+                bucket: table[uri]
+                local: expanded.localName
+                if(bucket.containsKey(local)) { errors.namespace(position) }
+                bucket[local] = true
+                table
             }
             {
                 enter: (declarations, position) => {
-                    seen: Map()
+                    seen: null
                     undo: null
                     for(binding in declarations) {
                         prefix: binding.prefix
                         uri: binding.namespaceURI
                         slot: key(prefix)
+                        if(seen === null) { seen = Map() }
                         if(seen.containsKey(slot)) { errors.namespace(position) }
                         seen[slot] = true
                         if((prefix == "xmlns") || (uri == xmlnsURI)) { errors.namespace(position) }
@@ -78,18 +96,20 @@ create: (errors, characters, records) => {
                 }
                 resolve: (spelling, ordinary, position) => { resolveName(spelling, ordinary, position) }
                 lexical: (expanded) => { lexicalName(expanded) }
+                expand: (parts, ordinary, position) => { resolveParts(parts, ordinary, position) }
                 checkName: (expanded, ordinary, position) => { validateName(expanded, ordinary, position) }
+                // Consumer-supplied attributes: full coherence check, then duplicates, per attribute.
                 attributes: (attributes, position) => {
-                    buckets: Map()
+                    buckets: null
                     for(attribute in attributes) {
                         validateName(attribute.name, true, position)
-                        uri: attribute.name.namespaceURI
-                        if(!buckets.containsKey(uri)) { buckets[uri] = Map() }
-                        bucket: buckets[uri]
-                        local: attribute.name.localName
-                        if(bucket.containsKey(local)) { errors.namespace(position) }
-                        bucket[local] = true
+                        buckets = distinct(buckets, attribute.name, position)
                     }
+                }
+                // Attributes freshly expanded by this scope from validated QName parts.
+                distinctAttributes: (attributes, position) => {
+                    buckets: null
+                    for(attribute in attributes) { buckets = distinct(buckets, attribute.name, position) }
                 }
             }
         }

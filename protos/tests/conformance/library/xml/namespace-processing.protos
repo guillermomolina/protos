@@ -70,6 +70,72 @@ tests: [
         Assertions.require(XML.elements(elementRoot, "urn:a", "a").size() == 1)
         Assertions.require(elementRoot.children[2].name.namespaceURI == "relative")
         true
+    }),
+    Test("prefix shapes defaults and many declarations expand within one scope", () => {
+        longPrefix: F.repeat("p", 300)
+        child: XML.parse("<r xmlns:".concat(longPrefix, "='u'><", longPrefix, ":a/></r>")).root.children[0]
+        Assertions.require(child.name.prefix == longPrefix); Assertions.require(child.name.namespaceURI == "u")
+        unicode: XML.parse("<ü:r xmlns:ü='urn:ü' ü:a='1'/>").root
+        Assertions.require(unicode.name.prefix == "ü"); Assertions.require(unicode.name.namespaceURI == "urn:ü")
+        Assertions.require(unicode.attributes[0].name.namespaceURI == "urn:ü")
+        source: "<r"; index: 0
+        while(index < 100) { source = source.concat(" xmlns:", F.repeat("q", index + 1), "='u'"); index = index + 1 }
+        many: XML.parse(source.concat("><", F.repeat("q", 100), ":a/></r>")).root
+        Assertions.require(many.namespaceDeclarations.size() == 100)
+        Assertions.require(many.namespaceDeclarations[99].prefix == F.repeat("q", 100))
+        Assertions.require(many.children[0].name.namespaceURI == "u")
+        scoped: XML.parse("<r xmlns='u' a='1'><a xmlns='v'><b/></a><c xmlns=''/><d/></r>").root
+        Assertions.require(scoped.name.namespaceURI == "u")
+        Assertions.require(scoped.attributes[0].name.namespaceURI === null)
+        Assertions.require(scoped.children[0].name.namespaceURI == "v")
+        Assertions.require(scoped.children[0].children[0].name.namespaceURI == "v")
+        Assertions.require(scoped.children[1].name.namespaceURI === null)
+        Assertions.require(scoped.children[1].namespaceDeclarations[0].namespaceURI === null)
+        Assertions.require(scoped.children[2].name.namespaceURI == "u")
+        F.error("namespace", () => { XML.parse("<r xmlns:p=''/>") }, 0)
+        F.error("namespace", () => { XML.parse("<p:r/>") }, 0)
+        F.error("namespace", () => { XML.parse("<r><p:a xmlns:p='u'/><p:b/></r>") }, 21)
+        true
+    }),
+    Test("lexical and expanded duplicates wait for the completed tag", () => {
+        F.error("namespace", () => { XML.parse("<r xmlns:p='u' xmlns:q='u' p:a='' q:a=''/>") }, 0)
+        F.error("namespace", () => { XML.parse("<r p:a='' p:a=''/>") }, 0)
+        distinct: XML.parse("<r xmlns='u' xmlns:p='u' a='' p:a=''/>").root
+        Assertions.require(distinct.attributes[0].name.namespaceURI === null)
+        Assertions.require(distinct.attributes[1].name.namespaceURI == "u")
+        parser: XML.eventParser((event) => null)
+        parser.feed("<r a:=''")
+        F.error("syntax", () => { parser.finish() }, 8)
+        F.error("syntax", () => { XML.parse("<r a:='' @>") }, 0)
+        F.error("namespace", () => { XML.parse("<r a:=''/>") }, 0)
+        F.error("syntax", () => { XML.parse("<r xmlns:p='u' xmlns:q='u' p:a='' q:a=''") }, 40)
+        true
+    }),
+    Test("writer rejects expanded names that disagree with the active scope", () => {
+        bindings: [{ prefix: "p"; namespaceURI: "u" }]
+        element: { namespaceURI: "u"; localName: "r"; prefix: "p" }
+        cases: [
+            { expanded: { namespaceURI: "v"; localName: "r"; prefix: "p" }; ordinary: [] },
+            { expanded: element; ordinary: [{ name: { namespaceURI: "v"; localName: "a"; prefix: "p" }; value: "" }] },
+            { expanded: element; ordinary: [{ name: { namespaceURI: "u"; localName: "a"; prefix: null }; value: "" }] },
+            { expanded: element; ordinary: [{ name: { namespaceURI: null; localName: "a"; prefix: "p" }; value: "" }] },
+            { expanded: { namespaceURI: null; localName: "r"; prefix: "q" }; ordinary: [] }
+        ]
+        for(item in cases) {
+            count: 0; writer: XML.eventWriter((text) => { count = count + 1 })
+            F.error("namespace", () => { writer.feed({ kind: "startElement"; name: item.expanded; attributes: item.ordinary; namespaceDeclarations: bindings }) })
+            Assertions.require(count == 0)
+        }
+        both: [{ prefix: "p"; namespaceURI: "u" }, { prefix: "q"; namespaceURI: "u" }]
+        first: { name: { namespaceURI: "u"; localName: "a"; prefix: "p" }; value: "" }
+        clash: { name: { namespaceURI: "u"; localName: "a"; prefix: "q" }; value: "" }
+        other: { name: { namespaceURI: "u"; localName: "b"; prefix: "q" }; value: "" }
+        duplicateWriter: XML.eventWriter((text) => null)
+        F.error("namespace", () => { duplicateWriter.feed({ kind: "startElement"; name: element; attributes: [first, clash]; namespaceDeclarations: both }) })
+        output: ""; validWriter: XML.eventWriter((text) => { output = text })
+        validWriter.feed({ kind: "startElement"; name: element; attributes: [first, other]; namespaceDeclarations: both })
+        Assertions.require(output == "<p:r xmlns:p=\"u\" xmlns:q=\"u\" p:a=\"\" q:b=\"\">")
+        true
     })
 ]
 tests.freeze()

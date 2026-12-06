@@ -205,6 +205,68 @@ tests: [
         F.error("limit", () => { writer.feed({ kind: "text"; value: "&" }) }, null, "maxDocumentScalars")
         Assertions.require(seen == "<r>")
         true
+    }),
+    Test("parser document budget counts original scalars across supplementary and CRLF input", () => {
+        XML.parse("<r>😀😀</r>", { maxDocumentScalars: 9 })
+        F.error("limit", () => { XML.parse("<r>😀😀</r>", { maxDocumentScalars: 8 }) }, 8, "maxDocumentScalars")
+        F.error("limit", () => { XML.parse("<r>😀😀</r>", { maxDocumentScalars: 4 }) }, 4, "maxDocumentScalars")
+        XML.parse("<r>\r\nx</r>", { maxDocumentScalars: 10 })
+        F.error("limit", () => { XML.parse("<r>\r\nx</r>", { maxDocumentScalars: 9 }) }, 9, "maxDocumentScalars")
+        F.error("limit", () => { XML.parse("<r>\r\nx</r>", { maxDocumentScalars: 4 }) }, 4, "maxDocumentScalars")
+        seen: []
+        F.error("limit", () => {
+            parser: XML.eventParser((event) => { seen = Array(...seen, event) }, { maxDocumentScalars: 5 })
+            parser.feed("<r>\r\n"); parser.feed("x</r>")
+        }, 5, "maxDocumentScalars")
+        Assertions.require(seen.size() == 1); Assertions.require(seen[0].kind == "startElement")
+        F.error("limit", () => { XML.parse("<r>ab\u{1}</r>", { maxDocumentScalars: 4 }) }, 4, "maxDocumentScalars")
+        F.error("syntax", () => { XML.parse("<r>ab\u{1}</r>", { maxDocumentScalars: 6 }) }, 5)
+        F.error("syntax", () => { XML.parse("<r>\u{1}ab</r>", { maxDocumentScalars: 4 }) }, 3)
+        true
+    }),
+    Test("reference token name and attribute budgets anchor at the crossing scalar", () => {
+        XML.parse("<r>&#x1F600;</r>", { maxTokenScalars: 9 })
+        F.error("limit", () => { XML.parse("<r>&#x1F600;</r>", { maxTokenScalars: 8 }) }, 11, "maxTokenScalars")
+        F.error("limit", () => { XML.parse("<r>&quot;</r>", { maxTokenScalars: 5 }) }, 8, "maxTokenScalars")
+        XML.parse("<r>&quot;</r>", { maxNameScalars: 4 })
+        F.error("limit", () => { XML.parse("<r>&quot;</r>", { maxNameScalars: 3 }) }, 7, "maxNameScalars")
+        F.error("limit", () => { XML.parse("<r a='&apos;'/>", { maxNameScalars: 3 }) }, 10, "maxNameScalars")
+        F.error("limit", () => { XML.parse("<r a='😀😀x'/>", { maxAttributeScalars: 2 }) }, 8, "maxAttributeScalars")
+        F.error("limit", () => { XML.parse("<r a='&#65;&amp;&lt;'/>", { maxAttributeScalars: 2 }) }, 19, "maxAttributeScalars")
+        true
+    }),
+    Test("writer output budgets signal the first crossing within one contribution", () => {
+        start: { kind: "startElement"; name: { namespaceURI: null; localName: F.repeat("n", 10); prefix: null }; attributes: []; namespaceDeclarations: [] }
+        cross: (options, expected) => {
+            chunks: 0; writer: XML.eventWriter((text) => { chunks = chunks + 1 }, options)
+            F.error("limit", () => { writer.feed(start) }, null, expected)
+            Assertions.require(chunks == 0)
+        }
+        cross({ maxDocumentScalars: 5 }, "maxDocumentScalars")
+        cross({ maxTokenScalars: 5 }, "maxTokenScalars")
+        cross({ maxDocumentScalars: 5; maxTokenScalars: 5 }, "maxDocumentScalars")
+        cross({ maxDocumentScalars: 5; maxTokenScalars: 4 }, "maxTokenScalars")
+        cross({ maxDocumentScalars: 4; maxTokenScalars: 5 }, "maxDocumentScalars")
+        cross({ maxDocumentScalars: 1; maxTokenScalars: 1 }, "maxDocumentScalars")
+        cross({ maxDocumentScalars: 11 }, "maxDocumentScalars")
+        cross({ maxTokenScalars: 11 }, "maxTokenScalars")
+        XML.eventWriter((text) => null, { maxDocumentScalars: 12; maxTokenScalars: 12 }).feed(start)
+        for(item in [{ document: 10; expected: "maxDocumentScalars" }, { document: 13; expected: "maxTokenScalars" }]) {
+            seen: 0; writer: XML.eventWriter((text) => { seen = seen + 1 }, { maxDocumentScalars: item.document; maxTokenScalars: 6 })
+            writer.feed({ kind: "processingInstruction"; target: "p"; data: "" })
+            F.error("limit", () => { writer.feed(start) }, null, item.expected)
+            Assertions.require(seen == 1)
+        }
+        opening: F.collect("<r/>", [])[0]
+        early: XML.eventWriter((text) => null, { maxDocumentScalars: 4 }); early.feed(opening)
+        F.error("limit", () => { early.feed({ kind: "text"; value: "ab\u{1}cd" }) }, null, "maxDocumentScalars")
+        late: XML.eventWriter((text) => null, { maxDocumentScalars: 6 }); late.feed(opening)
+        F.error("syntax", () => { late.feed({ kind: "text"; value: "ab\u{1}cd" }) })
+        tokenWriter: XML.eventWriter((text) => null, { maxTokenScalars: 4; maxNameScalars: 2 }); tokenWriter.feed(opening)
+        F.error("limit", () => { tokenWriter.feed({ kind: "text"; value: "a&" }) }, null, "maxTokenScalars")
+        nameWriter: XML.eventWriter((text) => null, { maxNameScalars: 2 }); nameWriter.feed(opening)
+        F.error("limit", () => { nameWriter.feed({ kind: "text"; value: "a&" }) }, null, "maxNameScalars")
+        true
     })
 ]
 tests.freeze()

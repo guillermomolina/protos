@@ -132,6 +132,54 @@ tests: [
         Assertions.signals(Cancelled, () => { running.value() })
         F.error("lifecycle", () => { parser.finish() })
         true
+    }),
+    Test("callback failure after a complete text block keeps exact identity and prefix", () => {
+        original: Error {}
+        seen: []
+        parser: XML.eventParser((event) => {
+            seen = Array(...seen, event)
+            if(event.kind == "text") { original.signal() }
+        })
+        failure: Assertions.signals(Error, () => { parser.feed("<r>".concat(F.repeat("x", 5000), "</r>")) })
+        Assertions.require(failure === original)
+        Assertions.require(seen.size() == 2); Assertions.require(seen[1].value.size() == 4096)
+        F.error("lifecycle", () => { parser.feed("") })
+        F.error("lifecycle", () => { parser.finish() })
+        true
+    }),
+    Test("suspension inside a block callback resumes the same feed without replay", () => {
+        source: "<r>".concat(F.repeat("😀", 9000), "</r>")
+        seen: []; parser: null; resumed: 0
+        parser = XML.eventParser((event) => {
+            seen = Array(...seen, event)
+            if(event.kind == "text") {
+                F.error("lifecycle", () => { parser.feed("x") })
+                dependency: Future.all().then((values) => {
+                    F.error("lifecycle", () => { parser.finish() }); 7
+                })
+                Assertions.require(dependency.value() == 7)
+                resumed = resumed + 1
+            }
+        })
+        running: (() => { parser.feed(source); parser.finish(); true }).future()
+        Assertions.require(running.value() === true)
+        Assertions.require(resumed == 3)
+        Assertions.require(F.equal(seen, F.collect(source, [])))
+        true
+    }),
+    Test("writer failures after partial internal rendering deliver nothing", () => {
+        count: 0
+        bounded: XML.eventWriter((text) => { count = count + 1 }, { maxDocumentScalars: 1000 })
+        bounded.feed(F.collect("<r/>", [])[0])
+        F.error("limit", () => { bounded.feed({ kind: "text"; value: F.repeat("x", 2000) }) }, null, "maxDocumentScalars")
+        Assertions.require(count == 1)
+        F.error("lifecycle", () => { bounded.finish() })
+        invalid: XML.eventWriter((text) => { count = count + 1 })
+        invalid.feed(F.collect("<r/>", [])[0])
+        F.error("syntax", () => { invalid.feed({ kind: "text"; value: F.repeat("y", 3000).concat("\u{0}") }) })
+        Assertions.require(count == 2)
+        F.error("lifecycle", () => { invalid.feed({ kind: "text"; value: "z" }) })
+        true
     })
 ]
 tests.freeze()

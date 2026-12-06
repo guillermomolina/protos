@@ -16,17 +16,46 @@
 //! Bounded per-event lexical output; internal UTF-8 bytes never count as scalars.
 Builders: import("./Builders.protos")
 create: (errors, characters, limits) => {
+    // Replacement spellings are ASCII, so their octet and scalar counts agree.
+    ampBytes: Encoding.UTF8.encode("&amp;")
+    ltBytes: Encoding.UTF8.encode("&lt;")
+    gtBytes: Encoding.UTF8.encode("&gt;")
+    crBytes: Encoding.UTF8.encode("&#xD;")
+    quotBytes: Encoding.UTF8.encode("&quot;")
+    tabBytes: Encoding.UTF8.encode("&#x9;")
+    lfBytes: Encoding.UTF8.encode("&#xA;")
     {
         render: (event, bounds, produced, lexical) => {
             output: Builders.text()
             count: 0
             token: event.kind != "text"
-            append: (text) => {
-                for(character in text) {
-                    limits.check(bounds, "maxDocumentScalars", produced + count + 1, null)
-                    if(token) { limits.check(bounds, "maxTokenScalars", count + 1, null) }
-                    Builders.append(output, character); count = count + 1
+            // Admits one output scalar: document budget first, then token budget.
+            admit: () => {
+                limits.check(bounds, "maxDocumentScalars", produced + count + 1, null)
+                if(token) { limits.check(bounds, "maxTokenScalars", count + 1, null) }
+                count = count + 1
+            }
+            // Admits size scalars at once, signalling the budget that the
+            // scalar-by-scalar order would exceed first (document on a tie).
+            admitAll: (size) => {
+                if(size > 0) {
+                    documentExcess: bounds.slotValue("maxDocumentScalars") - produced - count + 1
+                    if(token) {
+                        tokenExcess: bounds.slotValue("maxTokenScalars") - count + 1
+                        if((tokenExcess < documentExcess) && (tokenExcess <= size)) {
+                            limits.check(bounds, "maxTokenScalars", count + tokenExcess, null)
+                        }
+                    }
+                    if(documentExcess <= size) {
+                        limits.check(bounds, "maxDocumentScalars", produced + count + documentExcess, null)
+                    }
+                    count = count + size
                 }
+            }
+            append: (text) => {
+                admitAll(text.size())
+                bytes: Encoding.UTF8.encode(text)
+                Builders.appendRange(output, bytes, 0, bytes.size())
             }
             name: (expanded) => {
                 spelling: lexical(expanded)
@@ -34,24 +63,39 @@ create: (errors, characters, limits) => {
                 append(spelling)
             }
             escaped: (text, attribute) => {
-                for(character in text) {
-                    c: characters.scalar(character)
+                bytes: Encoding.UTF8.encode(text)
+                limit: bytes.size()
+                i: 0
+                while(i < limit) {
+                    lead: bytes[i]
+                    c: lead
+                    step: 1
+                    if(lead >= 128) { c = characters.scalarAt(bytes, i); step = characters.width(lead) }
                     if(!characters.char(c)) { errors.syntax(null) }
-                    replacement: character
-                    if(c == 38) { replacement = "&amp;" }
-                    if(c == 60) { replacement = "&lt;" }
-                    if(c == 62) { replacement = "&gt;" }
-                    if(c == 13) { replacement = "&#xD;" }
-                    if(attribute && (c == 34)) { replacement = "&quot;" }
-                    if(attribute && (c == 9)) { replacement = "&#x9;" }
-                    if(attribute && (c == 10)) { replacement = "&#xA;" }
-                    if(replacement != character) {
-                        limits.check(bounds, "maxTokenScalars", replacement.size(), null)
-                        if((c == 38) || (c == 60) || (c == 62) || (attribute && (c == 34))) {
-                            limits.check(bounds, "maxNameScalars", replacement.size() - 2, null)
+                    replacement: null
+                    named: false
+                    if(c < 63) {
+                        if(c == 38) { replacement = ampBytes; named = true }
+                        if(c == 60) { replacement = ltBytes; named = true }
+                        if(c == 62) { replacement = gtBytes; named = true }
+                        if(c == 13) { replacement = crBytes }
+                        if(attribute) {
+                            if(c == 34) { replacement = quotBytes; named = true }
+                            if(c == 9) { replacement = tabBytes }
+                            if(c == 10) { replacement = lfBytes }
                         }
                     }
-                    append(replacement)
+                    if(replacement === null) {
+                        admit()
+                        Builders.appendRange(output, bytes, i, i + step)
+                    } else {
+                        size: replacement.size()
+                        limits.check(bounds, "maxTokenScalars", size, null)
+                        if(named) { limits.check(bounds, "maxNameScalars", size - 2, null) }
+                        admitAll(size)
+                        Builders.appendRange(output, replacement, 0, size)
+                    }
+                    i = i + step
                 }
             }
             kind: event.kind
@@ -78,11 +122,20 @@ create: (errors, characters, limits) => {
             if(kind == "endElement") { append("</"); name(event.name); append(">") }
             if(kind == "comment") {
                 append("<!--")
+                bytes: Encoding.UTF8.encode(event.value)
+                limit: bytes.size()
+                i: 0
                 previous: false
-                for(character in event.value) {
-                    c: characters.scalar(character)
+                while(i < limit) {
+                    lead: bytes[i]
+                    c: lead
+                    step: 1
+                    if(lead >= 128) { c = characters.scalarAt(bytes, i); step = characters.width(lead) }
                     if(!characters.char(c) || (c == 13) || (previous && (c == 45))) { errors.syntax(null) }
-                    append(character); previous = c == 45
+                    admit()
+                    Builders.appendRange(output, bytes, i, i + step)
+                    previous = c == 45
+                    i = i + step
                 }
                 if(previous) { errors.syntax(null) }
                 append("-->")
@@ -91,15 +144,24 @@ create: (errors, characters, limits) => {
                 if(!characters.ncName(event.target) || characters.reservedTarget(event.target)) { errors.syntax(null) }
                 limits.check(bounds, "maxNameScalars", event.target.size(), null)
                 append("<?"); append(event.target)
-                if(event.data.size() > 0) {
-                    if(characters.space(characters.scalar(event.data[0]))) { errors.syntax(null) }
+                bytes: Encoding.UTF8.encode(event.data)
+                limit: bytes.size()
+                if(limit > 0) {
+                    if(characters.space(characters.scalarAt(bytes, 0))) { errors.syntax(null) }
                     append(" ")
                 }
+                i: 0
                 previous: false
-                for(character in event.data) {
-                    c: characters.scalar(character)
+                while(i < limit) {
+                    lead: bytes[i]
+                    c: lead
+                    step: 1
+                    if(lead >= 128) { c = characters.scalarAt(bytes, i); step = characters.width(lead) }
                     if(!characters.char(c) || (c == 13) || (previous && (c == 62))) { errors.syntax(null) }
-                    append(character); previous = c == 63
+                    admit()
+                    Builders.appendRange(output, bytes, i, i + step)
+                    previous = c == 63
+                    i = i + step
                 }
                 append("?>")
             }

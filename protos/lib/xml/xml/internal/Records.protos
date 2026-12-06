@@ -15,6 +15,16 @@
 
 //! Frozen publication and exact local schema validation; no provenance registry.
 create: (errors, characters) => {
+    // Immutable field schemas, shared by every shape check.
+    nameFields: ["namespaceURI", "localName", "prefix"].freeze()
+    declarationFields: ["kind", "version", "encoding", "standalone"].freeze()
+    startFields: ["kind", "name", "attributes", "namespaceDeclarations"].freeze()
+    endFields: ["kind", "name"].freeze()
+    attributeFields: ["name", "value"].freeze()
+    namespaceFields: ["prefix", "namespaceURI"].freeze()
+    valueFields: ["kind", "value"].freeze()
+    instructionFields: ["kind", "target", "data"].freeze()
+    elementFields: ["kind", "name", "attributes", "namespaceDeclarations", "children"].freeze()
     shape: (record, fields) => {
         if(record.parent() !== Object) { errors.argument() }
         if(record.slotNames().size() != fields.size()) { errors.argument() }
@@ -31,14 +41,14 @@ create: (errors, characters) => {
     }
     array: (value) => { if(!Array.recognizes(value)) { errors.argument() }; value }
     name: (value) => {
-        shape(value, ["namespaceURI", "localName", "prefix"])
+        shape(value, nameFields)
         optionalString(value.namespaceURI)
         if(!characters.ncName(value.localName)) { errors.argument() }
         if((value.prefix !== null) && !characters.ncName(value.prefix)) { errors.argument() }
         value
     }
     declaration: (value) => {
-        shape(value, ["kind", "version", "encoding", "standalone"])
+        shape(value, declarationFields)
         if(discriminant(value) != "declaration") { errors.argument() }
         string(value.version)
         if(value.version != "1.0") { errors.unsupported(null) }
@@ -51,32 +61,32 @@ create: (errors, characters) => {
         handled: false
         if(kind == "declaration") { declaration(value); handled = true }
         if(kind == "startElement") {
-            shape(value, ["kind", "name", "attributes", "namespaceDeclarations"])
+            shape(value, startFields)
             name(value.name); array(value.attributes); array(value.namespaceDeclarations)
             for(attribute in value.attributes) {
-                shape(attribute, ["name", "value"]); name(attribute.name); string(attribute.value)
+                shape(attribute, attributeFields); name(attribute.name); string(attribute.value)
             }
             for(binding in value.namespaceDeclarations) {
-                shape(binding, ["prefix", "namespaceURI"])
+                shape(binding, namespaceFields)
                 if((binding.prefix !== null) && !characters.ncName(binding.prefix)) { errors.argument() }
                 optionalString(binding.namespaceURI)
             }
             handled = true
         }
-        if(kind == "endElement") { shape(value, ["kind", "name"]); name(value.name); handled = true }
+        if(kind == "endElement") { shape(value, endFields); name(value.name); handled = true }
         if((kind == "text") || (kind == "comment")) {
-            shape(value, ["kind", "value"]); string(value.value)
+            shape(value, valueFields); string(value.value)
             if((kind == "text") && (value.value.size() == 0)) { errors.argument() }
             handled = true
         }
         if(kind == "processingInstruction") {
-            shape(value, ["kind", "target", "data"]); string(value.target); string(value.data); handled = true
+            shape(value, instructionFields); string(value.target); string(value.data); handled = true
         }
         if(!handled) { errors.argument() }
         value
     }
     element: (value) => {
-        shape(value, ["kind", "name", "attributes", "namespaceDeclarations", "children"])
+        shape(value, elementFields)
         if(discriminant(value) != "element") { errors.argument() }
         name(value.name); array(value.attributes); array(value.namespaceDeclarations); array(value.children)
         event({ kind: "startElement"; name: value.name; attributes: value.attributes; namespaceDeclarations: value.namespaceDeclarations })

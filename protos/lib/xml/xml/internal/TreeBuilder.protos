@@ -23,8 +23,10 @@ create: (records) => {
             root: null; stack: null
             flush: () => {
                 if((stack !== null) && (stack.text !== null)) {
-                    Builders.push(stack.children, records.makeValue("text", Builders.string(stack.text)))
-                    stack.text = null
+                    content: stack.text
+                    if(stack.fragments !== null) { content = Builders.joinStrings(stack.fragments) }
+                    Builders.push(stack.children, records.makeValue("text", content))
+                    stack.text = null; stack.fragments = null
                 }
             }
             attach: (node) => {
@@ -38,13 +40,21 @@ create: (records) => {
                 accept: (event) => {
                     kind: event.kind
                     if(kind == "text") {
-                        if(stack.text === null) { stack.text = Builders.text() }
-                        Builders.append(stack.text, event.value)
+                        // Event Strings are immutable; consecutive blocks join once at flush.
+                        if(stack.text === null) {
+                            stack.text = event.value
+                        } else {
+                            if(stack.fragments === null) {
+                                stack.fragments = Builders.array()
+                                Builders.push(stack.fragments, stack.text)
+                            }
+                            Builders.push(stack.fragments, event.value)
+                        }
                     }
                     if(kind != "text") { flush() }
                     if(kind == "declaration") { declaration = event }
                     if(kind == "startElement") {
-                        stack = { start: event; children: Builders.array(); text: null; next: stack }
+                        stack = { start: event; children: Builders.array(); text: null; fragments: null; next: stack }
                     }
                     if(kind == "endElement") {
                         start: stack.start

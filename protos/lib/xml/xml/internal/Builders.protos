@@ -13,33 +13,147 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private geometric Array accumulation and BOM-preserving UTF-8 output.
+//! Private fixed-chunk Array accumulation and BOM-preserving UTF-8 output.
 
-array: () => { { chunks: Map(); highest: -1; size: 0; last: null } }
+capacity: 64
+
+// A fresh Array of count elements; Integer and Boolean seeds keep it homogeneous.
+sized: null
+sized = (count, value: null) => {
+    seed: null
+    if(Integer.recognizes(value) || (value === true) || (value === false)) { seed = value }
+    result: null
+    if(count == 0) {
+        result = Array()
+    } else {
+        if(count == 1) {
+            result = Array(seed)
+        } else {
+            half: sized(count.div(2), seed)
+            if((count % 2) == 1) {
+                result = Array(...half, ...half, seed)
+            } else {
+                result = Array(...half, ...half)
+            }
+        }
+    }
+    result
+}
+
+// The first element is held directly; the second materializes the first chunk.
+// Later chunks live in a Map created only when the second chunk is needed.
+array: () => { { size: 0; last: null; head: null; first: null; rest: null; active: null; index: 0; chunks: 0 } }
 
 push: (builder, value) => {
-    chunk: [value]
-    level: 0
-    while(builder.chunks.containsKey(level)) {
-        chunk = Array(...builder.chunks[level], ...chunk)
-        builder.chunks.remove(level)
-        level = level + 1
+    size: builder.size
+    if(size >= 2) {
+        index: builder.index
+        if(index == capacity) {
+            chunk: sized(capacity, value)
+            if(builder.chunks == 1) { builder.rest = Map() }
+            builder.rest[builder.chunks] = chunk
+            builder.chunks = builder.chunks + 1
+            builder.active = chunk
+            index = 0
+        }
+        builder.active[index] = value
+        builder.index = index + 1
+    } else {
+        if(size == 0) {
+            builder.head = value
+        } else {
+            chunk: sized(capacity, value)
+            chunk[0] = builder.head
+            chunk[1] = value
+            builder.first = chunk; builder.active = chunk; builder.index = 2; builder.chunks = 1
+        }
     }
-    builder.chunks[level] = chunk
-    if(level > builder.highest) { builder.highest = level }
-    builder.size = builder.size + 1
+    builder.size = size + 1
     builder.last = value
     value
 }
 
+chunkAt: (builder, number) => {
+    chunk: builder.first
+    if(number > 0) { chunk = builder.rest[number] }
+    chunk
+}
+
+populated: (builder, number) => {
+    limit: capacity
+    if(number == (builder.chunks - 1)) { limit = builder.index }
+    limit
+}
+
+// Copies each populated element once into a fresh exact-length Array.
 finish: (builder) => {
-    result: []
-    level: builder.highest
-    while(level >= 0) {
-        if(builder.chunks.containsKey(level)) {
-            result = Array(...result, ...builder.chunks[level])
+    size: builder.size
+    result: null
+    if(size == 0) {
+        result = Array()
+    } else {
+        if(size == 1) {
+            result = Array(builder.head)
+        } else {
+            result = sized(size, builder.head)
+            target: 0
+            number: 0
+            while(number < builder.chunks) {
+                chunk: chunkAt(builder, number)
+                limit: populated(builder, number)
+                i: 0
+                while(i < limit) { result[target] = chunk[i]; target = target + 1; i = i + 1 }
+                number = number + 1
+            }
         }
-        level = level - 1
+    }
+    result
+}
+
+// Balanced aggregate concatenation, at most one chunk of Strings per concat.
+combine: (parts) => {
+    level: parts
+    while(level.size() > 1) {
+        total: level.size()
+        groups: (total + capacity - 1).div(capacity)
+        next: sized(groups)
+        group: 0
+        while(group < groups) {
+            from: group * capacity
+            to: from + capacity
+            if(to > total) { to = total }
+            span: sized(to - from)
+            i: from
+            while(i < to) { span[i - from] = level[i]; i = i + 1 }
+            next[group] = "".concat(...span)
+            group = group + 1
+        }
+        level = next
+    }
+    level[0]
+}
+
+joinStrings: (fragments) => {
+    size: fragments.size
+    result: ""
+    if(size == 1) { result = fragments.head }
+    if(size > 1) {
+        level: sized(fragments.chunks)
+        number: 0
+        while(number < fragments.chunks) {
+            chunk: chunkAt(fragments, number)
+            limit: populated(fragments, number)
+            if(limit == capacity) {
+                level[number] = "".concat(...chunk)
+            } else {
+                part: sized(limit)
+                i: 0
+                while(i < limit) { part[i] = chunk[i]; i = i + 1 }
+                level[number] = "".concat(...part)
+            }
+            number = number + 1
+        }
+        result = combine(level)
     }
     result
 }
@@ -49,21 +163,24 @@ finish: (builder) => {
 text: () => { Encoding.UTF8.encode("\u{feff}") }
 
 scalar: (output, value) => {
-    if(value < 128) { output.add(value) }
-    if((value >= 128) && (value < 2048)) {
-        output.add(192 + value.div(64))
-        output.add(128 + value % 64)
-    }
-    if((value >= 2048) && (value < 65536)) {
-        output.add(224 + value.div(4096))
-        output.add(128 + value.div(64) % 64)
-        output.add(128 + value % 64)
-    }
-    if(value >= 65536) {
-        output.add(240 + value.div(262144))
-        output.add(128 + value.div(4096) % 64)
-        output.add(128 + value.div(64) % 64)
-        output.add(128 + value % 64)
+    if(value < 128) {
+        output.add(value)
+    } else {
+        if(value < 2048) {
+            output.add(192 + value.div(64))
+            output.add(128 + value % 64)
+        } else {
+            if(value < 65536) {
+                output.add(224 + value.div(4096))
+                output.add(128 + value.div(64) % 64)
+                output.add(128 + value % 64)
+            } else {
+                output.add(240 + value.div(262144))
+                output.add(128 + value.div(4096) % 64)
+                output.add(128 + value.div(64) % 64)
+                output.add(128 + value % 64)
+            }
+        }
     }
     output
 }
@@ -73,4 +190,27 @@ append: (output, value) => {
     output
 }
 
+appendRange: (output, bytes, first, last) => {
+    i: first
+    while(i < last) { output.add(bytes[i]); i = i + 1 }
+    output
+}
+
 string: (output) => { Encoding.UTF8.decode(output) }
+
+// Decodes octets [first, last) of a valid UTF-8 encoding, preserving U+FEFF.
+decodeRange: (bytes, first, last) => {
+    result: ""
+    if(first < last) {
+        leading: false
+        if((last - first) >= 3) {
+            leading = (bytes[first] == 239) && (bytes[first + 1] == 187) && (bytes[first + 2] == 191)
+        }
+        if((first == 0) && (last == bytes.size()) && !leading) {
+            result = Encoding.UTF8.decode(bytes)
+        } else {
+            result = string(appendRange(text(), bytes, first, last))
+        }
+    }
+    result
+}
