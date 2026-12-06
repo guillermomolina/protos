@@ -284,6 +284,63 @@ tests: [
         require(value.name == "k")
         null
     }),
+    Test("complete records preserve every family at exact structural budgets", () => {
+        plain: Support.root(everyKind)
+        shape: Support.measure(plain)
+        require(Support.checkTree(plain, everyKind.size()) == shape.records)
+        bounded: Support.fits(everyKind, shape.records, shape.depth)
+        Support.sameTree(plain, bounded)
+        retained: Parser.parse(everyKind, retainSource: true,
+            maxRecords: shape.records, maxDepth: shape.depth)
+        Support.sameTree(plain, retained.root)
+        Support.exceeds(everyKind, "maxRecords", shape.records - 1,
+            shape.records - 1, shape.depth)
+        Support.exceeds(everyKind, "maxDepth", shape.depth - 1,
+            shape.records, shape.depth - 1)
+        null
+    }),
+    Test("every complete record remains mutable and independently allocated", () => {
+        first: Support.root(everyKind)
+        second: Support.root(everyKind)
+        pending: Map()
+        pending[0] = first
+        count: 1
+        visited: 0
+        while(count > 0) {
+            count = count - 1
+            node: pending[count]
+            visited = visited + 1
+            kind: node.kind
+            node.kind = "changed"
+            require(node.kind == "changed")
+            node.kind = kind
+            for(entry in Support.schema[kind]) {
+                value: node.slotValue(entry[0])
+                role: entry[1]
+                if((role == "node") || ((role == "optional") && (value !== null))) {
+                    pending[count] = value
+                    count = count + 1
+                }
+                if(role == "nodes") {
+                    for(child in value) {
+                        pending[count] = child
+                        count = count + 1
+                    }
+                }
+            }
+        }
+        require(visited == Support.measure(second).records)
+        Support.sameTree(first, second)
+        repeated: Support.root("x.y; x.y")
+        left: repeated.expressions[0]
+        right: repeated.expressions[1]
+        require(left !== right)
+        require(left.receiver !== right.receiver)
+        require(left.nameSpan !== right.nameSpan)
+        left.nameSpan.start = 99
+        require(right.nameSpan.start == 7)
+        null
+    }),
     Test("executable-looking source is only recognized", () => {
         source: "fail()\nimport(\"std:io\")\nprocess.exit(1)\nx = Error().signal()\nAssertions.require(false)\n"
         program: Support.root(source)
