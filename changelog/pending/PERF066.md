@@ -1,0 +1,1 @@
+- Retain the current private source ArrayBuilder chunk and append position between sequential writes, preserving fixed-capacity chunks and fresh, exact-length materializations.

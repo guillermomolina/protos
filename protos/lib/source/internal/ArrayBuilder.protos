@@ -18,7 +18,8 @@
 //! Core Arrays have a fixed indexed length, so values are kept in bounded
 //! fixed-capacity Array chunks addressed by chunk index; a chunk is allocated
 //! only when the previous one is full, and no prefix is ever copied again.
-//! Indexed access resolves the chunk by quotient and the slot by remainder.
+//! Indexed access resolves the chunk by quotient and the slot by remainder;
+//! sequential appends retain the current chunk and its next free slot.
 //! `toArray()` allocates one fresh exact-length Array and copies only the
 //! populated elements, so unused capacity and the internal storage never
 //! escape.
@@ -46,6 +47,9 @@ emptyChunk.freeze()
 create: () => {
     chunks: Map()
     count: 0
+    // CHUNK means that the append chunk is absent or full.
+    current: null
+    slot: CHUNK
 
     requireIndex: (index) => {
         (Integer.recognizes(index) && (index >= 0) && (index < count)).ifFalse(() => {
@@ -56,11 +60,13 @@ create: () => {
 
     builder: {
         add: (value) => {
-            slot: count % CHUNK
-            if(slot == 0) {
-                chunks[count.div(CHUNK)] = Array(...emptyChunk)
+            if(slot == CHUNK) {
+                current = Array(...emptyChunk)
+                chunks[count.div(CHUNK)] = current
+                slot = 0
             }
-            chunks[count.div(CHUNK)][slot] = value
+            current[slot] = value
+            slot = slot + 1
             count = count + 1
             null
         }
@@ -86,10 +92,10 @@ create: () => {
             chunkIndex: 0
             while(index < count) {
                 chunk: chunks[chunkIndex]
-                slot: 0
-                while((slot < CHUNK) && (index < count)) {
-                    result[index] = chunk[slot]
-                    slot = slot + 1
+                within: 0
+                while((within < CHUNK) && (index < count)) {
+                    result[index] = chunk[within]
+                    within = within + 1
                     index = index + 1
                 }
                 chunkIndex = chunkIndex + 1
