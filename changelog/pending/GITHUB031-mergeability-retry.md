@@ -1,0 +1,1 @@
+- Retry transient UNKNOWN mergeability states before automatic PR rebase.
