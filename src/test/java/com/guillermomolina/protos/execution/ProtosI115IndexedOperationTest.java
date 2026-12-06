@@ -17,13 +17,19 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.oracle.truffle.api.bytecode.BytecodeTier;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.Value;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -36,6 +42,99 @@ import org.junit.jupiter.api.Test;
 final class ProtosI115IndexedOperationTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final Path OUTPUT = Path.of("target", "i115-indexed-operations");
+
+    @Test
+    void cellLocalSubscriptAlternatesExactIndicesAndRetainsCompiledStoragePaths() {
+        // Actual Graal compilation is an explicit audit, like the existing graph tests.
+        boolean compile = Boolean.getBoolean("protos.indexed.compilationRegression");
+        ByteArrayOutputStream trace = new ByteArrayOutputStream();
+        Engine.Builder builder = Engine.newBuilder(ProtosLanguage.ID);
+        if (compile) {
+            builder.allowExperimentalOptions(true)
+                    .option("engine.CompileImmediately", "true")
+                    .option("engine.BackgroundCompilation", "false")
+                    .option("engine.CompilationFailureAction", "Throw")
+                    .option("engine.TraceCompilation", "true")
+                    .logHandler(trace);
+        }
+        try (Engine engine = builder.build();
+                Context context = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                        .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
+            context.eval(ProtosLanguage.ID, """
+                    read: (source, key) => {
+                        values: source
+                        keep: () => values
+                        index: key
+                        values[index]
+                    }
+                    longs: [10, 20]
+                    doubles: [1.5, 2.5]
+                    booleans: [true, false]
+                    marker: {}
+                    objects: [marker, "x"]
+                    bytes: Encoding.UTF8.encode("AB")
+                    text: "A😀"
+                    identity: { at: (key) => key }
+                    large: 9223372036854775808
+                    run: () => {
+                        ok: true
+                        round: 0
+                        while(round < 4) {
+                            ok = ok && (read(longs, 1) == 20)
+                            ok = ok && (read(identity, marker) === marker)
+                            ok = ok && (read(doubles, 0) === 1.5)
+                            ok = ok && (read(identity, large) === large)
+                            ok = ok && (read(booleans, 1) === false)
+                            ok = ok && (read(identity, null) === null)
+                            ok = ok && (read(objects, 0) === marker)
+                            ok = ok && (read(identity, "key") === "key")
+                            ok = ok && (read(bytes, 1) == 66)
+                            ok = ok && (read(identity, 1 / 2) === (1 / 2))
+                            ok = ok && (read(text, 1) === "😀")
+                            ok = ok && (read(identity, 0.5) === 0.5)
+                            ok = ok && (read(longs, 0) == 10)
+                            round = round + 1
+                        }
+                        [-1, 2, 1.0, "x", large, marker, null, true].each((invalid) => {
+                            ok = ok && Error.handle(() => { read(longs, invalid); false }, (caught) => true)
+                            ok = ok && (read(longs, 1) == 20)
+                        })
+                        mutable: Array(4, 5)
+                        ok = ok && (read(mutable, 1) == 5)
+                        mutable.at: (key) => key
+                        ok = ok && (read(mutable, marker) === marker)
+                        mutable.at = (key) => key + 100
+                        ok && (read(mutable, 1) == 101) && (read(longs, 1) == 20)
+                    }
+                    0
+                    """);
+            Value run = context.getBindings(ProtosLanguage.ID).getMember("run");
+            ProtosBytecodeRootNode root;
+            context.enter();
+            try {
+                ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
+                        ProtosLanguageContext.current().embeddedProcessOrNull()
+                                .selectedModuleContext().orElseThrow().readLocalSlot("read").orElseThrow());
+                root = closure.executionPlan().orElseThrow().bytecodeActivationRootForTesting();
+            } finally {
+                context.leave();
+            }
+            for (int invocation = 0; invocation < 3; invocation++) {
+                assertTrue(run.execute().asBoolean());
+            }
+            assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
+            assertEquals(1L, names(root).stream()
+                    .filter(name -> name.startsWith("c.BinarySubscriptCellLocal")).count());
+            if (compile) {
+                String output = trace.toString(StandardCharsets.UTF_8);
+                assertTrue(output.lines().anyMatch(line ->
+                                line.contains("opt done") && line.contains(root.toString())),
+                        "The captured-receiver indexed root must actually compile: " + output);
+                assertTrue(run.execute().asBoolean());
+            }
+        }
+    }
+
     @Test
     void stringScalarReadsLengthsAndEqualityAcrossSharedSites() {
         assertTrue(evalBoolean("""
