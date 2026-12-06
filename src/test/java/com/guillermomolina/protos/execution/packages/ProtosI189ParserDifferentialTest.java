@@ -226,6 +226,13 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
     }
 
     @Test
+    void privateParserCursorContracts() throws Exception {
+        List<String> lines = run(Path.of("protos"), "SourceWhitebox.protos", List.of("parser-cursor"))
+                .requireCompleted().lines();
+        assertEquals(List.of("PASS parser-cursor contracts"), lines);
+    }
+
+    @Test
     void boundedFrontendSourcesMatchTheJavaParser() throws Exception {
         List<Path> paths = List.of(SOURCE_LIBRARY.resolve("lexer/module.protos"),
                 SOURCE_LIBRARY.resolve("highlight/module.protos"),

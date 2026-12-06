@@ -1,0 +1,139 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Private component declarations executed through SourceWhitebox by the existing
+// JUnit hosted harness, never by production TestPlan discovery.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Lexer: import("std:source/lexer")
+Cursor: import("../../../../lib/source/internal/ParserCursor.protos")
+Builder: import("../../../../lib/source/internal/ArrayBuilder.protos")
+
+cursorFor: (source) => {
+    Cursor.create(Lexer.lex(source).pieces)
+}
+
+tests: [
+    Test("every advance synchronizes the current token kind word and position", () => {
+        pieces: Lexer.lex("// lead\n\nreturn /* gap */ this.a(\n...args\n)\n\n").pieces
+        collected: Builder.create()
+        for(piece in pieces) {
+            if(!Cursor.isTrivia(piece.kind)) {
+                collected.add(piece)
+            }
+        }
+        expected: collected.toArray()
+        cursor: Cursor.create(pieces)
+        index: 0
+        while(index < expected.size()) {
+            token: expected[index]
+            Assertions.require((cursor.position() == index) && (cursor.current() === token))
+            Assertions.require(cursor.at(token.kind) && (cursor.kindAt(index) == token.kind))
+            Assertions.require(cursor.lexemeAt(index) == token.lexeme)
+            Assertions.require(!cursor.at("NOT_A_KIND") && !cursor.atWord("__not_current__"))
+            if(token.kind == "IDENTIFIER") {
+                Assertions.require(cursor.atWord(token.lexeme))
+            } else {
+                Assertions.require(!cursor.atWord(token.lexeme))
+            }
+            following: "EOF"
+            if((index + 1) < expected.size()) {
+                following = expected[index + 1].kind
+            }
+            Assertions.require(cursor.nextAt(following))
+            Assertions.require((cursor.kindAt(-1) == "EOF") && (cursor.kindAt(expected.size()) == "EOF"))
+            Assertions.require((cursor.position() == index) && (cursor.current() === token))
+            Assertions.require(cursor.advance() === token)
+            index = index + 1
+        }
+        eof: expected[expected.size() - 1]
+        Assertions.require((cursor.position() == (expected.size() - 1)) && (cursor.current() === eof))
+        Assertions.require((cursor.advance() === eof) && cursor.at("EOF"))
+        cursor.skipNewlines()
+        Assertions.require(cursor.current() === eof)
+        null
+    }),
+    Test("newline skipping and empty input retain synchronized EOF", () => {
+        pieces: Lexer.lex("\n\r\nif\n\n(x)\r\n").pieces
+        cursor: Cursor.create(pieces)
+        cursor.skipNewlines()
+        Assertions.require((cursor.position() == 2) && (cursor.current() === pieces[2]) && cursor.atWord("if"))
+        cursor.advance()
+        Assertions.require(cursor.at("NEWLINE"))
+        cursor.skipNewlines()
+        Assertions.require((cursor.position() == 5) && (cursor.current() === pieces[5]) && cursor.at("LPAREN"))
+        cursor.advance()
+        token: cursor.current()
+        cursor.skipNewlines()
+        Assertions.require((cursor.position() == 6) && (cursor.current() === token) && cursor.atWord("x"))
+        while(!cursor.at("EOF")) {
+            cursor.advance()
+            cursor.skipNewlines()
+            Assertions.require(cursor.at(cursor.kindAt(cursor.position())))
+        }
+        eof: cursor.current()
+        cursor.skipNewlines()
+        Assertions.require((cursor.advance() === eof) && (cursor.current() === eof))
+        empty: cursorFor("")
+        eof = empty.current()
+        empty.skipNewlines()
+        Assertions.require((empty.position() == 0) && empty.at("EOF") && !empty.atWord("return"))
+        Assertions.require((empty.advance() === eof) && (empty.current() === eof) && empty.nextAt("EOF"))
+        null
+    }),
+    Test("single header lookahead preserves nested spread and malformed groups", () => {
+        for(example in [["(x){}", true], ["(f(a,b)){}", true], ["(f(...args)){}", true],
+                ["((x)) { y }", true], ["(a,b){}", false], ["(...args){}", false],
+                ["(){}", false], ["(x)", false], ["(x)\n{}", false], ["(x", false],
+                ["([x)]{}", false], ["{}", false]]) {
+            cursor: cursorFor(example[0])
+            token: cursor.current()
+            Assertions.require(cursor.singleHeaderAhead() === example[1])
+            Assertions.require((cursor.position() == 0) && (cursor.current() === token) && cursor.at(token.kind))
+            cursor.advance()
+            Assertions.require(cursor.at(cursor.kindAt(cursor.position())))
+        }
+        null
+    }),
+    Test("contextual and trailing closure lookahead stays synchronized after movement", () => {
+        parameters: cursorFor("(a, ...rest) => 0")
+        Assertions.require(parameters.closureParametersAhead())
+        parameters.advance()
+        Assertions.require(parameters.atWord("a") && !parameters.closureParametersAhead())
+        generic: cursorFor("(item in f(a,b)) {}")
+        Assertions.require(generic.genericForAhead() && !generic.numericForAhead())
+        Assertions.require(!cursorFor("(item in values)\n{}").genericForAhead())
+        numeric: cursorFor("(i, 0, f(a,b), 1) {}")
+        Assertions.require(numeric.numericForAhead() && !numeric.genericForAhead())
+        Assertions.require(!cursorFor("(i, 0, 10, ...step) {}").numericForAhead())
+        targets: cursorFor("(a,b): values")
+        Assertions.require(targets.multipleTargetsAhead())
+        targets.advance()
+        Assertions.require(targets.atWord("a") && !targets.multipleTargetsAhead())
+        until: cursorFor("{ x } until(condition)")
+        Assertions.require(until.untilAhead())
+        until.advance()
+        Assertions.require(until.atWord("x") && !until.untilAhead())
+        returning: cursorFor("return x")
+        Assertions.require(returning.atWord("return") && returning.returnAhead())
+        returning.advance()
+        Assertions.require(returning.atWord("x") && !returning.returnAhead())
+        Assertions.require(!cursorFor("return\nx").returnAhead())
+        Assertions.require(cursorFor("return () => 1").returnAhead())
+        Assertions.require(!cursorFor("return.field = 1").returnAhead())
+        null
+    })
+]
+tests.freeze()
