@@ -40,6 +40,7 @@ import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.oracle.truffle.api.CallTarget;
@@ -1681,6 +1682,115 @@ final class ProtosI115BDeferredCallerTest {
         }
     }
 
+
+    @Test
+    void perf049IndirectSuspensionKeepsEachCapturedReturnHome() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+                ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                ProtosActivation module =
+                        prelude.newModuleActivation(
+                                new ProtosActorModuleState(),
+                                null,
+                                prelude.newExecutionContext(),
+                                domain);
+
+                StringBuilder definitions = new StringBuilder("""
+                        callOne: (f, value) => { f(value) }
+                        owner: (future) => {
+                            callOne((ignored) => {
+                                result: future.value()
+                                ^result
+                            }, 0)
+                            0
+                        }
+                        """);
+
+                for (int index = 0; index < PAST_CACHE_LIMITS; index++) {
+                    definitions.append("warm")
+                            .append(index)
+                            .append(": (value) => { value + ")
+                            .append(index)
+                            .append(" }\n");
+                }
+
+                evaluate(
+                        definitions.toString(),
+                        "perf049-indirect-suspend-define.protos",
+                        module);
+                enterCachedTier("callOne", module);
+
+                for (int round = 0; round < 2; round++) {
+                    for (int index = 0; index < PAST_CACHE_LIMITS; index++) {
+                        assertInteger(
+                                index + 10L,
+                                evaluate(
+                                        "callOne(warm" + index + ", 10)\n",
+                                        "perf049-indirect-suspend-warm.protos",
+                                        module));
+                    }
+                }
+
+                ProtosBytecodeRootNode dispatcher =
+                        functionRoot("callOne", module);
+                assertTrue(
+                        hasIndirectEntry(dispatcher, "CallUnaryMethod"),
+                        "the suspension fixture must enter the indirect route");
+
+                ProtosClosureValue owner = closure("owner", module);
+
+                ProtosFutureValue first =
+                        new ProtosFutureValue(prelude.futurePrototype(), domain);
+                ProtosFutureValue second =
+                        new ProtosFutureValue(prelude.futurePrototype(), domain);
+
+                ProtosTask taskA =
+                        suspendedOwner(domain, module, owner, first);
+                ProtosTask taskB =
+                        suspendedOwner(domain, module, owner, second);
+
+                assertEquals(ProtosTask.State.SUSPENDED, taskA.state());
+                assertEquals(ProtosTask.State.SUSPENDED, taskB.state());
+                assertTrue(hasIndirectEntry(dispatcher, "CallUnaryMethod"));
+
+                ProtosObjectValue resolvedA =
+                        new ProtosObjectValue(ProtosObjectValue.rootObject());
+                ProtosObjectValue resolvedB =
+                        new ProtosObjectValue(ProtosObjectValue.rootObject());
+
+                assertTrue(second.resolve(resolvedB, module));
+                assertTrue(domain.dispatchOne());
+                assertEquals(
+                        ProtosTask.State.COMPLETED,
+                        taskB.state(),
+                        () -> "failure=" + taskB.failure());
+                assertSame(resolvedB, taskB.result().orElseThrow());
+                assertEquals(ProtosTask.State.SUSPENDED, taskA.state());
+
+                assertTrue(first.resolve(resolvedA, module));
+                assertTrue(domain.dispatchOne());
+                assertEquals(
+                        ProtosTask.State.COMPLETED,
+                        taskA.state(),
+                        () -> "failure=" + taskA.failure());
+                assertSame(resolvedA, taskA.result().orElseThrow());
+
+                assertTrue(hasIndirectEntry(dispatcher, "CallUnaryMethod"));
+                assertInteger(
+                        17,
+                        evaluate(
+                                "callOne(warm7, 10)\n",
+                                "perf049-indirect-suspend-recovered.protos",
+                                module));
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
     private static ProtosTask suspendedOwner(
             ProtosActorExecutionDomain domain,
             ProtosActivation module,
@@ -2445,6 +2555,21 @@ final class ProtosI115BDeferredCallerTest {
                         assertInteger(2, outcome);
                         assertSame(home, arguments[4], "the exact captured home");
                         assertTrue(home.isActive(), "the callee never closes the owner's home");
+                        // Framed entry of the same captured route.
+                        assertInstanceOf(ProtosBytecodeRootNodeGen.class, root);
+                        Object[] framedArguments = ProtosFrameArguments.functionCallArguments(
+                                new Object[] {supplied.get(1)});
+                        Object framedOutcome = ProtosFunctionCallDispatchers.invokeCapturedHome(
+                                frame, null,
+                                ProtosFunctionCallDispatchersFactory.PrepareInvocationTaskNodeGen.getUncached(),
+                                com.oracle.truffle.api.profiles.InlinedConditionProfile.getUncached(),
+                                com.oracle.truffle.api.nodes.DirectCallNode.create(target),
+                                root, callee, framedArguments, activation);
+                        assertFalse(ProtosTailCallContinuation.isSuspended(framedOutcome));
+                        assertInteger(2, framedOutcome);
+                        assertSame(home, framedArguments[4], "the exact captured home");
+                        assertSame(activation, framedArguments[3], "exact explicit caller");
+                        assertTrue(home.isActive(), "the framed callee never closes the owner's home");
                         captured.add(home);
                         return ProtosNullValue.INSTANCE;
                     }));
@@ -2485,6 +2610,192 @@ final class ProtosI115BDeferredCallerTest {
                 assertTrue(home.isMaterialized());
                 assertFalse(home.isActive(), "the owner closed its home");
             }
+            assertInstanceOf(ProtosBytecodeRootNodeGen.class, ownerRoot);
+            List<ProtosReturnHome> framedHomes = new ArrayList<>();
+            for (int round = 0; round < 3; round++) {
+                Object supplied = round == 0 ? SUPPLIED : (Object) (round * 1000L);
+                Object[] owned = ProtosFrameArguments.functionCallArguments(new Object[] {supplied});
+                Object ownedOutcome = ProtosFunctionCallDispatchersFactory.FunctionDirectInvokeNodeGen
+                        .getUncached()
+                        .execute(frame, null,
+                                com.oracle.truffle.api.nodes.DirectCallNode.create(ownerTarget),
+                                ownerRoot, owner, owned, caller);
+                if (round == 0) {
+                    assertSame(SUPPLIED, ownedOutcome, "the framed owned home consumed its ^");
+                } else {
+                    assertInteger(round * 1000L, ownedOutcome);
+                }
+                assertSame(caller, owned[3], "exact explicit caller");
+                ProtosReturnHome home = assertInstanceOf(ProtosReturnHome.class, owned[4]);
+                assertTrue(home.isMaterialized());
+                assertFalse(home.isActive(), "the owner closed its home");
+                for (ProtosReturnHome earlier : framedHomes) {
+                    assertNotSame(earlier, home, "independent invocations own fresh homes");
+                }
+                framedHomes.add(home);
+            }
+        });
+    }
+
+    /**
+     * Native Closures reach one guest function site and one guest method
+     * site with more distinct builtin bodies than the builtin caches admit.
+     * Every invocation keeps its exact result, its argument and its role:
+     * only the method invocation observes the holder as its receiver.
+     */
+    @Test
+    void builtinFunctionAndMethodSitesStayExactPastTheBuiltinCaches() throws Exception {
+        withCore(module -> {
+            int bodies = 6;
+            List<ProtosObjectValue> results = new ArrayList<>();
+            List<Object> receivers = new ArrayList<>();
+            StringBuilder holders = new StringBuilder();
+            for (int index = 0; index < bodies; index++) {
+                final long expectedArgument = index;
+                ProtosObjectValue result = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                results.add(result);
+                module.context().createLocalSlot("native" + index, ProtosClosureValue.nativeClosure(
+                        (activation, supplied) -> {
+                            assertEquals(1, supplied.size());
+                            assertInteger(expectedArgument, supplied.get(0));
+                            receivers.add(activation.receiver());
+                            return result;
+                        }));
+                holders.append("holder").append(index)
+                        .append(": { probe: native").append(index).append(" }\n");
+            }
+            evaluate("""
+                    callFunction: (f, value) => { f(value) }
+                    callMethod: (o, value) => { o.probe(value) }
+                    """ + holders, "perf049-builtin-define.protos", module);
+            enterCachedTier("callFunction", module);
+            enterCachedTier("callMethod", module);
+            for (int round = 0; round < 2; round++) {
+                for (int index = 0; index < bodies; index++) {
+                    ProtosObjectValue holder = assertInstanceOf(ProtosObjectValue.class,
+                            module.context().readLocalSlot("holder" + index).orElseThrow());
+                    receivers.clear();
+                    assertSame(results.get(index), evaluate(
+                            "callFunction(native" + index + ", " + index + ")\n",
+                            "perf049-builtin-function.protos", module));
+                    assertEquals(1, receivers.size());
+                    assertNotSame(holder, receivers.get(0), "a function call has no holder receiver");
+                    receivers.clear();
+                    assertSame(results.get(index), evaluate(
+                            "callMethod(holder" + index + ", " + index + ")\n",
+                            "perf049-builtin-method.protos", module));
+                    assertEquals(1, receivers.size());
+                    assertSame(holder, receivers.get(0), "a method call binds its exact receiver");
+                    if (round == 0 && index == 1) {
+                        List<RootCallTarget> direct = siteTargets(functionRoot("callFunction", module));
+                        assertFalse(direct.isEmpty(), "the builtin cache entered directly");
+                        for (RootCallTarget target : direct) {
+                            assertInstanceOf(ProtosBuiltinCallRootNode.class, target.getRootNode());
+                        }
+                    }
+                }
+            }
+            assertTrue(hasIndirectEntry(
+                            functionRoot("callFunction", module), "CallUnaryMethod"),
+                    "the builtin function site went past its direct cache");
+            assertTrue(hasIndirectEntry(
+                            functionRoot("callMethod", module), "CallBinaryMethod"),
+                    "the builtin method site went past its direct cache");
+        });
+    }
+
+    /**
+     * One guest function site and one guest method site see more distinct
+     * source definitions than the identity and shared-target caches admit,
+     * and keep entering them afterwards: lexical captures, captured and
+     * fresh ReturnHomes, ordinary errors, a newly demanded caller
+     * Activation and a redefined method slot all stay exact.
+     */
+    @Test
+    void indirectSourceInvocationsStayExactPastTheDirectCaches() throws Exception {
+        withCore(module -> {
+            StringBuilder define = new StringBuilder("""
+                    callOne: (f, value) => { f(value) }
+                    sendOne: (o, value) => { o.run(value) }
+                    capturedOwner: (seed) => {
+                        escape: (value) => { ^(seed + value) }
+                        callOne(escape, 1)
+                        0
+                    }
+                    ownedEscape: (value) => {
+                        escape: () => { ^value }
+                        escape()
+                        0
+                    }
+                    failing: (value) => { value.noSuchMessageForThisTest() }
+                    """);
+            for (int index = 0; index < PAST_CACHE_LIMITS; index++) {
+                define.append("make").append(index).append(": (k) => { (v) => { v + k + ")
+                        .append(index).append(" } }\n");
+                define.append("runner").append(index).append(": { run: (v) => { v * 2 + ")
+                        .append(index).append(" } }\n");
+            }
+            evaluate(define.toString(), "perf049-indirect-define.protos", module);
+            enterCachedTier("callOne", module);
+            enterCachedTier("sendOne", module);
+            for (int round = 0; round < 2; round++) {
+                for (int index = 0; index < PAST_CACHE_LIMITS; index++) {
+                    assertInteger(100L + 2 * index, evaluate(
+                            "callOne(make" + index + "(100), " + index + ")\n",
+                            "perf049-indirect-captures.protos", module));
+                    assertInteger(3L * index, evaluate(
+                            "sendOne(runner" + index + ", " + index + ")\n",
+                            "perf049-indirect-method.protos", module));
+                }
+            }
+            assertTrue(hasIndirectEntry(
+                            functionRoot("callOne", module), "CallUnaryMethod"),
+                    "the function site went past its direct caches");
+            assertTrue(hasIndirectEntry(
+                            functionRoot("sendOne", module), "CallBinaryMethod"),
+                    "the method site went past its direct caches");
+
+            for (int index = 0; index < PAST_CACHE_LIMITS; index++) {
+                assertInteger(200L + 2 * index, evaluate(
+                        "callOne(make" + index + "(200), " + index + ")\n",
+                        "perf049-indirect-after.protos", module));
+            }
+            // A captured home crosses the indirect intermediate call; only its owner consumes it.
+            for (long seed = 10; seed <= 30; seed += 10) {
+                assertInteger(seed + 1, evaluate(
+                        "capturedOwner(" + seed + ")\n", "perf049-indirect-captured.protos", module));
+            }
+            // A fresh physical home per invocation, with the exact result identity.
+            for (int round = 0; round < 3; round++) {
+                ProtosObjectValue marker = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                module.context().createLocalSlot("marker" + round, marker);
+                assertSame(marker, evaluate(
+                        "callOne(ownedEscape, marker" + round + ")\n",
+                        "perf049-indirect-owned.protos", module));
+            }
+            // An ordinary guest error propagates through the indirect call.
+            ProtosSignalException failure = assertThrows(
+                    ProtosSignalException.class, () -> evaluate(
+                            "callOne(failing, 1)\n",
+                            "perf049-indirect-error.protos", module));
+            assertSame(
+                    evaluate("SlotNotFound\n", "perf049-error-category.protos", module),
+                    failure.error().parent().orElseThrow());
+            assertInteger(201, evaluate(
+                    "callOne(make0(200), 1)\n", "perf049-indirect-recovered.protos", module));
+            // The exact caller Activation is demanded after being unnecessary.
+            ProtosBytecodeRootNode inner = assertInstanceOf(ProtosBytecodeRootNode.class,
+                    directTarget(closure("make1(0)\n", module)).getRootNode());
+            inner.requestCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION);
+            assertTrue(inner.hasCallerNeed(ProtosBytecodeRootNode.NEEDS_EXACT_ACTIVATION));
+            assertInteger(306, evaluate(
+                    "callOne(make1(300), 5)\n", "perf049-indirect-demand.protos", module));
+            // A method slot redefined after its caches were populated.
+            evaluate("runner2.run = (v) => { v * 10 }\n", "perf049-indirect-redefine.protos", module);
+            assertInteger(70, evaluate(
+                    "sendOne(runner2, 7)\n", "perf049-indirect-redefined.protos", module));
+            assertInteger(17, evaluate(
+                    "sendOne(runner3, 7)\n", "perf049-indirect-unchanged.protos", module));
         });
     }
 
@@ -3408,6 +3719,65 @@ final class ProtosI115BDeferredCallerTest {
         }
         assertEquals(1, sites, "expected exactly one CallUnaryMethod site");
         return targets;
+    }
+
+    private static void assertLegalCallerPayload(Object payload) {
+        assertTrue(payload == null
+                        || payload instanceof ProtosPrelude
+                        || payload instanceof ProtosActivation,
+                () -> "illegal B5[3] payload: " + payload);
+    }
+
+    /** Whether the selected invocation operation owns an indirect call. */
+    private static boolean hasIndirectEntry(
+            ProtosBytecodeRootNode root,
+            String operationPrefix) throws Exception {
+        Node[] cachedNodes = (Node[]) field(root.getBytecodeNode(), "cachedNodes_");
+        java.util.Set<Object> seen =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        int sites = 0;
+        boolean indirect = false;
+        for (Node node : cachedNodes) {
+            if (node == null
+                    || !node.getClass().getSimpleName().startsWith(operationPrefix)) {
+                continue;
+            }
+            sites++;
+            indirect |= findIndirect(node, seen, 0);
+        }
+        assertEquals(1, sites, "expected exactly one " + operationPrefix + " site");
+        return indirect;
+    }
+
+    /* Walks only DSL-generated holders; never parents or roots. */
+    private static boolean findIndirect(Object value, java.util.Set<Object> seen, int depth)
+            throws ReflectiveOperationException {
+        if (value == null || depth > 8 || !seen.add(value)) {
+            return false;
+        }
+        if (value instanceof com.oracle.truffle.api.nodes.IndirectCallNode) {
+            return true;
+        }
+        if (value instanceof com.oracle.truffle.api.nodes.RootNode
+                || value instanceof com.oracle.truffle.api.bytecode.BytecodeNode
+                || !value.getClass().getName().contains("Gen")) {
+            return false;
+        }
+        for (Class<?> type = value.getClass();
+                type != null && type != Node.class && type != Object.class;
+                type = type.getSuperclass()) {
+            for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.getType().isPrimitive()) {
+                    continue;
+                }
+                field.setAccessible(true);
+                if (findIndirect(field.get(value), seen, depth + 1)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /* Walks only DSL-generated holders of the site; never parents or roots. */
