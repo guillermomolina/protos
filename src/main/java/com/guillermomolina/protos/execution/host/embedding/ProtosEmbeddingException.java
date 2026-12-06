@@ -17,20 +17,80 @@
 package com.guillermomolina.protos.execution;
 
 import com.oracle.truffle.api.exception.AbstractTruffleException;
+import com.oracle.truffle.api.interop.ExceptionType;
+import com.oracle.truffle.api.interop.InteropLibrary;
+import com.oracle.truffle.api.interop.UnsupportedMessageException;
+import com.oracle.truffle.api.library.ExportLibrary;
+import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.source.SourceSection;
 
 /**
  * PLAT054 host-facing refusal of a standard Polyglot embedding entry: an invalid Core override, a
- * terminated Process, or an unsafe concurrent RootActor entry.
+ * terminated Process, an unsafe concurrent RootActor entry, or invalid source.
  *
  * <p>This is not a Protos Error and carries no guest value. It is an {@link
  * AbstractTruffleException} only so the Polyglot host receives it as an ordinary {@code
  * PolyglotException} rather than as an internal implementation failure. No guest code observes it:
  * it is raised only at a host entry boundary, before guest execution begins.
  */
+@ExportLibrary(InteropLibrary.class)
 final class ProtosEmbeddingException extends AbstractTruffleException {
     private static final long serialVersionUID = 1L;
 
+    private final transient SourceSection sourceLocation;
+    private final boolean incompleteSource;
+
     ProtosEmbeddingException(String message) {
+        this(message, null, false);
+    }
+
+    ProtosEmbeddingException(
+            String message, SourceSection sourceLocation, boolean incompleteSource) {
         super(message);
+        this.sourceLocation = sourceLocation;
+        this.incompleteSource = incompleteSource;
+    }
+
+    @ExportMessage
+    boolean isException() {
+        return true;
+    }
+
+    @ExportMessage
+    RuntimeException throwException() {
+        throw this;
+    }
+
+    @ExportMessage
+    ExceptionType getExceptionType() {
+        return sourceLocation == null ? ExceptionType.RUNTIME_ERROR : ExceptionType.PARSE_ERROR;
+    }
+
+    @ExportMessage
+    boolean isExceptionIncompleteSource() {
+        return incompleteSource;
+    }
+
+    @ExportMessage
+    boolean hasExceptionMessage() {
+        return true;
+    }
+
+    @ExportMessage
+    String getExceptionMessage() {
+        return getMessage();
+    }
+
+    @ExportMessage
+    boolean hasSourceLocation() {
+        return sourceLocation != null;
+    }
+
+    @ExportMessage
+    SourceSection getSourceLocation() throws UnsupportedMessageException {
+        if (sourceLocation == null) {
+            throw UnsupportedMessageException.create();
+        }
+        return sourceLocation;
     }
 }

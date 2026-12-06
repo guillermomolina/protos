@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.parser.ParseError;
+import com.guillermomolina.protos.source.SourceSpan;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
@@ -117,15 +120,90 @@ final class ProtosStandardPolyglotEmbeddingTest {
                     assertThrows(
                             PolyglotException.class,
                             () -> context.eval(ProtosLanguage.ID, "x: (((\n"));
-            // Protos parse failures are not yet classified as Truffle syntax errors; the contract
-            // requires only that they precede bootstrap, which the next assertion checks.
-            assertFalse(syntax.isGuestException() && embedded(context) != null);
+            assertTrue(syntax.isSyntaxError());
+            assertTrue(syntax.isIncompleteSource());
+            assertFalse(syntax.isInternalError());
             assertNull(embedded(context), "a parse error precedes bootstrap");
 
             context.eval(ProtosLanguage.ID, "a: 1\n0");
             assertNotNull(embedded(context));
             // The same stable view now reflects the selection.
             assertEquals(1, bindings.getMember("a").asInt());
+        }
+    }
+
+    @Test
+    void syntaxLocationsUseUtf16OffsetsAfterSupplementaryCharacters() {
+        try (Context context = builder().build()) {
+            String syntaxText = "'\uD83D\uDE00'; )";
+            Source syntaxSource = Source.create(ProtosLanguage.ID, syntaxText);
+            PolyglotException syntax =
+                    assertThrows(PolyglotException.class, () -> context.eval(syntaxSource));
+            assertTrue(syntax.isSyntaxError());
+            assertFalse(syntax.isIncompleteSource());
+            assertFalse(syntax.isInternalError());
+            assertNotNull(syntax.getSourceLocation());
+            assertEquals(syntaxText.indexOf(')'), syntax.getSourceLocation().getCharIndex());
+            assertEquals(1, syntax.getSourceLocation().getCharLength());
+            assertEquals(")", syntax.getSourceLocation().getCharacters().toString());
+
+            String lexicalText = "'\uD83D\uDE00'; \u00A7";
+            PolyglotException lexical =
+                    assertThrows(
+                            PolyglotException.class,
+                            () -> context.eval(Source.create(ProtosLanguage.ID, lexicalText)));
+            assertTrue(lexical.isSyntaxError());
+            assertFalse(lexical.isIncompleteSource());
+            assertFalse(lexical.isInternalError());
+            assertEquals(lexicalText.indexOf('\u00A7'), lexical.getSourceLocation().getCharIndex());
+            assertEquals(0, lexical.getSourceLocation().getCharLength());
+            assertNull(embedded(context));
+            assertEquals(42, context.eval(ProtosLanguage.ID, "42").asInt());
+        }
+    }
+
+    @Test
+    void unknownLexicalOffsetKeepsUnavailableLocationAndSyntaxClassification() {
+        try (Context context = builder().build()) {
+            context.initialize(ProtosLanguage.ID);
+            languageContext(context).installSourceRecognizerForExperiment(
+                    source -> { throw new ProtosLexer.LexicalError("unknown lexical position"); },
+                    false);
+            PolyglotException failure =
+                    assertThrows(PolyglotException.class, () -> context.eval(ProtosLanguage.ID, "x"));
+            assertTrue(failure.isSyntaxError());
+            assertFalse(failure.isIncompleteSource());
+            assertFalse(failure.isInternalError());
+            assertNotNull(failure.getSourceLocation());
+            assertFalse(failure.getSourceLocation().isAvailable());
+            assertTrue(failure.getMessage().contains("unknown lexical position"));
+            assertNull(embedded(context));
+        }
+    }
+
+    @Test
+    void experimentalCompilerContextKeepsOriginalParserAndLexerExceptions() {
+        for (boolean lexical : List.of(false, true)) {
+            try (Context context = builder().build()) {
+                context.initialize(ProtosLanguage.ID);
+                RuntimeException original = lexical
+                        ? new ProtosLexer.LexicalError("compiler lexical failure")
+                        : new ParseError("compiler parse failure", new SourceSpan(0, 1));
+                ProtosLanguageContext language = languageContext(context);
+                language.installSourceRecognizerForExperiment(source -> { throw original; }, true);
+                context.enter();
+                try {
+                    RuntimeException failure = assertThrows(
+                            original.getClass(),
+                            () -> language.parsePublic(com.oracle.truffle.api.source.Source
+                                    .newBuilder(ProtosLanguage.ID, "x", "compiler-error.protos")
+                                    .build()));
+                    assertSame(original, failure);
+                } finally {
+                    context.leave();
+                }
+                assertNull(embedded(context));
+            }
         }
     }
 
@@ -508,6 +586,8 @@ final class ProtosStandardPolyglotEmbeddingTest {
                             PolyglotException.class,
                             () -> context.eval(ProtosLanguage.ID, "b: 2\nError().signal()\n"));
             assertTrue(fatal.isGuestException());
+            assertFalse(fatal.isSyntaxError());
+            assertFalse(fatal.isIncompleteSource());
             assertFalse(embedded(context).isLive());
             assertTrue(context.getBindings(ProtosLanguage.ID).getMemberKeys().isEmpty());
         }
@@ -626,6 +706,8 @@ final class ProtosStandardPolyglotEmbeddingTest {
             PolyglotException failure =
                     assertThrows(PolyglotException.class, () -> context.eval(ProtosLanguage.ID, "1"));
             assertTrue(failure.getMessage().contains("protos.CoreRoot"));
+            assertFalse(failure.isSyntaxError());
+            assertFalse(failure.isIncompleteSource());
             assertNull(embedded(context));
         }
     }
