@@ -123,7 +123,7 @@ def section_contracts(context):
                      ("LexerContract", "LexerRecognition", "LexerRecovery", "HighlightContract",
                       "ParserContract", "ParserGrammar", "ParserLimits"),
                      "installed public Standard Library contracts")
-    private = checked(ROOT, str(WHITEBOX), ("contracts",), ("UnicodeContract",),
+    private = checked(ROOT, str(WHITEBOX), ("contracts",), ("UnicodeContract", "ArrayBuilderContract"),
                       "private repository-source contracts")
     return f"{public} installed public and {private} private repository-source tests"
 
