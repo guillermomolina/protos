@@ -32,14 +32,81 @@ import com.guillermomolina.protos.runtime.ProtosFloatValue;
 import com.guillermomolina.protos.runtime.ProtosLargeIntegerValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import com.oracle.truffle.api.bytecode.BytecodeTier;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
+import org.graalvm.polyglot.Value;
 import org.junit.jupiter.api.Test;
 
 /** I091 compact numeric paths must agree exactly with the arbitrary-precision semantics. */
 final class ProtosI091CompactNumericPathsTest {
+    @Test
+    void complexEqualityRemainsExactThroughCachedBytecodeAndCompilation() {
+        // Like the existing graph tests, actual Graal compilation is an explicit audit.
+        boolean compile = Boolean.getBoolean("protos.numeric.compilationRegression");
+        ByteArrayOutputStream trace = new ByteArrayOutputStream();
+        Engine.Builder builder = Engine.newBuilder(ProtosLanguage.ID);
+        if (compile) {
+            builder.allowExperimentalOptions(true)
+                    .option("engine.CompileImmediately", "true")
+                    .option("engine.BackgroundCompilation", "false")
+                    .option("engine.CompilationFailureAction", "Throw")
+                    .option("engine.TraceCompilation", "true")
+                    .logHandler(trace);
+        }
+        try (Engine engine = builder.build();
+                Context context = Context.newBuilder(ProtosLanguage.ID)
+                        .engine(engine)
+                        .option("protos.CoreRoot", Path.of("protos", "lib", "core").toAbsolutePath().toString())
+                        .build()) {
+            context.eval(ProtosLanguage.ID, """
+                    equal: (left, right) => left == right
+                    half: Complex(1 / 2, -0.0)
+                    pair: Complex(1 / 2, 3 / 4)
+                    floatingPair: Complex(0.5, 0.75)
+                    large: Complex(1267650600228229401496703205377, 0.5)
+                    rounded: Complex(1267650600228229401496703205376.0, 1 / 2)
+                    run: () => {
+                        equal(pair, floatingPair) && equal(floatingPair, pair) &&
+                            equal(half, 0.5) && equal(0.5, half) &&
+                            !equal(large, rounded) && !equal(rounded, large) &&
+                            !equal(pair, 0.5) && !equal(0.5, pair) &&
+                            equal(42, 42.0)
+                    }
+                    0
+                    """);
+            Value run = context.getBindings(ProtosLanguage.ID).getMember("run");
+            ProtosBytecodeRootNode root;
+            context.enter();
+            try {
+                ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
+                        ProtosLanguageContext.current().embeddedProcessOrNull()
+                                .selectedModuleContext().orElseThrow().readLocalSlot("run").orElseThrow());
+                root = closure.executionPlan().orElseThrow().bytecodeActivationRootForTesting();
+            } finally {
+                context.leave();
+            }
+            for (int invocation = 0; invocation < 32; invocation++) {
+                assertTrue(run.execute().asBoolean());
+            }
+            assertEquals(BytecodeTier.CACHED, root.getBytecodeNode().getTier());
+            if (compile) {
+                String output = trace.toString(StandardCharsets.UTF_8);
+                assertTrue(output.lines().anyMatch(line ->
+                                line.contains("opt done") && line.contains(root.toString())),
+                        "The equality workload root must actually compile: " + output);
+                assertTrue(run.execute().asBoolean());
+            }
+        }
+    }
+
     @Test
     void exactQuotientRoundingAgreesAcrossCompactAndScaledPaths() throws IOException {
         ProtosPrelude prelude = new ProtosCoreBootstrap()

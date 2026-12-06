@@ -1,0 +1,1 @@
+- Compare Complex numeric components through the exact real equality kernel without recursively expanding Complex dispatch, preserving cross-family equality and hashing.
