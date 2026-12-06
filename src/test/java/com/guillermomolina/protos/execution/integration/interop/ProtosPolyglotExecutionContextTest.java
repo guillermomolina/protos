@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -48,6 +50,20 @@ import org.junit.jupiter.api.Test;
 
 class ProtosPolyglotExecutionContextTest {
     private static final long TIMEOUT_SECONDS = 5L;
+
+    @Test
+    void internalExecutionKeepsRawParserAndLexerFailures() {
+        try (ProtosPolyglotExecutionContext polyglot = open()) {
+            ParseError syntax = assertThrows(
+                    ParseError.class,
+                    () -> polyglot.execute(source("x: (", "incomplete.protos"), plainActivation()));
+            assertTrue(syntax.isUnexpectedEndOfSource());
+            ProtosLexer.LexicalError lexical = assertThrows(
+                    ProtosLexer.LexicalError.class,
+                    () -> polyglot.execute(source("\u00A7", "lexical.protos"), plainActivation()));
+            assertEquals(0, lexical.offset().orElseThrow());
+        }
+    }
 
     @Test
     void contextParsesThroughRegisteredLanguageAndExecutesWithExplicitActivation() {

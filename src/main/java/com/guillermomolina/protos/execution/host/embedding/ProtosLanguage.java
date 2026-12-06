@@ -17,6 +17,8 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.parser.ParseError;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.Option;
@@ -25,6 +27,7 @@ import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.debug.DebuggerTags;
 import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
+import com.oracle.truffle.api.source.Source;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
 import org.graalvm.options.OptionKey;
@@ -210,10 +213,30 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context
         // selects recognition: the production parser unless an I190-A experiment installed an
         // owner-local recognizer on that Context.
-        return new ProtosHostEvalRootNode(
-                        this,
-                        sourceCompiler.compileFor(
-                                ProtosLanguageContext.current(), request.getSource()))
-                .getCallTarget();
+        Source source = request.getSource();
+        ProtosLanguageContext context = ProtosLanguageContext.current();
+        boolean internal = context.hostExecutionContextOrNullForRuntime() != null
+                || context.isCompilerContextForRuntime();
+        try {
+            return new ProtosHostEvalRootNode(this, sourceCompiler.compileFor(context, source))
+                    .getCallTarget();
+        } catch (ParseError error) {
+            if (internal) {
+                throw error;
+            }
+            throw new ProtosEmbeddingException(
+                    error.getMessage(),
+                    source.createSection(error.span().startOffset(), error.span().length()),
+                    error.isUnexpectedEndOfSource());
+        } catch (ProtosLexer.LexicalError error) {
+            if (internal) {
+                throw error;
+            }
+            int offset = error.offset().orElse(-1);
+            throw new ProtosEmbeddingException(
+                    error.getMessage(),
+                    offset >= 0 ? source.createSection(offset, 0) : source.createUnavailableSection(),
+                    false);
+        }
     }
 }
