@@ -193,6 +193,106 @@ tests: [
         Assertions.require(nodes[197].kind == "softBreak")
         Assertions.require(nodes[197].span.start == 494)
         Assertions.require(nodes[197].span.end == 495)
+    }),
+    Test("long paragraphs without markers keep every line", () => {
+        nodes: Markdown.parse(Fixtures.repeat("line of text\n", 60).concat("end")).children[0].children
+        Assertions.require(nodes.size() == 121)
+        Assertions.require(nodes[0].value == "line of text")
+        Assertions.require(nodes[1].kind == "softBreak")
+        Assertions.require(nodes[120].value == "end")
+    }),
+    Test("space and tab indentation reach code blocks", () => {
+        for(source in ["\tcode", "  \tcode", "    code", " \t code"]) {
+            node: Markdown.parse(source).children[0]
+            Assertions.require(node.kind == "codeBlock")
+        }
+        Assertions.require(Markdown.parse(" \t code").children[0].value == " code\n")
+        Assertions.require(Markdown.parse("   code").children[0].kind == "paragraph")
+    }),
+    Test("partially consumed tabs inside containers become spaces", () => {
+        item: Markdown.parse("- foo\n\n\t\tbar").children[0].children[0]
+        Assertions.require(item.children.size() == 2)
+        Assertions.require(item.children[1].kind == "codeBlock")
+        Assertions.require(item.children[1].value == "  bar\n")
+        quote: Markdown.parse(">\t\tfoo").children[0]
+        Assertions.require(quote.children[0].kind == "codeBlock")
+        Assertions.require(quote.children[0].value == "  foo\n")
+    }),
+    Test("nested containers and lazy continuation", () => {
+        quote: Markdown.parse("> - a\n>   - b\nc").children[0]
+        Assertions.require(quote.kind == "blockquote")
+        outer: quote.children[0]
+        Assertions.require(outer.kind == "list")
+        Assertions.require(outer.children.size() == 1)
+        item: outer.children[0]
+        Assertions.require(item.kind == "listItem")
+        Assertions.require(item.children[0].kind == "paragraph")
+        Assertions.require(item.children[0].children[0].value == "a")
+        inner: item.children[1]
+        Assertions.require(inner.kind == "list")
+        paragraph: inner.children[0].children[0]
+        Assertions.require(paragraph.kind == "paragraph")
+        Assertions.require(paragraph.children.size() == 3)
+        Assertions.require(paragraph.children[0].value == "b")
+        Assertions.require(paragraph.children[1].kind == "softBreak")
+        Assertions.require(paragraph.children[2].value == "c")
+    }),
+    Test("thematic breaks take precedence over list markers", () => {
+        kinds: Markdown.parse("- a\n* * *\n- b").children
+        Assertions.require(kinds.size() == 3)
+        Assertions.require(kinds[0].kind == "list")
+        Assertions.require(kinds[1].kind == "thematicBreak")
+        Assertions.require(kinds[2].kind == "list")
+        Assertions.require(Markdown.parse("- - -").children[0].kind == "thematicBreak")
+        Assertions.require(Markdown.parse("a\n***").children[1].kind == "thematicBreak")
+        Assertions.require(Markdown.parse("_ _ _ x").children[0].kind == "paragraph")
+    }),
+    Test("Setext and ATX headings with interruptions", () => {
+        root: Markdown.parse("a\n===\nb\n---\n# c #\nd\n## e")
+        Assertions.require(root.children.size() == 5)
+        Assertions.require(root.children[0].level == 1)
+        Assertions.require(root.children[1].level == 2)
+        Assertions.require(root.children[2].children[0].value == "c")
+        Assertions.require(root.children[3].kind == "paragraph")
+        Assertions.require(root.children[4].level == 2)
+        Assertions.require(Markdown.parse("#a").children[0].kind == "paragraph")
+    }),
+    Test("fences and indented code keep content boundaries", () => {
+        code: Markdown.parse("```js\ncode\n```").children[0]
+        Assertions.require(code.info == "js")
+        Assertions.require(code.value == "code\n")
+        Assertions.require(Markdown.parse("~~~\na\n").children[0].value == "a\n")
+        Assertions.require(Markdown.parse("a\n```\nb\n```").children[1].kind == "codeBlock")
+        Assertions.require(Markdown.parse("    a\n\n\n    b\n\n\n").children[0].value == "a\n\n\nb\n")
+        Assertions.require(Markdown.parse("a\n    b").children.size() == 1)
+    }),
+    Test("tight and loose lists settle after the first loose evidence", () => {
+        Assertions.require(Markdown.parse("- a\n- b").children[0].tight === true)
+        Assertions.require(Markdown.parse("- a\n\n- b").children[0].tight === false)
+        list: Markdown.parse("- a\n\n- b\n- c\n- d").children[0]
+        Assertions.require(list.tight === false)
+        Assertions.require(list.children.size() == 4)
+        Assertions.require(list.children[3].children[0].kind == "paragraph")
+        Assertions.require(Markdown.parse("- a\n  - b\n\n  c\n- d").children[0].tight === false)
+    }),
+    Test("HTML block categories and paragraph interruption", () => {
+        for(source in ["<script>\nx\n</script>", "<!-- c -->", "<?p ?>", "<!DOCTYPE html>", "<![CDATA[x]]>", "<div>\na", "<x-y>"]) {
+            Assertions.require(Markdown.parse(source).children[0].kind == "htmlBlock")
+        }
+        Assertions.require(Markdown.parse("<script>\nx\n</script>").children[0].value == "<script>\nx\n</script>")
+        nodes: Markdown.parse("a\n<x-y>").children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].children[2].kind == "htmlInline")
+        Assertions.require(Markdown.parse("a\n<div>").children[1].kind == "htmlBlock")
+        Assertions.require(Markdown.parse("<span>a").children[0].kind == "paragraph")
+        Assertions.require(Markdown.parse("< div>").children[0].kind == "paragraph")
+    }),
+    Test("a paragraph immediately before a table keeps its lines", () => {
+        root: Markdown.parse("p\nq\na|b\n-|-\nc|d", profile: "commonmark-0.31.2-gfm-extensions")
+        Assertions.require(root.children.size() == 2)
+        Assertions.require(root.children[0].children.size() == 3)
+        Assertions.require(root.children[1].kind == "table")
+        Assertions.require(root.children[1].children.size() == 2)
     })
 ]
 tests.freeze()

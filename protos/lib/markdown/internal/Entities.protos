@@ -19,10 +19,29 @@ Characters: import("./Characters.protos")
 Builders: import("./Builders.protos")
 Named: import("./generated/NamedEntities.protos")
 
-// Order an ASCII candidate interval against one corpus name, preparing only
-// the examined entry's octets. Candidate scalars equal their ASCII octets.
-compare: (s, start, length, name) => {
-    expected: Encoding.UTF8.encode(name)
+// Private per-invocation recognition state: the ASCII octets of catalogue
+// names actually examined, keyed by their catalogue index. Never shared
+// between invocations and never reachable from the result. The Map is
+// created when the first catalogue name is examined.
+state: () => { { names: null } }
+
+// The prepared octets of catalogue entry index; prepared once per state.
+octets: (names, index, name) => {
+    if(names === null) { ^Encoding.UTF8.encode(name) }
+    store: names.names
+    if(store === null) {
+        store = Map()
+        names.names = store
+    }
+    if(store.containsKey(index)) { ^store[index] }
+    prepared: Encoding.UTF8.encode(name)
+    store[index] = prepared
+    prepared
+}
+
+// Order an ASCII candidate interval against one corpus name's prepared
+// octets. Candidate scalars equal their ASCII octets.
+compare: (s, start, length, expected) => {
     other: expected.size()
     limit: length
     if(other < limit) { limit = other }
@@ -41,21 +60,22 @@ compare: (s, start, length, name) => {
     0
 }
 
-named: (s, start, end) => {
+named: (s, start, end, names: null) => {
     length: end - start
+    entries: Named.entries
     low: 0
-    high: Named.entries.size()
+    high: entries.size()
     while(low < high) {
         mid: (low + high).div(2)
-        entry: Named.entries[mid]
-        order: compare(s, start, length, entry[0])
+        entry: entries[mid]
+        order: compare(s, start, length, octets(names, mid, entry[0]))
         if(order == 0) { ^entry[1] }
         if(order < 0) { high = mid } else { low = mid + 1 }
     }
     null
 }
 
-recognize: (s, start) => {
+recognize: (s, start, names: null) => {
     if(Source.at(s, start) != 38) { ^null }
     i: start + 1
     if(Source.at(s, i) == 35) {
@@ -85,25 +105,52 @@ recognize: (s, start) => {
         if(i - start > 32) { ^null }
     }
     if(Source.at(s, i) != 59) { ^null }
-    result: named(s, start + 1, i)
+    result: named(s, start + 1, i, names)
     if(result === null) { ^null }
     { end: i + 1; value: result }
 }
 
-decode: (s) => {
+// Literal intervals are copied whole; only backslashes and ampersands start
+// recognition. A range without either is returned as its plain value.
+decode: (s, names: null) => {
+    length: Source.size(s)
+    slash: Source.find(s, 0, length, 92)
+    amp: Source.find(s, 0, length, 38)
+    if((slash < 0) && (amp < 0)) { ^Source.value(s, 0, length) }
     output: Builders.text()
+    copied: 0
     i: 0
-    while(i < Source.size(s)) {
-        c: Source.at(s, i)
-        handled: false
-        if((c == 92) && Characters.escapable(Source.at(s, i + 1))) {
-            Builders.scalar(output, Source.at(s, i + 1)); i = i + 2; handled = true
+    scanning: true
+    while(scanning) {
+        if((slash >= 0) && (slash < i)) { slash = Source.find(s, i, length, 92) }
+        if((amp >= 0) && (amp < i)) { amp = Source.find(s, i, length, 38) }
+        p: slash
+        if((p < 0) || ((amp >= 0) && (amp < p))) { p = amp }
+        if(p < 0) { scanning = false }
+        if(p >= 0) {
+            if(p == slash) {
+                after: Source.at(s, p + 1)
+                if(Characters.escapable(after)) {
+                    Source.appendRange(output, s, copied, p)
+                    Builders.scalar(output, after)
+                    i = p + 2
+                    copied = i
+                } else {
+                    i = p + 1
+                }
+            } else {
+                entity: recognize(s, p, names)
+                if(entity !== null) {
+                    Source.appendRange(output, s, copied, p)
+                    Builders.append(output, entity.value)
+                    i = entity.end
+                    copied = i
+                } else {
+                    i = p + 1
+                }
+            }
         }
-        if((c == 38) && (handled === false)) {
-            entity: recognize(s, i)
-            if(entity !== null) { Builders.append(output, entity.value); i = entity.end; handled = true }
-        }
-        handled.ifFalse(() => { Builders.scalar(output, c); i = i + 1 })
     }
+    Source.appendRange(output, s, copied, length)
     Builders.string(output)
 }

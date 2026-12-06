@@ -1,0 +1,13 @@
+- **PERF063 — Markdown.** Fuse contiguous source descriptors, avoid composite construction for single ranges, memoize the last located composite descriptor, read scalars and dense line data directly, and add bounded ASCII scalar and prefix searches over source ranges.
+- Admit GFM text groups to extended autolink projection only when a raw `@`, `www.` or `http` spelling is present, keep original tokens when a group has no autolink, create the replacement sequence only at the first link, and project consecutive raw intervals as one slice.
+- Admit text groups with a single pass that separately records whether mail and URL autolinks are possible, skipping mail or URL recognition entirely when its marker is absent.
+- Classify each extended autolink candidate once and pass the known scalars to recognition, and reuse one domain-run analysis across all candidates whose domains start inside that run within a group.
+- Extend contiguous ordinary raw text tokens instead of emitting one token per word or space, classify special ASCII scalars with a prepared table, and create the code-span index, link scan state and HTML failure memo on first use.
+- Remove the per-backtick code-span index, share the opening run end, and copy unchanged code-span intervals directly.
+- Reuse indentation records across block recognizers, select interrupting and opening block recognizers by the first significant scalar, stop list tightness checks once a list is loose, reuse finished child Arrays, and bound indented-code trailing blank lines without copying.
+- Recognize table delimiter rows directly over source intervals and create cell fragment builders only for escaped pipes.
+- Use dense Integer Arrays for link destination indexes, resolve empty bare destinations without an index, create title failure memos lazily, and skip reference lookup work when a document has no definitions.
+- Prepare examined entity-name octets once per invocation in a lazily allocated cache, decode text by copying literal intervals, and write case folding directly into label keys.
+- Prepare constant HTML terminators, search their first scalar directly, and avoid name materialization when no name-dependent HTML block category can apply.
+- Return early from delimiter resolution in empty scopes, finalize block frames without children in a single visit, build extents only when positions are requested, and accumulate text-node extents as numeric endpoints.
+- Extend regression coverage and add representative benchmark workloads. No measured performance result is established by these changes.

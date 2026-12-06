@@ -30,20 +30,50 @@ Limits: import("./Limits.protos")
 
 // Prepared ASCII octets of the collapsed reference label; never mutated.
 collapsedLabel: Encoding.UTF8.encode("[]")
+// Every http or https autolink prefix begins with this stem; never mutated.
+httpStem: Encoding.UTF8.encode("http")
+
+// ASCII scalars that may begin inline syntax or whitespace handling; every
+// other scalar, including all non-ASCII scalars, continues ordinary text.
+special: Builders.sized(128, false)
+special[9] = true
+special[10] = true
+special[32] = true
+special[33] = true
+special[38] = true
+special[42] = true
+special[60] = true
+special[91] = true
+special[92] = true
+special[93] = true
+special[95] = true
+special[96] = true
+special[126] = true
+special.freeze()
+
+// A raw literal text token that a contiguous raw interval may extend.
+mergeable: (token) => {
+    (token.kind == "text") && token.raw && (token.structural === false) && (token.value === null) &&
+        (token.repeat == 0) && (token.children === null) && (token.range !== null)
+}
 
 materialize: (sequence, positions, budget, depth) => {
     // The UTF-8 text buffer of a frame exists only while it holds a pending
     // non-empty contribution.
-    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: null; extent: null; owner: null; parent: null; depth: depth; textScalars: 0 }
+    // The pending extent is kept as numeric endpoints; its record is built
+    // only when a text node with positions is flushed.
+    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: null; spanned: false; low: 0; high: 0; owner: null; parent: null; depth: depth; textScalars: 0 }
     flush: (frame) => {
         if(frame.textScalars > 0) {
             Limits.charge(budget, 1, frame.depth + 1)
             text: Builders.string(frame.text)
-            Builders.push(frame.output, Nodes.value("text", text, positions, frame.extent))
+            extent: null
+            if(frame.spanned) { extent = { start: frame.low; end: frame.high } }
+            Builders.push(frame.output, Nodes.value("text", text, positions, extent))
         }
         frame.textScalars = 0
         frame.text = null
-        frame.extent = null
+        frame.spanned = false
     }
     buffer: (frame) => {
         if(frame.text === null) { frame.text = Builders.text() }
@@ -90,15 +120,23 @@ materialize: (sequence, positions, budget, depth) => {
                     frame.textScalars = frame.textScalars + count
                     if(count > 0) { Source.appendRange(buffer(frame), entry.range, 0, count); contributed = true }
                 }
-                if(contributed) {
-                    frame.extent = Positions.union(frame.extent, entry.extent)
+                if(contributed && positions && (entry.extent !== null)) {
+                    extent: entry.extent
+                    if(frame.spanned) {
+                        if(extent.start < frame.low) { frame.low = extent.start }
+                        if(extent.end > frame.high) { frame.high = extent.end }
+                    } else {
+                        frame.low = extent.start
+                        frame.high = extent.end
+                        frame.spanned = true
+                    }
                 }
             }
             (entry.kind == "text").ifFalse(() => {
                 flush(frame)
                 if(entry.children !== null) {
                     Limits.charge(budget, 1, frame.depth + 1, entry.textSize)
-                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: null; extent: null; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
+                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: null; spanned: false; low: 0; high: 0; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
                 }
                 (entry.children !== null).ifFalse(() => {
                     cost: 0
@@ -115,13 +153,16 @@ materialize: (sequence, positions, budget, depth) => {
     []
 }
 
-parse: (s, definitions, extension, positions, budget, depth) => {
-    linkScan: Links.state()
-    htmlFailures: Html.state()
+parse: (s, definitions, extension, positions, budget, depth, names: null) => {
+    // Link scan state, HTML failure memo and the code-span index are created
+    // the first time their constructs are reached.
+    linkScan: null
+    htmlFailures: null
     sequence: Delimiters.sequence()
     delimiters: { searchLast: null; serial: 0 }
     brackets: null
-    runs: Code.index(s)
+    runs: null
+    referencing: definitions.size() > 0
     i: 0
     emit: (kind, value, start, end) => {
         token: Delimiters.token(kind, Positions.span(s, start, end))
@@ -131,12 +172,32 @@ parse: (s, definitions, extension, positions, budget, depth) => {
         Delimiters.append(sequence, token)
     }
     // Original characters stay a pending range until final materialization.
+    // A contiguous raw interval extends the preceding ordinary raw token.
     emitRange: (start, end) => {
+        previous: sequence.tail.previous
+        merged: mergeable(previous) && (previous.last == start)
+        if(merged) {
+            previous.last = end
+            previous.range.end = previous.range.begin + end - previous.first
+            previous.extent.end = Source.originEnd(s, end - 1)
+        }
+        merged.ifFalse(() => {
+            token: Delimiters.token("text", Positions.span(s, start, end))
+            token.range = Source.slice(s, start, end)
+            token.first = start
+            token.last = end
+            token.raw = true
+            Delimiters.append(sequence, token)
+        })
+    }
+    // Bracket openers stay independent tokens retained by bracket records.
+    emitStructural: (start, end) => {
         token: Delimiters.token("text", Positions.span(s, start, end))
         token.range = Source.slice(s, start, end)
         token.first = start
         token.last = end
         token.raw = true
+        token.structural = true
         Delimiters.append(sequence, token)
     }
     length: Source.size(s)
@@ -150,19 +211,16 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             if(after == 10) { emit("hardBreak", null, i, i + 2); i = i + 2; handled = true }
         }
         if((handled === false) && (c == 38)) {
-            entity: Entities.recognize(s, i)
+            entity: Entities.recognize(s, i, names)
             if(entity !== null) { emit("text", entity.value, i, entity.end); i = entity.end; handled = true }
         }
         if((handled === false) && (c == 96)) {
+            if(runs === null) { runs = Code.index(s) }
             code: Code.recognize(s, i, runs)
-            if(code !== null) { emit("codeSpan", code.value, i, code.end); i = code.end; handled = true }
-            if(code === null) {
-                end: i + 1
-                while(Source.at(s, end) == 96) { end = end + 1 }
-                emitRange(i, end)
-                i = end
-                handled = true
-            }
+            if(code.value !== null) { emit("codeSpan", code.value, i, code.end) }
+            if(code.value === null) { emitRange(i, code.end) }
+            i = code.end
+            handled = true
         }
         if((handled === false) && (c == 60)) {
             autolink: Autolinks.angle(s, i)
@@ -187,6 +245,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
                 handled = true
             }
             if(handled === false) {
+                if(htmlFailures === null) { htmlFailures = Html.state() }
                 end: Html.recognize(s, i, htmlFailures)
                 if(end !== null) { emit("htmlInline", Source.value(s, i, end), i, end); i = end; handled = true }
             }
@@ -195,7 +254,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             image: c == 33
             end: i + 1
             if(image) { end = end + 1 }
-            token: emitRange(i, end)
+            token: emitStructural(i, end)
             if(brackets !== null) { brackets.intervening = true }
             brackets = { intervening: false; previous: brackets; token: token; start: i; content: end; image: image; active: true; bottom: delimiters.serial }
             i = end
@@ -206,9 +265,11 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             brackets = bracket.previous
             recognized: null
             if(bracket.active) {
+                if(linkScan === null) { linkScan = Links.state() }
                 candidate: Links.inline(s, i + 1, linkScan)
-                if(candidate !== null) { recognized = Links.commit(candidate) }
-                if(recognized === null) {
+                if(candidate !== null) { recognized = Links.commit(candidate, names) }
+                // Without definitions no reference form can succeed.
+                if((recognized === null) && referencing) {
                     explicit: Links.label(s, i + 1)
                     collapsed: Source.matchesAscii(s, i + 1, collapsedLabel)
                     label: null
@@ -332,8 +393,7 @@ parse: (s, definitions, extension, positions, budget, depth) => {
             ordinary: true
             while((end < length) && ordinary) {
                 next: Source.at(s, end)
-                ordinary = (next != 92) && (next != 38) && (next != 96) && (next != 60) && (next != 91) && (next != 93) && (next != 33) && (next != 42) && (next != 95) && (next != 126) && (next != 32) && (next != 9) && (next != 10)
-                if(ordinary) { end = end + 1 }
+                if((next < 128) && special[next]) { ordinary = false } else { end = end + 1 }
             }
             emitRange(i, end)
             i = end
@@ -350,13 +410,19 @@ parse: (s, definitions, extension, positions, budget, depth) => {
 // A semantic text projection retains transformed values and source origins.
 // Only raw characters can initiate recognition; entities/escapes are never
 // decoded a second time or promoted into fresh Markdown delimiters.
+// Consecutive raw intervals, including the preceding context scalar, become
+// one source slice.
 projectText: (first, last, source) => {
     parts: Builders.array()
-    if(first.first > 0) { Builders.push(parts, Source.slice(source, first.first - 1, first.first)) }
+    rawStart: first.first
+    if(rawStart > 0) { rawStart = rawStart - 1 }
+    rawEnd: first.first
     token: first
-    while(true) {
-        if(token.raw) { Builders.push(parts, Source.slice(source, token.first, token.last)) }
+    scanning: true
+    while(scanning) {
+        if(token.raw) { rawEnd = token.last }
         token.raw.ifFalse(() => {
+            if(rawStart < rawEnd) { Builders.push(parts, Source.slice(source, rawStart, rawEnd)) }
             replacement: Source.scan(token.value)
             count: Source.size(replacement)
             spanStart: token.extent.start
@@ -371,10 +437,78 @@ projectText: (first, last, source) => {
                 i = i + 1
             }
             Builders.push(parts, Source.fromEntries(Builders.finish(mapped)))
+            rawStart = token.last
+            rawEnd = token.last
         })
-        if(token === last) { ^Source.combine(Builders.finish(parts)) }
-        token = token.next
+        if(token === last) { scanning = false } else { token = token.next }
     }
+    if(rawStart < rawEnd) { Builders.push(parts, Source.slice(source, rawStart, rawEnd)) }
+    Source.combine(Builders.finish(parts))
+}
+
+// Conservative admission over the original interval of a text group, in one
+// pass: every mail autolink needs a fresh "@" and every URL autolink a raw
+// "www." or "http" spelling, and fresh or raw scalars are original characters
+// of the group. Presence only admits candidates; it never recognizes a link.
+admits: (source, start, end) => {
+    found: Source.markers(source, start, end, 64, Autolinks.wwwPrefix, httpStem)
+    { mail: found.scalar; url: found.spelling }
+}
+
+emitText: (sequence, subject, start, end) => {
+    if(start < end) {
+        token: Delimiters.token("text", Positions.span(subject, start, end))
+        token.range = Source.slice(subject, start, end)
+        Delimiters.append(sequence, token)
+    }
+}
+
+// Recognize extended autolinks over one text group. Without a link the
+// original tokens are kept: their coalesced text and extents equal those of
+// the projection. The replacement sequence exists only after a first link.
+extendGroup: (first, last, source, admitted) => {
+    subject: projectText(first, last, source)
+    state: Autolinks.scan(admitted.mail, admitted.url)
+    mail: admitted.mail
+    url: admitted.url
+    begin: 0
+    if(first.first > 0) { begin = 1 }
+    count: Source.size(subject)
+    replacement: null
+    i: begin
+    before: Source.at(subject, i - 1)
+    while(i < count) {
+        c: Source.at(subject, i)
+        link: null
+        if(Autolinks.candidate(c, before, mail, url)) { link = Autolinks.extended(subject, i, c, before, state) }
+        if(link === null) {
+            before = c
+            i = i + 1
+        } else {
+            if(replacement === null) { replacement = Delimiters.sequence() }
+            emitText(replacement, subject, begin, i)
+            text: Delimiters.token("text", Positions.span(subject, i, link.end))
+            text.value = Source.value(subject, i, link.end)
+            token: Delimiters.token("link", text.extent)
+            token.destination = link.prefix.concat(text.value)
+            token.textSize = token.destination.size()
+            token.children = Delimiters.sequence()
+            Delimiters.append(token.children, text)
+            Delimiters.append(replacement, token)
+            i = link.end
+            begin = i
+            before = Source.at(subject, i - 1)
+        }
+    }
+    if(replacement === null) { ^null }
+    emitText(replacement, subject, begin, count)
+    preceding: first.previous
+    after: last.next
+    preceding.next = replacement.head.next
+    preceding.next.previous = preceding
+    replacement.tail.previous.next = after
+    after.previous = replacement.tail.previous
+    null
 }
 
 extend: (root, source) => {
@@ -385,49 +519,16 @@ extend: (root, source) => {
         entry: sequence.head.next
         while(entry !== sequence.tail) {
             if((entry.children !== null) && (entry.kind != "link")) { stack = { sequence: entry.children; next: stack } }
-            if(textToken(entry) === false) { entry = entry.next }
-            if((entry !== sequence.tail) && textToken(entry)) {
+            if(textToken(entry)) {
                 first: entry
                 last: entry
                 while((last.next !== sequence.tail) && textToken(last.next) && (last.last == last.next.first)) { last = last.next }
-                subject: projectText(first, last, source)
-                replacement: Delimiters.sequence()
-                begin: 0
-                if(first.first > 0) { begin = 1 }
-                i: begin
-                emitText: (start, end) => {
-                    if(start < end) {
-                        token: Delimiters.token("text", Positions.span(subject, start, end))
-                        token.range = Source.slice(subject, start, end)
-                        Delimiters.append(replacement, token)
-                    }
-                }
-                count: Source.size(subject)
-                while(i < count) {
-                    link: Autolinks.extended(subject, i)
-                    if(link === null) { i = i + 1 }
-                    if(link !== null) {
-                        emitText(begin, i)
-                        text: Delimiters.token("text", Positions.span(subject, i, link.end))
-                        text.value = Source.value(subject, i, link.end)
-                        token: Delimiters.token("link", text.extent)
-                        token.destination = link.prefix.concat(text.value)
-                        token.textSize = token.destination.size()
-                        token.children = Delimiters.sequence()
-                        Delimiters.append(token.children, text)
-                        Delimiters.append(replacement, token)
-                        i = link.end
-                        begin = i
-                    }
-                }
-                emitText(begin, i)
-                before: first.previous
                 after: last.next
-                before.next = replacement.head.next
-                before.next.previous = before
-                replacement.tail.previous.next = after
-                after.previous = replacement.tail.previous
+                admitted: admits(source, first.first, last.last)
+                if(admitted.mail || admitted.url) { extendGroup(first, last, source, admitted) }
                 entry = after
+            } else {
+                entry = entry.next
             }
         }
     }

@@ -20,8 +20,9 @@ Positions: import("./Positions.protos")
 flanking: (before, after, mark) => {
     beforeSpace: (before == -1) || Characters.whitespace(before)
     afterSpace: (after == -1) || Characters.whitespace(after)
-    beforePunctuation: Characters.punctuation(before)
-    afterPunctuation: Characters.punctuation(after)
+    // Whitespace is never punctuation; -1 is neither.
+    beforePunctuation: (beforeSpace === false) && Characters.punctuation(before)
+    afterPunctuation: (afterSpace === false) && Characters.punctuation(after)
     left: (afterSpace === false) && ((afterPunctuation === false) || beforeSpace || beforePunctuation)
     right: (beforeSpace === false) && ((beforePunctuation === false) || afterSpace || afterPunctuation)
     opening: left
@@ -36,9 +37,11 @@ flanking: (before, after, mark) => {
 // Token lists are bounded by sentinels, including lists owned by resolved nodes.
 // Text is a transformed String (value), a pending Source range (range) or a
 // repeated literal delimiter scalar (repeat, scalar); never more than one.
+// A structural token is retained by a bracket record and is never merged.
 token: (kind, extent) => {
     { kind: kind; extent: extent; value: null; range: null; children: null; destination: null
-      title: null; textSize: 0; first: -1; last: -1; raw: false; previous: null; next: null; repeat: 0; scalar: -1 }
+      title: null; textSize: 0; first: -1; last: -1; raw: false; previous: null; next: null; repeat: 0; scalar: -1
+      structural: false }
 }
 
 sequence: () => {
@@ -75,12 +78,11 @@ wrap: (opener, closer, kind, extent) => {
 }
 
 resolve: (state, bottom) => {
-    lower: Map()
     closer: state.searchLast
-
-    if((closer !== null) && (closer.id <= bottom)) {
-        closer = null
-    }
+    // Nothing above the bottom of this scope: nothing to match or remove.
+    if((closer === null) || (closer.id <= bottom)) { ^null }
+    // Lower search boundaries per closer class, created on first need.
+    lower: null
 
     while(
         (closer !== null) &&
@@ -96,7 +98,7 @@ resolve: (state, bottom) => {
             key: closer.mark * 6 + closer.original % 3
             if(closer.opening) { key = key + 3 }
             floor: bottom
-            if(lower.containsKey(key)) { floor = lower[key] }
+            if((lower !== null) && lower.containsKey(key)) { floor = lower[key] }
             opener: closer.searchPrevious
             found: null
             while((opener !== null) && (opener.id > floor) && (found === null)) {
@@ -109,6 +111,7 @@ resolve: (state, bottom) => {
                 valid.ifFalse(() => { opener = opener.searchPrevious })
             }
             if(found === null) {
+                if(lower === null) { lower = Map() }
                 lower[key] = closer.id - 1
 
                 if(closer.opening === false) {

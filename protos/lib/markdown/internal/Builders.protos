@@ -79,14 +79,18 @@ finish: (builder) => {
     chunk: builder.head
     ordinal: 0
     index: 0
+    // Each chunk is copied within its own local bounds.
     while(index < count) {
-        offset: index % capacity
-        if((offset == 0) && (index > 0)) {
-            ordinal = ordinal + 1
-            chunk = builder.chunks[ordinal]
+        if(ordinal > 0) { chunk = builder.chunks[ordinal] }
+        limit: count - index
+        if(limit > capacity) { limit = capacity }
+        offset: 0
+        while(offset < limit) {
+            result[index + offset] = chunk[offset]
+            offset = offset + 1
         }
-        result[index] = chunk[offset]
-        index = index + 1
+        index = index + limit
+        ordinal = ordinal + 1
     }
     result
 }
@@ -116,7 +120,10 @@ scalar: (output, value) => {
 }
 
 append: (output, value) => {
-    for(octet in Encoding.UTF8.encode(value)) { output.add(octet) }
+    octets: Encoding.UTF8.encode(value)
+    count: octets.size()
+    i: 0
+    while(i < count) { output.add(octets[i]); i = i + 1 }
     output
 }
 

@@ -37,11 +37,7 @@ key: (subject) => {
             if(written) { pending = true }
         } else {
             if(pending) { output.add(32); pending = false }
-            if(c < 128) {
-                if((c >= 65) && (c <= 90)) { output.add(c + 32) } else { output.add(c) }
-            } else {
-                Builders.append(output, Characters.fold(c))
-            }
+            Characters.appendFold(output, c)
             written = true
         }
     }
@@ -68,13 +64,15 @@ compare: (left, right) => {
     0
 }
 
-finalize: (definitions) => {
-    sorted: Arrays.sort(Builders.finish(definitions), (a, b) => { compare(a.key, b.key) < 0 })
+finalize: (definitions, names: null) => {
+    if(definitions.size == 0) { ^[] }
+    sorted: Builders.finish(definitions)
+    if(sorted.size() > 1) { sorted = Arrays.sort(sorted, (a, b) => { compare(a.key, b.key) < 0 }) }
     output: Builders.array()
     previous: null
     for(definition in sorted) {
         if((previous === null) || (compare(previous, definition.key) != 0)) {
-            committed: LinkSyntax.commit({ destinationRange: definition.destinationRange; titleRange: definition.titleRange; end: 0 })
+            committed: LinkSyntax.commit({ destinationRange: definition.destinationRange; titleRange: definition.titleRange; end: 0 }, names)
             committed.key: definition.key
             Builders.push(output, committed)
             previous = definition.key
@@ -84,6 +82,7 @@ finalize: (definitions) => {
 }
 
 lookup: (definitions, label) => {
+    if(definitions.size() == 0) { ^null }
     normalized: key(label)
     low: 0
     high: definitions.size()
@@ -148,7 +147,16 @@ prefix: (s, start, scan) => {
     { definition: { key: key(label.subject); destinationRange: destination.subject; titleRange: caption }; end: end }
 }
 
+// A definition can begin only with a bracket after at most three spaces;
+// otherwise the paragraph range is returned unchanged without scan state.
+possible: (s) => {
+    i: 0
+    while((i < 4) && (Source.at(s, i) == 32)) { i = i + 1 }
+    (i <= 3) && (Source.at(s, i) == 91)
+}
+
 leading: (subject, definitions) => {
+    if(possible(subject) === false) { ^subject }
     start: 0
     scan: LinkSyntax.state()
     scanning: true
@@ -157,5 +165,6 @@ leading: (subject, definitions) => {
         if(found === null) { scanning = false }
         if(found !== null) { Builders.push(definitions, found.definition); start = found.end }
     }
+    if(start == 0) { ^subject }
     Source.slice(subject, start, Source.size(subject))
 }
