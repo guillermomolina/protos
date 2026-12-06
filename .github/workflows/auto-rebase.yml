@@ -1,0 +1,156 @@
+# THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+# ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+# DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+# DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+# OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+# THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+# OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+# THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+# FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+# https://github.com/guillermomolina/protos
+#
+# Software distributed under the License is distributed on an "AS IS" basis,
+# WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+# the specific language governing rights and limitations under the License.
+
+# Rebases at most one queued maintainer Auto-merge PR onto main per execution,
+# using GitHub's native expected-head-guarded updatePullRequestBranch. Native
+# Auto-merge and the required exhaustive PR check do the rest. Disabled unless
+# vars.PROTOS_AUTO_REBASE_ENABLED is 'true'. See CONTRIBUTING.md.
+
+name: Automatic PR rebase
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: auto-rebase-main
+  cancel-in-progress: false
+
+jobs:
+  rebase-next:
+    name: Rebase next queued PR
+    if: >-
+      github.repository == 'guillermomolina/protos' &&
+      github.ref == 'refs/heads/main' &&
+      vars.PROTOS_AUTO_REBASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: auto-rebase
+    steps:
+      - name: Create installation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PROTOS_AUTO_REBASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROTOS_AUTO_REBASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Rebase earliest eligible PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=guillermomolina/protos
+          owner=guillermomolina
+
+          read -r -d '' query <<'GRAPHQL' || true
+          query($endCursor: String) {
+            repository(owner: "guillermomolina", name: "protos") {
+              pullRequests(first: 100, after: $endCursor, states: [OPEN], baseRefName: "main") {
+                nodes {
+                  id number state isDraft isCrossRepository
+                  author { login }
+                  authorAssociation baseRefName baseRefOid headRefName headRefOid
+                  headRepository { nameWithOwner }
+                  mergeable viewerCanUpdateBranch
+                  autoMergeRequest { enabledAt enabledBy { login } }
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+          GRAPHQL
+
+          eligible='select(.state == "OPEN" and .isDraft == false
+            and .isCrossRepository == false and .baseRefName == "main"
+            and .headRefName != "main"
+            and .headRepository.nameWithOwner == $repo
+            and .author.login == $owner and .authorAssociation == "OWNER"
+            and .autoMergeRequest != null
+            and .autoMergeRequest.enabledBy.login == $owner
+            and (.id // "") != "" and (.number | type) == "number"
+            and (.baseRefOid // "") != "" and (.headRefOid // "") != ""
+            and (.autoMergeRequest.enabledAt // "") != "")'
+
+          pages=$(gh api graphql --paginate --slurp -f query="$query")
+          if jq -e 'any(.[]; (.errors // []) | length > 0)' <<<"$pages" >/dev/null; then
+            echo "::error::GraphQL errors while listing PRs"; jq '[.[].errors]' <<<"$pages"; exit 1
+          fi
+          pr=$(jq -c --arg repo "$repo" --arg owner "$owner" \
+            "[.[].data.repository.pullRequests.nodes[] | $eligible]
+             | sort_by(.autoMergeRequest.enabledAt, .number) | first // empty" <<<"$pages")
+          if [ -z "$pr" ]; then
+            echo "No eligible Auto-merge PR; nothing to do."; exit 0
+          fi
+
+          id=$(jq -r .id <<<"$pr"); number=$(jq -r .number <<<"$pr")
+          base=$(jq -r .baseRefOid <<<"$pr"); head=$(jq -r .headRefOid <<<"$pr")
+          for oid in "$base" "$head"; do
+            [[ "$oid" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid OID '$oid' for PR #$number"; exit 1; }
+          done
+          echo "Queue head: PR #$number (base $base, head $head)"
+
+          cmp=$(gh api "repos/${repo}/compare/${base}...${head}")
+          if ! jq -e 'all(.behind_by, .ahead_by; type == "number" and . >= 0 and . == floor)' <<<"$cmp" >/dev/null; then
+            echo "::error::Invalid comparison result for PR #$number"; exit 1
+          fi
+          behind=$(jq -r .behind_by <<<"$cmp"); ahead=$(jq -r .ahead_by <<<"$cmp")
+          if [ "$behind" -eq 0 ]; then
+            echo "PR #$number is already current with main; no update."; exit 0
+          fi
+          mergeable=$(jq -r .mergeable <<<"$pr"); canUpdate=$(jq -r .viewerCanUpdateBranch <<<"$pr")
+          if [ "$ahead" -le 0 ] || [ "$mergeable" != MERGEABLE ] || [ "$canUpdate" != true ]; then
+            echo "::warning::PR #$number is blocked (ahead_by=$ahead, mergeable=$mergeable, viewerCanUpdateBranch=$canUpdate); maintainer intervention required. Not updating other PRs."
+            exit 0
+          fi
+
+          # Re-read immediately before mutating; stop if anything changed.
+          recheck=$(gh api graphql --paginate --slurp -f query="$query")
+          if jq -e 'any(.[]; (.errors // []) | length > 0)' <<<"$recheck" >/dev/null; then
+            echo "::error::GraphQL errors while re-reading PR #$number"; exit 1
+          fi
+          if ! jq -e --arg repo "$repo" --arg owner "$owner" --argjson previous "$pr" \
+               "[.[].data.repository.pullRequests.nodes[] | $eligible]
+                | sort_by(.autoMergeRequest.enabledAt, .number)
+                | first == \$previous" <<<"$recheck" >/dev/null; then
+            echo "PR #$number changed since selection; stopping without mutation."; exit 0
+          fi
+
+          read -r -d '' mutation <<'GRAPHQL' || true
+          mutation($id: ID!, $head: GitObjectID!) {
+            updatePullRequestBranch(
+              input: { pullRequestId: $id, expectedHeadOid: $head, updateMethod: REBASE }
+            ) {
+              pullRequest { number headRefOid baseRefOid }
+            }
+          }
+          GRAPHQL
+
+          result=$(gh api graphql -f query="$mutation" -f id="$id" -f head="$head")
+          if jq -e '(.errors // []) | length > 0' <<<"$result" >/dev/null; then
+            echo "::error::updatePullRequestBranch failed for PR #$number"; jq .errors <<<"$result"; exit 1
+          fi
+          newHead=$(jq -r '.data.updatePullRequestBranch.pullRequest.headRefOid // empty' <<<"$result")
+          [ -n "$newHead" ] || { echo "::error::Missing mutation result for PR #$number"; exit 1; }
+          echo "Requested native rebase of PR #$number: previous head $head, reported head $newHead."
+          echo "Native Auto-merge and required CI decide the outcome; nothing is claimed here."
