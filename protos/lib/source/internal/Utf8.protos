@@ -24,17 +24,19 @@ emptyBytes: () => {
     Encoding.UTF8.encode("")
 }
 
-// Number of bytes of the scalar whose leading byte is `lead`.
+// Number of bytes of the scalar whose leading byte is `lead`; ASCII is decided first.
 width: (lead) => {
     result: 1
-    if(lead >= 240) {
-        result = 4
-    } else {
-        if(lead >= 224) {
-            result = 3
+    if(lead >= 128) {
+        if(lead >= 240) {
+            result = 4
         } else {
-            if(lead >= 192) {
-                result = 2
+            if(lead >= 224) {
+                result = 3
+            } else {
+                if(lead >= 192) {
+                    result = 2
+                }
             }
         }
     }
@@ -42,19 +44,22 @@ width: (lead) => {
 }
 
 // Scalar value encoded at byte `offset` of valid UTF-8 `bytes`.
+// An ASCII lead is its own scalar and is decided first.
 scalarAt: (bytes, offset) => {
     lead: bytes[offset]
     result: lead
-    if(lead >= 240) {
-        result = ((lead - 240) * 262144) + ((bytes[offset + 1] - 128) * 4096) +
-            ((bytes[offset + 2] - 128) * 64) + (bytes[offset + 3] - 128)
-    } else {
-        if(lead >= 224) {
-            result = ((lead - 224) * 4096) + ((bytes[offset + 1] - 128) * 64) +
-                (bytes[offset + 2] - 128)
+    if(lead >= 128) {
+        if(lead >= 240) {
+            result = ((lead - 240) * 262144) + ((bytes[offset + 1] - 128) * 4096) +
+                ((bytes[offset + 2] - 128) * 64) + (bytes[offset + 3] - 128)
         } else {
-            if(lead >= 192) {
-                result = ((lead - 192) * 64) + (bytes[offset + 1] - 128)
+            if(lead >= 224) {
+                result = ((lead - 224) * 4096) + ((bytes[offset + 1] - 128) * 64) +
+                    (bytes[offset + 2] - 128)
+            } else {
+                if(lead >= 192) {
+                    result = ((lead - 192) * 64) + (bytes[offset + 1] - 128)
+                }
             }
         }
     }

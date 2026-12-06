@@ -15,7 +15,15 @@
 
 //! Private Regex compilerclasses implementation.
 
-create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape) => {
+create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, union, intersect, subtract, complement, extended, isPatternWhiteSpace, parseEscape, sized, accumulators) => {
+    newAccumulator: accumulators.slotValue("create")
+    add: accumulators.slotValue("add")
+    get: accumulators.slotValue("get")
+    sizeOf: accumulators.slotValue("size")
+    pop: accumulators.slotValue("pop")
+    last: accumulators.slotValue("last")
+    clear: accumulators.slotValue("clear")
+
     literalSet: (scalar) => {
         caseFold(singleton(scalar))
     }
@@ -25,33 +33,50 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
             inverted: inverted
             left: null
             operator: null
-            pairs: Map()
-            pairCount: 0
-            nested: Map()
-            nestedCount: 0
+            pairs: newAccumulator()
+            nested: newAccumulator()
         }
         created
     }
 
     addNested: (classFrame, ranges) => {
-        classFrame.nested[classFrame.nestedCount] = ranges
-        classFrame.nestedCount = classFrame.nestedCount + 1
+        add(classFrame.nested, ranges)
     }
 
+    // The literal pairs are normalized and case-folded first; nested sets
+    // already carry their own folding. All of them are then combined by
+    // balanced pairwise unions, so no accumulated prefix is copied once per
+    // nested set. The operand storage is reused by the next operand.
     finishOperand: (classFrame) => {
-        if((classFrame.pairCount + classFrame.nestedCount) == 0) {
+        nestedCount: sizeOf(classFrame.nested)
+        if((sizeOf(classFrame.pairs) + nestedCount) == 0) {
             Error().signal()
         }
-        operand: caseFold(fromPairs(classFrame.pairs, classFrame.pairCount))
+        count: nestedCount + 1
+        sets: sized(count)
+        sets[0] = caseFold(fromPairs(classFrame.pairs))
         index: 0
-        while(index < classFrame.nestedCount) {
-            operand = union(operand, classFrame.nested[index])
+        while(index < nestedCount) {
+            sets[index + 1] = get(classFrame.nested, index)
             index = index + 1
         }
-        classFrame.pairs = Map()
-        classFrame.pairCount = 0
-        classFrame.nested = Map()
-        classFrame.nestedCount = 0
+        while(count > 1) {
+            merged: 0
+            index = 0
+            while(index < count) {
+                if((index + 1) < count) {
+                    sets[merged] = union(sets[index], sets[index + 1])
+                } else {
+                    sets[merged] = sets[index]
+                }
+                merged = merged + 1
+                index = index + 2
+            }
+            count = merged
+        }
+        operand: sets[0]
+        clear(classFrame.pairs)
+        clear(classFrame.nested)
         if(classFrame.operator === null) {
             classFrame.left = operand
         }
@@ -89,7 +114,7 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
     }
 
     parseClass: () => {
-        classFrames: Map()
+        classFrames: newAccumulator()
         classDepth: 0
         result: null
         openClass: () => {
@@ -105,12 +130,12 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
             if(inverted) {
                 setPosition(getPosition() + 1)
             }
-            classFrames[classDepth] = newClassFrame(inverted)
+            add(classFrames, newClassFrame(inverted))
             classDepth = classDepth + 1
         }
         openClass()
         while(result === null) {
-            current: classFrames[classDepth - 1]
+            current: last(classFrames)
             first: scalarAt(getPosition())
             second: scalarAt(getPosition() + 1)
             kind: "atom"
@@ -138,11 +163,13 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
                     finished = complement(finished)
                 }
                 setPosition(getPosition() + 1)
+                // The closed frame leaves the stack and is not retained.
+                pop(classFrames)
                 classDepth = classDepth - 1
                 if(classDepth == 0) {
                     result = finished
                 } else {
-                    addNested(classFrames[classDepth - 1], finished)
+                    addNested(last(classFrames), finished)
                 }
             }
             if(kind == "open") {
@@ -164,8 +191,7 @@ create: (scalarAt, getPosition, setPosition, caseFold, singleton, fromPairs, uni
                             Error().signal()
                         }
                     }
-                    current.pairs[current.pairCount] = [low, high]
-                    current.pairCount = current.pairCount + 1
+                    add(current.pairs, [low, high])
                 }
             }
         }

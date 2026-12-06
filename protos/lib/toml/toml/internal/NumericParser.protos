@@ -13,498 +13,437 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML numericparser implementation.
+//! Private TOML numeric recognition over octet intervals [first, last).
+//!
+//! Digits are gathered in blocks that fit comfortably in a signed 64-bit
+//! Integer and folded into the arbitrary-precision value as
+//! accumulated * radixPower + block, so no value is limited in size.
 
-create: (hexDigit) => {
-    decimalDigit: (octet) => {
-        result: -1
-        if(octet >= 48) {
-            if(octet <= 57) {
-                result = octet - 48
-            }
+Utf8: import("./Utf8.protos")
+
+asciiOctets: (text) => {
+    octets: Encoding.UTF8.encode(text)
+    octets.freeze()
+    octets
+}
+infOctets: asciiOctets("inf")
+positiveInfOctets: asciiOctets("+inf")
+negativeInfOctets: asciiOctets("-inf")
+nanOctets: asciiOctets("nan")
+positiveNanOctets: asciiOctets("+nan")
+negativeNanOctets: asciiOctets("-nan")
+
+decimalDigit: (octet) => {
+    if((octet >= 48) && (octet <= 57)) { ^octet - 48 }
+    -1
+}
+
+radixDigit: (octet, base) => {
+    if(base == 10) { ^decimalDigit(octet) }
+    if(base == 16) { ^Utf8.hexDigit(octet) }
+    if(base == 8) {
+        if((octet >= 48) && (octet <= 55)) { ^octet - 48 }
+        ^ -1
+    }
+    if(octet == 48) { ^0 }
+    if(octet == 49) { ^1 }
+    -1
+}
+
+invalid: () => {
+    {
+        valid: false
+        value: 0
+    }
+}
+
+integerFromToken: (source, first, last) => {
+    position: first
+    negative: false
+    signed: false
+    base: 10
+
+    if(position < last) {
+        sign: source[position]
+        if(sign == 43) {
+            signed = true
+            position = position + 1
         }
-        result
+        if(sign == 45) {
+            signed = true
+            negative = true
+            position = position + 1
+        }
     }
 
-    radixDigit: (octet, base) => {
-        result: -1
-        if(base == 16) {
-            result = hexDigit(octet)
-        }
-        if(base == 10) {
-            result = decimalDigit(octet)
-        }
-        if(base == 8) {
-            digit: decimalDigit(octet)
-            if(digit >= 0) {
-                if(digit <= 7) {
-                    result = digit
-                }
+    if(position >= last) { ^invalid() }
+
+    if(position + 1 < last) {
+        if(source[position] == 48) {
+            prefix: source[position + 1]
+            if(prefix == 120) {
+                base = 16
+                position = position + 2
+            }
+            if(prefix == 111) {
+                base = 8
+                position = position + 2
+            }
+            if(prefix == 98) {
+                base = 2
+                position = position + 2
             }
         }
-        if(base == 2) {
-            if(octet == 48) { result = 0 }
-            if(octet == 49) { result = 1 }
-        }
-        result
     }
 
-    integerFromToken: (token) => {
-        tokenLength: token.size()
-        position: 0
-        negative: false
-        signed: false
-        valid: true
-        base: 10
+    if((base != 10) && signed) { ^invalid() }
+    if(position >= last) { ^invalid() }
 
-        if(position < tokenLength) {
-            first: token[position]
-            if(first == 43) {
-                signed = true
-                position = position + 1
-            }
-            if(first == 45) {
-                signed = true
-                negative = true
-                position = position + 1
-            }
-        }
-
-        if(position >= tokenLength) {
-            valid = false
-        }
-
-        if(valid) {
-            if(position + 1 < tokenLength) {
-                if(token[position] == 48) {
-                    prefix: token[position + 1]
-                    if(prefix == 120) {
-                        base = 16
-                        position = position + 2
-                    }
-                    if(prefix == 111) {
-                        base = 8
-                        position = position + 2
-                    }
-                    if(prefix == 98) {
-                        base = 2
-                        position = position + 2
-                    }
-                }
-            }
-        }
-
-        if(base != 10) {
-            if(signed) {
-                valid = false
-            }
-        }
-
-        if(position >= tokenLength) {
-            valid = false
-        }
-
-        resultValue: 0
-        digits: 0
-        previousUnderscore: false
-        leadingZero: false
-
-        if(valid) {
-            while(position < tokenLength) {
-                octet: token[position]
-
-                if(octet == 95) {
-                    invalidUnderscore: digits == 0
-                    if(previousUnderscore) {
-                        invalidUnderscore = true
-                    }
-                    if(invalidUnderscore) {
-                        valid = false
-                    }
-                    previousUnderscore = true
-                }
-
-                (octet == 95).ifFalse(() => {
-                    digit: radixDigit(octet, base)
-                    if(digit < 0) {
-                        valid = false
-                    }
-                    if(digit >= 0) {
-                        if(digits == 0) {
-                            if(digit == 0) {
-                                leadingZero = true
-                            }
-                        }
-                        if(base == 10) {
-                            if(leadingZero) {
-                                if(digits > 0) {
-                                    valid = false
-                                }
-                            }
-                        }
-                        resultValue = resultValue * base + digit
-                        digits = digits + 1
-                        previousUnderscore = false
-                    }
-                })
-
-                position = position + 1
-            }
-        }
-
-        if(digits == 0) {
-            valid = false
-        }
-        if(previousUnderscore) {
-            valid = false
-        }
-
-        if(negative) {
-            resultValue = 0 - resultValue
-        }
-
-        result: {
-            valid: valid
-            value: resultValue
-        }
-        result
+    blockSize: 9
+    radixPower: 1000000000
+    if(base == 16) {
+        blockSize = 7
+        radixPower = 268435456
+    }
+    if(base == 8) {
+        radixPower = 134217728
+    }
+    if(base == 2) {
+        blockSize = 28
+        radixPower = 268435456
     }
 
-    powerOfTen: (power) => {
-        ignoredPowerValidation: 0 + power
-        if(power < 0) {
-            fail()
+    accumulated: 0
+    block: 0
+    blockDigits: 0
+    blockScale: 1
+    digits: 0
+    previousUnderscore: false
+    leadingZero: false
+
+    while(position < last) {
+        octet: source[position]
+
+        if(octet == 95) {
+            if((digits == 0) || previousUnderscore) { ^invalid() }
+            previousUnderscore = true
+        } else {
+            digit: radixDigit(octet, base)
+            if(digit < 0) { ^invalid() }
+            if(digits == 0) {
+                leadingZero = digit == 0
+            } else {
+                if(leadingZero && (base == 10)) { ^invalid() }
+            }
+            block = block * base + digit
+            blockScale = blockScale * base
+            blockDigits = blockDigits + 1
+            if(blockDigits == blockSize) {
+                accumulated = accumulated * radixPower + block
+                block = 0
+                blockDigits = 0
+                blockScale = 1
+            }
+            digits = digits + 1
+            previousUnderscore = false
         }
 
-        resultValue: 1
-        factor: 10
-        remaining: power
-
-        while(remaining > 0) {
-            if(remaining.mod(2) == 1) {
-                resultValue = resultValue * factor
-            }
-            remaining = remaining.div(2)
-            if(remaining > 0) {
-                factor = factor * factor
-            }
-        }
-
-        resultValue
+        position = position + 1
     }
 
-    floatFromToken: (token) => {
-        decoded: Encoding.UTF8.decode(token)
-        special: null
+    if(digits == 0) { ^invalid() }
+    if(previousUnderscore) { ^invalid() }
 
-        if((decoded == "inf") || (decoded == "+inf")) {
-            special = 1.0 / 0.0
-        }
-        if(decoded == "-inf") {
-            special = -1.0 / 0.0
-        }
-        if((decoded == "nan") || (decoded == "+nan") || (decoded == "-nan")) {
-            special = 0.0 / 0.0
-        }
-
-        result: {
-            valid: special !== null
-            value: special
-        }
-
-        if(special === null) {
-            tokenLength: token.size()
-            position: 0
-            negative: false
-            valid: true
-
-            if(position < tokenLength) {
-                first: token[position]
-                if(first == 43) {
-                    position = position + 1
-                }
-                if(first == 45) {
-                    negative = true
-                    position = position + 1
-                }
-            }
-            if(position >= tokenLength) {
-                valid = false
-            }
-
-            coefficient: 0
-            integerDigits: 0
-            fractionDigits: 0
-            totalDigits: 0
-            leadingZeros: 0
-            significant: false
-            firstIntegerZero: false
-            previousDigit: false
-
-            if(valid) {
-                scanningInteger: true
-                while(scanningInteger && (position < tokenLength)) {
-                    octet: token[position]
-                    digit: decimalDigit(octet)
-
-                    if(digit >= 0) {
-                        if(integerDigits == 0) {
-                            if(digit == 0) {
-                                firstIntegerZero = true
-                            }
-                        }
-                        if((integerDigits > 0) && firstIntegerZero) {
-                            valid = false
-                        }
-                        coefficient = coefficient * 10 + digit
-                        integerDigits = integerDigits + 1
-                        totalDigits = totalDigits + 1
-                        significant.ifFalse(() => {
-                            if(digit == 0) {
-                                leadingZeros = leadingZeros + 1
-                            }
-                            if(digit != 0) {
-                                significant = true
-                            }
-                        })
-                        previousDigit = true
-                        position = position + 1
-                    }
-
-                    if(digit < 0) {
-                        underscore: octet == 95
-                        if(underscore) {
-                            nextValid: false
-                            if(position + 1 < tokenLength) {
-                                if(decimalDigit(token[position + 1]) >= 0) {
-                                    nextValid = true
-                                }
-                            }
-                            (previousDigit && nextValid).ifFalse(() => {
-                                valid = false
-                            })
-                            previousDigit = false
-                            position = position + 1
-                        }
-                        underscore.ifFalse(() => {
-                            scanningInteger = false
-                        })
-                    }
-                }
-            }
-            if(integerDigits == 0) {
-                valid = false
-            }
-            previousDigit.ifFalse(() => {
-                valid = false
-            })
-
-            hasFraction: false
-            if(valid) {
-                if(position < tokenLength) {
-                    if(token[position] == 46) {
-                        hasFraction = true
-                        position = position + 1
-                        previousDigit = false
-
-                        scanningFraction: true
-                        while(scanningFraction && (position < tokenLength)) {
-                            octet: token[position]
-                            digit: decimalDigit(octet)
-
-                            if(digit >= 0) {
-                                coefficient = coefficient * 10 + digit
-                                fractionDigits = fractionDigits + 1
-                                totalDigits = totalDigits + 1
-                                significant.ifFalse(() => {
-                                    if(digit == 0) {
-                                        leadingZeros = leadingZeros + 1
-                                    }
-                                    if(digit != 0) {
-                                        significant = true
-                                    }
-                                })
-                                previousDigit = true
-                                position = position + 1
-                            }
-
-                            if(digit < 0) {
-                                underscore: octet == 95
-                                if(underscore) {
-                                    nextValid: false
-                                    if(position + 1 < tokenLength) {
-                                        if(decimalDigit(token[position + 1]) >= 0) {
-                                            nextValid = true
-                                        }
-                                    }
-                                    (previousDigit && nextValid).ifFalse(() => {
-                                        valid = false
-                                    })
-                                    previousDigit = false
-                                    position = position + 1
-                                }
-                                underscore.ifFalse(() => {
-                                    scanningFraction = false
-                                })
-                            }
-                        }
-                        if(fractionDigits == 0) {
-                            valid = false
-                        }
-                        previousDigit.ifFalse(() => {
-                            valid = false
-                        })
-                    }
-                }
-            }
-
-            exponentValue: 0
-            exponentNegative: false
-            exponentDigits: 0
-            hasExponent: false
-
-            if(valid) {
-                if(position < tokenLength) {
-                    exponentMarker: token[position] == 101
-                    if(token[position] == 69) {
-                        exponentMarker = true
-                    }
-
-                    if(exponentMarker) {
-                        hasExponent = true
-                        position = position + 1
-
-                        if(position < tokenLength) {
-                            if(token[position] == 43) {
-                                position = position + 1
-                            }
-                            if(position < tokenLength) {
-                                if(token[position] == 45) {
-                                    exponentNegative = true
-                                    position = position + 1
-                                }
-                            }
-                        }
-
-                        previousDigit = false
-                        scanningExponent: true
-                        while(scanningExponent && (position < tokenLength)) {
-                            octet: token[position]
-                            digit: decimalDigit(octet)
-
-                            if(digit >= 0) {
-                                exponentValue = exponentValue * 10 + digit
-                                exponentDigits = exponentDigits + 1
-                                previousDigit = true
-                                position = position + 1
-                            }
-
-                            if(digit < 0) {
-                                underscore: octet == 95
-                                if(underscore) {
-                                    nextValid: false
-                                    if(position + 1 < tokenLength) {
-                                        if(decimalDigit(token[position + 1]) >= 0) {
-                                            nextValid = true
-                                        }
-                                    }
-                                    (previousDigit && nextValid).ifFalse(() => {
-                                        valid = false
-                                    })
-                                    previousDigit = false
-                                    position = position + 1
-                                }
-                                underscore.ifFalse(() => {
-                                    scanningExponent = false
-                                })
-                            }
-                        }
-                        if(exponentDigits == 0) {
-                            valid = false
-                        }
-                        previousDigit.ifFalse(() => {
-                            valid = false
-                        })
-                    }
-                }
-            }
-
-            if((hasFraction || hasExponent) === false) {
-                valid = false
-            }
-            if(position != tokenLength) {
-                valid = false
-            }
-
-            if(valid) {
-                decimalExponent: exponentValue
-                if(exponentNegative) {
-                    decimalExponent = 0 - exponentValue
-                }
-                decimalExponent = decimalExponent - fractionDigits
-
-                if(negative) {
-                    coefficient = 0 - coefficient
-                }
-
-                floating: null
-
-                if(coefficient == 0) {
-                    if(negative) {
-                        floating = -0.0
-                    }
-                    negative.ifFalse(() => {
-                        floating = 0.0
-                    })
-                }
-
-                if(coefficient != 0) {
-                    significantDigits: totalDigits - leadingZeros
-                    adjustedExponent: decimalExponent + significantDigits - 1
-
-                    if(adjustedExponent > 400) {
-                        if(negative) {
-                            floating = -1.0 / 0.0
-                        }
-                        negative.ifFalse(() => {
-                            floating = 1.0 / 0.0
-                        })
-                    }
-
-                    if(adjustedExponent < -400) {
-                        if(negative) {
-                            floating = -0.0
-                        }
-                        negative.ifFalse(() => {
-                            floating = 0.0
-                        })
-                    }
-
-                    if(floating === null) {
-                        if(decimalExponent >= 0) {
-                            numerator: coefficient * powerOfTen(decimalExponent)
-                            floating = Float(numerator)
-                        }
-                        if(decimalExponent < 0) {
-                            denominator: powerOfTen(0 - decimalExponent)
-                            floating = Float(coefficient / denominator)
-                        }
-                    }
-                }
-
-                result.valid = true
-                result.value = floating
-            }
-        }
-
-        result
+    resultValue: accumulated * blockScale + block
+    if(negative) {
+        resultValue = 0 - resultValue
     }
 
     {
-        decimalDigit: decimalDigit
-        radixDigit: radixDigit
-        integerFromToken: integerFromToken
-        powerOfTen: powerOfTen
-        floatFromToken: floatFromToken
+        valid: true
+        value: resultValue
+    }
+}
+
+powerOfTen: (power) => {
+    ignoredPowerValidation: 0 + power
+    if(power < 0) {
+        fail()
+    }
+
+    resultValue: 1
+    factor: 10
+    remaining: power
+
+    while(remaining > 0) {
+        if(remaining.mod(2) == 1) {
+            resultValue = resultValue * factor
+        }
+        remaining = remaining.div(2)
+        if(remaining > 0) {
+            factor = factor * factor
+        }
+    }
+
+    resultValue
+}
+
+special: (source, first, last) => {
+    size: last - first
+    if((size != 3) && (size != 4)) { ^null }
+    if(Utf8.matchesAscii(source, first, last, infOctets)) { ^1.0 / 0.0 }
+    if(Utf8.matchesAscii(source, first, last, positiveInfOctets)) { ^1.0 / 0.0 }
+    if(Utf8.matchesAscii(source, first, last, negativeInfOctets)) { ^ -1.0 / 0.0 }
+    if(Utf8.matchesAscii(source, first, last, nanOctets)) { ^0.0 / 0.0 }
+    if(Utf8.matchesAscii(source, first, last, positiveNanOctets)) { ^0.0 / 0.0 }
+    if(Utf8.matchesAscii(source, first, last, negativeNanOctets)) { ^0.0 / 0.0 }
+    null
+}
+
+floatFromToken: (source, first, last) => {
+    specialValue: special(source, first, last)
+    if(specialValue !== null) {
+        ^{
+            valid: true
+            value: specialValue
+        }
+    }
+
+    position: first
+    negative: false
+
+    if(position < last) {
+        sign: source[position]
+        if(sign == 43) {
+            position = position + 1
+        }
+        if(sign == 45) {
+            negative = true
+            position = position + 1
+        }
+    }
+    if(position >= last) { ^invalid() }
+
+    // Coefficient digits are folded in decimal blocks of nine.
+    coefficient: 0
+    block: 0
+    blockDigits: 0
+    blockScale: 1
+
+    addDigit: (digit) => {
+        block = block * 10 + digit
+        blockScale = blockScale * 10
+        blockDigits = blockDigits + 1
+        if(blockDigits == 9) {
+            coefficient = coefficient * 1000000000 + block
+            block = 0
+            blockDigits = 0
+            blockScale = 1
+        }
+    }
+
+    // An underscore must sit between two decimal digits.
+    underscoreValid: (previousDigit) => {
+        previousDigit && (position + 1 < last) && (decimalDigit(source[position + 1]) >= 0)
+    }
+
+    integerDigits: 0
+    fractionDigits: 0
+    totalDigits: 0
+    leadingZeros: 0
+    significant: false
+    firstIntegerZero: false
+    previousDigit: false
+
+    scanning: true
+    while(scanning && (position < last)) {
+        octet: source[position]
+        digit: decimalDigit(octet)
+
+        if(digit >= 0) {
+            if(integerDigits == 0) {
+                firstIntegerZero = digit == 0
+            } else {
+                if(firstIntegerZero) { ^invalid() }
+            }
+            addDigit(digit)
+            integerDigits = integerDigits + 1
+            totalDigits = totalDigits + 1
+            if(significant == false) {
+                if(digit == 0) {
+                    leadingZeros = leadingZeros + 1
+                } else {
+                    significant = true
+                }
+            }
+            previousDigit = true
+            position = position + 1
+        } else {
+            if(octet == 95) {
+                underscoreValid(previousDigit).ifFalse(() => {
+                    ^invalid()
+                })
+                previousDigit = false
+                position = position + 1
+            } else {
+                scanning = false
+            }
+        }
+    }
+    if(integerDigits == 0) { ^invalid() }
+    if(previousDigit == false) { ^invalid() }
+
+    hasFraction: false
+    if((position < last) && (source[position] == 46)) {
+        hasFraction = true
+        position = position + 1
+        previousDigit = false
+
+        scanning = true
+        while(scanning && (position < last)) {
+            octet: source[position]
+            digit: decimalDigit(octet)
+
+            if(digit >= 0) {
+                addDigit(digit)
+                fractionDigits = fractionDigits + 1
+                totalDigits = totalDigits + 1
+                if(significant == false) {
+                    if(digit == 0) {
+                        leadingZeros = leadingZeros + 1
+                    } else {
+                        significant = true
+                    }
+                }
+                previousDigit = true
+                position = position + 1
+            } else {
+                if(octet == 95) {
+                    underscoreValid(previousDigit).ifFalse(() => {
+                        ^invalid()
+                    })
+                    previousDigit = false
+                    position = position + 1
+                } else {
+                    scanning = false
+                }
+            }
+        }
+        if(fractionDigits == 0) { ^invalid() }
+        if(previousDigit == false) { ^invalid() }
+    }
+
+    // Past this bound the adjusted exponent of any coefficient of this
+    // token lies beyond +-400, so further exponent digits are validated
+    // without being accumulated.
+    exponentBound: (last - first) + 402
+    exponentValue: 0
+    exponentNegative: false
+    hasExponent: false
+
+    if(position < last) {
+        marker: source[position]
+        if((marker == 101) || (marker == 69)) {
+            hasExponent = true
+            position = position + 1
+
+            if(position < last) {
+                if(source[position] == 43) {
+                    position = position + 1
+                }
+                if(position < last) {
+                    if(source[position] == 45) {
+                        exponentNegative = true
+                        position = position + 1
+                    }
+                }
+            }
+
+            exponentDigits: 0
+            previousDigit = false
+            scanning = true
+            while(scanning && (position < last)) {
+                octet: source[position]
+                digit: decimalDigit(octet)
+
+                if(digit >= 0) {
+                    if(exponentValue <= exponentBound) {
+                        exponentValue = exponentValue * 10 + digit
+                    }
+                    exponentDigits = exponentDigits + 1
+                    previousDigit = true
+                    position = position + 1
+                } else {
+                    if(octet == 95) {
+                        underscoreValid(previousDigit).ifFalse(() => {
+                            ^invalid()
+                        })
+                        previousDigit = false
+                        position = position + 1
+                    } else {
+                        scanning = false
+                    }
+                }
+            }
+            if(exponentDigits == 0) { ^invalid() }
+            if(previousDigit == false) { ^invalid() }
+        }
+    }
+
+    if((hasFraction || hasExponent) == false) { ^invalid() }
+    if(position != last) { ^invalid() }
+
+    coefficient = coefficient * blockScale + block
+
+    decimalExponent: exponentValue
+    if(exponentNegative) {
+        decimalExponent = 0 - exponentValue
+    }
+    decimalExponent = decimalExponent - fractionDigits
+
+    if(negative) {
+        coefficient = 0 - coefficient
+    }
+
+    floating: null
+
+    if(coefficient == 0) {
+        if(negative) {
+            floating = -0.0
+        } else {
+            floating = 0.0
+        }
+    } else {
+        significantDigits: totalDigits - leadingZeros
+        adjustedExponent: decimalExponent + significantDigits - 1
+
+        if(adjustedExponent > 400) {
+            if(negative) {
+                floating = -1.0 / 0.0
+            } else {
+                floating = 1.0 / 0.0
+            }
+        }
+
+        if(adjustedExponent < -400) {
+            if(negative) {
+                floating = -0.0
+            } else {
+                floating = 0.0
+            }
+        }
+
+        if(floating === null) {
+            if(decimalExponent >= 0) {
+                floating = Float(coefficient * powerOfTen(decimalExponent))
+            } else {
+                floating = Float(coefficient / powerOfTen(0 - decimalExponent))
+            }
+        }
+    }
+
+    {
+        valid: true
+        value: floating
     }
 }

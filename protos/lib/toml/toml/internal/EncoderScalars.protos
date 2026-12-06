@@ -13,14 +13,16 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML encoderscalars implementation.
+//! Private TOML scalar spelling: Strings, Integers, Floats, and padding.
+
+Builders: import("./Builders.protos")
+Utf8: import("./Utf8.protos")
 
 create: (output) => {
     emitHexNibble: (digit) => {
         if(digit < 10) {
             output.add(48 + digit)
-        }
-        if(digit >= 10) {
+        } else {
             output.add(55 + digit)
         }
     }
@@ -32,84 +34,96 @@ create: (output) => {
 
         output.add(34)
         for(octet in Encoding.UTF8.encode(text)) {
-            handled: false
-
             if(octet == 34) {
                 output.add(92)
                 output.add(34)
-                handled = true
-            }
-            if(octet == 92) {
-                output.add(92)
-                output.add(92)
-                handled = true
-            }
-
-            handled.ifFalse(() => {
-                control: octet < 32
-                if(octet == 127) {
-                    control = true
-                }
-                if(control) {
+            } else {
+                if(octet == 92) {
                     output.add(92)
-                    output.add(117)
-                    output.add(48)
-                    output.add(48)
-                    emitHexNibble(octet.div(16))
-                    emitHexNibble(octet.mod(16))
-                    handled = true
+                    output.add(92)
+                } else {
+                    if((octet < 32) || (octet == 127)) {
+                        output.add(92)
+                        output.add(117)
+                        output.add(48)
+                        output.add(48)
+                        emitHexNibble(octet.div(16))
+                        emitHexNibble(octet % 16)
+                    } else {
+                        output.add(octet)
+                    }
                 }
-            })
-
-            handled.ifFalse(() => {
-                output.add(octet)
-            })
+            }
         }
         output.add(34)
     }
 
-    integerText: (value) => {
+    // Appends the decimal digits of 0 <= value < 1000000000, padded with
+    // leading zeros to at least width digits.
+    emitDigits: (target, value, width) => {
+        divisor: 1
+        count: 1
+        while(divisor * 10 <= value) {
+            divisor = divisor * 10
+            count = count + 1
+        }
+        while(count < width) {
+            target.add(48)
+            count = count + 1
+        }
+        remaining: value
+        while(divisor > 0) {
+            target.add(48 + remaining.div(divisor))
+            remaining = remaining % divisor
+            divisor = divisor.div(10)
+        }
+    }
+
+    // Appends the canonical decimal spelling of an Integer of any magnitude.
+    emitInteger: (target, value) => {
         Integer.recognizes(value).ifFalse(() => {
             Error().signal()
         })
 
-        negative: value < 0
         magnitude: value
-        if(negative) {
+        if(value < 0) {
+            target.add(45)
             magnitude = 0 - value
         }
 
-        reversed: Encoding.UTF8.encode("")
-        if(magnitude == 0) {
-            reversed.add(48)
-        }
-        while(magnitude > 0) {
-            reversed.add(48 + magnitude.mod(10))
-            magnitude = magnitude.div(10)
-        }
-
-        result: Encoding.UTF8.encode("")
-        if(negative) {
-            result.add(45)
-        }
-
-        index: reversed.size() - 1
-        while(index >= 0) {
-            result.add(reversed[index])
+        if(magnitude < 1000000000) {
+            emitDigits(target, magnitude, 0)
+        } else {
+            // Base-1000000000 blocks, least significant first.
+            blocks: Builders.array()
+            while(magnitude > 0) {
+                Builders.push(blocks, magnitude % 1000000000)
+                magnitude = magnitude.div(1000000000)
+            }
+            ordered: Builders.finish(blocks)
+            index: ordered.size() - 1
+            emitDigits(target, ordered[index], 0)
             index = index - 1
+            while(index >= 0) {
+                emitDigits(target, ordered[index], 9)
+                index = index - 1
+            }
         }
+        target
+    }
 
-        Encoding.UTF8.decode(result)
+    integerText: (value) => {
+        Encoding.UTF8.decode(emitInteger(Utf8.emptyBytes(), value))
     }
 
     repeatZero: (count) => {
-        result: ""
+        buffer: Utf8.emptyBytes()
         remaining: count
         while(remaining > 0) {
-            result = result + "0"
+            buffer.add(48)
             remaining = remaining - 1
         }
-        result
+        Encoding.UTF8.decode(buffer)
     }
 
     powerInteger: (base, exponent) => {
@@ -142,55 +156,66 @@ create: (output) => {
         result
     }
 
+    // The shorter of the fixed and scientific spellings of the positive
+    // coefficient times ten to decimalExponent; fixed wins ties. Only the
+    // selected spelling is built.
     decimalToken: (coefficient, decimalExponent) => {
-        digits: integerText(coefficient)
+        digits: emitInteger(Utf8.emptyBytes(), coefficient)
         digitCount: digits.size()
 
-        fixed: ""
+        fixedLength: digitCount + 1
         if(decimalExponent >= 0) {
-            fixed = digits + repeatZero(decimalExponent) + ".0"
-        }
-
-        if(decimalExponent < 0) {
-            point: digitCount + decimalExponent
-
-            if(point <= 0) {
-                fixed = "0." + repeatZero(0 - point) + digits
-            }
-
-            if(point > 0) {
-                result: ""
-                index: 0
-                while(index < digitCount) {
-                    if(index == point) {
-                        result = result + "."
-                    }
-                    result = result + digits[index]
-                    index = index + 1
-                }
-                fixed = result
+            fixedLength = digitCount + decimalExponent + 2
+        } else {
+            if(digitCount + decimalExponent <= 0) {
+                fixedLength = 2 - decimalExponent
             }
         }
 
-        scientificExponent: decimalExponent + digitCount - 1
-        scientific: digits[0]
-
+        exponentDigits: emitInteger(Utf8.emptyBytes(), decimalExponent + digitCount - 1)
+        scientificLength: digitCount + 1 + exponentDigits.size()
         if(digitCount > 1) {
-            scientific = scientific + "."
-            index: 1
-            while(index < digitCount) {
-                scientific = scientific + digits[index]
-                index = index + 1
+            scientificLength = scientificLength + 1
+        }
+
+        spelling: Utf8.emptyBytes()
+        if(scientificLength < fixedLength) {
+            spelling.add(digits[0])
+            if(digitCount > 1) {
+                spelling.add(46)
+                Utf8.appendRange(spelling, digits, 1, digitCount)
+            }
+            spelling.add(101)
+            Utf8.appendRange(spelling, exponentDigits, 0, exponentDigits.size())
+        } else {
+            if(decimalExponent >= 0) {
+                Utf8.appendRange(spelling, digits, 0, digitCount)
+                zeros: decimalExponent
+                while(zeros > 0) {
+                    spelling.add(48)
+                    zeros = zeros - 1
+                }
+                spelling.add(46)
+                spelling.add(48)
+            } else {
+                point: digitCount + decimalExponent
+                if(point <= 0) {
+                    spelling.add(48)
+                    spelling.add(46)
+                    zeros: 0 - point
+                    while(zeros > 0) {
+                        spelling.add(48)
+                        zeros = zeros - 1
+                    }
+                    Utf8.appendRange(spelling, digits, 0, digitCount)
+                } else {
+                    Utf8.appendRange(spelling, digits, 0, point)
+                    spelling.add(46)
+                    Utf8.appendRange(spelling, digits, point, digitCount)
+                }
             }
         }
-
-        scientific = scientific + "e" + integerText(scientificExponent)
-
-        result: fixed
-        if(scientific.size() < fixed.size()) {
-            result = scientific
-        }
-        result
+        Encoding.UTF8.decode(spelling)
     }
 
     floatText: (value) => {
@@ -243,6 +268,20 @@ create: (output) => {
             normalized: magnitude
             binaryExponent: 0
 
+            // Steps of 2^32 are exact: the scaled value stays finite and normal.
+            blockScale: 4294967296.0
+            blockFloor: 1.0 / blockScale
+
+            while(normalized >= blockScale) {
+                normalized = normalized / blockScale
+                binaryExponent = binaryExponent + 32
+            }
+
+            while(normalized < blockFloor) {
+                normalized = normalized * blockScale
+                binaryExponent = binaryExponent - 32
+            }
+
             while(normalized >= 2.0) {
                 normalized = normalized / 2.0
                 binaryExponent = binaryExponent + 1
@@ -294,15 +333,15 @@ create: (output) => {
                 candidateExponent: decimalExponent - significantDigits + 1
                 scaledNumerator: numerator
                 scaledDenominator: denominator
+                // Ten to the magnitude of candidateExponent, computed once.
+                scale: powerInteger(10, absoluteInteger(candidateExponent))
 
                 if(candidateExponent >= 0) {
-                    scaledDenominator =
-                        scaledDenominator * powerInteger(10, candidateExponent)
+                    scaledDenominator = scaledDenominator * scale
                 }
 
                 if(candidateExponent < 0) {
-                    scaledNumerator =
-                        scaledNumerator * powerInteger(10, 0 - candidateExponent)
+                    scaledNumerator = scaledNumerator * scale
                 }
 
                 quotient: scaledNumerator.div(scaledDenominator)
@@ -327,13 +366,11 @@ create: (output) => {
                     candidateFloat: null
 
                     if(candidateExponent >= 0) {
-                        candidateFloat =
-                            Float(candidate * powerInteger(10, candidateExponent))
+                        candidateFloat = Float(candidate * scale)
                     }
 
                     if(candidateExponent < 0) {
-                        candidateFloat =
-                            Float(candidate / powerInteger(10, 0 - candidateExponent))
+                        candidateFloat = Float(candidate / scale)
                     }
 
                     candidateFloat == magnitude
@@ -403,9 +440,10 @@ create: (output) => {
 
     paddedIntegerText: (value, width) => {
         text: integerText(value)
+        padding: width - text.size()
         result: text
-        while(result.size() < width) {
-            result = "0" + result
+        if(padding > 0) {
+            result = repeatZero(padding) + text
         }
         result
     }
@@ -423,29 +461,24 @@ create: (output) => {
 
         result: ""
         if(digits > 0) {
-            raw: Encoding.UTF8.encode(integerText(coefficient))
-            buffer: Encoding.UTF8.encode(".")
+            raw: emitInteger(Utf8.emptyBytes(), coefficient)
+            buffer: Utf8.emptyBytes()
+            buffer.add(46)
             padding: digits - raw.size()
             while(padding > 0) {
                 buffer.add(48)
                 padding = padding - 1
             }
-            for(octet in raw) {
-                buffer.add(octet)
-            }
+            Utf8.appendRange(buffer, raw, 0, raw.size())
             result = Encoding.UTF8.decode(buffer)
         }
         result
     }
 
     {
-        emitHexNibble: emitHexNibble
         emitBasicString: emitBasicString
+        emitInteger: emitInteger
         integerText: integerText
-        repeatZero: repeatZero
-        powerInteger: powerInteger
-        absoluteInteger: absoluteInteger
-        decimalToken: decimalToken
         floatText: floatText
         paddedIntegerText: paddedIntegerText
         fractionText: fractionText

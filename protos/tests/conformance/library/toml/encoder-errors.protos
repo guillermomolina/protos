@@ -49,6 +49,53 @@ tests: [
         Assertions.signals(Error, () => {
             TOML.encode(cyclic)
         })
+    }),
+    Test("encode cycles through arrays and nested tables error", () => {
+        TOML: import("std:toml/toml")
+
+        holder: TOML.table()
+        list: TOML.array(holder)
+        holder.value["back"] = list
+
+        outer: TOML.table()
+        inner: TOML.table("outer", outer)
+        outer.value["inner"] = inner
+
+        root: TOML.table()
+        child: TOML.table()
+        child.value["root"] = root
+        root.value["child"] = child
+
+        Assertions.signals(Error, () => {
+            TOML.encode(TOML.table("list", list))
+        })
+        Assertions.signals(Error, () => {
+            TOML.encode(TOML.table("outer", outer))
+        })
+        Assertions.signals(Error, () => {
+            TOML.encode(root)
+        })
+    }),
+    Test("encode accepts shared acyclic arrays and tables", () => {
+        TOML: import("std:toml/toml")
+
+        sharedTable: TOML.table("v", TOML.integer(1))
+        sharedArray: TOML.array(TOML.integer(2), sharedTable)
+
+        encoded: TOML.encode(
+            TOML.table(
+                "a", TOML.array(sharedTable, sharedTable),
+                "b", sharedTable,
+                "c", TOML.array(sharedArray, sharedArray)
+            )
+        )
+
+        Assertions.require(
+            encoded ==
+                "\"a\" = [{\"v\" = 1}, {\"v\" = 1}]\n" +
+                "\"b\" = {\"v\" = 1}\n" +
+                "\"c\" = [[2, {\"v\" = 1}], [2, {\"v\" = 1}]]\n"
+        )
     })
 ]
 tests.freeze()

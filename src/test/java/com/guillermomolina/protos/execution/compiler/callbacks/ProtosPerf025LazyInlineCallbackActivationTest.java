@@ -508,6 +508,42 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
         assertInteger(301122, outcome.value());
     }
 
+    @Test
+    void cellLocalSubscriptRetainsAlternatingFormalValuesAcrossSuspension() throws Exception {
+        ProtosExecutionOutcome outcome = ProtosTestExecutionSupport.execute(
+                "cell-local-mixed-index-suspension.protos",
+                """
+                state: { calls: 0 }
+                marker: {}
+                large: 9223372036854775808
+                Lazy: Array {
+                    at: (index) => {
+                        state.calls = state.calls + 1
+                        (() => { index }).future().value()
+                    }
+                }
+                run: () => {
+                    values: Lazy(0)
+                    keep: () => values
+                    observed: Array(null, null, null, null, null, null)
+                    position: 0
+                    Array(0, large, marker, null, "key", 1).each((element) => {
+                        observed[position] = values[element]
+                        position = position + 1
+                    })
+                    (position == 6) && (state.calls == 6) &&
+                        (observed[0] === 0) && (observed[1] === large) &&
+                        (observed[2] === marker) && (observed[3] === null) &&
+                        (observed[4] === "key") && (observed[5] === 1)
+                }
+                (() => { run() }).future().value()
+                """,
+                new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation());
+        assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state(),
+                () -> "outcome=" + outcome.state() + ", error=" + outcome.error());
+        assertSame(Boolean.TRUE, outcome.value());
+    }
+
     /**
      * The first context expression materializes the semantic activation;
      * later observers in the same invocation receive the identical Context,

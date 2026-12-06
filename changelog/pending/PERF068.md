@@ -1,0 +1,4 @@
+- **PERF068.** Optimize the Protos-first Regex compiler and prioritized Thompson matcher through indexed chunk accumulators, numeric operation codes, reusable operation-local workspaces and generation-based state deduplication.
+- Reduce character-set normalization costs, redundant UTF-8 processing, intermediate allocations and capture-array copying.
+- Avoid unnecessary Match and capture String materialization during replacement and splitting, preserving Unicode scalar offsets, zero-width progression, capture semantics and Actor isolation.
+- Extend Regex regression coverage. No Java or public API changes. No measured performance result is established.

@@ -15,6 +15,7 @@
 
 //! Private TOML parser implementation.
 
+StringParser: import("./StringParser.protos")
 KeyParser: import("./KeyParser.protos")
 ValueParser: import("./ValueParser.protos")
 Statements: import("./Statements.protos")
@@ -44,9 +45,13 @@ parseDialect: (selectLocalDate, selectLocalTime, selectLocalDateTime, selectOffs
         }
         result
     }
-    keys: KeyParser.create(toml11)
+    strings: StringParser.create(toml11)
+    keys: KeyParser.create(strings)
     syntaxKeyPath: keys.slotValue("syntaxKeyPath")
-    values: ValueParser.create(toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime)
+    values: ValueParser.create(
+        toml11, strings, keys.slotValue("recognizeKeyPath"), syntaxNode,
+        publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime
+    )
     syntaxValue: values.slotValue("syntaxValue")
     document: DocumentParser.create(Statements.slotValue("documentStatements"), syntaxKeyPath, syntaxValue)
     documentTable: document.slotValue("documentTable")

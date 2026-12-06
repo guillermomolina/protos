@@ -182,6 +182,111 @@ tests: [
             }
         }
         null
+    }),
+    Test("large ordinary text with spaces and tabs stays one text node", () => {
+        source: Fixtures.repeat("ab cd\tef ", 400).concat("end")
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("ordinary text interleaved with special characters", () => {
+        nodes: Markdown.parse("a *b* c _d_ e! f] g & h").children[0].children
+        Assertions.require(nodes.size() == 5)
+        Assertions.require(nodes[0].value == "a ")
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[2].value == " c ")
+        Assertions.require(nodes[3].kind == "emphasis")
+        Assertions.require(nodes[4].value == " e! f] g & h")
+    }),
+    Test("hard soft and trailing whitespace keep their decisions", () => {
+        nodes: Markdown.parse("a  \nb\nc\\\nd \t\ne   ").children[0].children
+        kinds: ["text", "hardBreak", "text", "softBreak", "text", "hardBreak", "text", "softBreak", "text"]
+        Assertions.require(nodes.size() == kinds.size())
+        i: 0
+        while(i < kinds.size()) { Assertions.require(nodes[i].kind == kinds[i]); i = i + 1 }
+        Assertions.require(nodes[6].value == "d")
+        Assertions.require(nodes[8].value == "e")
+    }),
+    Test("literal brackets images direct links and titles", () => {
+        nodes: Markdown.parse("[a] [b ![x] c]").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == "[a] [b ![x] c]")
+        link: Markdown.parse("[a](/u \"t\")").children[0].children[0]
+        Assertions.require(link.destination == "/u")
+        Assertions.require(link.title == "t")
+        image: Markdown.parse("![i](/v)").children[0].children[0]
+        Assertions.require(image.kind == "image")
+        Assertions.require(image.destination == "/v")
+        Assertions.require(image.children[0].value == "i")
+    }),
+    Test("backtick runs of different widths and escaped suffixes", () => {
+        nodes: Markdown.parse("`a` ``b`` ```c``` ``d`e``").children[0].children
+        Assertions.require(nodes[0].value == "a")
+        Assertions.require(nodes[2].value == "b")
+        Assertions.require(nodes[4].value == "c")
+        Assertions.require(nodes[6].value == "d`e")
+        nodes = Markdown.parse("\\``a`").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "`")
+        Assertions.require(nodes[1].kind == "codeSpan")
+        Assertions.require(nodes[1].value == "a")
+        for(source in ["`a``", "``a", "a```"]) {
+            plain: Markdown.parse(source).children[0].children
+            Assertions.require(plain.size() == 1)
+            Assertions.require(plain[0].value == source)
+        }
+        null
+    }),
+    Test("code span space stripping and line ending normalization", () => {
+        Assertions.require(Markdown.parse("`  `").children[0].children[0].value == "  ")
+        Assertions.require(Markdown.parse("` a `").children[0].children[0].value == "a")
+        Assertions.require(Markdown.parse("`  a  `").children[0].children[0].value == " a ")
+        Assertions.require(Markdown.parse("` a`").children[0].children[0].value == " a")
+        Assertions.require(Markdown.parse("`\na\n`").children[0].children[0].value == "a")
+        Assertions.require(Markdown.parse("`é\nñ\r\n😀`").children[0].children[0].value == "é ñ 😀")
+    }),
+    Test("empty destinations and titles", () => {
+        link: Markdown.parse("[a]()").children[0].children[0]
+        Assertions.require(link.destination == "")
+        Assertions.require(link.title === null)
+        link = Markdown.parse("[a](<> \"\")").children[0].children[0]
+        Assertions.require(link.destination == "")
+        Assertions.require(link.title == "")
+    }),
+    Test("destinations with nested parentheses and escapes", () => {
+        link: Markdown.parse("[a](u(v(w))\\)x)").children[0].children[0]
+        Assertions.require(link.destination == "u(v(w)))x")
+        link = Markdown.parse("[a](<b)c> 'd')").children[0].children[0]
+        Assertions.require(link.destination == "b)c")
+        Assertions.require(link.title == "d")
+        nodes: Markdown.parse("[a](b(c)").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == "[a](b(c)")
+    }),
+    Test("valid and invalid inline HTML", () => {
+        nodes: Markdown.parse("a <b c=\"d\"> e").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].value == "<b c=\"d\">")
+        for(source in ["a <b c=\"d> e", "<1a>", "a </ b>", "<a b='c>"]) {
+            plain: Markdown.parse(source).children[0].children
+            Assertions.require(plain.size() == 1)
+            Assertions.require(plain[0].value == source)
+        }
+        null
+    }),
+    Test("angle autolinks after ordinary text and invalid angle candidates", () => {
+        nodes: Markdown.parse("see <https://e.org/x?y> now").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].kind == "link")
+        Assertions.require(nodes[1].destination == "https://e.org/x?y")
+        nodes = Markdown.parse("mail <a.b@c.d>").children[0].children
+        Assertions.require(nodes[1].destination == "mailto:a.b@c.d")
+        for(source in ["a <x:>", "a <m@>", "a <ab cd:e"]) {
+            plain: Markdown.parse(source).children[0].children
+            Assertions.require(plain.size() == 1)
+            Assertions.require(plain[0].value == source)
+        }
+        null
     })
 ]
 tests.freeze()

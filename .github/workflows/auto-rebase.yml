@@ -96,10 +96,23 @@ jobs:
           if jq -e 'any(.[]; (.errors // []) | length > 0)' <<<"$pages" >/dev/null; then
             echo "::error::GraphQL errors while listing PRs"; jq '[.[].errors]' <<<"$pages"; exit 1
           fi
+          blocked=$(jq -r --arg repo "$repo" --arg owner "$owner" \
+            "[.[].data.repository.pullRequests.nodes[] | $eligible
+              | select(.mergeable == \"CONFLICTING\")
+              | .number] | map(tostring) | join(\", \")" <<<"$pages")
+
+          if [ -n "$blocked" ]; then
+            echo "::warning::Skipping conflicting PRs: $blocked"
+          fi
+
           pr=$(jq -c --arg repo "$repo" --arg owner "$owner" \
-            "[.[].data.repository.pullRequests.nodes[] | $eligible]
+            "[.[].data.repository.pullRequests.nodes[] | $eligible | select(.mergeable != \"CONFLICTING\")]
              | sort_by(.autoMergeRequest.enabledAt, .number) | first // empty" <<<"$pages")
           if [ -z "$pr" ]; then
+            if [ -n "$blocked" ]; then
+              echo "::error::All eligible Auto-merge PRs have conflicts."
+              exit 1
+            fi
             echo "No eligible Auto-merge PR; nothing to do."; exit 0
           fi
 
@@ -127,7 +140,7 @@ jobs:
             fi
 
             candidate=$(jq -c --arg repo "$repo" --arg owner "$owner" \
-              "[.[].data.repository.pullRequests.nodes[] | $eligible]
+              "[.[].data.repository.pullRequests.nodes[] | $eligible | select(.mergeable != \"CONFLICTING\")]
                | sort_by(.autoMergeRequest.enabledAt, .number) | first // empty" <<<"$recheck")
 
             if [ -z "$candidate" ] || ! jq -e --argjson previous "$pr" \

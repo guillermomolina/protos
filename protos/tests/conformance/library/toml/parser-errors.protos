@@ -172,6 +172,152 @@ tests: [
         Assertions.signals(Error, () => {
             TOML.parse(input)
         })
+    }),
+    Test("parse structural, String, key, and assignment errors", () => {
+        TOML: import("std:toml/toml")
+
+        long: ""
+        count: 0
+        while(count < 300) {
+            long = long + "x"
+            count = count + 1
+        }
+
+        inputs: [
+            "a = [1, 2\n",
+            "a = {x = 1\n",
+            "a = [1, 2}\n",
+            "a = {x = [1}\n",
+            "a = 1]\n",
+            "a = 1\rb = 2\n",
+            "a = [1,\r 2]\n",
+            "# bad \u{7} control\na = 1\n",
+            "a = [1, # bad \u{7f} control\n 2]\n",
+            "a = \"bad \u{1} control\"\n",
+            "a = 'bad \u{1f} control'\n",
+            "a = \"\"\"bad \u{0} control\"\"\"\n",
+            "\"open = 1\n",
+            "'open = 1\n",
+            "\"open\\\" = 1\n",
+            "a. = 1\n",
+            ".a = 1\n",
+            "a.b. = 1\n",
+            "[a.]\n",
+            "[]\n",
+            "[[]]\n",
+            "key value\n",
+            "a =\n",
+            "a = # empty\n",
+            "a = 1 2\n",
+            "a = truex\n",
+            "a = 1x\n",
+            "a = 2024-01-01x\n",
+            "a = [1, # comment\n ?]\n",
+            "a = { x = 1, # comment\n ! }\n",
+            "a = \"" + long + "\\q\"\n",
+            "a = \"" + long + "\\u12\"\n",
+            "a = \"\"\"" + long + "\\q\"\"\"\n",
+            "a = \"\"\"x\"\"\"\"\"\"\n",
+            "a = '''x''''''\n",
+            "a = \"\"\"x\n",
+            "a = 1\na = 2\n",
+            "a = 1\n\"a\" = 2\n",
+            "[t]\n[t]\n",
+            "[t]\nx = 1\n[t.x]\n",
+            "t = {x = 1}\nt.y = 2\n",
+            "t = {x = 1}\n[t]\n",
+            "t = {x = {y = 1}}\n[t.x]\n",
+            "t = {a.b = 1, a = {}}\n",
+            "[[a]]\n[a]\n",
+            "a = [1]\n[[a]]\n",
+            "[a]\n[[a]]\n",
+            "[[a.b]]\n[a]\nb = 1\n"
+        ]
+
+        inputs.each((input) => {
+            Assertions.signals(Error, () => {
+                TOML.parse(input)
+            })
+        })
+        null
+    }),
+    Test("parse numeric token errors are not hidden by block accumulation or saturation", () => {
+        TOML: import("std:toml/toml")
+
+        digits: ""
+        count: 0
+        while(count < 300) {
+            digits = digits + "7"
+            count = count + 1
+        }
+
+        inputs: [
+            "a = _1\n",
+            "a = 1_\n",
+            "a = 1__2\n",
+            "a = 0x_1\n",
+            "a = 0x1_\n",
+            "a = 0_x1\n",
+            "a = 012\n",
+            "a = -012\n",
+            "a = 00.5\n",
+            "a = +0x1\n",
+            "a = -0o7\n",
+            "a = +0b1\n",
+            "a = 0b102\n",
+            "a = 0o8\n",
+            "a = 0xG\n",
+            "a = 0x\n",
+            "a = 1e\n",
+            "a = 1e+\n",
+            "a = 1e_1\n",
+            "a = 1e1_\n",
+            "a = 1.\n",
+            "a = .5\n",
+            "a = 1.e5\n",
+            "a = 1._5\n",
+            "a = 1.5_\n",
+            "a = Inf\n",
+            "a = NaN\n",
+            "a = " + digits + "x\n",
+            "a = " + digits + "_\n",
+            "a = 0x" + digits + "g\n",
+            "a = 0b" + digits + "\n",
+            "a = 1." + digits + "_\n",
+            "a = 1e" + digits + "x\n",
+            "a = 1e" + digits + "__1\n",
+            "a = 1e-" + digits + ".5\n"
+        ]
+
+        inputs.each((input) => {
+            Assertions.signals(Error, () => {
+                TOML.parse(input)
+            })
+        })
+        null
+    }),
+    Test("parse rejects U+FEFF outside the document start, Strings, keys, and comments", () => {
+        TOML: import("std:toml/toml")
+
+        inputs: [
+            "a = 1\n\u{feff}b = 2\n",
+            "a = 1\n\u{feff}[t]\n",
+            "a = \u{feff}1\n",
+            "a = [\u{feff}1]\n",
+            "t = { \u{feff}k = 1 }\n",
+            "\u{feff}\u{feff}a = 1\n",
+            // Historical behavior: a first line holding only the BOM is rejected.
+            "\u{feff}\na = 1\n"
+        ]
+
+        ["1.0", "1.1"].each((version) => {
+            inputs.each((input) => {
+                Assertions.signals(Error, () => {
+                    TOML.parseDialect(input, version)
+                })
+            })
+        })
+        null
     })
 ]
 tests.freeze()

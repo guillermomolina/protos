@@ -1161,12 +1161,20 @@ final class ProtosI115MCompactLoweringTest {
                 }
                 exercise: () => {
                     a: [1, 2, 3]
+                    identity: { at: (index) => index }
+                    marker: {}
+                    large: 9223372036854775808
                     ok: true
                     k: 0
                     while(k < 20) {
                         ok = ok && (read(a, 1) == 2)
                         k = k + 1
                     }
+                    ok = ok && (read(identity, marker) === marker)
+                    ok = ok && (read(identity, large) === large)
+                    ok = ok && (read(identity, null) === null)
+                    ok = ok && (read(identity, "key") === "key")
+                    ok = ok && (read(identity, 0.5) === 0.5)
                     ok = ok && Error.handle(() => { read(a, 3); false }, (caught) => true)
                     ok && (read(a, 2) == 3)
                 }

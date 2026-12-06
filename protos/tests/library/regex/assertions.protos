@@ -121,5 +121,39 @@ tests: [
         }
         Assertions.require(Regex.compile("e\\b").search("e\u{301}") === null)
         Assertions.require(Regex.compileWithFlags("\\bé\\b", "i").search("x É y").start(0) == 2)
+    }),
+    Test("word boundaries classify each position independently", () => {
+        boundaries: starts(Regex.compile("\\b"), "ab cd")
+        Assertions.require(boundaries.size() == 4)
+        Assertions.require((boundaries[0] == 0) && (boundaries[1] == 2) && (boundaries[2] == 3) && (boundaries[3] == 5))
+        inner: starts(Regex.compile("\\B"), "ab")
+        Assertions.require((inner.size() == 1) && (inner[0] == 1))
+        each: starts(Regex.compile("\\b.\\b"), "a b")
+        Assertions.require((each.size() == 3) && (each[0] == 0) && (each[1] == 1) && (each[2] == 2))
+        Assertions.require(Regex.compile("\\bΩμ\\b").search("x Ωμ y").start(0) == 2)
+        Assertions.require(Regex.compile("\\bb").searchFrom("ab", 1) === null)
+        Assertions.require(Regex.compile("\\Bb").searchFrom("ab", 1).start(0) == 1)
+        Assertions.require(Regex.compile("(?:x\\b|x)y").search("xy").end(0) == 2)
+        Assertions.require(Regex.compile("(?:\\b)*a").search("ba").start(0) == 1)
+    }),
+    Test("line assertions honor CRLF and every line terminator", () => {
+        lineStarts: starts(Regex.compileWithFlags("^", "m"), "a\r\nb")
+        Assertions.require((lineStarts.size() == 2) && (lineStarts[0] == 0) && (lineStarts[1] == 3))
+        lineEnds: starts(Regex.compileWithFlags("$", "m"), "a\r\nb")
+        Assertions.require((lineEnds.size() == 2) && (lineEnds[0] == 1) && (lineEnds[1] == 4))
+        for(terminator in Array("\n", "\r", "\u{85}", "\u{2028}", "\u{2029}")) {
+            Assertions.require(Regex.compileWithFlags("^b", "m").search("a" + terminator + "b").start(0) == 2)
+            Assertions.require(Regex.compileWithFlags("a$", "m").search("a" + terminator + "b").end(0) == 1)
+            Assertions.require(Regex.compile("^b").search("a" + terminator + "b") === null)
+        }
+        true
+    }),
+    Test("several assertions hold together at one position", () => {
+        Assertions.require(Regex.compile("\\b^\\A").search("ab").start(0) == 0)
+        atEnd: Regex.compile("\\b$\\z").search("ab")
+        Assertions.require((atEnd.start(0) == 2) && (atEnd.end(0) == 2))
+        Assertions.require(Regex.compile("^\\B").search(" a").start(0) == 0)
+        Assertions.require(Regex.compileWithFlags("(?:^|,)(\\w)", "m").findAll("a,b\nc").size() == 3)
+        Assertions.require(Regex.compile("(?:\\b\\w)+").fullMatch("a") !== null)
     })
 ]

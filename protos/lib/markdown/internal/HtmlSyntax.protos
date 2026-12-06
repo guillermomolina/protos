@@ -42,27 +42,46 @@ declarationOpen: Encoding.UTF8.encode("<!")
 selfClosing: Encoding.UTF8.encode("/>")
 rawTerminators: [Encoding.UTF8.encode("</script>"), Encoding.UTF8.encode("</pre>"), Encoding.UTF8.encode("</style>"), Encoding.UTF8.encode("</textarea>")]
 rawTerminators.freeze()
+// Prepared constant terminators; each spelling is also its memo key.
+commentClose: Encoding.UTF8.encode("-->")
+processingClose: Encoding.UTF8.encode("?>")
+dataClose: Encoding.UTF8.encode("]]>")
+tagClose: Encoding.UTF8.encode(">")
+doubleQuote: Encoding.UTF8.encode("\"")
+singleQuote: Encoding.UTF8.encode("'")
 
+prepared: (spelling) => {
+    if(spelling == "-->") { ^commentClose }
+    if(spelling == "?>") { ^processingClose }
+    if(spelling == "]]>") { ^dataClose }
+    if(spelling == ">") { ^tagClose }
+    if(spelling == "\"") { ^doubleQuote }
+    if(spelling == "'") { ^singleQuote }
+    Encoding.UTF8.encode(spelling)
+}
+
+// The first scalar of the terminator is located directly; the remainder is
+// compared only at those candidate positions.
 find: (s, start, spelling, failures: null) => {
+    cache: null
     if(failures !== null) {
         if(failures.containsKey(spelling)) {
-            cached: failures[spelling]
-            if(start >= cached.begin) {
-                if(cached.end === null) { ^null }
-                if(start <= cached.end - spelling.size()) { ^cached.end }
+            cache = failures[spelling]
+            if(start >= cache.begin) {
+                if(cache.end === null) { ^null }
+                if(start <= cache.end - spelling.size()) { ^cache.end }
             }
         }
     }
-    expected: Encoding.UTF8.encode(spelling)
+    expected: prepared(spelling)
     length: Source.size(s)
-    i: start
-    while(i < length) {
-        if(Source.matchesAscii(s, i, expected)) {
-            end: i + expected.size()
-            if(failures !== null) { failures[spelling] = { begin: start; end: end } }
-            ^end
-        }
-        i = i + 1
+    found: -1
+    if(expected.size() == 1) { found = Source.find(s, start, length, expected[0]) }
+    if(expected.size() != 1) { found = Source.findAscii(s, start, length, expected) }
+    if(found >= 0) {
+        end: found + expected.size()
+        if(failures !== null) { failures[spelling] = { begin: start; end: end } }
+        ^end
     }
     if(failures !== null) { failures[spelling] = { begin: start; end: null } }
     null
@@ -91,12 +110,13 @@ recognize: (s, start, failures: null) => {
     if(Source.matchesAscii(s, start, declarationOpen) && Characters.alpha(Source.at(s, start + 2))) {
         ^find(s, start + 3, ">", failures)
     }
-    if(find(s, start + 1, ">", failures) === null) { ^null }
+    // A tag needs a name before any search for its closing angle bracket.
     i: start + 1
     closing: false
     if(Source.at(s, i) == 47) { closing = true; i = i + 1 }
     end: nameEnd(s, i)
     if(end == i) { ^null }
+    if(find(s, start + 1, ">", failures) === null) { ^null }
     i = end
     while(i < Source.size(s)) {
         before: i
@@ -157,12 +177,15 @@ block: (s, start, paragraph) => {
     closing: Source.at(s, i) == 47
     if(closing) { i = i + 1 }
     end: nameEnd(s, i)
-    name: lower(s, i, end)
     following: Source.at(s, end)
-    if((closing === false) && ((name == "script") || (name == "pre") || (name == "style") || (name == "textarea")) && (Characters.asciiSpace(following) || (following == 62) || (following == -1))) {
-        ^{ category: 1; close: "</" + name + ">" }
-    }
-    if(Characters.asciiSpace(following) || (following == 62) || Source.matchesAscii(s, end, selfClosing) || (following == -1)) {
+    // Name-dependent categories need a name and a terminating context; the
+    // raw-text context is a subset of the block-name context.
+    named: (end > i) && (Characters.asciiSpace(following) || (following == 62) || (following == -1) || Source.matchesAscii(s, end, selfClosing))
+    if(named) {
+        name: lower(s, i, end)
+        if((closing === false) && ((name == "script") || (name == "pre") || (name == "style") || (name == "textarea")) && (Characters.asciiSpace(following) || (following == 62) || (following == -1))) {
+            ^{ category: 1; close: "</" + name + ">" }
+        }
         for(candidate in blockNames) { if(candidate == name) { ^{ category: 6; close: null } } }
     }
     if(paragraph === false) {
@@ -194,12 +217,10 @@ terminated: (s, marker) => {
     if(marker.close === null) { ^false }
     if(marker.category == 1) {
         length: Source.size(s)
-        i: 0
-        while(i < length) {
-            if(Source.at(s, i) == 60) {
-                for(closing in rawTerminators) { if(matchesLower(s, i, closing)) { ^true } }
-            }
-            i = i + 1
+        i: Source.find(s, 0, length, 60)
+        while(i >= 0) {
+            for(closing in rawTerminators) { if(matchesLower(s, i, closing)) { ^true } }
+            i = Source.find(s, i + 1, length, 60)
         }
         ^false
     }

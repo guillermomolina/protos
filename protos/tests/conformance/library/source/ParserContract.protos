@@ -240,6 +240,50 @@ tests: [
         require(plainShape.records == keptShape.records)
         require(plainShape.depth == keptShape.depth)
     }),
+    Test("null call completions remain distinct from scheduled actions", () => {
+        empty: Support.only("f()")
+        require(empty.arguments.size() == 0)
+        require(empty.trailingBody === null)
+        nested: Support.only("f(g(), h()) { x }")
+        require(nested.trailingBody.kind == "BracedBody")
+        for(argument in nested.arguments) {
+            require(argument.expression.kind == "Call")
+            require(argument.expression.trailingBody === null)
+        }
+        closure: Support.only("() => f()")
+        require(closure.parameters.size() == 0)
+        require(closure.body.trailingBody === null)
+        null
+    }),
+    Test("nested binary productions retain independent operator stacks", () => {
+        value: Support.only("a + (b * c) - d / e")
+        require(value.operator == "-")
+        require(value.left.operator == "+")
+        require(value.left.left.name == "a")
+        require(value.left.right.kind == "Group")
+        require(value.left.right.expression.operator == "*")
+        require(value.left.right.expression.left.name == "b")
+        require(value.left.right.expression.right.name == "c")
+        require(value.right.operator == "/")
+        require(value.right.left.name == "d")
+        require(value.right.right.name == "e")
+        null
+    }),
+    Test("one binary expression retains all ten precedence levels", () => {
+        value: Support.only("a || b && c == d < e | f ~ g & h << i + j * k")
+        names: ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+        operators: ["||", "&&", "==", "<", "|", "~", "&", "<<", "+", "*"]
+        index: 0
+        while(index < operators.size()) {
+            require(value.kind == "Binary")
+            require(value.operator == operators[index])
+            require(value.left.name == names[index])
+            value = value.right
+            index = index + 1
+        }
+        require(value.name == "k")
+        null
+    }),
     Test("complete records preserve every family at exact structural budgets", () => {
         plain: Support.root(everyKind)
         shape: Support.measure(plain)

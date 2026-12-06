@@ -114,6 +114,59 @@ tests: [
             if(node.hasSlot("children")) { for(child in node.children) { stack = { node: child; next: stack } } }
         }
         null
+    }),
+    Test("empty cell children arrays are fresh within one result", () => {
+        row: Markdown.parse("|a|b|c|\n|-|-|-|\n|||", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[1]
+        Assertions.require(row.children[0].children !== row.children[1].children)
+        Assertions.require(row.children[1].children !== row.children[2].children)
+        row.children[0].children = [1]
+        Assertions.require(row.children[1].children.size() == 0)
+    }),
+    Test("private parser state never reaches public nodes", () => {
+        source: "- a &amp; www.e.org\n\n  [r]\n\n|x|y|\n|-|-|\n|`y`|\n\n[r]: /u"
+        root: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+        synthesized: root.children[1].children[1].children[1]
+        Assertions.require(synthesized.kind == "tableCell")
+        Assertions.require(synthesized.span === null)
+        visited: false
+        stack: { node: root; next: null }
+        while(stack !== null) {
+            node: stack.node
+            stack = stack.next
+            if(node === synthesized) { visited = true }
+            for(name in ["finished", "structural", "range", "raw", "repeat", "names", "cached", "lines", "open", "parent", "marker", "extent", "first", "last"]) {
+                Assertions.require(node.hasSlot(name) === false)
+            }
+            if(node.hasSlot("span") && (node.span !== null)) {
+                Assertions.require(node.span.hasSlot("cached") === false)
+            }
+            if(node.hasSlot("children")) { for(child in node.children) { stack = { node: child; next: stack } } }
+        }
+        Assertions.require(visited)
+    }),
+    Test("entity and reference results stay independent across invocations", () => {
+        source: "&amp;&copy; [r]\n\n[r]: /&ouml;"
+        a: Markdown.parse(source, positions: true)
+        b: Markdown.parse(source, positions: true)
+        a.children[0].children[0].value = "changed"
+        a.children[0].children[1].destination = "changed"
+        a.children[0].children[1].span.end = 0
+        Assertions.require(b.children[0].children[0].value == "&© ")
+        Assertions.require(b.children[0].children[1].destination == "/ö")
+        Assertions.require(b.children[0].children[1].span.end == 15)
+        Assertions.require(a.children[0].children[0].span !== a.children[0].children[1].span)
+    }),
+    Test("autolink and text nodes are fresh open mutable objects", () => {
+        a: Markdown.parse("x www.e.org", profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+        b: Markdown.parse("x www.e.org", profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+        link: a.children[0].children[1]
+        Assertions.require(link !== b.children[0].children[1])
+        Assertions.require(link.children !== b.children[0].children[1].children)
+        Assertions.require(link.span !== link.children[0].span)
+        link.extra: 1
+        link.children[0].value = "y"
+        Assertions.require(b.children[0].children[1].children[0].value == "www.e.org")
+        Assertions.require(b.children[0].children[1].hasSlot("extra") === false)
     })
 ]
 tests.freeze()

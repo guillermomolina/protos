@@ -154,5 +154,90 @@ tests: [
         again: pattern.search("ab")
         Assertions.require((again === found) == false)
         Assertions.require(again.group(1) == "a")
+    }),
+    Test("absent and empty captures stay distinct and never expose -1", () => {
+        found: Regex.compile("(a)|(b)?()").search("c")
+        requireAbsent(found, 1)
+        requireAbsent(found, 2)
+        requireGroup(found, 3, 0, 0, "")
+        groups: found.groups()
+        Assertions.require(groups[1] === null)
+        Assertions.require(groups[3] == "")
+        alternative: Regex.compile("(a)(x)?|(b)").search("b")
+        requireAbsent(alternative, 1)
+        requireAbsent(alternative, 2)
+        requireGroup(alternative, 3, 0, 1, "b")
+        for(match in Array(found, alternative)) {
+            key: 0
+            while(key <= match.captureCount) {
+                first: match.start(key)
+                last: match.end(key)
+                Assertions.require((first === null) || (first >= 0))
+                Assertions.require((last === null) || (last >= 0))
+                Assertions.require((first === null) == (match.group(key) === null))
+                key = key + 1
+            }
+        }
+        true
+    }),
+    Test("many, named, repeated, and nullable captures", () => {
+        source: ""
+        subject: ""
+        count: 0
+        while(count < 40) {
+            source = source + "(a)"
+            subject = subject + "a"
+            count = count + 1
+        }
+        many: Regex.compile(source).fullMatch(subject)
+        key: 1
+        while(key <= 40) {
+            requireGroup(many, key, key - 1, key, "a")
+            key = key + 1
+        }
+        named: Regex.compile("(?<x>a)(b)(?<y>c)?").search("ab")
+        requireGroup(named, "x", 0, 1, "a")
+        requireGroup(named, 2, 1, 2, "b")
+        requireAbsent(named, "y")
+        Assertions.require(named.namedGroups().containsKey("y"))
+        Assertions.require(named.namedGroups()["y"] === null)
+        repeated: Regex.compile("(?:(a)|(b))+").fullMatch("ab")
+        requireGroup(repeated, 1, 0, 1, "a")
+        requireGroup(repeated, 2, 1, 2, "b")
+        requireGroup(Regex.compile("(a*)*").search("b"), 1, 0, 0, "")
+        requireGroup(Regex.compile("(?:x(\\w))+").fullMatch("xaxbxc"), 1, 5, 6, "c")
+    }),
+    Test("captures keep Unicode content and distant offsets", () => {
+        requireGroup(Regex.compile("(\\u{FEFF}b)").search("a\u{FEFF}b"), 1, 1, 3, "\u{FEFF}b")
+        Assertions.require(Regex.compile("(\\u{FEFF}b)").search("a\u{FEFF}b").group(1).size() == 2)
+        requireGroup(Regex.compile("(😀+)").search("x😀😀"), 1, 1, 3, "😀😀")
+        prefix: "x"
+        doubled: 0
+        while(doubled < 9) {
+            prefix = prefix + prefix
+            doubled = doubled + 1
+        }
+        far: Regex.compile("(a)(b)").search(prefix + "ab")
+        requireGroup(far, 1, 512, 513, "a")
+        requireGroup(far, 2, 513, 514, "b")
+        run: ""
+        while(run.size() < 300) {
+            run = run + "b"
+        }
+        span: Regex.compile("(b+)").search("a" + run + "a")
+        Assertions.require(span.start(1) == 1)
+        Assertions.require(span.end(1) == 301)
+        Assertions.require(span.group(1).size() == 300)
+    }),
+    Test("groups and namedGroups answer independent snapshots", () => {
+        found: Regex.compile("(?<x>a)(b)").search("ab")
+        first: found.groups()
+        first[0] = "z"
+        Assertions.require(found.group(0) == "ab")
+        Assertions.require((found.groups() === found.groups()) == false)
+        names: found.namedGroups()
+        names["x"] = "z"
+        Assertions.require(found.group("x") == "a")
+        Assertions.require(found.namedGroups()["x"] == "a")
     })
 ]

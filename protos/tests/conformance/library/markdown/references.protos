@@ -16,6 +16,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Markdown: import("std:markdown")
+Fixtures: import("./Fixtures.protos")
 
 tests: [
     Test("forward full collapsed and shortcut references resolve first definition", () => {
@@ -124,6 +125,51 @@ tests: [
             i = i + 1
         }
         null
+    }),
+    Test("documents without definitions keep many brackets literal", () => {
+        source: Fixtures.repeat("[a] [b][c] [d][] ", 200).concat("[e]")
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("a single definition resolves every reference form", () => {
+        root: Markdown.parse("[x][r] [r][] [r]\n\n[r]: /u \"t\"")
+        Assertions.require(root.children.size() == 1)
+        nodes: root.children[0].children
+        Assertions.require(nodes.size() == 5)
+        for(index in [0, 2, 4]) {
+            Assertions.require(nodes[index].kind == "link")
+            Assertions.require(nodes[index].destination == "/u")
+            Assertions.require(nodes[index].title == "t")
+        }
+        null
+    }),
+    Test("equivalent definitions keep the first in source order", () => {
+        root: Markdown.parse("[Foo]\n\n[foo]: /a\n[FOO]: /b\n[ foo ]: /c")
+        Assertions.require(root.children.size() == 1)
+        Assertions.require(root.children[0].children[0].destination == "/a")
+    }),
+    Test("multi-scalar case folding matches labels", () => {
+        Assertions.require(Markdown.parse("[Straße]\n\n[STRASSE]: /u").children[0].children[0].destination == "/u")
+        Assertions.require(Markdown.parse("[ﬃ]\n\n[FFI]: /v").children[0].children[0].destination == "/v")
+    }),
+    Test("definition destinations and titles decode escapes and entities once", () => {
+        link: Markdown.parse("[r]\n\n[r]: /a\\*b&amp;c \"t&quot;\\\"&amp;amp;\"").children[0].children[0]
+        Assertions.require(link.destination == "/a*b&c")
+        Assertions.require(link.title == "t\"\"&amp;")
+    }),
+    Test("long destinations resolve at every use", () => {
+        destination: "/".concat(Fixtures.repeat("u", 2000))
+        nodes: Markdown.parse("[r] [r] [r]\n\n[r]: ".concat(destination)).children[0].children
+        Assertions.require(nodes.size() == 5)
+        Assertions.require(nodes[0].destination == destination)
+        Assertions.require(nodes[4].destination == destination)
+    }),
+    Test("indented and non-bracket paragraphs are never definitions", () => {
+        root: Markdown.parse("x [r]: /u\n\n   [s]: /v\n\n[s]")
+        Assertions.require(root.children.size() == 2)
+        Assertions.require(root.children[0].children[0].value == "x [r]: /u")
+        Assertions.require(root.children[1].children[0].destination == "/v")
     })
 ]
 tests.freeze()

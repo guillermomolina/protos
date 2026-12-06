@@ -182,6 +182,285 @@ tests: [
         Assertions.require(list.children[0].children[0].children[0].value == "done")
         Assertions.require(list.children[1].task === false)
         Assertions.require(list.children[1].children[0].children[0].value == "todo")
+    }),
+    Test("long prose without autolink candidates stays one text node", () => {
+        source: Fixtures.repeat("plain words here ", 300).concat("end")
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+    }),
+    Test("admitted groups without valid autolinks keep their text and extent", () => {
+        source: "www.x a@b @c http:/x https:x mailto:a xmpp:"
+        node: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(node.size() == 1)
+        Assertions.require(node[0].value == source)
+        Assertions.require(node[0].span.start == 0)
+        Assertions.require(node[0].span.end == source.size())
+    }),
+    Test("autolinks at the start middle and end of ordinary text", () => {
+        nodes: Markdown.parse("www.a.com x y@z.org z https://b.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 5)
+        Assertions.require(nodes[0].destination == "http://www.a.com")
+        Assertions.require(nodes[1].value == " x ")
+        Assertions.require(nodes[2].destination == "mailto:y@z.org")
+        Assertions.require(nodes[2].children[0].value == "y@z.org")
+        Assertions.require(nodes[3].value == " z ")
+        Assertions.require(nodes[4].destination == "https://b.org")
+    }),
+    Test("all six extended autolink forms produce exact destinations", () => {
+        cases: [
+            ["www.e.org", "http://www.e.org"], ["http://e.org", "http://e.org"], ["https://e.org", "https://e.org"],
+            ["a@e.org", "mailto:a@e.org"], ["mailto:a@e.org", "mailto:a@e.org"], ["xmpp:a@e.org/r", "xmpp:a@e.org/r"]
+        ]
+        for(pair in cases) {
+            nodes: Markdown.parse("x ".concat(pair[0], " y"), profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 3)
+            Assertions.require(nodes[1].kind == "link")
+            Assertions.require(nodes[1].destination == pair[1])
+            Assertions.require(nodes[1].children[0].value == pair[0])
+        }
+        null
+    }),
+    Test("autolinks span contiguous raw tokens and delimiter boundaries", () => {
+        nodes: Markdown.parse("a_b@e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].destination == "mailto:a_b@e.org")
+        nodes = Markdown.parse("x*y@e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "x*")
+        Assertions.require(nodes[1].destination == "mailto:y@e.org")
+        nodes = Markdown.parse("a*www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "a*")
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+    }),
+    Test("decoded characters never initiate autolinks", () => {
+        for(pair in [["a&#64;e.org", "a@e.org"], ["&#119;ww.e.org", "www.e.org"], ["a\\@e.org", "a@e.org"], ["&#104;ttp://e.org", "http://e.org"]]) {
+            nodes: Markdown.parse(pair[0], profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "text")
+            Assertions.require(nodes[0].value == pair[1])
+        }
+        null
+    }),
+    Test("entities and escapes inside or before recognized autolinks", () => {
+        nodes: Markdown.parse("www.e.org/a&amp;b", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].children[0].value == "www.e.org/a&b")
+        Assertions.require(nodes[0].destination == "http://www.e.org/a&b")
+        nodes = Markdown.parse("\\*www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[1].kind == "link")
+    }),
+    Test("partially consumed delimiters keep literal text before nested autolinks", () => {
+        nodes: Markdown.parse("**www.e.org*", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[1].children[0].kind == "link")
+    }),
+    Test("URL boundaries after underscores and parentheses differ from mail boundaries", () => {
+        nodes: Markdown.parse("_www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "_")
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+        nodes = Markdown.parse("(www.e.org)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].children[0].value == "www.e.org")
+        Assertions.require(nodes[2].value == ")")
+        nodes = Markdown.parse("(a@e.org)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].destination == "mailto:a@e.org")
+        nodes = Markdown.parse("xwww.e.org b.c@e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "xwww.e.org ")
+        Assertions.require(nodes[1].destination == "mailto:b.c@e.org")
+    }),
+    Test("autolinks inside emphasis and images", () => {
+        nodes: Markdown.parse("*www.e.org*", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes[0].kind == "emphasis")
+        Assertions.require(nodes[0].children[0].kind == "link")
+        image: Markdown.parse("![ www.e.org](u)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0]
+        Assertions.require(image.kind == "image")
+        Assertions.require(image.children.size() == 2)
+        Assertions.require(image.children[1].kind == "link")
+    }),
+    Test("existing links code spans and inline HTML exclude autolinks", () => {
+        link: Markdown.parse("[www.e.org](u)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0]
+        Assertions.require(link.destination == "u")
+        Assertions.require(link.children[0].kind == "text")
+        Assertions.require(Markdown.parse("`www.e.org`", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0].kind == "codeSpan")
+        paragraph: Markdown.parse("x <a href=\"www.e.org\"> y", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(paragraph.kind == "paragraph")
+        nodes: paragraph.children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].kind == "text")
+        Assertions.require(nodes[0].value == "x ")
+        Assertions.require(nodes[1].kind == "htmlInline")
+        Assertions.require(nodes[1].value == "<a href=\"www.e.org\">")
+        Assertions.require(nodes[2].kind == "text")
+        Assertions.require(nodes[2].value == " y")
+        for(node in nodes) { Assertions.require(node.kind != "link") }
+        block: Markdown.parse("<a href=\"www.e.org\">", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(block.kind == "htmlBlock")
+        Assertions.require(block.value == "<a href=\"www.e.org\">")
+        Assertions.require(block.hasSlot("children") === false)
+    }),
+    Test("invalid domains underscores and empty segments stay text", () => {
+        for(source in ["www.e_x.org", "www.e.o_rg", "www..e.org", "a@e..org", "a@.e.org", "a@e.org-", "a@e.org_", "a@e.org+x", "a@eorg"]) {
+            nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == source)
+        }
+        nodes: Markdown.parse("a@e.org.", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].destination == "mailto:a@e.org")
+        Assertions.require(nodes[1].value == ".")
+        nodes = Markdown.parse("www.e_x.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes[0].destination == "http://www.e_x.e.org")
+    }),
+    Test("terminal punctuation and unbalanced parentheses are trimmed", () => {
+        nodes: Markdown.parse("www.e.org/a(b)c).", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].children[0].value == "www.e.org/a(b)c")
+        Assertions.require(nodes[1].value == ").")
+        nodes = Markdown.parse("www.e.org?", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes[0].children[0].value == "www.e.org")
+        Assertions.require(nodes[1].value == "?")
+    }),
+    Test("xmpp resources drop trailing dots", () => {
+        nodes: Markdown.parse("xmpp:a@e.org/r.s.", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].destination == "xmpp:a@e.org/r.s")
+        Assertions.require(nodes[1].value == ".")
+    }),
+    Test("ordinary pipe lines and invalid delimiter rows stay paragraphs", () => {
+        for(source in ["a | b\nc | d", "a|b\n|- -|-|", "a|b\n|:|-|", "a|b\n-|-\\|", "a|b\n-|x", "a|b\n-|-|-", "a|b\n:-:-|-"]) {
+            root: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions")
+            Assertions.require(root.children.size() == 1)
+            Assertions.require(root.children[0].kind == "paragraph")
+        }
+        // A leading "- " still opens a list rather than a delimiter row.
+        listed: Markdown.parse("a|b\n- -|-", profile: "commonmark-0.31.2-gfm-extensions").children
+        Assertions.require(listed.size() == 2)
+        Assertions.require(listed[0].kind == "paragraph")
+        Assertions.require(listed[1].kind == "list")
+        table: Markdown.parse("a|b\n :-- | --: \nc", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(table.kind == "table")
+        Assertions.require(table.alignments[0] == "left")
+        Assertions.require(table.alignments[1] == "right")
+        Assertions.require(table.children[1].children[0].children[0].value == "c")
+        Assertions.require(table.children[1].children[1].children.size() == 0)
+    }),
+    Test("escaped pipes in plain cells and code spans keep one cell", () => {
+        table: Markdown.parse("|a|b|\n|-|-|\n|x\\|y|`p\\|q`|", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        row: table.children[1]
+        Assertions.require(row.children.size() == 2)
+        Assertions.require(row.children[0].children[0].value == "x|y")
+        Assertions.require(row.children[1].children[0].kind == "codeSpan")
+        Assertions.require(row.children[1].children[0].value == "p|q")
+    }),
+    Test("angle autolinks behave identically in both profiles", () => {
+        for(profile in ["commonmark-0.31.2", "commonmark-0.31.2-gfm-extensions"]) {
+            nodes: Markdown.parse("x <http://e.org/a> and <a@e.org>", profile: profile).children[0].children
+            Assertions.require(nodes.size() == 4)
+            Assertions.require(nodes[0].value == "x ")
+            Assertions.require(nodes[1].destination == "http://e.org/a")
+            Assertions.require(nodes[1].children[0].value == "http://e.org/a")
+            Assertions.require(nodes[2].value == " and ")
+            Assertions.require(nodes[3].destination == "mailto:a@e.org")
+            Assertions.require(nodes[3].children[0].value == "a@e.org")
+            for(source in ["<http://e .org>", "<a@e..org>", "<x:y z>"]) {
+                plain: Markdown.parse(source, profile: profile).children[0].children
+                Assertions.require(plain.size() == 1)
+                Assertions.require(plain[0].value == source)
+            }
+        }
+        null
+    }),
+    Test("URL-only mail-only mixed and candidate-free groups", () => {
+        nodes: Markdown.parse("see www.e.org now", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+        nodes = Markdown.parse("mail a@e.org now", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[1].destination == "mailto:a@e.org")
+        nodes = Markdown.parse("www.e.org a@e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].kind == "link")
+        Assertions.require(nodes[1].value == " ")
+        Assertions.require(nodes[2].kind == "link")
+        nodes = Markdown.parse("no markers in here at all", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+    }),
+    Test("partial prefixes at the end of a group stay text", () => {
+        for(source in ["go to ww", "visit http", "x www", "end a@", "see htt", "y w"]) {
+            nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == source)
+        }
+        nodes: Markdown.parse("*http* x", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes[0].kind == "emphasis")
+        Assertions.require(nodes[0].children[0].value == "http")
+    }),
+    Test("valid suffixes of a domain run with an invalid beginning", () => {
+        nodes: Markdown.parse("a@b..c_www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "a@b..c_")
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+        nodes = Markdown.parse("x_www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "x_")
+        Assertions.require(nodes[1].children[0].value == "www.e.org")
+    }),
+    Test("underscores matter only in the last two URL segments and never in mail", () => {
+        nodes: Markdown.parse("www.a_www.b_c.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].destination == "http://www.a_www.b_c.e.org")
+        nodes = Markdown.parse("www.a_www.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].kind == "text")
+        nodes = Markdown.parse("a@c_www.o_rg", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].destination == "mailto:a@c_www.o_rg")
+    }),
+    Test("trailing dots consecutive dots and independent domains", () => {
+        nodes: Markdown.parse("www.e.org...", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].children[0].value == "www.e.org")
+        Assertions.require(nodes[1].value == "...")
+        source: "www.".concat(Fixtures.repeat(".", 300), "e.org")
+        nodes = Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+        nodes = Markdown.parse("www.e_x.org www.f.org a@g..h b@i.j", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 4)
+        Assertions.require(nodes[0].value == "www.e_x.org ")
+        Assertions.require(nodes[1].destination == "http://www.f.org")
+        Assertions.require(nodes[2].value == " a@g..h ")
+        Assertions.require(nodes[3].destination == "mailto:b@i.j")
+    }),
+    Test("domain state never crosses groups paragraphs or invocations", () => {
+        root: Markdown.parse("www.e_x.org\n\nwww.e.org", profile: "commonmark-0.31.2-gfm-extensions")
+        Assertions.require(root.children[0].children[0].kind == "text")
+        Assertions.require(root.children[1].children[0].kind == "link")
+        nodes: Markdown.parse("a@b.c `x` www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes[0].destination == "mailto:a@b.c")
+        Assertions.require(nodes[2].kind == "codeSpan")
+        Assertions.require(nodes[4].destination == "http://www.e.org")
+        first: Markdown.parse("www.e_x.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        second: Markdown.parse("www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(first[0].kind == "text")
+        Assertions.require(second[0].kind == "link")
+    }),
+    Test("transformed entities share a group with recognized links", () => {
+        nodes: Markdown.parse("&copy; www.e.org &amp; a@e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 4)
+        Assertions.require(nodes[0].value == "© ")
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+        Assertions.require(nodes[2].value == " & ")
+        Assertions.require(nodes[3].destination == "mailto:a@e.org")
     })
 ]
 tests.freeze()
