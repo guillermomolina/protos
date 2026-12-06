@@ -1,0 +1,191 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private CSV Array construction and incremental accumulation.
+//! Not a separate supported Standard Library API.
+
+chunkCapacity: 64
+
+// Allocate a fresh open Array with count null placeholders by doubling halves.
+sized: null
+sized = (count) => {
+    result: null
+    if(count == 0) {
+        result = Array()
+    } else {
+        if(count == 1) {
+            result = Array(null)
+        } else {
+            half: sized(count.div(2))
+            if((count % 2) == 1) {
+                result = Array(...half, ...half, null)
+            } else {
+                result = Array(...half, ...half)
+            }
+        }
+    }
+    result
+}
+
+// Answer an empty accumulator. No storage is reserved until it is needed: the
+// first element lives in `single`, the second materializes `firstChunk`, and
+// `laterChunks` is created only when a second chunk is required. `size` alone
+// tells whether elements are present.
+array: () => {
+    builder: {
+        size: 0
+        single: null
+        firstChunk: null
+        laterChunks: null
+        reservedChunks: 0
+        active: null
+        activeIndex: 0
+        position: 0
+    }
+    builder
+}
+
+// Append value. Sequential appends write straight into the active chunk; the
+// chunk Map is consulted only when the active chunk is full.
+push: (builder, value) => {
+    size: builder.size
+
+    if(size == 0) {
+        builder.single = value
+    } else {
+        if(size == 1) {
+            if(builder.reservedChunks == 0) {
+                builder.firstChunk = sized(chunkCapacity)
+                builder.reservedChunks = 1
+            }
+            chunk: builder.firstChunk
+            chunk[0] = builder.single
+            chunk[1] = value
+            builder.single = null
+            builder.active = chunk
+            builder.activeIndex = 0
+            builder.position = 2
+        } else {
+            position: builder.position
+
+            if(position == chunkCapacity) {
+                next: builder.activeIndex + 1
+                if(next < builder.reservedChunks) {
+                    builder.active = builder.laterChunks[next]
+                } else {
+                    if(builder.laterChunks === null) {
+                        builder.laterChunks = Map()
+                    }
+                    fresh: sized(chunkCapacity)
+                    builder.laterChunks[next] = fresh
+                    builder.reservedChunks = next + 1
+                    builder.active = fresh
+                }
+                builder.activeIndex = next
+                position = 0
+            }
+
+            active: builder.active
+            active[position] = value
+            builder.position = position + 1
+        }
+    }
+
+    builder.size = size + 1
+    builder
+}
+
+// Answer a fresh open Array of exactly the accumulated elements, copying each
+// populated element once. Later appends never affect the answered Array.
+finish: (builder) => {
+    size: builder.size
+    result: null
+
+    if(size == 0) {
+        result = Array()
+    } else {
+        if(size == 1) {
+            result = Array(builder.single)
+        } else {
+            result = sized(size)
+            chunk: builder.firstChunk
+            chunkIndex: 0
+            target: 0
+
+            while(target < size) {
+                limit: size - target
+                if(limit > chunkCapacity) {
+                    limit = chunkCapacity
+                }
+
+                offset: 0
+                while(offset < limit) {
+                    result[target] = chunk[offset]
+                    target = target + 1
+                    offset = offset + 1
+                }
+
+                chunkIndex = chunkIndex + 1
+                if(target < size) {
+                    chunk = builder.laterChunks[chunkIndex]
+                }
+            }
+        }
+    }
+
+    result
+}
+
+// Empty the accumulator while keeping its reserved chunks for reuse. Every
+// reference to a previously accumulated element is dropped; Arrays answered by
+// finish are independent copies and are never touched.
+clear: (builder) => {
+    size: builder.size
+
+    if(size == 1) {
+        builder.single = null
+    }
+
+    if(size > 1) {
+        chunk: builder.firstChunk
+        chunkIndex: 0
+        cleared: 0
+
+        while(cleared < size) {
+            limit: size - cleared
+            if(limit > chunkCapacity) {
+                limit = chunkCapacity
+            }
+
+            offset: 0
+            while(offset < limit) {
+                chunk[offset] = null
+                offset = offset + 1
+            }
+            cleared = cleared + limit
+
+            chunkIndex = chunkIndex + 1
+            if(cleared < size) {
+                chunk = builder.laterChunks[chunkIndex]
+            }
+        }
+    }
+
+    builder.size = 0
+    builder.active = null
+    builder.activeIndex = 0
+    builder.position = 0
+    builder
+}

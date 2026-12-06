@@ -65,8 +65,12 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         // PLAT054-3: public parse still compiles only Bytecode; the host Context.eval entry wraps
         // that exact target, and runtime parsing unwraps it back to the Bytecode root.
         String languageContext = readMain("execution/host/embedding/ProtosLanguageContext.java");
+        assertTrue(language.contains(
+                "Source source = request.getSource();"));
+        assertTrue(language.contains(
+                "ProtosLanguageContext context = ProtosLanguageContext.current();"));
         assertTrue(language.replaceAll("\\s+", " ").contains(
-                "new ProtosHostEvalRootNode( this, sourceCompiler.compileFor( ProtosLanguageContext.current(), request.getSource()))"));
+                "new ProtosHostEvalRootNode(this, sourceCompiler.compileFor(context, source))"));
         String compiler = readMain("execution/host/embedding/ProtosSourceCompiler.java");
         assertTrue(compiler.contains(
                 "return compileBytecode(source, context.languageForRuntime());"));

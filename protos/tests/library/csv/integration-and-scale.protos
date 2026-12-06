@@ -16,6 +16,18 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
 tests: [
     Test("integrated closure", () => {
         tool009LegacyCase: () => {
@@ -159,6 +171,160 @@ tests: [
             true
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("bulk documents and wide rows", () => {
+        CSV: import("std:csv/csv")
+
+        smallRows: CSV.parse(repeat("a,\"b\"\"c\",🙂\r\n", 3000))
+        Assertions.require(smallRows.size() == 3000)
+        for(row in smallRows) {
+            Assertions.require(row.size() == 3)
+            Assertions.require(row[0] == "a")
+            Assertions.require(row[1] == "b\"c")
+            Assertions.require(row[2] == "🙂")
+        }
+
+        seen: 0
+        perFeed: CSV.rowParser((row) => {
+            Assertions.require(row.size() == 2)
+            Assertions.require(row[0] == "k")
+            Assertions.require(row[1] == "𝄞,v")
+            seen = seen + 1
+        })
+        iteration: 0
+        while(iteration < 3000) {
+            perFeed.feed("k,\"𝄞,v\"\n")
+            iteration = iteration + 1
+        }
+        perFeed.finish()
+        Assertions.require(seen == 3000)
+
+        wideLine: repeat("w,", 199).concat("w")
+        narrow: repeat("n\r\n", 2000)
+        mixed: CSV.parse(wideLine.concat("\r\n", narrow, wideLine))
+        Assertions.require(mixed.size() == 2002)
+        Assertions.require(mixed[0].size() == 200)
+        for(field in mixed[0]) {
+            Assertions.require(field == "w")
+        }
+        index: 1
+        while(index < 2001) {
+            Assertions.require(mixed[index].size() == 1)
+            Assertions.require(mixed[index][0] == "n")
+            index = index + 1
+        }
+        Assertions.require(mixed[2001].size() == 200)
+
+        bigPlain: repeat("0123456789abcdef", 8192)
+        Assertions.require(CSV.parse(bigPlain.concat(",z"))[0][0] == bigPlain)
+
+        bigQuoted: repeat("ab,\r\n🙂", 8192)
+        Assertions.require(CSV.parse("\"".concat(bigQuoted, "\""))[0][0] == bigQuoted)
+
+        bigEscaped: CSV.parse("\"".concat(repeat("x\"\"", 16384), "\",end"))
+        Assertions.require(bigEscaped[0].size() == 2)
+        Assertions.require(bigEscaped[0][0] == repeat("x\"", 16384))
+        Assertions.require(bigEscaped[0][1] == "end")
+
+        splitSeen: false
+        split: CSV.rowParser((row) => {
+            Assertions.require(row.size() == 3)
+            Assertions.require(row[0] == "h")
+            Assertions.require(row[1] == repeat("p🙂", 4096))
+            Assertions.require(row[2] == repeat("q\"", 2048))
+            splitSeen = true
+        })
+        split.feed("h,")
+        chunks: 0
+        while(chunks < 4096) {
+            split.feed("p🙂")
+            chunks = chunks + 1
+        }
+        split.feed(",\"")
+        chunks = 0
+        while(chunks < 2048) {
+            split.feed("q\"")
+            split.feed("\"")
+            chunks = chunks + 1
+        }
+        split.feed("\"")
+        split.finish()
+        Assertions.require(splitSeen)
+    }),
+    Test("parse encode and adapters compose at scale", () => {
+        CSV: import("std:csv/csv")
+
+        rows: Array()
+        index: 0
+        while(index < 600) {
+            rows = Array(...rows, Array("r", "🙂\"x\"", "a,b", "", "line\r\nnext"))
+            index = index + 1
+        }
+        encoded: CSV.encode(rows)
+        Assertions.require(CSV.encode(CSV.parse(encoded)) == encoded)
+
+        chunks: Array()
+        from: 0
+        width: 1
+        length: encoded.size()
+        while(from < length) {
+            to: from + width
+            if(to > length) { to = length }
+            part: ""
+            position: from
+            while(position < to) {
+                part = part.concat(encoded[position])
+                position = position + 1
+            }
+            chunks = Array(...chunks, part)
+            from = to
+            width = (width % 97) + 1
+        }
+        chunks = Array(...chunks, null)
+
+        readIndex: 0
+        reader: {
+            readText: () => {
+                chunk: chunks[readIndex]
+                readIndex = readIndex + 1
+                (() => { chunk }).future()
+            }
+        }
+
+        sink: ""
+        writes: 0
+        writer: null
+        writer = {
+            writeText: (text) => {
+                (() => {
+                    sink = sink + text
+                    writes = writes + 1
+                    writer
+                }).future()
+            }
+        }
+        output: CSV.writeRows(writer)
+
+        received: 0
+        input: CSV.readRows(reader, (row) => {
+            Assertions.require(row.size() == 5)
+            Assertions.require(row[1] == "🙂\"x\"")
+            Assertions.require(row[4] == "line\r\nnext")
+            received = received + 1
+        })
+
+        more: true
+        while(more) {
+            more = input.read().value()
+        }
+        Assertions.require(received == 600)
+
+        for(row in rows) {
+            output.feed(row).value()
+        }
+        output.finish().value()
+        Assertions.require(sink == encoded)
+        Assertions.require(writes == 601)
     })
 ]
 tests.freeze()

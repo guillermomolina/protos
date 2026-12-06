@@ -16,6 +16,58 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+sameTable: (left, right) => {
+    same: left.size() == right.size()
+    if(same) {
+        rowIndex: 0
+        for(leftRow in left) {
+            rightRow: right[rowIndex]
+            (leftRow.size() == rightRow.size()).ifFalse(() => { same = false })
+            if(same) {
+                fieldIndex: 0
+                for(leftField in leftRow) {
+                    (leftField == rightRow[fieldIndex]).ifFalse(() => { same = false })
+                    fieldIndex = fieldIndex + 1
+                }
+            }
+            rowIndex = rowIndex + 1
+        }
+    }
+    same
+}
+
+// Pairs of a single-row table and its exact canonical spelling.
+canonicalCases: () => {
+    longAscii: repeat("abcdefgh", 512)
+    longUnicode: repeat("é雪🙂", 400)
+    Array(
+        Array(Array("", "", ""), ",,\r\n"),
+        Array(Array(longAscii, "x"), longAscii.concat(",x\r\n")),
+        Array(Array(longUnicode), longUnicode.concat("\r\n")),
+        Array(Array(",a", "a,b", "a,"), "\",a\",\"a,b\",\"a,\"\r\n"),
+        Array(Array("\"a", "a\"b", "a\""), "\"\"\"a\",\"a\"\"b\",\"a\"\"\"\r\n"),
+        Array(Array("\"\"\"", "x\"\"y"), "\"\"\"\"\"\"\"\",\"x\"\"\"\"y\"\r\n"),
+        Array(Array("\r", "\n", "a\r\nb"), "\"\r\",\"\n\",\"a\r\nb\"\r\n"),
+        Array(Array("a,\"b\"\r\nc"), "\"a,\"\"b\"\"\r\nc\"\r\n"),
+        Array(Array(longAscii.concat("\"", longAscii)), "\"".concat(longAscii, "\"\"", longAscii, "\"\r\n")),
+        Array(Array("a\u{0}b", "\u{0}"), "a\u{0}b,\u{0}\r\n"),
+        Array(Array("🙂𝄞", "\"🙂\""), "🙂𝄞,\"\"\"🙂\"\"\"\r\n"),
+        Array(Array("e\u{301}", "e\u{301},"), "e\u{301},\"e\u{301},\"\r\n")
+    )
+}
+
 tests: [
     Test("encode canonical", () => {
         tool009LegacyCase: () => {
@@ -43,6 +95,54 @@ tests: [
             true
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("encode canonical spelling extended", () => {
+        CSV: import("std:csv/csv")
+
+        for(entry in canonicalCases()) {
+            table: Array(entry[0])
+            encoded: CSV.encode(table)
+            Assertions.require(encoded == entry[1])
+            Assertions.require(sameTable(table, CSV.parse(encoded)))
+        }
+
+        wideRow: Array()
+        wideText: ""
+        index: 0
+        while(index < 150) {
+            field: "f"
+            if(index % 3 == 1) { field = "g,h" }
+            if(index % 3 == 2) { field = "" }
+            wideRow = Array(...wideRow, field)
+            if(index > 0) { wideText = wideText.concat(",") }
+            if(index % 3 == 0) { wideText = wideText.concat("f") }
+            if(index % 3 == 1) { wideText = wideText.concat("\"g,h\"") }
+            index = index + 1
+        }
+        wideTable: Array(wideRow)
+        wideEncoded: CSV.encode(wideTable)
+        Assertions.require(wideEncoded == wideText.concat("\r\n"))
+        Assertions.require(sameTable(wideTable, CSV.parse(wideEncoded)))
+
+        manyRows: Array()
+        manyText: ""
+        index = 0
+        while(index < 1000) {
+            manyRows = Array(...manyRows, Array("a", "b\"c", ""))
+            manyText = manyText.concat("a,\"b\"\"c\",\r\n")
+            index = index + 1
+        }
+        manyEncoded: CSV.encode(manyRows)
+        Assertions.require(manyEncoded == manyText)
+        Assertions.require(sameTable(manyRows, CSV.parse(manyEncoded)))
+    }),
+    Test("encode byte-order mark follows the UTF-8 decoder", () => {
+        CSV: import("std:csv/csv")
+
+        decodeAsBefore: (text) => { Encoding.UTF8.decode(Encoding.UTF8.encode(text)) }
+        Assertions.require(CSV.encode(Array(Array("\u{FEFF}a", "b"))) == decodeAsBefore("\u{FEFF}a,b\r\n"))
+        Assertions.require(CSV.encode(Array(Array("\u{FEFF}a,", "b"))) == decodeAsBefore("\"\u{FEFF}a,\",b\r\n"))
+        Assertions.require(CSV.encode(Array(Array("a\u{FEFF}b"))) == decodeAsBefore("a\u{FEFF}b\r\n"))
     }),
     Test("encode invalid", () => {
         tool009LegacyCase: () => {

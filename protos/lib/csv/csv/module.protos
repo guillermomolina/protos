@@ -16,6 +16,9 @@
 //! Comma-separated values over String fields: comma separators, double-quote
 //! quoting with doubled quotes, and CR, LF, or CRLF row terminators.
 
+Builders: import("./internal/Builders.protos")
+ByteRanges: import("./internal/ByteRanges.protos")
+
 /// Answers an incremental parser whose `feed(text)` consumes CSV text and whose
 /// `finish()` ends the input, calling `emit(row)` with each completed row as an
 /// Array of Strings. Malformed input, an `emit` failure, or use after `finish()`
@@ -30,41 +33,47 @@ this.rowParser: (emit) => {
         Error().signal()
     }
 
-    fieldBuffer: Encoding.UTF8.encode("")
-    fieldChunks: Map()
-    fieldMaxLevel: -1
+    fieldStart: 0
+    unquoted: 1
+    quoted: 2
+    afterQuote: 3
 
-    carryFieldChunk: null
-    carryFieldChunk = (chunk, level) => {
-        present: fieldChunks.containsKey(level)
+    mode: fieldStart
+    rowActive: false
+    skipLfAfterCr: false
 
-        if(present) {
-            left: fieldChunks[level]
-            fieldChunks.remove(level)
-            carryFieldChunk(Array(...left, ...chunk), level + 1)
-        }
+    // Semantic octets of the current field that must outlive one feed or that
+    // were transformed (an unescaped doubled quote); null when there are none.
+    fieldBuffer: null
+    fields: Builders.array()
 
-        present.ifFalse(() => {
-            fieldChunks[level] = chunk
-            if(level > fieldMaxLevel) {
-                fieldMaxLevel = level
+    // Keep the pending range [first, last) of source as field content.
+    retainRange: (source, first, last) => {
+        if(first < last) {
+            if(fieldBuffer === null) {
+                fieldBuffer = ByteRanges.emptyBytes()
             }
-        })
+            ByteRanges.appendRange(fieldBuffer, source, first, last)
+        }
     }
 
-    collectFieldChunks: null
-    collectFieldChunks = (level, result) => {
-        finalResult: result
+    // Materialize the current field from fieldBuffer and the not yet copied
+    // pending range [first, last) of source, decoding it exactly once.
+    finishField: (source, first, last) => {
+        field: ""
 
-        if(level >= 0) {
-            nextResult: result
-            if(fieldChunks.containsKey(level)) {
-                nextResult = Array(...result, ...fieldChunks[level])
+        if(fieldBuffer === null) {
+            field = ByteRanges.decodeRange(source, first, last)
+        } else {
+            pending: fieldBuffer
+            fieldBuffer = null
+            if(first < last) {
+                ByteRanges.appendRange(pending, source, first, last)
             }
-            finalResult = collectFieldChunks(level - 1, nextResult)
+            field = Encoding.UTF8.decode(pending)
         }
 
-        finalResult
+        Builders.push(fields, field)
     }
 
     publishRow: (row) => {
@@ -75,174 +84,19 @@ this.rowParser: (emit) => {
         failed = false
     }
 
-    finishField: () => {
-        field: Encoding.UTF8.decode(fieldBuffer)
-        carryFieldChunk(Array(field), 0)
-        fieldBuffer = Encoding.UTF8.encode("")
-    }
-
+    // Publish a fresh Array of the accumulated fields. The accumulator is
+    // cleared before publication and never shares storage with the row.
     finishRow: () => {
-        row: collectFieldChunks(fieldMaxLevel, Array())
-
-        fieldChunks = Map()
-        fieldMaxLevel = -1
-
+        row: Builders.finish(fields)
+        Builders.clear(fields)
         publishRow(row)
     }
 
-    mode: "fieldStart"
-    rowActive: false
-    skipLfAfterCr: false
-
-    consumeOctet: (octet) => {
-        skipped: false
-
-        if(skipLfAfterCr) {
-            skipLfAfterCr = false
-            if(octet == 10) {
-                skipped = true
-            }
-        }
-
-        skipped.ifFalse(() => {
-            previousMode: mode
-
-            if(previousMode == "fieldStart") {
-                handled: false
-
-                if(octet == 44) {
-                    finishField()
-                    rowActive = true
-                    handled = true
-                }
-
-                handled.ifFalse(() => {
-                    if(octet == 34) {
-                        mode = "quoted"
-                        rowActive = true
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 13) {
-                        finishField()
-                        finishRow()
-                        rowActive = false
-                        skipLfAfterCr = true
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 10) {
-                        finishField()
-                        finishRow()
-                        rowActive = false
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    fieldBuffer.add(octet)
-                    mode = "unquoted"
-                    rowActive = true
-                })
-            }
-
-            if(previousMode == "unquoted") {
-                handled: false
-
-                if(octet == 44) {
-                    finishField()
-                    mode = "fieldStart"
-                    handled = true
-                }
-
-                handled.ifFalse(() => {
-                    if(octet == 34) {
-                        fail()
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 13) {
-                        finishField()
-                        finishRow()
-                        mode = "fieldStart"
-                        rowActive = false
-                        skipLfAfterCr = true
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 10) {
-                        finishField()
-                        finishRow()
-                        mode = "fieldStart"
-                        rowActive = false
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    fieldBuffer.add(octet)
-                })
-            }
-
-            if(previousMode == "quoted") {
-                if(octet == 34) {
-                    mode = "afterQuote"
-                }
-                (octet == 34).ifFalse(() => {
-                    fieldBuffer.add(octet)
-                })
-            }
-
-            if(previousMode == "afterQuote") {
-                handled: false
-
-                if(octet == 34) {
-                    fieldBuffer.add(34)
-                    mode = "quoted"
-                    handled = true
-                }
-
-                handled.ifFalse(() => {
-                    if(octet == 44) {
-                        finishField()
-                        mode = "fieldStart"
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 13) {
-                        finishField()
-                        finishRow()
-                        mode = "fieldStart"
-                        rowActive = false
-                        skipLfAfterCr = true
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    if(octet == 10) {
-                        finishField()
-                        finishRow()
-                        mode = "fieldStart"
-                        rowActive = false
-                        handled = true
-                    }
-                })
-
-                handled.ifFalse(() => {
-                    fail()
-                })
-            }
-        })
+    endRow: (source, first, last) => {
+        finishField(source, first, last)
+        finishRow()
+        mode = fieldStart
+        rowActive = false
     }
 
     parser = {
@@ -254,8 +108,154 @@ this.rowParser: (emit) => {
                 fail()
             }
 
-            for(octet in Encoding.UTF8.encode(text)) {
-                consumeOctet(octet)
+            source: Encoding.UTF8.encode(text)
+            length: source.size()
+            index: 0
+            // Pending range of recognized, not yet copied field content.
+            first: 0
+            last: 0
+
+            while(index < length) {
+                octet: source[index]
+                skipped: false
+
+                if(skipLfAfterCr) {
+                    skipLfAfterCr = false
+                    if(octet == 10) {
+                        index = index + 1
+                        skipped = true
+                    }
+                }
+
+                if(skipped == false) {
+                    if(mode == fieldStart) {
+                        index = index + 1
+
+                        if(octet == 44) {
+                            finishField(source, index, index)
+                            rowActive = true
+                        } else {
+                            if(octet == 34) {
+                                mode = quoted
+                                rowActive = true
+                                first = index
+                                last = index
+                            } else {
+                                if(octet == 13) {
+                                    endRow(source, index, index)
+                                    skipLfAfterCr = true
+                                } else {
+                                    if(octet == 10) {
+                                        endRow(source, index, index)
+                                    } else {
+                                        mode = unquoted
+                                        rowActive = true
+                                        first = index - 1
+                                        last = index
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if(mode == unquoted) {
+                            scan: index
+                            scanning: true
+                            while(scanning) {
+                                if(scan < length) {
+                                    current: source[scan]
+                                    if((current == 44) || (current == 34) || (current == 13) || (current == 10)) {
+                                        scanning = false
+                                    } else {
+                                        scan = scan + 1
+                                    }
+                                } else {
+                                    scanning = false
+                                }
+                            }
+                            last = scan
+                            index = scan
+
+                            if(index < length) {
+                                stop: source[index]
+                                index = index + 1
+
+                                if(stop == 44) {
+                                    finishField(source, first, last)
+                                    mode = fieldStart
+                                } else {
+                                    if(stop == 34) {
+                                        fail()
+                                    } else {
+                                        endRow(source, first, last)
+                                        if(stop == 13) {
+                                            skipLfAfterCr = true
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if(mode == quoted) {
+                                scan: index
+                                scanning: true
+                                while(scanning) {
+                                    if(scan < length) {
+                                        if(source[scan] == 34) {
+                                            scanning = false
+                                        } else {
+                                            scan = scan + 1
+                                        }
+                                    } else {
+                                        scanning = false
+                                    }
+                                }
+                                last = scan
+                                index = scan
+
+                                if(index < length) {
+                                    // Provisional closing quote: not content
+                                    // until the next octet decides.
+                                    mode = afterQuote
+                                    index = index + 1
+                                }
+                            } else {
+                                index = index + 1
+
+                                if(octet == 34) {
+                                    retainRange(source, first, last)
+                                    if(fieldBuffer === null) {
+                                        fieldBuffer = ByteRanges.emptyBytes()
+                                    }
+                                    fieldBuffer.add(34)
+                                    mode = quoted
+                                    first = index
+                                    last = index
+                                } else {
+                                    if(octet == 44) {
+                                        finishField(source, first, last)
+                                        mode = fieldStart
+                                    } else {
+                                        if(octet == 13) {
+                                            endRow(source, first, last)
+                                            skipLfAfterCr = true
+                                        } else {
+                                            if(octet == 10) {
+                                                endRow(source, first, last)
+                                            } else {
+                                                fail()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Keep only the unfinished field's pending octets; the feed buffer
+            // itself is not retained.
+            if(mode != fieldStart) {
+                retainRange(source, first, last)
             }
 
             parser
@@ -269,27 +269,21 @@ this.rowParser: (emit) => {
                 fail()
             }
 
-            if(mode == "quoted") {
+            if(mode == quoted) {
                 fail()
             }
 
-            if(mode == "afterQuote") {
-                finishField()
-                finishRow()
-                rowActive = false
+            if(mode == afterQuote) {
+                endRow(null, 0, 0)
             }
 
-            if(mode == "unquoted") {
-                finishField()
-                finishRow()
-                rowActive = false
+            if(mode == unquoted) {
+                endRow(null, 0, 0)
             }
 
-            if(mode == "fieldStart") {
+            if(mode == fieldStart) {
                 if(rowActive) {
-                    finishField()
-                    finishRow()
-                    rowActive = false
+                    endRow(null, 0, 0)
                 }
             }
 
@@ -303,60 +297,22 @@ this.rowParser: (emit) => {
 
 /// Parses complete CSV `text` and answers an Array of rows, each an Array of Strings.
 this.parse: (text) => {
-    tableChunks: Map()
-    tableMaxLevel: -1
-
-    carryTableChunk: null
-    carryTableChunk = (chunk, level) => {
-        present: tableChunks.containsKey(level)
-
-        if(present) {
-            left: tableChunks[level]
-            tableChunks.remove(level)
-            carryTableChunk(Array(...left, ...chunk), level + 1)
-        }
-
-        present.ifFalse(() => {
-            tableChunks[level] = chunk
-            if(level > tableMaxLevel) {
-                tableMaxLevel = level
-            }
-        })
-    }
-
-    collectTableChunks: null
-    collectTableChunks = (level, result) => {
-        finalResult: result
-
-        if(level >= 0) {
-            nextResult: result
-            if(tableChunks.containsKey(level)) {
-                nextResult = Array(...result, ...tableChunks[level])
-            }
-            finalResult = collectTableChunks(level - 1, nextResult)
-        }
-
-        finalResult
-    }
+    table: Builders.array()
 
     parser: rowParser((row) => {
-        carryTableChunk(Array(row), 0)
+        Builders.push(table, row)
     })
     parser.feed(text)
     parser.finish()
 
-    collectTableChunks(tableMaxLevel, Array())
+    Builders.finish(table)
 }
 
 /// Encodes `rows` as CSV text, quoting fields that contain a comma, quote, CR, or
 /// LF and ending every row with CRLF. An empty row signals an Error.
 this.encode: (rows) => {
     table: Array(...rows)
-    output: Encoding.UTF8.encode("")
-
-    appendByte: (octet) => {
-        output.add(octet)
-    }
+    output: ByteRanges.emptyBytes()
 
     for(row in table) {
         fields: Array(...row)
@@ -369,38 +325,71 @@ this.encode: (rows) => {
 
         for(field in fields) {
             if(index > 0) {
-                appendByte(44)
+                output.add(44)
             }
 
             bytes: Encoding.UTF8.encode(field)
-            quoteNeeded: false
+            length: bytes.size()
 
-            for(octet in bytes) {
-                if((octet == 44) || (octet == 34) || (octet == 13) || (octet == 10)) {
-                    quoteNeeded = true
+            // First octet that requires quoting, or length when there is none.
+            special: 0
+            scanning: true
+            while(scanning) {
+                if(special < length) {
+                    octet: bytes[special]
+                    if((octet == 44) || (octet == 34) || (octet == 13) || (octet == 10)) {
+                        scanning = false
+                    } else {
+                        special = special + 1
+                    }
+                } else {
+                    scanning = false
                 }
             }
 
-            if(quoteNeeded) {
-                appendByte(34)
-            }
-
-            for(octet in bytes) {
-                if(quoteNeeded && (octet == 34)) {
-                    appendByte(34)
+            if(special == length) {
+                if(length > 0) {
+                    ByteRanges.appendRange(output, bytes, 0, length)
                 }
-                appendByte(octet)
-            }
+            } else {
+                output.add(34)
+                // The prefix before the first special octet holds no quote.
+                ByteRanges.appendRange(output, bytes, 0, special)
 
-            if(quoteNeeded) {
-                appendByte(34)
+                position: special
+                while(position < length) {
+                    quoteAt: position
+                    seeking: true
+                    while(seeking) {
+                        if(quoteAt < length) {
+                            if(bytes[quoteAt] == 34) {
+                                seeking = false
+                            } else {
+                                quoteAt = quoteAt + 1
+                            }
+                        } else {
+                            seeking = false
+                        }
+                    }
+
+                    ByteRanges.appendRange(output, bytes, position, quoteAt)
+                    position = quoteAt
+
+                    if(position < length) {
+                        output.add(34)
+                        output.add(34)
+                        position = position + 1
+                    }
+                }
+
+                output.add(34)
             }
 
             index = index + 1
         }
 
-        appendByte(13)
-        appendByte(10)
+        output.add(13)
+        output.add(10)
     }
 
     Encoding.UTF8.decode(output)

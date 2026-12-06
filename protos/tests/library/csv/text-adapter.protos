@@ -195,6 +195,153 @@ tests: [
             })
         }
         Assertions.require(tool009LegacyCase().value() === true)
+    }),
+    Test("text adapter reader chunk boundaries", () => {
+        CSV: import("std:csv/csv")
+
+        chunks: Array("", "a,\"b\"", "", "\"c\"\r", "", "\n\"d\"", "\"\"", ",e\r", "\n", "", null)
+        index: 0
+        closes: 0
+        reader: {
+            readText: () => {
+                chunk: chunks[index]
+                index = index + 1
+                (() => { chunk }).future()
+            }
+            close: () => { closes = closes + 1 }
+            cancel: () => { closes = closes + 1 }
+        }
+
+        rows: Map()
+        count: 0
+        stream: CSV.readRows(reader, (row) => {
+            rows[count] = row
+            count = count + 1
+        })
+
+        results: Array()
+        more: true
+        while(more) {
+            more = stream.read().value()
+            results = Array(...results, more)
+        }
+
+        Assertions.require(index == chunks.size())
+        Assertions.require(results.size() == chunks.size())
+        Assertions.require(results[0] === true)
+        Assertions.require(results[results.size() - 1] === false)
+        Assertions.require(count == 2)
+        Assertions.require(rows[0].size() == 2)
+        Assertions.require(rows[0][0] == "a")
+        Assertions.require(rows[0][1] == "b\"c")
+        Assertions.require(rows[1].size() == 2)
+        Assertions.require(rows[1][0] == "d\"")
+        Assertions.require(rows[1][1] == "e")
+        Assertions.require(closes == 0)
+        Assertions.signals(Error, () => { stream.read() })
+        Assertions.require(index == chunks.size())
+    }),
+    Test("text adapter asynchronous failures", () => {
+        CSV: import("std:csv/csv")
+
+        failure: Error()
+        readerCalls: 0
+        failingReader: {
+            readText: () => {
+                readerCalls = readerCalls + 1
+                (() => { failure.signal() }).future()
+            }
+        }
+        failedRead: CSV.readRows(failingReader, (row) => { null })
+        caught: Assertions.signals(Error, () => { failedRead.read().value() })
+        Assertions.require(caught === failure)
+        Assertions.signals(Error, () => { failedRead.read() })
+        Assertions.require(readerCalls == 1)
+
+        malformedCalls: 0
+        malformedReader: {
+            readText: () => {
+                malformedCalls = malformedCalls + 1
+                (() => { "ok\n\"bad\"x" }).future()
+            }
+        }
+        emitted: 0
+        malformed: CSV.readRows(malformedReader, (row) => { emitted = emitted + 1 })
+        Assertions.signals(Error, () => { malformed.read().value() })
+        Assertions.require(emitted == 1)
+        Assertions.signals(Error, () => { malformed.read() })
+        Assertions.require(malformedCalls == 1)
+
+        writerCalls: 0
+        failingWriter: {
+            writeText: (text) => {
+                writerCalls = writerCalls + 1
+                (() => { failure.signal() }).future()
+            }
+            flush: () => { Error().signal() }
+            close: () => { Error().signal() }
+        }
+        failedWrite: CSV.writeRows(failingWriter)
+        caught = Assertions.signals(Error, () => { failedWrite.feed(Array("a")).value() })
+        Assertions.require(caught === failure)
+        Assertions.signals(Error, () => { failedWrite.feed(Array("b")) })
+        Assertions.signals(Error, () => { failedWrite.finish() })
+        Assertions.require(writerCalls == 1)
+    }),
+    Test("text adapter writer validation and ordering", () => {
+        CSV: import("std:csv/csv")
+
+        texts: Array()
+        flushes: 0
+        writer: null
+        writer = {
+            writeText: (text) => {
+                texts = Array(...texts, text)
+                (() => { writer }).future()
+            }
+            flush: () => { flushes = flushes + 1 }
+            close: () => { flushes = flushes + 1 }
+        }
+
+        stream: CSV.writeRows(writer)
+        Assertions.require(stream.feed(Array("a", "b\"c")).value() === stream)
+        Assertions.require(stream.feed(Array("x\r\ny", "", "🙂")).value() === stream)
+        Assertions.require(texts.size() == 2)
+        Assertions.require(texts[0] == "a,\"b\"\"c\"\r\n")
+        Assertions.require(texts[1] == "\"x\r\ny\",,🙂\r\n")
+        Assertions.require(stream.finish().value() === stream)
+        Assertions.require(texts.size() == 3)
+        Assertions.require(texts[2] == "")
+        Assertions.require(flushes == 0)
+        Assertions.signals(Error, () => { stream.feed(Array("late")) })
+        Assertions.signals(Error, () => { stream.finish() })
+        Assertions.require(texts.size() == 3)
+
+        invalidTexts: 0
+        invalidWriter: {
+            writeText: (text) => {
+                invalidTexts = invalidTexts + 1
+                (() => { invalidWriter }).future()
+            }
+        }
+        invalid: CSV.writeRows(invalidWriter)
+        Assertions.signals(Error, () => { invalid.feed(Array("ok", 42)) })
+        Assertions.require(invalidTexts == 0)
+        Assertions.signals(Error, () => { invalid.feed(Array("ok")) })
+        Assertions.signals(Error, () => { invalid.finish() })
+        Assertions.require(invalidTexts == 0)
+
+        pendingWriter: {
+            writeText: (text) => {
+                (() => { pendingWriter }).future()
+            }
+        }
+        pending: CSV.writeRows(pendingWriter)
+        first: pending.feed(Array("a"))
+        Assertions.signals(Error, () => { pending.feed(Array("b")) })
+        Assertions.signals(Error, () => { pending.finish() })
+        Assertions.require(first.value() === pending)
+        Assertions.require(pending.finish().value() === pending)
     })
 ]
 tests.freeze()
