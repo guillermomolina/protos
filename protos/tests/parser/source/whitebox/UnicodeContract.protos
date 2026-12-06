@@ -49,6 +49,68 @@ repeated: (head, mark, count) => {
 }
 
 tests: [
+    Test("ASCII run tables are frozen and derived from their predicates", () => {
+        Kinds: import("../../../../lib/source/internal/TokenKinds.protos")
+        tables: [Kinds.horizontalWhitespaceTable, Kinds.operatorCharacterTable, Unicode.asciiIdentifierContinue]
+        scalar: 0
+        while(scalar < 128) {
+            Assertions.require(Kinds.horizontalWhitespaceTable[scalar] === Kinds.isHorizontalWhitespace(scalar))
+            Assertions.require(Kinds.operatorCharacterTable[scalar] === Kinds.isOperatorCharacter(scalar))
+            Assertions.require(Unicode.asciiIdentifierContinue[scalar] === Unicode.isIdentifierContinue(scalar))
+            scalar = scalar + 1
+        }
+        for(table in tables) {
+            Assertions.require(table.size() == 128)
+            Assertions.signals(Error, () => { table[0] = false })
+        }
+        Assertions.require(Unicode.asciiIdentifierContinue[95])
+    }),
+    Test("ASCII cursor runs stop before nonmembers and Unicode scalars", () => {
+        Cursor: import("../../../../lib/source/internal/Cursor.protos")
+        Kinds: import("../../../../lib/source/internal/TokenKinds.protos")
+        whitespace: Cursor.create(" \t é")
+        whitespace.skipAscii(Kinds.horizontalWhitespaceTable)
+        Assertions.require((whitespace.byteOffset() == 3) && (whitespace.scalarOffset() == 3))
+        Assertions.require(whitespace.peek() == 233)
+        whitespace.skipAscii(Kinds.horizontalWhitespaceTable)
+        Assertions.require((whitespace.byteOffset() == 3) && (whitespace.scalarOffset() == 3))
+        operators: Cursor.create("+-😀a")
+        operators.skipAscii(Kinds.operatorCharacterTable)
+        Assertions.require((operators.byteOffset() == 2) && (operators.scalarOffset() == 2))
+        Assertions.require(operators.peek() == 128512)
+        identifiers: Cursor.create("ab_19éZ")
+        identifiers.skipAscii(Unicode.asciiIdentifierContinue)
+        Assertions.require((identifiers.byteOffset() == 5) && (identifiers.scalarOffset() == 5))
+        identifiers.advance()
+        identifiers.skipAscii(Unicode.asciiIdentifierContinue)
+        Assertions.require(identifiers.atEnd() && (identifiers.byteOffset() == 8) && (identifiers.scalarOffset() == 7))
+        identifiers.skipAscii(Unicode.asciiIdentifierContinue)
+        Assertions.require((identifiers.byteOffset() == 8) && (identifiers.scalarOffset() == 7))
+        punctuation: Cursor.create(".")
+        punctuation.skipAscii(Kinds.operatorCharacterTable)
+        Assertions.require((punctuation.byteOffset() == 0) && (punctuation.scalarOffset() == 0))
+    }),
+    Test("byte comment traversal preserves newline and first closing boundaries", () => {
+        Cursor: import("../../../../lib/source/internal/Cursor.protos")
+        for(example in [["//é😀\r\nx", 13, 2], ["//é😀\nx", 10, 1],
+                ["//é😀\rx", 13, 1], ["//é😀", -1, 0]]) {
+            cursor: Cursor.create(example[0])
+            cursor.skipLine()
+            Assertions.require((cursor.byteOffset() == 8) && (cursor.scalarOffset() == 4))
+            Assertions.require((cursor.peek() == example[1]) && (cursor.newlineLength() == example[2]))
+            Assertions.require(cursor.text(0, 8) == "//é😀")
+            cursor.skipLine()
+            Assertions.require((cursor.byteOffset() == 8) && (cursor.scalarOffset() == 4))
+        }
+        for(example in [["/**/", 4, 4, true, -1], ["/*é😀*/x", 10, 6, true, 120],
+                ["/*a/*b*/c*/", 8, 8, true, 99], ["/*é😀*", 9, 5, false, -1], ["/*", 2, 2, false, -1]]) {
+            cursor: Cursor.create(example[0])
+            cursor.advanceAscii(2)
+            Assertions.require(cursor.skipBlockComment() === example[3])
+            Assertions.require((cursor.byteOffset() == example[1]) && (cursor.scalarOffset() == example[2]))
+            Assertions.require(cursor.peek() == example[4])
+        }
+    }),
     Test("identifier properties", () => {
         require(Unicode.isXidStart(65) && Unicode.isXidStart(960) && Unicode.isXidStart(26085))
         require(!Unicode.isXidStart(95) && !Unicode.isXidStart(48) && !Unicode.isXidStart(769))

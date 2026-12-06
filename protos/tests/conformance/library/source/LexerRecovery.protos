@@ -39,6 +39,39 @@ wholeRegion: (source, diagnosticCode) => {
 }
 
 tests: [
+    Test("run errors retain strict precedence and exact recovery capacities", () => {
+        for(example in [["++😀x", "INVALID_SYMBOLIC_OPERATOR", 2],
+                ["aa_e\u{301}zz", "NON_NFC_IDENTIFIER", 7],
+                ["/*é😀\r\n", "UNTERMINATED_BLOCK_COMMENT", 6]]) {
+            source: example[0]
+            strict: Assertions.signals(Lexer.LexicalError, () => { Lexer.lex(source, maxPieces: 1) })
+            Assertions.require((strict.code == example[1]) && (strict.start == 0) && (strict.end == example[2]))
+            recovered: Lexer.lex(source, recover: true)
+            Support.checkPartition(source, recovered)
+            Assertions.require(recovered.diagnostics[0].code == example[1])
+            Assertions.require((recovered.pieces[0].start == 0) && (recovered.pieces[0].end == example[2]))
+            exact: Lexer.lex(source, recover: true, maxPieces: recovered.pieces.size())
+            Assertions.require(exact.pieces.size() == recovered.pieces.size())
+            limited: Assertions.signals(Lexer.LexerLimitError, () => {
+                Lexer.lex(source, recover: true, maxPieces: recovered.pieces.size() - 1)
+            })
+            Assertions.require(limited.limit == "maxPieces")
+        }
+        null
+    }),
+    Test("mixed block comments stop at the first closing delimiter without nesting", () => {
+        source: "/*é/*😀*/x*/\r\n"
+        result: Lexer.lex(source, recover: true)
+        Support.checkPartition(source, result)
+        Assertions.require(result.pieces.size() == 5)
+        Assertions.require((result.pieces[0].kind == "BLOCK_COMMENT") && (result.pieces[0].rawText == "/*é/*😀*/"))
+        Assertions.require((result.pieces[0].start == 0) && (result.pieces[0].end == 8))
+        Assertions.require((result.pieces[1].kind == "IDENTIFIER") && (result.pieces[1].lexeme == "x"))
+        Assertions.require((result.pieces[2].kind == "ERROR") && (result.pieces[2].rawText == "*/"))
+        Assertions.require((result.pieces[3].kind == "NEWLINE") && (result.pieces[3].rawText == "\r\n"))
+        Assertions.require((result.diagnostics.size() == 1) && (result.diagnostics[0].code == "INVALID_SYMBOLIC_OPERATOR"))
+        Assertions.require((result.diagnostics[0].start == 9) && (result.diagnostics[0].end == 11))
+    }),
     Test("committed malformed numeric literals", () => {
         for(source in [
             "0x", "0xG", "0b2", "0o8", "0b10.5", "0o17.25", "0x1.8", "2e", "2e+", "2e-",
