@@ -22,6 +22,7 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Unicode: import("../../../../lib/source/internal/Unicode.protos")
 Builder: import("../../../../lib/source/internal/ArrayBuilder.protos")
+Data: import("../../../../lib/source/internal/UnicodeData.protos")
 
 require: (condition) => {
     Assertions.require(condition)
@@ -252,6 +253,60 @@ tests: [
         builder.add("after")
         require(first.size() == 130)
         require(builder.toArray().size() == 131)
+    }),
+    Test("generated Unicode tables: version and dimensions", () => {
+        require(Data.version == "17.0.0")
+        require(Data.byteCount == 57540)
+        require(Data.xidStartRanges.size() == 1382)
+        require(Data.xidContinueRanges.size() == 1612)
+        require(Data.combiningRanges.size() == 1209)
+        require(Data.decompositionScalars.size() == 2081)
+        require(Data.decompositionOffsets.size() == 2082)
+        require(Data.decompositionData.size() == 3127)
+        require(Data.compositionKeys.size() == 961)
+        require(Data.compositionValues.size() == 961)
+    }),
+    Test("generated Unicode tables are the tables the algorithms use", () => {
+        require(Unicode.xidStartRanges === Data.xidStartRanges)
+        require(Unicode.xidContinueRanges === Data.xidContinueRanges)
+        require(Unicode.combiningRanges === Data.combiningRanges)
+        require(Unicode.decompositionScalars === Data.decompositionScalars)
+        require(Unicode.decompositionOffsets === Data.decompositionOffsets)
+        require(Unicode.decompositionData === Data.decompositionData)
+        require(Unicode.compositionKeys === Data.compositionKeys)
+        require(Unicode.compositionValues === Data.compositionValues)
+        sameScalars(Unicode.compositionKeys, Data.compositionKeys)
+    }),
+    Test("generated decomposition offsets are consistent", () => {
+        offsets: Data.decompositionOffsets
+        require(offsets[0] == 0)
+        require(offsets[Data.decompositionScalars.size()] == Data.decompositionData.size())
+        index: 0
+        while(index < Data.decompositionScalars.size()) {
+            require(offsets[index + 1] > offsets[index])
+            index = index + 1
+        }
+    }),
+    Test("generated composition keys and values correspond", () => {
+        require(Data.compositionKeys.size() == Data.compositionValues.size())
+        index: 0
+        while(index < Data.compositionKeys.size()) {
+            key: Data.compositionKeys[index]
+            first: key.div(2097152)
+            second: key % 2097152
+            require(Unicode.canonicalComposition(first, second) == Data.compositionValues[index])
+            index = index + 1
+        }
+    }),
+    Test("generated Unicode tables are frozen", () => {
+        tables: [Data.xidStartRanges, Data.xidContinueRanges, Data.combiningRanges,
+            Data.decompositionScalars, Data.decompositionOffsets, Data.decompositionData,
+            Data.compositionKeys, Data.compositionValues]
+        for(table in tables) {
+            original: table[0]
+            Assertions.signals(Error, () => { table[0] = original + 1 })
+            require(table[0] == original)
+        }
     }),
     Test("validation never modifies its input", () => {
         input: [101, 769]

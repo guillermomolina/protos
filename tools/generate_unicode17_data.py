@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import io
 import struct
 import urllib.request
@@ -28,9 +27,19 @@ URL = f"https://www.unicode.org/Public/{VERSION}/ucd/UCD.zip"
 OUTPUT = Path("src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin")
 GUEST_OUTPUT = Path("protos/lib/source/internal/UnicodeData.protos")
 MAGIC = 0x50543137
-# Input bytes per guest chunk; a multiple of three so every chunk is an
-# independent canonical unpadded Base64url text.
-GUEST_CHUNK_BYTES = 3072
+MAX_SCALAR = 0x10FFFF
+COMPOSITION_KEY_FACTOR = 2097152
+GUEST_VALUES_PER_LINE = 12
+TABLE_NAMES = (
+    "xidStartRanges",
+    "xidContinueRanges",
+    "combiningRanges",
+    "decompositionScalars",
+    "decompositionOffsets",
+    "decompositionData",
+    "compositionKeys",
+    "compositionValues",
+)
 
 
 def parse_range(text):
@@ -175,63 +184,168 @@ def build_payload(archive):
     return stream.getvalue()
 
 
-def verify_payload(payload):
-    """Checks the payload structure and answers its section counts."""
+class _WordReader:
+    """Sequential big-endian 32-bit word reader with bounds checked first."""
 
-    def read(offset):
-        if offset + 4 > len(payload):
+    def __init__(self, payload):
+        self.payload = payload
+        self.offset = 0
+
+    def require(self, words):
+        if words < 0 or self.offset + words * 4 > len(self.payload):
             raise RuntimeError("Truncated Unicode payload")
-        return struct.unpack_from(">i", payload, offset)[0], offset + 4
 
-    offset = 0
-    header = []
-    for _ in range(4):
-        value, offset = read(offset)
-        header.append(value)
+    def word(self):
+        self.require(1)
+        value = struct.unpack_from(">i", self.payload, self.offset)[0]
+        self.offset += 4
+        return value
+
+    def count(self):
+        value = self.word()
+        if value < 0:
+            raise RuntimeError("Negative Unicode payload quantity")
+        return value
+
+    def scalar(self):
+        value = self.word()
+        if value < 0 or value > MAX_SCALAR or 0xD800 <= value <= 0xDFFF:
+            raise RuntimeError("Invalid Unicode scalar in payload")
+        return value
+
+
+def _decode_ranges(reader, width):
+    count = reader.count()
+    reader.require(count * width)
+    values = []
+    previous = -1
+    for _ in range(count):
+        low = reader.scalar()
+        high = reader.scalar()
+        if low <= 0xDFFF and high >= 0xD800:
+            raise RuntimeError("Unicode range intersects surrogate code points")
+        if low <= previous or high < low:
+            raise RuntimeError("Unicode ranges are not ascending and disjoint")
+        values.append(low)
+        values.append(high)
+        if width == 3:
+            combining = reader.word()
+            if combining < 1 or combining > 254:
+                raise RuntimeError("Invalid canonical combining class")
+            values.append(combining)
+        previous = high
+    return values
+
+
+def decode_payload(payload):
+    """Decodes and fully validates the binary payload into the eight tables."""
+    reader = _WordReader(payload)
+    header = [reader.word() for _ in range(4)]
     if header != [MAGIC, 17, 0, 0]:
         raise RuntimeError("Unexpected Unicode payload header")
 
-    counts = {}
-    for name, width in (("xid_start", 2), ("xid_continue", 2), ("ccc", 3)):
-        count, offset = read(offset)
-        counts[name] = count
-        offset += count * width * 4
+    tables = {
+        "xidStartRanges": _decode_ranges(reader, 2),
+        "xidContinueRanges": _decode_ranges(reader, 2),
+        "combiningRanges": _decode_ranges(reader, 3),
+    }
 
-    decomposition_count, offset = read(offset)
-    entry_count, offset = read(offset)
-    seen_entries = 0
+    decomposition_count = reader.count()
+    entry_count = reader.count()
+    reader.require(decomposition_count * 2 + entry_count)
+    scalars = []
+    offsets = []
+    data = []
+    previous = -1
     for _ in range(decomposition_count):
-        _, offset = read(offset)
-        length, offset = read(offset)
-        seen_entries += length
-        offset += length * 4
-    if seen_entries != entry_count:
+        composite = reader.scalar()
+        length = reader.count()
+        if composite <= previous:
+            raise RuntimeError("Unicode decompositions are not ascending")
+        if length < 1 or len(data) + length > entry_count:
+            raise RuntimeError("Corrupt Unicode decomposition length")
+        reader.require(length)
+        scalars.append(composite)
+        offsets.append(len(data))
+        for _ in range(length):
+            data.append(reader.scalar())
+        previous = composite
+    if len(data) != entry_count:
         raise RuntimeError("Corrupt Unicode decomposition data")
-    counts["decompositions"] = decomposition_count
-    counts["decomposition_entries"] = entry_count
+    offsets.append(len(data))
+    tables["decompositionScalars"] = scalars
+    tables["decompositionOffsets"] = offsets
+    tables["decompositionData"] = data
 
-    composition_count, offset = read(offset)
-    counts["compositions"] = composition_count
-    offset += composition_count * 12
-    if offset != len(payload):
+    composition_count = reader.count()
+    reader.require(composition_count * 3)
+    keys = []
+    values = []
+    previous = -1
+    for _ in range(composition_count):
+        first = reader.scalar()
+        second = reader.scalar()
+        composed = reader.scalar()
+        key = first * COMPOSITION_KEY_FACTOR + second
+        if key <= previous:
+            raise RuntimeError("Unicode compositions are not ascending")
+        keys.append(key)
+        values.append(composed)
+        previous = key
+    tables["compositionKeys"] = keys
+    tables["compositionValues"] = values
+
+    if reader.offset != len(payload):
         raise RuntimeError("Unicode payload has trailing or missing bytes")
-    return counts
+    return tables
+
+
+def _payload_counts(tables):
+    """Returns the section counts of validated tables."""
+    return {
+        "xid_start": len(tables["xidStartRanges"]) // 2,
+        "xid_continue": len(tables["xidContinueRanges"]) // 2,
+        "ccc": len(tables["combiningRanges"]) // 3,
+        "decompositions": len(tables["decompositionScalars"]),
+        "decomposition_entries": len(tables["decompositionData"]),
+        "compositions": len(tables["compositionKeys"]),
+    }
+
+
+def verify_payload(payload):
+    """Checks the payload structure and answers its section counts."""
+    return _payload_counts(decode_payload(payload))
+
+
+def _render_table(name, values):
+    lines = [f"{name}: ["]
+    rows = []
+    for start in range(0, len(values), GUEST_VALUES_PER_LINE):
+        row = values[start:start + GUEST_VALUES_PER_LINE]
+        rows.append("    " + ", ".join(str(value) for value in row))
+    if rows:
+        lines.append(",\n".join(rows))
+    lines.append("]")
+    lines.append(f"{name}.freeze()")
+    return lines
 
 
 def render_guest_carrier(payload):
     """Renders the generated Protos data carrier for the exact payload."""
-    counts = verify_payload(payload)
+    tables = decode_payload(payload)
+    counts = _payload_counts(tables)
+    element_count = sum(len(tables[name]) for name in TABLE_NAMES)
     lines = [
         "// Generated by tools/generate_unicode17_data.py; do not edit.",
         "// Generated data: Unicode Character Database, Version 17.0.0.",
-        "// The payload is byte-identical to",
+        "// The tables below are an exact, reversible transformation of",
         "// src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin",
         f"// ({len(payload)} bytes, {counts['xid_start']} XID_Start ranges,",
         f"// {counts['xid_continue']} XID_Continue ranges, {counts['ccc']} combining-class ranges,",
         f"// {counts['decompositions']} canonical decompositions, "
         f"{counts['decomposition_entries']} decomposition entries,",
-        f"// {counts['compositions']} composition triples), encoded as canonical unpadded",
-        f"// Base64url in chunks of {GUEST_CHUNK_BYTES} input bytes.",
+        f"// {counts['compositions']} composition triples), validated by the generator",
+        f"// and materialized as {len(TABLE_NAMES)} frozen Arrays of {element_count} Integers.",
         "//",
         "// Unicode data is subject to the Unicode License V3:",
         "// Copyright © 1991-2026 Unicode, Inc.",
@@ -240,16 +354,10 @@ def render_guest_carrier(payload):
         "",
         'version: "17.0.0"',
         f"byteCount: {len(payload)}",
-        "chunks: [",
     ]
-    chunks = []
-    for start in range(0, len(payload), GUEST_CHUNK_BYTES):
-        piece = payload[start:start + GUEST_CHUNK_BYTES]
-        text = base64.urlsafe_b64encode(piece).decode("ascii").rstrip("=")
-        chunks.append(f'    "{text}"')
-    lines.append(",\n".join(chunks))
-    lines.append("]")
-    lines.append("chunks.freeze()")
+    for name in TABLE_NAMES:
+        lines.append("")
+        lines.extend(_render_table(name, tables[name]))
     lines.append("")
     return "\n".join(lines)
 

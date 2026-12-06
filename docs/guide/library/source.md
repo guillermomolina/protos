@@ -321,11 +321,19 @@ grammar continuations instead of growing the host stack.
 
 ## Unicode data
 
-`internal/UnicodeData.protos` is generated data: the byte-identical payload of
-`src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin` (Unicode
-17.0.0 XID_Start, XID_Continue, canonical combining classes, canonical
-decompositions and primary compositions), encoded as unpadded Base64url
-chunks. Regenerate it offline from the repository binary with:
+`src/main/resources/com/guillermomolina/protos/lexer/unicode17.bin` remains
+the reference binary payload (Unicode 17.0.0 XID_Start, XID_Continue,
+canonical combining classes, canonical decompositions and primary
+compositions). `internal/UnicodeData.protos` is generated data holding the
+same content directly as eight frozen Arrays of Integers: the XID_Start,
+XID_Continue and combining-class ranges, the decomposition scalars, offsets
+and entries, and the composition keys and values. The generator decodes and
+validates the payload once and emits the tables from it, so importing the
+library performs no Base64url decoding or table reconstruction; it only binds
+the tables and checks their version and dimensions. The source-lexer
+conformance harness independently rebuilds the complete binary payload from
+the emitted tables and compares it byte for byte with `unicode17.bin`.
+Regenerate the carrier offline from the repository binary with:
 
 ```sh
 python3 tools/generate_unicode17_data.py --guest-carrier-from-binary
@@ -333,8 +341,7 @@ python3 tools/generate_unicode17_data.py --guest-carrier-from-binary
 
 The generator's default mode rebuilds both outputs from the Unicode 17.0.0
 UCD. The data is subject to the Unicode License V3; see
-`THIRD_PARTY_NOTICES.md`. The library decodes it with `std:text/base64url`,
-validates its structure, and fails visibly on any inconsistency.
+`THIRD_PARTY_NOTICES.md`.
 
 ## Website integration requirements
 

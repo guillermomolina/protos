@@ -17,16 +17,17 @@
 //! membership, canonical combining classes, canonical decomposition and
 //! composition, and exact NFC validation of identifier spellings.
 //!
-//! The tables are decoded once per Actor from the generated data carrier. The
-//! carrier is trusted generated package data; any structural inconsistency
-//! fails visibly instead of producing approximate Unicode behavior.
+//! The tables are generated data: the generator validates them exhaustively
+//! against the canonical binary payload and materializes them as literal
+//! Arrays of Integers frozen in the data carrier. Initialization only binds
+//! them and checks their version and dimensions in constant time; any
+//! inconsistency fails visibly instead of producing approximate Unicode
+//! behavior.
 
-Base64url: import("std:text/base64url")
 Arrays: import("std:collections/array")
 Data: import("./UnicodeData.protos")
 Builder: import("./ArrayBuilder.protos")
 
-MAX_SCALAR: 1114111
 S_BASE: 44032
 L_BASE: 4352
 V_BASE: 4449
@@ -41,146 +42,41 @@ corrupt: () => {
     Error().signal()
 }
 
-// Reconstructs the exact binary payload from independent unpadded chunks.
-payload: Encoding.UTF8.encode("")
-for(chunk in Data.chunks) {
-    for(octet in Base64url.decode(chunk)) {
-        payload.add(octet)
-    }
-}
-(payload.size() == Data.byteCount).ifFalse(() => {
-    corrupt()
-})
-
-// Sequential big-endian reader with bounds checked before every read.
-readOffset: 0
-requireAvailable: (count) => {
-    if((count < 0) || ((readOffset + count) > payload.size())) {
-        corrupt()
-    }
-    null
-}
-readWord: () => {
-    requireAvailable(4)
-    value: (payload[readOffset] << 24) | (payload[readOffset + 1] << 16) |
-        (payload[readOffset + 2] << 8) | payload[readOffset + 3]
-    readOffset = readOffset + 4
-    value
-}
-readScalar: () => {
-    value: readWord()
-    (value > MAX_SCALAR).ifTrue(() => {
-        corrupt()
-    })
-    value
-}
 frozen: (array) => {
     array.freeze()
     array
 }
 
-// Reads `count` ascending, disjoint inclusive ranges of `width` words each.
-readRanges: (width) => {
-    count: readWord()
-    requireAvailable(count * width * 4)
-    values: Builder.sized(count * width)
-    previous: -1
-    index: 0
-    while(index < count) {
-        low: readScalar()
-        high: readScalar()
-        ((low > previous) && (high >= low)).ifFalse(() => {
-            corrupt()
-        })
-        values[index * width] = low
-        values[(index * width) + 1] = high
-        if(width == 3) {
-            combining: readWord()
-            ((combining >= 1) && (combining <= 254)).ifFalse(() => {
-                corrupt()
-            })
-            values[(index * width) + 2] = combining
-        }
-        previous = high
-        index = index + 1
-    }
-    frozen(values)
-}
+xidStartRanges: Data.xidStartRanges
+xidContinueRanges: Data.xidContinueRanges
+combiningRanges: Data.combiningRanges
+decompositionScalars: Data.decompositionScalars
+decompositionOffsets: Data.decompositionOffsets
+decompositionData: Data.decompositionData
+compositionKeys: Data.compositionKeys
+compositionValues: Data.compositionValues
 
-header: [readWord(), readWord(), readWord(), readWord()]
-((header[0] == 1347694903) && (header[1] == 17) && (header[2] == 0) && (header[3] == 0)).ifFalse(() => {
+// Constant-cost admission of the generated tables; element validation belongs
+// to the generator and to the conformance of the generated carrier.
+((Data.version == "17.0.0") && (Data.byteCount == 57540)).ifFalse(() => {
     corrupt()
 })
-(Data.version == "17.0.0").ifFalse(() => {
+((xidStartRanges.size() == 1382) && (xidContinueRanges.size() == 1612) &&
+    (combiningRanges.size() == 1209)).ifFalse(() => {
     corrupt()
 })
-
-xidStartRanges: readRanges(2)
-xidContinueRanges: readRanges(2)
-combiningRanges: readRanges(3)
-
-decompositionCount: readWord()
-decompositionEntryCount: readWord()
-requireAvailable((decompositionCount * 8) + (decompositionEntryCount * 4))
-decompositionScalars: Builder.sized(decompositionCount)
-decompositionOffsets: Builder.sized(decompositionCount + 1)
-decompositionData: Builder.sized(decompositionEntryCount)
-decompositionCursor: 0
-decompositionIndex: 0
-decompositionPrevious: -1
-while(decompositionIndex < decompositionCount) {
-    composite: readScalar()
-    length: readWord()
-    ((composite > decompositionPrevious) && (length >= 1) &&
-        ((decompositionCursor + length) <= decompositionEntryCount)).ifFalse(() => {
-        corrupt()
-    })
-    decompositionScalars[decompositionIndex] = composite
-    decompositionOffsets[decompositionIndex] = decompositionCursor
-    part: 0
-    while(part < length) {
-        decompositionData[decompositionCursor] = readScalar()
-        decompositionCursor = decompositionCursor + 1
-        part = part + 1
-    }
-    decompositionPrevious = composite
-    decompositionIndex = decompositionIndex + 1
-}
-(decompositionCursor == decompositionEntryCount).ifFalse(() => {
+((decompositionScalars.size() == 2081) && (decompositionOffsets.size() == 2082) &&
+    (decompositionData.size() == 3127)).ifFalse(() => {
     corrupt()
 })
-decompositionOffsets[decompositionCount] = decompositionCursor
-frozen(decompositionScalars)
-frozen(decompositionOffsets)
-frozen(decompositionData)
-
-compositionCount: readWord()
-requireAvailable(compositionCount * 12)
-compositionKeys: Builder.sized(compositionCount)
-compositionValues: Builder.sized(compositionCount)
-compositionIndex: 0
-compositionPrevious: -1
-while(compositionIndex < compositionCount) {
-    first: readScalar()
-    second: readScalar()
-    composed: readScalar()
-    key: (first * 2097152) + second
-    (key > compositionPrevious).ifFalse(() => {
-        corrupt()
-    })
-    compositionKeys[compositionIndex] = key
-    compositionValues[compositionIndex] = composed
-    compositionPrevious = key
-    compositionIndex = compositionIndex + 1
-}
-frozen(compositionKeys)
-frozen(compositionValues)
-
-// The binary must be consumed exactly.
-(readOffset == payload.size()).ifFalse(() => {
+((decompositionOffsets[0] == 0) &&
+    (decompositionOffsets[decompositionScalars.size()] == decompositionData.size())).ifFalse(() => {
     corrupt()
 })
-payload = null
+((compositionKeys.size() == 961) &&
+    (compositionValues.size() == compositionKeys.size())).ifFalse(() => {
+    corrupt()
+})
 
 // Binary search over ascending disjoint ranges of `width` values each.
 rangeIndex: (ranges, width, scalar) => {
@@ -402,7 +298,7 @@ isNfc: (scalars) => {
     result
 }
 
-// ASCII membership derived once from the decoded tables, so the lexical hot
+// ASCII membership derived once from the generated tables, so the lexical hot
 // path avoids a binary search for ASCII scalars without a second table.
 asciiStart: Builder.sized(128)
 asciiContinue: Builder.sized(128)
