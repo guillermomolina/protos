@@ -24,6 +24,8 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.source.Source;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -53,8 +55,17 @@ import java.util.Objects;
  * D133/D134 trusted-root confinement mechanics this bridge and {@link
  * ProtosTestLogicalCaseExecutionFacility} share; there is exactly one CaseAuthority model.
  *
- * <p>This bridge owns no CaseId encoding, scheduling, retry, fixtures, tags, result policy or
- * resource policy.
+ * <p>External project Cases supply the exact root-package SOURCE identity selected by the prepared
+ * package resolver instead of a physical direct-file entry. Their fresh Process binds that same
+ * resolver; the declaration is rematerialized and its complete signature validated before the
+ * selected Test is invoked with one ordinary environment object. The environment is composed in
+ * ordinary Protos from authentic capability values published only after successful selection:
+ * independent captured {@code stdout}/{@code stderr} stream views and, when explicitly granted,
+ * the Process-owned {@code timing} capability and a fresh read-only {@code filesystem} over the
+ * authorized fixture directory.
+ *
+ * <p>This bridge owns no CaseId encoding, scheduling, retry, tags, result policy or resource
+ * policy.
  */
 final class ProtosTestLogicalCaseAttemptBridge {
 
@@ -68,7 +79,11 @@ final class ProtosTestLogicalCaseAttemptBridge {
             List<String> expectedSignature,
             String selector,
             Path projectTreeCasesRoot,
-            String projectTreeFixtureIdentity) {
+            String projectTreeFixtureIdentity,
+            ProtosModuleKey projectEntry,
+            ProtosNioReadOnlyTreeFilesystemBackend projectFixtureAuthority,
+            List<String> projectFixtureComponents,
+            boolean projectTiming) {
 
         Request {
             sourcePath =
@@ -108,6 +123,23 @@ final class ProtosTestLogicalCaseAttemptBridge {
                             "project-tree CaseAuthority fixture identity must not be empty");
                 }
             }
+
+            if ((projectFixtureAuthority == null) != (projectFixtureComponents == null)) {
+                throw new IllegalArgumentException(
+                        "fixture authority and fixture components must be supplied together");
+            }
+            if (projectFixtureComponents != null) {
+                projectFixtureComponents = List.copyOf(projectFixtureComponents);
+            }
+            if (projectEntry == null) {
+                if (projectFixtureAuthority != null || projectTiming) {
+                    throw new IllegalArgumentException(
+                            "Case environment grants require an external project entry");
+                }
+            } else if (projectTreeCasesRoot != null || !projectEntry.isSource()) {
+                throw new IllegalArgumentException(
+                        "external project entry must be one exact SOURCE identity");
+            }
         }
 
         Request(
@@ -115,6 +147,50 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 List<String> expectedSignature,
                 String selector) {
             this(sourcePath, expectedSignature, selector, null, null);
+        }
+
+        Request(
+                Path sourcePath,
+                List<String> expectedSignature,
+                String selector,
+                Path projectTreeCasesRoot,
+                String projectTreeFixtureIdentity) {
+            this(
+                    sourcePath,
+                    expectedSignature,
+                    selector,
+                    projectTreeCasesRoot,
+                    projectTreeFixtureIdentity,
+                    null,
+                    null,
+                    null,
+                    false);
+        }
+
+        /**
+         * External project Case: {@code projectEntry} is the exact root-package SOURCE identity
+         * selected by the prepared package resolver; the grants are fixed by the host invocation.
+         * A fixture grant is the pinned project backend plus validated relative components; the
+         * Case-private subtree is selected from that custody only after successful selection.
+         */
+        static Request project(
+                Path sourcePath,
+                List<String> expectedSignature,
+                String selector,
+                ProtosModuleKey projectEntry,
+                ProtosNioReadOnlyTreeFilesystemBackend projectFixtureAuthority,
+                List<String> projectFixtureComponents,
+                boolean projectTiming) {
+            return new Request(
+                    sourcePath,
+                    expectedSignature,
+                    selector,
+                    null,
+                    null,
+                    Objects.requireNonNull(projectEntry, "projectEntry"),
+                    projectFixtureAuthority,
+                    projectFixtureComponents,
+                    projectTiming);
         }
     }
 
@@ -190,6 +266,13 @@ final class ProtosTestLogicalCaseAttemptBridge {
     Result execute(Request request) throws Exception {
         Objects.requireNonNull(request, "request");
 
+        // External project Case: the prepared package resolver and the exact registered SOURCE.
+        if (request.projectEntry() != null) {
+            return executeWithinProcess(
+                    request, fallbackResolver, request.projectEntry(), null);
+        }
+
+        // Repository Case: direct-file resolver construction stays exclusive to this mode.
         String source =
                 Files.readString(
                         request.sourcePath(),
@@ -200,21 +283,6 @@ final class ProtosTestLogicalCaseAttemptBridge {
                         request.sourcePath(),
                         source,
                         fallbackResolver)) {
-
-            ProtosPrelude prelude = sharedPrelude();
-
-            ProtosProcessRuntime process =
-                    new ProtosProcessRuntime(
-                            prelude.actorRefPrototypeForRuntime());
-
-            var rootActor = process.rootActorForRuntime();
-
-            ProtosActivation declarationActivation =
-                    prelude.newModuleActivation(
-                            rootActor.moduleState(),
-                            null,
-                            prelude.newExecutionContext(),
-                            rootActor.executionDomain());
 
             ProtosNioReadOnlyTreeFilesystemBackend projectTreeBackend =
                     request.projectTreeCasesRoot() == null
@@ -233,11 +301,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
 
                 return executeWithinProcess(
                         request,
-                        prelude,
                         resolver,
-                        process,
-                        rootActor,
-                        declarationActivation,
+                        resolver.entryModule(),
                         projectTreeBackend);
             } finally {
                 if (projectTreeBackend != null) {
@@ -247,19 +312,59 @@ final class ProtosTestLogicalCaseAttemptBridge {
         }
     }
 
+    /**
+     * The single logical Case attempt of both invocation modes.
+     *
+     * <p>One fresh Process is hosted with captured stdout and stderr, the resolver is bound to its
+     * Context, the declaration is rematerialized from {@code entry} in a fresh RootActor module
+     * activation, and the complete discovery signature is validated before the selected Test is
+     * resolved and invoked. Process termination and terminal Context disposition always complete
+     * before this method returns.
+     *
+     * <p>A Timing grant binds to exactly one Process incarnation at construction; for an external
+     * project Case it is that host-private representation, published to guest code only through
+     * the Case environment after successful selection. No timer, observation or sample is
+     * performed while preparing it. The declaration activation is an ordinary module activation,
+     * never the standalone initial activation, so no Process, Filesystem or Timing slot reaches
+     * the declaration's lexical context. Repository Cases keep the D133 project-tree authority and
+     * zero-argument invocation; external project Cases never receive the D133 module slot and are
+     * invoked with their environment.
+     */
     private Result executeWithinProcess(
             Request request,
-            ProtosPrelude prelude,
-            ProtosDirectFileModuleResolver resolver,
-            ProtosProcessRuntime process,
-            com.guillermomolina.protos.runtime.ProtosActor rootActor,
-            ProtosActivation declarationActivation,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entry,
             ProtosNioReadOnlyTreeFilesystemBackend projectTreeBackend)
             throws Exception {
-        ByteArrayOutputStream stdout =
-                new ByteArrayOutputStream();
-        ByteArrayOutputStream stderr =
-                new ByteArrayOutputStream();
+        boolean externalProject = request.projectEntry() != null;
+        ProtosPrelude prelude = sharedPrelude();
+
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+
+        ProtosTimingCapabilityValue timing =
+                request.projectTiming() ? runtimeHost.provisionHostTiming(prelude) : null;
+
+        ProtosProcessRuntime process =
+                new ProtosProcessRuntime(
+                        prelude.actorRefPrototypeForRuntime(),
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        timing);
+
+        var rootActor = process.rootActorForRuntime();
+
+        ProtosActivation declarationActivation =
+                prelude.newModuleActivation(
+                        rootActor.moduleState(),
+                        null,
+                        prelude.newExecutionContext(),
+                        rootActor.executionDomain());
 
         ProtosPolyglotProcessContext processContext =
                 runtimeHost.hostProcess(
@@ -268,14 +373,24 @@ final class ProtosTestLogicalCaseAttemptBridge {
                         stdout,
                         stderr);
 
+        ProtosNioReadOnlyTreeFilesystemBackend fixtureBackend = null;
+
         try {
             processContext.bindModuleResolver(resolver);
+
+            process.establishStandardStreamsForRuntime(
+                    ProtosStandardProcessStreamProtocol.createReadablePrototype(),
+                    ProtosStandardProcessStreamProtocol.createWritablePrototype(),
+                    prelude.bytesPrototypeForRuntime(),
+                    null,
+                    ProtosStandaloneHostedExecution.writableBackend(stdout),
+                    ProtosStandaloneHostedExecution.writableBackend(stderr));
 
             ProtosExecutionOutcome declaration =
                     ProtosCanonicalInitialModuleExecution.execute(
                             prelude,
                             resolver,
-                            resolver.entryModule(),
+                            entry,
                             declarationActivation);
 
             if (declaration.state()
@@ -290,7 +405,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
 
             ProtosObjectValue module =
                     rootActor.moduleState()
-                            .lookup(resolver.entryModule())
+                            .lookup(entry)
                             .orElseThrow(
                                     () ->
                                             new IllegalStateException(
@@ -305,16 +420,19 @@ final class ProtosTestLogicalCaseAttemptBridge {
                         projectTreeBackend);
             }
 
+            // External project Processes admit only Standard-Library-only private helpers.
+            String helper = externalProject ? "Declaration" : "Discovery";
             ProtosActivation selectionActivation =
                     selectionActivation(
                             prelude,
                             rootActor,
                             module,
-                            request);
+                            request,
+                            helper);
 
             try {
                 processContext.evaluatePersistent(
-                        selectionSource(),
+                        selectionSource(helper),
                         selectionActivation);
             } catch (ProtosSignalException mismatch) {
                 return result(
@@ -326,9 +444,42 @@ final class ProtosTestLogicalCaseAttemptBridge {
                         prelude);
             }
 
+            Source invocation = invocationSource();
+            if (externalProject) {
+                // Selection succeeded: only now do the Case environment authorities exist.
+                ProtosObjectValue selectionContext = selectionActivation.context();
+                selectionContext.createLocalSlot(
+                        "caseStdout",
+                        process.stdoutForRuntime()
+                                .orElseThrow(
+                                        () -> new IllegalStateException(
+                                                "Case stdout is unavailable")));
+                selectionContext.createLocalSlot(
+                        "caseStderr",
+                        process.stderrForRuntime()
+                                .orElseThrow(
+                                        () -> new IllegalStateException(
+                                                "Case stderr is unavailable")));
+                if (timing != null) {
+                    selectionContext.createLocalSlot("caseTiming", timing);
+                }
+                if (request.projectFixtureComponents() != null) {
+                    fixtureBackend =
+                            request.projectFixtureAuthority()
+                                    .openSubtree(request.projectFixtureComponents());
+                    selectionContext.createLocalSlot(
+                            "caseFilesystem",
+                            readOnlyFilesystem(prelude, selectionActivation, fixtureBackend));
+                }
+                invocation =
+                        environmentInvocationSource(
+                                timing != null,
+                                fixtureBackend != null);
+            }
+
             ProtosExecutionOutcome body =
                     processContext.execute(
-                            invocationSource(),
+                            invocation,
                             selectionActivation);
 
             return result(
@@ -338,10 +489,38 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     stderr,
                     prelude);
         } finally {
-            process.requestTerminationForRuntime();
-            process.awaitTerminationForRuntime();
-            processContext.awaitTerminalDispositionForRuntime();
+            try {
+                process.requestTerminationForRuntime();
+                process.awaitTerminationForRuntime();
+                processContext.awaitTerminalDispositionForRuntime();
+            } finally {
+                if (fixtureBackend != null) {
+                    fixtureBackend.close();
+                }
+            }
         }
+    }
+
+    /**
+     * Creates one authentic read-only Filesystem capability over a Case-private backend through the
+     * existing standard Filesystem protocol, without installing it into any module.
+     */
+    private static ProtosFilesystemValue readOnlyFilesystem(
+            ProtosPrelude prelude,
+            ProtosActivation owner,
+            ProtosNioReadOnlyTreeFilesystemBackend backend) {
+        ProtosObjectValue rawFilesystem =
+                ProtosStandardFilesystemProtocol.createCapability(
+                        prelude.bytesPrototypeForRuntime(),
+                        owner,
+                        backend);
+
+        if (!(rawFilesystem instanceof ProtosFilesystemValue filesystem)) {
+            throw new IllegalStateException(
+                    "Case environment Filesystem has the wrong value family");
+        }
+
+        return filesystem;
     }
 
     /**
@@ -363,16 +542,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
             ProtosPrelude prelude,
             ProtosActivation declarationActivation,
             ProtosNioReadOnlyTreeFilesystemBackend projectTreeBackend) {
-        ProtosObjectValue rawFilesystem =
-                ProtosStandardFilesystemProtocol.createCapability(
-                        prelude.bytesPrototypeForRuntime(),
-                        declarationActivation,
-                        projectTreeBackend);
-
-        if (!(rawFilesystem instanceof ProtosFilesystemValue filesystem)) {
-            throw new IllegalStateException(
-                    "project-tree CaseAuthority Filesystem has the wrong value family");
-        }
+        ProtosFilesystemValue filesystem =
+                readOnlyFilesystem(prelude, declarationActivation, projectTreeBackend);
 
         if (module.hasLocalSlot("projectTreeFilesystem")) {
             throw new IllegalStateException(
@@ -401,7 +572,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
             ProtosPrelude prelude,
             com.guillermomolina.protos.runtime.ProtosActor rootActor,
             ProtosObjectValue module,
-            Request request) {
+            Request request,
+            String helperName) {
 
         ProtosObjectValue context =
                 prelude.newExecutionContext();
@@ -430,12 +602,13 @@ final class ProtosTestLogicalCaseAttemptBridge {
                         null,
                         context,
                         rootActor.executionDomain());
-        // D242: the host selects the exact Discovery SOURCE identity explicitly and binds its
-        // Actor-local module instance; the snippet performs no ambient self: import.
+        // D242: the host selects the exact private helper SOURCE identity explicitly and binds its
+        // Actor-local module instance; the snippet performs no ambient self: import. External
+        // project Cases use Declaration, whose imports are Standard Library only.
         context.createLocalSlot(
-                "Discovery",
+                helperName,
                 ProtosModuleRuntime.loadCanonicalModuleThroughPreludeForRuntime(
-                        ProtosBundledToolModuleResolver.toolSourceKey("test", "Discovery"),
+                        ProtosBundledToolModuleResolver.toolSourceKey("test", helperName),
                         selection));
         return selection;
     }
@@ -498,19 +671,41 @@ final class ProtosTestLogicalCaseAttemptBridge {
         return resolved;
     }
 
-    private static Source selectionSource() {
+    private static Source selectionSource(String helperName) {
         return source(
                 "<tool009-logical-case-selection>",
-                """
-                selected:
-                    Discovery.resolveSelectedTest(
-                        discoverySubject,
-                        expectedSignature,
-                        selectedSelector
-                    )
+                "selected:\n"
+                        + "    " + helperName + ".resolveSelectedTest(\n"
+                        + "        discoverySubject,\n"
+                        + "        expectedSignature,\n"
+                        + "        selectedSelector\n"
+                        + "    )\n"
+                        + "\n"
+                        + "selected\n");
+    }
 
-                selected
-                """);
+    /**
+     * Ordinary Protos composition of the selected Case environment from the authentic capability
+     * values the host published after selection; absent grants install no slot.
+     */
+    private static Source environmentInvocationSource(
+            boolean timing,
+            boolean filesystem) {
+        StringBuilder text = new StringBuilder();
+        text.append("environment: {\n");
+        text.append("    stdout: caseStdout\n");
+        text.append("    stderr: caseStderr\n");
+        if (timing) {
+            text.append("    timing: caseTiming\n");
+        }
+        if (filesystem) {
+            text.append("    filesystem: caseFilesystem\n");
+        }
+        text.append("}\n");
+        text.append("environment.freeze()\n");
+        text.append("selected(environment)\n");
+        text.append("null\n");
+        return source("<logical-case-environment-body>", text.toString());
     }
 
     private static Source invocationSource() {

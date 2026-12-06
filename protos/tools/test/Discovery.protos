@@ -16,113 +16,34 @@
 // D153 / LIB018-0: project one suite-native declaration into the inert ordered
 // local selector signature used by Test Tool discovery. Live Test values and
 // body Closures never leave this operation.
-Arrays: import("std:collections/array")
-Sets: import("std:collections/set")
+//
+// Signature validation and selected-Test resolution are owned by
+// Declaration.protos; Case plan construction is owned by LogicalCasePlan.protos.
+// The functions below are ordinary delegates retaining this module's contract.
+Declaration: import("./Declaration.protos")
 LogicalCasePlan: import("./LogicalCasePlan.protos")
 
 declarationSignature: (tests) => {
-    Array.recognizes(tests).ifFalse(() => {
-        fail()
-    })
-
-    seen: Sets()
-
-    selectors: Arrays.map(tests, (test) => {
-        name: test.name
-
-        String.recognizes(name).ifFalse(() => {
-            fail()
-        })
-        if(name == "") {
-            fail()
-        }
-
-        if(Sets.contains(seen, name)) {
-            fail()
-        }
-        Sets.add(seen, name)
-
-        name
-    })
-
-    selectors.freeze()
+    Declaration.declarationSignature(tests)
 }
 
 declarationSignatureFromModule: (module) => {
-    module.hasSlot("tests").ifFalse(() => {
-        fail()
-    })
-
-    declarationSignature(module.slotValue("tests"))
+    Declaration.declarationSignatureFromModule(module)
 }
 
 requireDeclarationSignature: (module, expectedSignature) => {
-    Array.recognizes(expectedSignature).ifFalse(() => {
-        fail()
-    })
-
-    actualSignature: declarationSignatureFromModule(module)
-
-    (actualSignature.size() == expectedSignature.size()).ifFalse(() => {
-        fail()
-    })
-
-    index: 0
-    for(selector in actualSignature) {
-        expected: expectedSignature[index]
-
-        String.recognizes(expected).ifFalse(() => {
-            fail()
-        })
-
-        (selector == expected).ifFalse(() => {
-            fail()
-        })
-
-        index = index + 1
-    }
-
-    actualSignature
+    Declaration.requireDeclarationSignature(module, expectedSignature)
 }
 
 resolveSelectedTest: (module, expectedSignature, selector) => {
-    String.recognizes(selector).ifFalse(() => {
-        fail()
-    })
-    if(selector == "") {
-        fail()
-    }
-
-    signature:
-        requireDeclarationSignature(
-            module,
-            expectedSignature
-        )
-
-    selectedIndex:
-        Arrays.findIndex(signature, (name) => {
-            name == selector
-        })
-
-    if(selectedIndex === null) {
-        fail()
-    }
-
-    selected: module.slotValue("tests")[selectedIndex]
-
-    selected.hasSlot("call").ifFalse(() => {
-        fail()
-    })
-
-    selected
+    Declaration.resolveSelectedTest(module, expectedSignature, selector)
 }
 
 projectionFromModule: (sourceAssociation, module) => {
-    signature: declarationSignatureFromModule(module)
-    plan: LogicalCasePlan.build(sourceAssociation, signature)
-
-    projection: Array(signature, plan)
-    projection.freeze()
+    LogicalCasePlan.projectionFromSignature(
+        sourceAssociation,
+        Declaration.declarationSignatureFromModule(module)
+    )
 }
 
 projectionSignature: (projection) => {

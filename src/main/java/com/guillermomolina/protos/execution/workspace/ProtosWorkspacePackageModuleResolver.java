@@ -62,6 +62,25 @@ public final class ProtosWorkspacePackageModuleResolver implements ProtosModuleR
         return ProtosWorkspacePackageModuleKey.encode(ProtosModuleKey.Kind.MODULE, packageId, logicalModule);
     }
 
+    /** Returns the validated root PackageId of this execution plan. */
+    public String rootPackageId() {
+        return directoryIndex.rootPackage().packageNode().ref().packageId();
+    }
+
+    /**
+     * Returns the exact root-package SOURCE identity of one registered package-relative source
+     * path (including its {@code .protos} suffix). Guest import rules are unchanged: this is a
+     * host-only entry selection, never reachable through {@link #resolve}.
+     */
+    public ProtosModuleKey entrySource(String registeredSourcePath) throws IOException {
+        String packageId = rootPackageId();
+        String sourceName =
+                ProtosPackageRuntimeNames.registeredSourceTargetName(registeredSourcePath);
+        sourceLookup.requireSource(ProtosModuleKey.Kind.SOURCE, packageId, sourceName);
+        return ProtosWorkspacePackageModuleKey.encode(
+                ProtosModuleKey.Kind.SOURCE, packageId, sourceName);
+    }
+
     @Override
     public ProtosModuleKey resolve(
             String exactSpecifier, Optional<ProtosModuleKey> importingModule)

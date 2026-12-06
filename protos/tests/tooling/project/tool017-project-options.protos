@@ -1,0 +1,114 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// TOOL017 project-selection option policy layered on the existing Options
+// projection.
+Assertions: import("std:test/assertions")
+Options: import("./Options.protos")
+
+rejects: (arguments) => {
+    failed: false
+    Error.handle(
+        () => {
+            Options.parse(arguments)
+            null
+        },
+        (error) => {
+            failed = true
+            null
+        }
+    )
+    failed
+}
+
+// Absent project options keep the eight existing positions and append the
+// five new defaults.
+absent: Options.parse(Array("test"))
+Assertions.require(absent.size() == 13)
+Assertions.require(absent[0] == 1)
+Assertions.require(absent[1] === null)
+Assertions.require(absent[8] === null)
+Assertions.require(absent[9] == "default")
+Assertions.require(absent[10] == false)
+Assertions.require(absent[11] === null)
+Assertions.require(absent[12] == false)
+Assertions.require(Options.projectPath(Array("test")) === null)
+Assertions.require(Options.group(Array("test")) == "default")
+Assertions.require(Options.allowTiming(Array("test")) == false)
+Assertions.require(Options.fixturesPath(Array("test")) === null)
+Assertions.require(Options.showOutput(Array("test")) == false)
+
+// Complete project selection with every grant and existing selectors.
+selected: Options.parse(Array(
+    "test",
+    "--project", ".",
+    "--group", "performance",
+    "--allow-timing",
+    "--fixtures", "tests/fixtures",
+    "--show-output",
+    "--jobs", "2",
+    "--file", "tests/MathTest.protos",
+    "--shard-count", "4",
+    "--shard-run", "2"
+))
+Assertions.require(selected[0] == 2)
+Assertions.require(selected[2][0] == "tests/MathTest.protos")
+Assertions.require(selected[6] == 4)
+Assertions.require(selected[7] == 2)
+Assertions.require(selected[8] == ".")
+Assertions.require(selected[9] == "performance")
+Assertions.require(selected[10] == true)
+Assertions.require(selected[11] == "tests/fixtures")
+Assertions.require(selected[12] == true)
+
+// Values are consumed literally as separate tokens.
+literal: Options.parse(Array("test", "--project", "--group"))
+Assertions.require(literal[8] == "--group")
+Assertions.require(literal[9] == "default")
+
+// --show-output is presentation only and valid in repository mode.
+Assertions.require(Options.parse(Array("test", "--show-output"))[12] == true)
+
+// Missing values, repeated options and malformed project-selection forms.
+Assertions.require(rejects(Array("test", "--project")))
+Assertions.require(rejects(Array("test", "--project", "")))
+Assertions.require(rejects(Array("test", "--project", "a", "--project", "b")))
+Assertions.require(rejects(Array("test", "--project", "a", "--group")))
+Assertions.require(rejects(Array("test", "--project", "a", "--group", "x", "--group", "y")))
+Assertions.require(rejects(Array("test", "--project", "a", "--group", "")))
+Assertions.require(rejects(Array("test", "--project", "a", "--fixtures")))
+Assertions.require(rejects(Array("test", "--project", "a", "--fixtures", "")))
+Assertions.require(rejects(Array("test", "--project", "a", "--fixtures", "x", "--fixtures", "y")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-timing", "--allow-timing")))
+Assertions.require(rejects(Array("test", "--show-output", "--show-output")))
+Assertions.require(rejects(Array("test", "--project=.")))
+Assertions.require(rejects(Array("test", "--project", "a", "--group=default")))
+Assertions.require(rejects(Array("test", "--project", "a", "--fixtures=x")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-timing=yes")))
+Assertions.require(rejects(Array("test", "--show-output=yes")))
+
+// Project-only options never authorize repository execution.
+Assertions.require(rejects(Array("test", "--group", "default")))
+Assertions.require(rejects(Array("test", "--allow-timing")))
+Assertions.require(rejects(Array("test", "--fixtures", "tests/fixtures")))
+
+// The repository resource catalog is never activated in project mode.
+Assertions.require(rejects(Array("test", "--project", ".", "--resource-catalog", "c.toml")))
+
+// Existing paired shard validation is preserved in project mode.
+Assertions.require(rejects(Array("test", "--project", ".", "--shard-count", "2")))
+Assertions.require(rejects(Array("test", "--project", ".", "--shard-count", "2", "--shard-run", "3")))
+
+true

@@ -385,6 +385,15 @@ test-native-tls test-native-tls-quick:
 	@echo 'NATIVE_TLS_PEER_INTEGRATION=PASS'
 	@echo 'NATIVE_TLS_TRUST_PROVENANCE=PASS'
 
+# TOOL017 installed-toolchain acceptance of external project testing. Pass the
+# portable JVM or the Native distribution archive explicitly, for example
+# PROJECT_TEST_ARCHIVE=target/distributions/protos-X-posix-jvm.zip.
+.PHONY: smoke-project-test-tool
+smoke-project-test-tool:
+	@test -n "$(PROJECT_TEST_ARCHIVE)" || \
+		{ echo 'PROJECT_TEST_ARCHIVE is required' >&2; exit 1; }
+	sh dist/smoke/smoke_project_test_tool.sh $(PROJECT_TEST_ARCHIVE)
+
 # CI Native lane: one production O2 build that also emits the official runtime
 # compilation inventory (-Pnative,native-ci-inventory, both Truffle policy checks
 # enabled), gated by the detector in full-image mode (complete inventories, zero

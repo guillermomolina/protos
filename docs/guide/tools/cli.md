@@ -20,7 +20,7 @@ The dispatch code is
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
-| `protos test [options]` | Runs the bundled Test Tool | [Test Tool](test-tool.md) |
+| `protos test [options]` | Runs the bundled Test Tool on the repository corpus, or on one explicitly selected project with `--project <dir>` | [Test Tool](test-tool.md) |
 | `protos package [args...]` | Runs the bundled Package Tool | [Package Tool](package-tool.md) |
 | `protos -h`, `protos --help` | Prints usage | |
 | `protos -v`, `protos --version` | Prints `Protos <version>` | |

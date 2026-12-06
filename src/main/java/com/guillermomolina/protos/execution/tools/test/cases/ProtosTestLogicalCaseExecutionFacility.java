@@ -18,10 +18,12 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,8 +50,26 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
             sourceRoots;
     private final Map<String, Path> projectTreeCasesRootByCorpusId;
     private final ProtosAsyncExactExecutionFacility.Submission submission;
+    private final ProjectExecution project;
     private final ArrayList<Operation> outstanding = new ArrayList<>();
     private boolean closed;
+
+    /**
+     * Immutable association of one explicitly selected external project invocation: its registered
+     * sources and prepared package resolver, plus the host-fixed Case environment grants. None of
+     * it is ever supplied by a CaseRef or a source association.
+     */
+    public record ProjectExecution(
+            ProtosTestToolFileSelectionFacility.ProjectSources sources,
+            List<String> fixtureComponents,
+            boolean timing) {
+        public ProjectExecution {
+            Objects.requireNonNull(sources, "sources");
+            if (fixtureComponents != null) {
+                fixtureComponents = List.copyOf(fixtureComponents);
+            }
+        }
+    }
 
     private ProtosTestLogicalCaseExecutionFacility(
             Path core,
@@ -59,6 +79,26 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
             Map<String, Path> projectTreeCasesRootByCorpusId,
             ProtosPolyglotRuntimeHost runtimeHost,
             ProtosAsyncExactExecutionFacility.Submission submission) {
+        this(
+                core,
+                fallbackResolver,
+                sourceRoots,
+                projectTreeCasesRootByCorpusId,
+                null,
+                runtimeHost,
+                submission);
+    }
+
+    private ProtosTestLogicalCaseExecutionFacility(
+            Path core,
+            ProtosModuleResolver fallbackResolver,
+            List<ProtosTestToolFileSelectionFacility.CorpusSourceRoot>
+                    sourceRoots,
+            Map<String, Path> projectTreeCasesRootByCorpusId,
+            ProjectExecution project,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            ProtosAsyncExactExecutionFacility.Submission submission) {
+        this.project = project;
         this.bridge =
                 new ProtosTestLogicalCaseAttemptBridge(
                         Objects.requireNonNull(core, "core"),
@@ -176,6 +216,34 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
         return facility;
     }
 
+    /**
+     * Creates the logical Case execution facility of one external project invocation, with the
+     * same three-argument protocol, async admission, Future, cancellation and terminal handling as
+     * every installed instance. Its closure is published only through the project's
+     * execution-requirement binding, never as a bootstrap slot. The prepared package resolver is
+     * the Case Processes' module resolver.
+     */
+    public static ProtosTestLogicalCaseExecutionFacility createProject(
+            Path core,
+            ProjectExecution project,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            ProtosAsyncExactExecutionFacility.Submission submission) {
+        Objects.requireNonNull(project, "project");
+        return new ProtosTestLogicalCaseExecutionFacility(
+                core,
+                project.sources().resolver(),
+                List.of(),
+                Map.of(),
+                project,
+                runtimeHost,
+                submission);
+    }
+
+    /** The ordinary logical Case execution closure of this facility. */
+    public ProtosClosureValue closure() {
+        return ProtosExactExecutionFacility.exactExecutionBootstrapClosure(this::execute);
+    }
+
     private Object execute(
             ProtosActivation caller,
             List<?> arguments) {
@@ -202,6 +270,54 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
             throw ProtosExactExecutionFacility.ordinaryError(caller);
         }
 
+        ArrayList<String> expectedSignature = new ArrayList<>();
+
+        for (Object value : signature.indexedSnapshot()) {
+            if (!(value instanceof ProtosStringValue name)
+                    || name.value().isEmpty()) {
+                throw ProtosExactExecutionFacility.ordinaryError(caller);
+            }
+
+            expectedSignature.add(name.value());
+        }
+
+        final ProtosTestLogicalCaseAttemptBridge.Request request;
+        try {
+            request =
+                    project == null
+                            ? repositoryRequest(
+                                    caller,
+                                    association,
+                                    corpusId,
+                                    sourcePath,
+                                    expectedSignature,
+                                    selector)
+                            : projectRequest(
+                                    association,
+                                    corpusId,
+                                    sourcePath,
+                                    expectedSignature,
+                                    selector);
+        } catch (IOException | IllegalArgumentException failure) {
+            throw ProtosExactExecutionFacility.ordinaryError(caller);
+        }
+
+        return start(
+                caller,
+                request,
+                corpusId.value(),
+                sourcePath.value());
+    }
+
+    /** Repository Case: the existing corpus source authority and optional D133 descriptor. */
+    private ProtosTestLogicalCaseAttemptBridge.Request repositoryRequest(
+            ProtosActivation caller,
+            List<Object> association,
+            ProtosStringValue corpusId,
+            ProtosStringValue sourcePath,
+            List<String> expectedSignature,
+            ProtosStringValue selector)
+            throws IOException {
         // TOOL009 Package Non-TOML Publication 2: a third sourceAssociation element carries the
         // D133 project-tree CaseAuthority descriptor. This stays the ordinary 4-argument logical
         // Case protocol; the descriptor travels inside the single sourceAssociation argument
@@ -227,47 +343,48 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
             }
         }
 
-        final Path physicalPath;
-        try {
-            physicalPath =
-                    ProtosTestToolFileSelectionFacility
-                            .resolveAuthorizedSource(
-                                    sourceRoots,
-                                    corpusId.value(),
-                                    sourcePath.value());
-        } catch (IOException failure) {
-            throw ProtosExactExecutionFacility.ordinaryError(caller);
+        Path physicalPath =
+                ProtosTestToolFileSelectionFacility.resolveAuthorizedSource(
+                        sourceRoots,
+                        corpusId.value(),
+                        sourcePath.value());
+
+        return new ProtosTestLogicalCaseAttemptBridge.Request(
+                physicalPath,
+                expectedSignature,
+                selector.value(),
+                projectTreeCasesRoot,
+                projectTreeFixtureIdentity);
+    }
+
+    /**
+     * External project Case: never a project-tree CaseAuthority, and its source must be registered
+     * in this invocation's project corpus. The grants come only from the host invocation.
+     */
+    private ProtosTestLogicalCaseAttemptBridge.Request projectRequest(
+            List<Object> association,
+            ProtosStringValue corpusId,
+            ProtosStringValue sourcePath,
+            List<String> expectedSignature,
+            ProtosStringValue selector)
+            throws IOException {
+        if (association.size() != 2) {
+            throw new IOException("external project source association has a descriptor");
         }
 
-        ArrayList<String> expectedSignature = new ArrayList<>();
+        Path physicalPath =
+                project.sources().requireRegistered(corpusId.value(), sourcePath.value());
+        ProtosModuleKey entry = project.sources().entrySource(sourcePath.value());
+        List<String> fixture = project.fixtureComponents();
 
-        for (Object value : signature.indexedSnapshot()) {
-            if (!(value instanceof ProtosStringValue name)
-                    || name.value().isEmpty()) {
-                throw ProtosExactExecutionFacility.ordinaryError(caller);
-            }
-
-            expectedSignature.add(name.value());
-        }
-
-        final ProtosTestLogicalCaseAttemptBridge.Request request;
-        try {
-            request =
-                    new ProtosTestLogicalCaseAttemptBridge.Request(
-                            physicalPath,
-                            expectedSignature,
-                            selector.value(),
-                            projectTreeCasesRoot,
-                            projectTreeFixtureIdentity);
-        } catch (IllegalArgumentException failure) {
-            throw ProtosExactExecutionFacility.ordinaryError(caller);
-        }
-
-        return start(
-                caller,
-                request,
-                corpusId.value(),
-                sourcePath.value());
+        return ProtosTestLogicalCaseAttemptBridge.Request.project(
+                physicalPath,
+                expectedSignature,
+                selector.value(),
+                entry,
+                fixture == null ? null : project.sources().projectBackend(),
+                fixture,
+                project.timing());
     }
 
     private ProtosFutureValue start(

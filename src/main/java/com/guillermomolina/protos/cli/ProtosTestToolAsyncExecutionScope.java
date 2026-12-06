@@ -94,8 +94,44 @@ final class ProtosTestToolAsyncExecutionScope implements AutoCloseable {
             ProtosTestResourceExecutionScope resourceExecutionScope) {
         this.submission = Objects.requireNonNull(submission, "submission");
         this.facilities = List.copyOf(facilities);
-        this.resourceExecutionScope =
-                Objects.requireNonNull(resourceExecutionScope, "resourceExecutionScope");
+        this.resourceExecutionScope = resourceExecutionScope;
+    }
+
+    /**
+     * External project scope: one {@link PlatformThreadPerTaskSubmission} and the ordinary logical
+     * Case execution facility bound to the prepared project. No repository Actor, Group,
+     * package-test, process-snapshot or resource execution binding is activated. {@link #close}
+     * awaits every admitted Case before the submission closes, so project resources released after
+     * this scope are never released while an admitted Case can still reach them.
+     */
+    static ProtosTestToolAsyncExecutionScope openProject(
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Path core,
+            ProtosTestLogicalCaseExecutionFacility.ProjectExecution project) {
+        Objects.requireNonNull(runtimeHost, "runtimeHost");
+        Objects.requireNonNull(core, "core");
+        Objects.requireNonNull(project, "project");
+
+        PlatformThreadPerTaskSubmission submission = new PlatformThreadPerTaskSubmission();
+        ProtosTestToolAsyncExecutionScope scope =
+                new ProtosTestToolAsyncExecutionScope(submission, List.of(), null);
+        try {
+            scope.logicalCaseExecutionFacility =
+                    ProtosTestLogicalCaseExecutionFacility.createProject(
+                            core, project, runtimeHost, submission);
+            return scope;
+        } catch (RuntimeException | Error failure) {
+            scope.close();
+            throw failure;
+        }
+    }
+
+    /** The project logical Case execution closure of a scope created by {@link #openProject}. */
+    Object projectLogicalCaseExecution() {
+        if (logicalCaseExecutionFacility == null) {
+            throw new IllegalStateException("project logical Case execution is unavailable");
+        }
+        return logicalCaseExecutionFacility.closure();
     }
 
     static ProtosTestToolAsyncExecutionScope install(
@@ -410,7 +446,9 @@ final class ProtosTestToolAsyncExecutionScope implements AutoCloseable {
         if (processSnapshotLogicalCaseExecutionFacility != null) {
             processSnapshotLogicalCaseExecutionFacility.close();
         }
-        resourceExecutionScope.close();
+        if (resourceExecutionScope != null) {
+            resourceExecutionScope.close();
+        }
         closeFacilities(facilities);
         submission.close();
     }

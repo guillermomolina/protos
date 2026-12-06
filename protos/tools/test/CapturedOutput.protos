@@ -1,0 +1,124 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! TOOL017 captured Case output presentation (--show-output).
+//!
+//! Presentation happens only after the logical runner completed, in logical
+//! Case order, never from execution workers, so output of different Cases is
+//! never interleaved. Each captured stream is attributed to its opaque CaseRef
+//! and rendered with deterministic reversible byte escaping:
+//!
+//! - printable ASCII (0x20..0x7e) other than backslash is written as is;
+//! - backslash is written as `\\`;
+//! - LF, CR and TAB are written as `\n`, `\r` and `\t`;
+//! - every other byte is written as `\xHH` with lowercase hexadecimal digits.
+//!
+//! A physical line break follows each `\n` escape for readability only. Every
+//! payload line is prefixed with the fixed marker `| `, so captured content can
+//! never be mistaken for a trusted `[output]` section header; the escaped
+//! stream is the concatenation of a section's lines after removing that
+//! marker and the presentation line breaks. No ANSI sequence, terminal command or invalid UTF-8 is interpreted
+//! or emitted raw. A completion without capture produces no section.
+LogicalCaseResult: import("./LogicalCaseResult.protos")
+LowercaseHex: import("./LowercaseHex.protos")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
+
+payloadMarker: "| "
+backslash: 92
+lineFeed: 10
+carriageReturn: 13
+tab: 9
+
+appendEscape: (line, letter) => {
+    line.add(backslash)
+    line.add(letter)
+}
+
+/// The escaped presentation lines of one captured byte stream.
+escapedLines: (bytes) => {
+    lines: ArrayAccumulator.create()
+    line: Encoding.UTF8.encode("")
+
+    for(octet in bytes) {
+        handled: false
+
+        if(octet == backslash) {
+            appendEscape(line, backslash)
+            handled = true
+        }
+
+        if(octet == lineFeed) {
+            appendEscape(line, 110)
+            ArrayAccumulator.append(lines, Encoding.UTF8.decode(line))
+            line = Encoding.UTF8.encode("")
+            handled = true
+        }
+
+        if(octet == carriageReturn) {
+            appendEscape(line, 114)
+            handled = true
+        }
+
+        if(octet == tab) {
+            appendEscape(line, 116)
+            handled = true
+        }
+
+        handled.ifFalse(() => {
+            printable: (octet >= 32) && (octet <= 126)
+            if(printable) {
+                line.add(octet)
+            }
+            printable.ifFalse(() => {
+                appendEscape(line, 120)
+                LowercaseHex.appendOctet(line, octet)
+            })
+        })
+    }
+
+    if(line.size() > 0) {
+        ArrayAccumulator.append(lines, Encoding.UTF8.decode(line))
+    }
+
+    result: ArrayAccumulator.finish(lines)
+    result.freeze()
+}
+
+writeSection: (writer, caseRef, streamName, bytes) => {
+    writer.writeLine("[output] " + caseRef + " " + streamName).value()
+    for(line in escapedLines(bytes)) {
+        writer.writeLine(payloadMarker + line).value()
+    }
+}
+
+/// Writes the captured stdout and stderr of every result, in logical Case
+/// order. `caseRefs` holds each result's opaque CaseRef at the same index.
+write: (writer, caseRefs, results) => {
+    (caseRefs.size() == results.size()).ifFalse(() => {
+        Error().signal()
+    })
+
+    index: 0
+    for(result in results) {
+        observation: LogicalCaseResult.completion(result).observation
+        captured: observation.hasSlot("stdout") && observation.hasSlot("stderr")
+        if(captured) {
+            writeSection(writer, caseRefs[index], "stdout", observation.stdout)
+            writeSection(writer, caseRefs[index], "stderr", observation.stderr)
+        }
+        index = index + 1
+    }
+    null
+}

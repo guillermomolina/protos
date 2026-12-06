@@ -53,3 +53,11 @@ selector: (entry) => {
 declarationPosition: (entry) => {
     entry[2]
 }
+
+// D153 inert discovery projection: the validated ordered signature paired with
+// its logical Case plan.
+projectionFromSignature: (sourceAssociation, signature) => {
+    plan: build(sourceAssociation, signature)
+    projection: Array(signature, plan)
+    projection.freeze()
+}

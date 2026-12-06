@@ -205,7 +205,7 @@ final class ProtosTestToolJClosureReconciliationTest {
         // aggregation left in Main.protos.
         assertEquals(0, occurrences(main, "Runner.runD108WithResources("));
         assertTrue(main.contains("SuiteGraph.flattenLeaves(RepositorySuite.root)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.slotValue(requirement)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.slotValue(requirement)"));
         assertFalse(main.contains("actorExecutionAsync"));
         assertFalse(main.contains("groupExecutionAsync"));
         assertFalse(main.contains("packageExecutionAsync"));

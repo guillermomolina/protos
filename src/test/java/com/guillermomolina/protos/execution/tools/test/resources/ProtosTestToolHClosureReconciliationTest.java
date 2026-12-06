@@ -51,7 +51,7 @@ final class ProtosTestToolHClosureReconciliationTest {
         assertEquals(0, occurrences(main, "Runner.runBounded("));
         assertFalse(main.contains("Runner.runSimple("));
         assertTrue(main.contains("SuiteGraph.flattenLeaves(RepositorySuite.root)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.slotValue(requirement)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.slotValue(requirement)"));
         assertFalse(main.contains("binding.executionAsync"));
         assertFalse(main.contains("binding.executionInspectAsync"));
         assertFalse(main.contains("Runner.testRunOutcomeCompletedAcrossRuns("));

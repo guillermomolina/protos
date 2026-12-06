@@ -75,6 +75,22 @@ final class ProtosPackageRuntimeNames {
         return logicalName;
     }
 
+    /**
+     * Converts one registered package-relative source path, which names its exact {@code .protos}
+     * file, into its validated SOURCE target name by removing exactly that suffix.
+     */
+    static String registeredSourceTargetName(String registeredSourcePath) throws IOException {
+        if (registeredSourcePath == null
+                || !registeredSourcePath.endsWith(SOURCE_SUFFIX)
+                || registeredSourcePath.length() == SOURCE_SUFFIX.length()) {
+            throw new IOException("registered SOURCE path must name an exact .protos file");
+        }
+        return requireTargetName(
+                ProtosModuleKey.Kind.SOURCE,
+                registeredSourcePath.substring(
+                        0, registeredSourcePath.length() - SOURCE_SUFFIX.length()));
+    }
+
     static String kindTag(ProtosModuleKey.Kind kind) {
         return switch (kind) {
             case MODULE -> "module";

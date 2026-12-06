@@ -242,6 +242,128 @@ final class ProtosNioReadOnlyTreeFilesystemBackendTest {
         }
     }
 
+    // Pinned subtree selection: descriptor-relative, no-follow, independently owned.
+    private static String readThrough(
+            ProtosNioReadOnlyTreeFilesystemBackend backend, String name) throws Exception {
+        ProtosExecutionOutcome outcome =
+                execute(
+                        "nio-read-only-subtree.protos",
+                        "file: filesystem.open(Path.relative().child(\"" + name + "\")).value()\n"
+                                + "reader: TextReader.owning(file, Encoding.UTF8)\n"
+                                + "text: reader.readText().value()\n"
+                                + "reader.close().value()\n"
+                                + "text",
+                        fixture(backend).activation());
+        if (outcome.state() != ProtosExecutionOutcome.State.COMPLETED) {
+            return null;
+        }
+        return assertInstanceOf(ProtosStringValue.class, outcome.value()).value();
+    }
+
+    private ProtosNioReadOnlyTreeFilesystemBackend secureRoot() throws IOException {
+        ProtosNioReadOnlyTreeFilesystemBackend backend =
+                new ProtosNioReadOnlyTreeFilesystemBackend(authorityRoot);
+        if (!backend.secureConfinementAvailable()) {
+            backend.close();
+            assumeTrue(false, "host provider has no SecureDirectoryStream");
+        }
+        return backend;
+    }
+
+    @Test
+    void openSubtreeSelectsAConfinedDirectoryRelativeToThePinnedRoot() throws Exception {
+        Path inner = Files.createDirectories(authorityRoot.resolve("sub").resolve("inner"));
+        Files.writeString(inner.resolve("file.txt"), "inner", StandardCharsets.UTF_8);
+        Files.writeString(authorityRoot.resolve("file.txt"), "root", StandardCharsets.UTF_8);
+
+        try (ProtosNioReadOnlyTreeFilesystemBackend root = secureRoot();
+                ProtosNioReadOnlyTreeFilesystemBackend subtree =
+                        root.openSubtree(java.util.List.of("sub", "inner"))) {
+            assertSame(Boolean.TRUE, subtree.secureConfinementAvailable());
+            assertEquals("inner", readThrough(subtree, "file.txt"));
+            assertEquals("root", readThrough(root, "file.txt"));
+        }
+    }
+
+    @Test
+    void emptySubtreeSelectionRepresentsThePinnedRoot() throws Exception {
+        Files.writeString(authorityRoot.resolve("file.txt"), "root", StandardCharsets.UTF_8);
+
+        try (ProtosNioReadOnlyTreeFilesystemBackend root = secureRoot();
+                ProtosNioReadOnlyTreeFilesystemBackend subtree =
+                        root.openSubtree(java.util.List.of())) {
+            assertEquals("root", readThrough(subtree, "file.txt"));
+        }
+    }
+
+    @Test
+    void subtreeHandleCustodyIsIndependentOfItsSourceBackend() throws Exception {
+        Path sub = Files.createDirectories(authorityRoot.resolve("sub"));
+        Files.writeString(sub.resolve("file.txt"), "sub", StandardCharsets.UTF_8);
+
+        ProtosNioReadOnlyTreeFilesystemBackend root = secureRoot();
+        ProtosNioReadOnlyTreeFilesystemBackend first = root.openSubtree(java.util.List.of("sub"));
+        ProtosNioReadOnlyTreeFilesystemBackend second = root.openSubtree(java.util.List.of("sub"));
+        try {
+            first.close();
+            assertEquals("sub", readThrough(second, "file.txt"));
+            root.close();
+            // The selected stream stays owned by the subtree after its source closes.
+            assertEquals("sub", readThrough(second, "file.txt"));
+            assertThrows(IOException.class, () -> root.openSubtree(java.util.List.of("sub")));
+        } finally {
+            second.close();
+            root.close();
+        }
+    }
+
+    @Test
+    void openSubtreeRejectsIntermediateAndFinalSymlinks() throws Exception {
+        Path outside = Files.createTempDirectory("protos-subtree-outside");
+        try {
+            Files.createDirectories(outside.resolve("d"));
+            Files.writeString(outside.resolve("d").resolve("file.txt"), "outside");
+            try {
+                Files.createSymbolicLink(authorityRoot.resolve("link"), outside);
+            } catch (UnsupportedOperationException | IOException unsupported) {
+                assumeTrue(false, "symbolic links are unavailable");
+            }
+            Files.createDirectories(authorityRoot.resolve("real"));
+            Files.createSymbolicLink(authorityRoot.resolve("real").resolve("final"), outside);
+
+            try (ProtosNioReadOnlyTreeFilesystemBackend root = secureRoot()) {
+                assertThrows(
+                        IOException.class,
+                        () -> root.openSubtree(java.util.List.of("link", "d")));
+                assertThrows(IOException.class, () -> root.openSubtree(java.util.List.of("link")));
+                assertThrows(
+                        IOException.class,
+                        () -> root.openSubtree(java.util.List.of("real", "final")));
+                assertThrows(IOException.class, () -> root.openSubtree(java.util.List.of("..")));
+            }
+        } finally {
+            Files.deleteIfExists(outside.resolve("d").resolve("file.txt"));
+            Files.deleteIfExists(outside.resolve("d"));
+            Files.deleteIfExists(outside);
+        }
+    }
+
+    @Test
+    void failedSubtreeAcquisitionClosesEveryNewlyOpenedHandle() throws Exception {
+        Files.createDirectories(authorityRoot.resolve("a").resolve("b"));
+        Files.writeString(authorityRoot.resolve("file.txt"), "root", StandardCharsets.UTF_8);
+
+        try (ProtosNioReadOnlyTreeFilesystemBackend root = secureRoot()) {
+            // Each failure opens intermediate handles; leaking them would exhaust descriptors.
+            for (int attempt = 0; attempt < 5000; attempt++) {
+                assertThrows(
+                        IOException.class,
+                        () -> root.openSubtree(java.util.List.of("a", "b", "missing")));
+            }
+            assertEquals("root", readThrough(root, "file.txt"));
+        }
+    }
+
     private static ProtosExecutionOutcome execute(
             String sourceName,
             CharSequence characters,

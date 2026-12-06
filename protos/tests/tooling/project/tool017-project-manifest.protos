@@ -1,0 +1,131 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// TOOL017 tests.toml descriptor validation and group selection policy.
+Assertions: import("std:test/assertions")
+ProjectManifest: import("./ProjectManifest.protos")
+
+q: (text) => {
+    "\"" + text + "\""
+}
+
+rejects: (body) => {
+    failed: false
+    Error.handle(
+        () => {
+            body()
+            null
+        },
+        (error) => {
+            failed = true
+            null
+        }
+    )
+    failed
+}
+
+descriptorWith: (groupsBody) => {
+    "test-manifest-version = 1\n\n[groups]\n" + groupsBody
+}
+
+rejectsDescriptor: (text) => {
+    rejects(() => { ProjectManifest.parse(text) })
+}
+
+rejectsDefault: (sources) => {
+    rejectsDescriptor(descriptorWith("default = [" + sources + "]\n"))
+}
+
+// Valid default-only descriptor.
+defaultOnly: ProjectManifest.parse(
+    descriptorWith("default = [" + q("tests/MathTest.protos") + "]\n")
+)
+defaultSources: ProjectManifest.groupSources(defaultOnly, "default")
+Assertions.require(defaultSources.size() == 1)
+Assertions.require(defaultSources[0] == "tests/MathTest.protos")
+Assertions.require(ProjectManifest.registeredSources(defaultOnly).size() == 1)
+
+// Multiple groups keep their declared registration order.
+multiple: ProjectManifest.parse(descriptorWith(
+    "default = [" + q("tests/b/Second.protos") + ", " + q("tests/First.protos") + "]\n" +
+    "integration = [" + q("tests/IntegrationTest.protos") + "]\n" +
+    "performance-2 = [" + q("perf/Markdown.protos") + "]\n"
+))
+ordered: ProjectManifest.groupSources(multiple, "default")
+Assertions.require(ordered.size() == 2)
+Assertions.require(ordered[0] == "tests/b/Second.protos")
+Assertions.require(ordered[1] == "tests/First.protos")
+Assertions.require(ProjectManifest.groupSources(multiple, "integration")[0] == "tests/IntegrationTest.protos")
+Assertions.require(ProjectManifest.groupSources(multiple, "performance-2")[0] == "perf/Markdown.protos")
+Assertions.require(ProjectManifest.registeredSources(multiple).size() == 4)
+
+// Unknown selected group.
+Assertions.require(rejects(() => { ProjectManifest.groupSources(multiple, "unknown") }))
+Assertions.require(rejects(() => { ProjectManifest.groupSources(multiple, "Default") }))
+
+// Mandatory version with exact integer value 1.
+Assertions.require(rejectsDescriptor("[groups]\ndefault = []\n"))
+Assertions.require(rejectsDescriptor("test-manifest-version = \"1\"\n\n[groups]\ndefault = []\n"))
+Assertions.require(rejectsDescriptor("test-manifest-version = 1.0\n\n[groups]\ndefault = []\n"))
+Assertions.require(rejectsDescriptor("test-manifest-version = 2\n\n[groups]\ndefault = []\n"))
+
+// Missing groups, missing default group and unknown fields.
+Assertions.require(rejectsDescriptor("test-manifest-version = 1\n"))
+Assertions.require(rejectsDescriptor("test-manifest-version = 1\ngroups = []\n"))
+Assertions.require(rejectsDescriptor(descriptorWith("other = []\n")))
+Assertions.require(rejectsDescriptor("test-manifest-version = 1\nname = \"x\"\n\n[groups]\ndefault = []\n"))
+
+// Group names and values.
+Assertions.require(rejectsDescriptor(descriptorWith("default = []\nPerformance = []\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = []\n1perf = []\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = []\nperf_2 = []\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = []\n-perf = []\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = " + q("tests/A.protos") + "\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = [1]\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("default = [[" + q("tests/A.protos") + "]]\n")))
+Assertions.require(rejectsDescriptor(descriptorWith("[groups.default]\n")))
+
+// Duplicate sources within and across groups.
+Assertions.require(rejectsDefault(q("tests/A.protos") + ", " + q("tests/A.protos")))
+Assertions.require(rejectsDescriptor(descriptorWith(
+    "default = [" + q("tests/A.protos") + "]\nother = [" + q("tests/A.protos") + "]\n"
+)))
+
+// Empty, malformed, absolute and escaping paths.
+Assertions.require(rejectsDefault(q("")))
+Assertions.require(rejectsDefault(q("tests//A.protos")))
+Assertions.require(rejectsDefault(q("tests/A.protos/")))
+Assertions.require(rejectsDefault(q("./tests/A.protos")))
+Assertions.require(rejectsDefault(q("tests/./A.protos")))
+Assertions.require(rejectsDefault(q("../A.protos")))
+Assertions.require(rejectsDefault(q("tests/../A.protos")))
+Assertions.require(rejectsDefault(q("/tests/A.protos")))
+Assertions.require(rejectsDefault(q("tests\\\\A.protos")))
+Assertions.require(rejectsDefault(q("tests/A\\u0000.protos")))
+
+// Only exact SOURCE files are registered; MODULE initializers never are.
+Assertions.require(rejectsDefault(q("tests/A.txt")))
+Assertions.require(rejectsDefault(q("tests/A")))
+Assertions.require(rejectsDefault(q("tests/.protos")))
+Assertions.require(rejectsDefault(q("tests/module.protos")))
+Assertions.require(rejectsDefault(q("module.protos")))
+
+// The complete descriptor is validated before any group is selected: an
+// invalid unselected group rejects the whole descriptor.
+Assertions.require(rejectsDescriptor(descriptorWith(
+    "default = [" + q("tests/A.protos") + "]\nbroken = [" + q("/abs.protos") + "]\n"
+)))
+
+true

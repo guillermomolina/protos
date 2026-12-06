@@ -48,7 +48,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
                 source.indexOf(
                         "(Manifest.caseExpectation(spec) == \"suite-native\")");
         int logicalDiscovery =
-                source.indexOf("logicalCaseDiscovery(");
+                source.indexOf("invocation.discovery(");
         int progressBinding = source.indexOf("suiteProgress:");
         int progress =
                 source.indexOf("startProgress(", progressBinding);
@@ -170,7 +170,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertTrue(source.indexOf("catalogAcquirer(resourceCatalogPath)") > bindingsEnd);
         assertTrue(source.indexOf("fileSourceResolver(filePath)") > bindingsEnd);
         assertTrue(source.indexOf("directorySourceResolver(directoryPath)") > bindingsEnd);
-        assertTrue(source.indexOf("logicalCaseDiscovery(") > bindingsEnd);
+        assertTrue(source.indexOf("invocation.discovery(") > bindingsEnd);
         assertTrue(source.indexOf("logicalCompletions:") > bindingsEnd);
     }
 
@@ -186,7 +186,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         int resourceValidation = source.indexOf("Manifest.caseRequirements(spec).size() == 0", nativeValidation);
         int authorityValidation = source.indexOf("Manifest.caseAuthorityDescriptor(spec)", resourceValidation);
         int duplicateSource = source.indexOf("sourceSpecs.containsKey(fixtureKey)", authorityValidation);
-        int discovery = source.indexOf("logicalCaseDiscovery(", duplicateSource);
+        int discovery = source.indexOf("invocation.discovery(", duplicateSource);
         int retain = source.indexOf("CaseSelection.retain(", discovery);
         int projection = source.indexOf("CaseSelection.projection(", retain);
         int complete = source.indexOf("CaseSelection.requireComplete(caseSelection)", projection);
@@ -242,6 +242,9 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
                     logicalCaseMetadataAccumulator = ArrayAccumulator.create()
                     logicalCaseReferencesAccumulator = ArrayAccumulator.create()
                     logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
+                    if(showOutput) {
+                        outputCaseRefsAccumulator = ArrayAccumulator.create()
+                    }
                     corpusExecutionRequirements = Map()
                 }"""));
 
@@ -289,7 +292,19 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertEquals(1, occurrences(source, "logicalCompletions:"));
         assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseMetadataAccumulator)"));
         assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseReferencesAccumulator)"));
-        assertTrue(source.indexOf("CaseRef.ref(") < 0);
+        // Opaque output references are derived only for captured-output presentation.
+        String outputGuard =
+                "                if(showOutput) {\n"
+                + "                    ArrayAccumulator.append(\n"
+                + "                        outputCaseRefsAccumulator,\n"
+                + "                        CaseRef.ref(retainedCase)\n"
+                + "                    )\n"
+                + "                }";
+        int output = source.indexOf(outputGuard, perCase);
+        assertTrue(output > perCase);
+        assertTrue(output < complete);
+        assertEquals(1, occurrences(source, "CaseRef.ref("));
+        assertTrue(!source.substring(listing, executing).contains("CaseRef.ref("));
 
         // The listing serializer emits the supplied refs instead of deriving them again.
         int emit = selection.indexOf("emitListing: (projections, references, emit) => {");

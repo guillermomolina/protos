@@ -481,33 +481,18 @@ public final class ProtosPackageRunDriver {
             }
         }
 
-        ProtosPackageExecutionPlanV2 plan;
-        ProtosExternalPackageResourceScope scope;
-        // Until reconcile succeeds this driver owns every verified custody; a failed reconcile
-        // transfers nothing. After success the scope is the sole owner and nothing here closes
-        // an individual custody again.
-        List<ProtosCapturedFilesystemCustody> owned = new ArrayList<>(requirements.size());
-        try {
-            List<ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage> verified =
-                    new ArrayList<>(requirements.size());
-            for (ProtosExactExternalPackageIdentity identity : requirements) {
-                Path selectedRoot = provider.select(identity);
-                if (selectedRoot == null) {
-                    throw new IOException("no materialization selected for exact external package");
-                }
-                ProtosCapturedFilesystemCustody custody =
-                        stages.verify(request, identity, selectedRoot);
-                owned.add(custody);
-                verified.add(
-                        ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage
-                                .fromIdentity(identity, custody));
-            }
-            plan = stages.detach(stages.plan(request, verified), request.projectRoot());
-            scope = stages.reconcile(plan, verified);
-        } catch (Throwable failure) {
-            closeAll(owned, failure);
-            throw failure;
-        }
+        Materialized materialized =
+                materialize(
+                        requirements,
+                        provider,
+                        request.coreRoot(),
+                        request.packageToolRoot(),
+                        request.projectRoot(),
+                        request.standardLibraryResolver(),
+                        stages,
+                        request);
+        ProtosPackageExecutionPlanV2 plan = materialized.plan();
+        ProtosExternalPackageResourceScope scope = materialized.scope();
 
         try (scope) {
             return executeApplication(
@@ -754,37 +739,18 @@ public final class ProtosPackageRunDriver {
         }
 
         Stages stages = PRODUCTION_STAGES;
-        ProtosPackageExecutionPlanV2 plan;
-        ProtosExternalPackageResourceScope scope;
-        List<ProtosCapturedFilesystemCustody> owned =
-                new ArrayList<>(requirements.size());
-
-        try {
-            List<ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage>
-                    verified = new ArrayList<>(requirements.size());
-
-            for (ProtosExactExternalPackageIdentity identity : requirements) {
-                Path selectedRoot = provider.select(identity);
-                if (selectedRoot == null) {
-                    throw new IOException(
-                            "no materialization selected for exact external package");
-                }
-
-                ProtosCapturedFilesystemCustody custody =
-                        stages.verify(request, identity, selectedRoot);
-                owned.add(custody);
-                verified.add(
-                        ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage
-                                .fromIdentity(identity, custody));
-            }
-
-            plan = stages.detach(
-                    stages.plan(request, verified), request.projectRoot());
-            scope = stages.reconcile(plan, verified);
-        } catch (Throwable failure) {
-            closeAll(owned, failure);
-            throw failure;
-        }
+        Materialized materialized =
+                materialize(
+                        requirements,
+                        provider,
+                        request.coreRoot(),
+                        request.packageToolRoot(),
+                        request.projectRoot(),
+                        request.standardLibraryResolver(),
+                        stages,
+                        request);
+        ProtosPackageExecutionPlanV2 plan = materialized.plan();
+        ProtosExternalPackageResourceScope scope = materialized.scope();
 
         try (scope) {
             ProtosPackageExecutionPlanV2ModuleResolver resolver =
@@ -904,6 +870,206 @@ public final class ProtosPackageRunDriver {
         }
     }
 
+    /**
+     * Prepares the validated package execution plan of one explicitly selected project without
+     * executing any application entry: the same exact requirement derivation, workspace preflight,
+     * materialization selection, F2E2 capture/verification, F2E3 planning, F2E4 detach/reconcile
+     * and resolver construction as {@code execute}. The workspace-only route never consults the
+     * provider.
+     *
+     * <p>{@code standardLibraryResolver} serves preflight, verification and planning exactly as in
+     * a run. {@code sourceDelegate} is the prepared resolver's existing non-package delegate: it
+     * receives only {@code std:} resolution, Standard-Library-relative resolution and the loading
+     * of non-package keys; guest import rules are unchanged. The returned carrier owns the external
+     * resource scope, if any, until it is closed.
+     */
+    public static Prepared prepare(
+            Path coreRoot,
+            Path packageToolRoot,
+            Path projectRoot,
+            ProtosModuleResolver standardLibraryResolver,
+            ProtosModuleResolver sourceDelegate,
+            ProtosExactPackageMaterializationProvider provider)
+            throws IOException {
+        Objects.requireNonNull(coreRoot, "coreRoot");
+        Objects.requireNonNull(packageToolRoot, "packageToolRoot");
+        Objects.requireNonNull(projectRoot, "projectRoot");
+        Objects.requireNonNull(standardLibraryResolver, "standardLibraryResolver");
+        Objects.requireNonNull(sourceDelegate, "sourceDelegate");
+        Objects.requireNonNull(provider, "provider");
+
+        List<ProtosExactExternalPackageIdentity> requirements =
+                ProtosExactExternalRequirementsPreflight.derive(
+                        coreRoot, packageToolRoot, projectRoot, standardLibraryResolver);
+        if (requirements.isEmpty()) {
+            ProtosPackageExecutionPlan plan =
+                    ProtosWorkspacePackagePreflight.build(
+                            coreRoot, packageToolRoot, projectRoot, standardLibraryResolver);
+            ProtosWorkspacePackageModuleResolver resolver =
+                    new ProtosWorkspacePackageModuleResolver(projectRoot, plan, sourceDelegate);
+            return new Prepared(resolver.rootPackageId(), resolver, null);
+        }
+
+        Materialized materialized =
+                materialize(
+                        requirements,
+                        provider,
+                        coreRoot,
+                        packageToolRoot,
+                        projectRoot,
+                        standardLibraryResolver,
+                        PRODUCTION_STAGES,
+                        null);
+        try {
+            ProtosPackageExecutionPlanV2ModuleResolver resolver =
+                    new ProtosPackageExecutionPlanV2ModuleResolver(
+                            projectRoot, materialized.plan(), materialized.scope(), sourceDelegate);
+            return new Prepared(resolver.rootPackageId(), resolver, materialized.scope());
+        } catch (Throwable failure) {
+            try {
+                materialized.scope().close();
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
+        }
+    }
+
+    /**
+     * Host-only carrier of one prepared package execution: the validated root PackageId, the
+     * existing package resolver and, for external dependencies, the resource scope that keeps every
+     * verified custody alive. It is never a guest value.
+     */
+    public static final class Prepared implements AutoCloseable {
+        private final String rootPackageId;
+        private final ProtosModuleResolver resolver;
+        private final ProtosExternalPackageResourceScope scope;
+
+        private Prepared(
+                String rootPackageId,
+                ProtosModuleResolver resolver,
+                ProtosExternalPackageResourceScope scope) {
+            this.rootPackageId = Objects.requireNonNull(rootPackageId, "rootPackageId");
+            this.resolver = Objects.requireNonNull(resolver, "resolver");
+            this.scope = scope;
+        }
+
+        public String rootPackageId() {
+            return rootPackageId;
+        }
+
+        public ProtosModuleResolver resolver() {
+            return resolver;
+        }
+
+        /** Exact root-package SOURCE identity of one registered package-relative source path. */
+        public ProtosModuleKey entrySource(String registeredSourcePath) throws IOException {
+            if (resolver instanceof ProtosWorkspacePackageModuleResolver workspace) {
+                return workspace.entrySource(registeredSourcePath);
+            }
+            return ((ProtosPackageExecutionPlanV2ModuleResolver) resolver)
+                    .entrySource(registeredSourcePath);
+        }
+
+        @Override
+        public void close() {
+            if (scope != null) {
+                scope.close();
+            }
+        }
+    }
+
+    private record Materialized(
+            ProtosPackageExecutionPlanV2 plan, ProtosExternalPackageResourceScope scope) {}
+
+    /**
+     * The exact external materialization sequence shared by every package-backed host route:
+     * select, capture and verify each requirement in order, plan, detach and reconcile. A run
+     * supplies its {@code request} so the (overridable) {@link Stages} verify and plan it; project
+     * preparation has no application request and uses the same production operations. Until
+     * reconcile succeeds this driver owns every verified custody; a failed reconcile transfers
+     * nothing. After success the scope is the sole owner and nothing here closes an individual
+     * custody again.
+     */
+    private static Materialized materialize(
+            List<ProtosExactExternalPackageIdentity> requirements,
+            ProtosExactPackageMaterializationProvider provider,
+            Path coreRoot,
+            Path packageToolRoot,
+            Path projectRoot,
+            ProtosModuleResolver standardLibraryResolver,
+            Stages stages,
+            ProtosWorkspaceRunDriver.Request request)
+            throws IOException {
+        List<ProtosCapturedFilesystemCustody> owned = new ArrayList<>(requirements.size());
+        try {
+            List<ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage> verified =
+                    new ArrayList<>(requirements.size());
+            for (ProtosExactExternalPackageIdentity identity : requirements) {
+                Path selectedRoot = provider.select(identity);
+                if (selectedRoot == null) {
+                    throw new IOException("no materialization selected for exact external package");
+                }
+                ProtosCapturedFilesystemCustody custody =
+                        request != null
+                                ? stages.verify(request, identity, selectedRoot)
+                                : verifySelected(
+                                        coreRoot,
+                                        packageToolRoot,
+                                        standardLibraryResolver,
+                                        identity,
+                                        selectedRoot);
+                owned.add(custody);
+                verified.add(
+                        ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage
+                                .fromIdentity(identity, custody));
+            }
+            Object rawPlan =
+                    request != null
+                            ? stages.plan(request, verified)
+                            : planVerified(
+                                    coreRoot,
+                                    packageToolRoot,
+                                    projectRoot,
+                                    standardLibraryResolver,
+                                    verified);
+            ProtosPackageExecutionPlanV2 plan = stages.detach(rawPlan, projectRoot);
+            return new Materialized(plan, stages.reconcile(plan, verified));
+        } catch (Throwable failure) {
+            closeAll(owned, failure);
+            throw failure;
+        }
+    }
+
+    private static ProtosCapturedFilesystemCustody verifySelected(
+            Path coreRoot,
+            Path packageToolRoot,
+            ProtosModuleResolver standardLibraryResolver,
+            ProtosExactExternalPackageIdentity identity,
+            Path selectedRoot)
+            throws IOException {
+        ProtosPackageContentIdentity content = identity.content();
+        return ProtosPackageContentVerification.captureAndVerify(
+                coreRoot,
+                packageToolRoot,
+                selectedRoot,
+                standardLibraryResolver,
+                content.method(),
+                content.algorithm(),
+                content.hex());
+    }
+
+    private static Object planVerified(
+            Path coreRoot,
+            Path packageToolRoot,
+            Path projectRoot,
+            ProtosModuleResolver standardLibraryResolver,
+            List<ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage> verified)
+            throws IOException {
+        return ProtosExternalPackagePlanningPreflight.buildRaw(
+                coreRoot, packageToolRoot, projectRoot, standardLibraryResolver, verified);
+    }
+
     private static void closeAll(
             List<ProtosCapturedFilesystemCustody> custodies, Throwable failure) {
         for (ProtosCapturedFilesystemCustody custody : custodies) {
@@ -926,22 +1092,19 @@ public final class ProtosPackageRunDriver {
                 ProtosExactExternalPackageIdentity identity,
                 Path selectedRoot)
                 throws IOException {
-            ProtosPackageContentIdentity content = identity.content();
-            return ProtosPackageContentVerification.captureAndVerify(
+            return verifySelected(
                     request.coreRoot(),
                     request.packageToolRoot(),
-                    selectedRoot,
                     request.standardLibraryResolver(),
-                    content.method(),
-                    content.algorithm(),
-                    content.hex());
+                    identity,
+                    selectedRoot);
         }
 
         default Object plan(
                 ProtosWorkspaceRunDriver.Request request,
                 List<ProtosExternalPackagePlanningPreflight.VerifiedExternalPackage> verified)
                 throws IOException {
-            return ProtosExternalPackagePlanningPreflight.buildRaw(
+            return planVerified(
                     request.coreRoot(),
                     request.packageToolRoot(),
                     request.projectRoot(),

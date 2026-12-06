@@ -137,7 +137,9 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                     Map.entry("execution/facilities/ProtosRegexSemanticTransferFamily.java", 3),
                     Map.entry("execution/facilities/ProtosSealedFamilyFacility.java", 3),
                     Map.entry("execution/tools/test/catalog/ProtosTestToolCatalogAcquisitionFacility.java", 1),
-                    Map.entry("execution/tools/test/catalog/ProtosTestToolFileSelectionFacility.java", 2),
+                    // TOOL017: private Test Tool acquisition and source registration.
+                    Map.entry("cli/ProtosCli.java", 1),
+                    Map.entry("execution/tools/test/catalog/ProtosTestToolFileSelectionFacility.java", 3),
                     Map.entry("execution/tools/test/reporting/ProtosTestToolStalledCaseDiagnosticFacility.java", 1));
 
     @Test

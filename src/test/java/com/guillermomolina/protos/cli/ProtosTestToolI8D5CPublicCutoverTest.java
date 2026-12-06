@@ -121,7 +121,7 @@ com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActiv
                 main.contains(
                         "(Manifest.caseExpectation(spec) == \"suite-native\").ifFalse(() => {"));
         assertTrue(main.contains("SuiteGraph.flattenLeaves(RepositorySuite.root)"));
-        assertTrue(main.contains("testExecutionRequirementBindings.slotValue(requirement)"));
+        assertTrue(main.contains("invocation.executionRequirementBindings.slotValue(requirement)"));
         assertTrue(main.contains("LogicalCaseResult.exitCode(logicalResults)"));
         assertTrue(main.trim().endsWith("finalOutcome"));
     }

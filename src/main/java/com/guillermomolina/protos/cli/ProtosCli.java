@@ -397,6 +397,9 @@ public final class ProtosCli {
             executionAuthorized = allowExecution;
             filesystemGrant = filesystemGrant(grantedFilesystemRoot);
 
+            final boolean testToolCommand =
+                    args.length > 0 && args[0].equals("test");
+
             if (args.length > 0
                     && SUBCOMMANDS.contains(args[0])
                     && !args[0].equals("debug")
@@ -411,7 +414,8 @@ public final class ProtosCli {
                                             || value.startsWith("--allow-resolver=")
                                             || value.equals("--allow-entropy")
                                             || value.equals("--allow-clock")
-                                            || value.equals("--allow-timing")
+                                            || (!testToolCommand
+                                                    && value.equals("--allow-timing"))
                                             || value.equals("--allow-execution")
                                             || value.startsWith("--allow-execution=")
                                             || value.equals(ALLOW_LIBRARY_OPTION)
@@ -1044,6 +1048,176 @@ public final class ProtosCli {
                 Path.of("").toAbsolutePath().normalize();
         Path core = core();
         Path distributionRoot = core.getParent().getParent();
+        Path testToolRoot = distributionRoot.resolve("tools").resolve("test");
+        ProtosModuleResolver standardLibraryResolver =
+                new ProtosStandardLibraryModuleResolver(core.getParent());
+        ProtosModuleResolver logicalCaseFallbackResolver =
+                new ProtosBundledToolModuleResolver(
+                        "test",
+                        testToolRoot,
+                        testToolRoot.resolveSibling("shared"),
+                        standardLibraryResolver);
+        TestToolInvocationResources resources = new TestToolInvocationResources();
+        Throwable primary = null;
+        try {
+            return runBundledTool(
+                    "test",
+                    "Test",
+                    args,
+                    in,
+                    out,
+                    err,
+                    session -> {
+                        ProtosTestToolCatalogAcquisitionFacility.install(
+                                session.activation,
+                                invocationWorkingDirectory);
+                        ProtosTestToolStalledCaseDiagnosticFacility stalledCaseDiagnostic =
+                                ProtosTestToolStalledCaseDiagnosticFacility.install(
+                                        session.activation, err);
+                        boolean provisioned = false;
+                        try {
+                            // One invocation corpus is acquired lazily, after the bundled
+                            // Test Tool parsed its options. Repository host provisioning happens
+                            // only in repository mode; project preflight and project execution
+                            // resources exist only in explicitly selected project mode.
+                            installTestToolAcquisition(
+                                    session,
+                                    REPOSITORY_TEST_ACQUISITION_SLOT,
+                                    resources,
+                                    err,
+                                    (caller, supplied) -> {
+                                        if (!supplied.isEmpty()) {
+                                            throw new ProtosSignalException(
+                                                    ProtosCoreErrors.newError(caller));
+                                        }
+                                        return acquireRepositoryTestTool(
+                                                session,
+                                                core,
+                                                distributionRoot,
+                                                invocationWorkingDirectory,
+                                                standardLibraryResolver,
+                                                logicalCaseFallbackResolver,
+                                                resources,
+                                                err);
+                                    });
+                            installTestToolAcquisition(
+                                    session,
+                                    PROJECT_TEST_ACQUISITION_SLOT,
+                                    resources,
+                                    err,
+                                    (caller, supplied) ->
+                                            acquireProjectTestTool(
+                                                    session,
+                                                    caller,
+                                                    supplied,
+                                                    core,
+                                                    distributionRoot,
+                                                    invocationWorkingDirectory,
+                                                    standardLibraryResolver,
+                                                    logicalCaseFallbackResolver,
+                                                    resources,
+                                                    err));
+                            provisioned = true;
+                            return () -> {
+                                try {
+                                    stalledCaseDiagnostic.close();
+                                } finally {
+                                    resources.closeExecution();
+                                }
+                            };
+                        } finally {
+                            if (!provisioned) {
+                                try {
+                                    stalledCaseDiagnostic.close();
+                                } finally {
+                                    resources.closeExecution();
+                                }
+                            }
+                        }
+                    });
+        } catch (Throwable failure) {
+            primary = failure;
+            throw failure;
+        } finally {
+            // The execution scope already awaited every admitted Case and the session retired its
+            // runtime host; corpus filesystems and then verified dependency custody close now.
+            try {
+                resources.closeAcquired();
+            } catch (Exception closeFailure) {
+                if (primary == null) {
+                    throw closeFailure;
+                }
+                primary.addSuppressed(closeFailure);
+            }
+        }
+    }
+
+    /** Bootstrap slot of the lazy official repository corpus acquisition. */
+    static final String REPOSITORY_TEST_ACQUISITION_SLOT = "repositoryTestAcquisition";
+
+    /** Bootstrap slot of the lazy explicitly selected external project acquisition. */
+    static final String PROJECT_TEST_ACQUISITION_SLOT = "projectTestAcquisition";
+
+    @FunctionalInterface
+    private interface TestToolAcquisition {
+        ProtosObjectValue acquire(ProtosActivation caller, List<?> supplied) throws IOException;
+    }
+
+    /**
+     * Installs one invocation-scoped acquisition as a bootstrap-local native Closure. At most one
+     * acquisition of either kind succeeds per invocation; a host failure is reported and fails the
+     * Test Tool as an ordinary Error, never selecting another invocation corpus.
+     */
+    private static void installTestToolAcquisition(
+            Session session,
+            String slotName,
+            TestToolInvocationResources resources,
+            PrintStream err,
+            TestToolAcquisition acquisition) {
+        if (session.activation.context().hasLocalSlot(slotName)) {
+            throw new IllegalStateException("Test Tool acquisition slot already exists: " + slotName);
+        }
+        session.activation.context().createLocalSlot(
+                slotName,
+                ProtosClosureValue.nativeClosure(
+                        (caller, supplied) -> {
+                            if (!resources.beginAcquisition()) {
+                                throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
+                            }
+                            try {
+                                return acquisition.acquire(caller, supplied);
+                            } catch (ProtosTaskCancellationException cancelled) {
+                                throw cancelled;
+                            } catch (ProtosSignalException signalled) {
+                                throw signalled;
+                            } catch (IOException | RuntimeException | Error failure) {
+                                // A host failure must not leave the Tool root task non-terminal:
+                                // report it and fail the caller as an ordinary Error.
+                                String message = failure.getMessage();
+                                err.println(
+                                        "Test tool error: "
+                                                + failure.getClass().getName()
+                                                + (message == null ? "" : ": " + message));
+                                err.flush();
+                                throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
+                            }
+                        }));
+    }
+
+    /**
+     * Official repository acquisition: the existing repository host provisioning, unchanged in
+     * content and semantics, performed only when the repository corpus is selected.
+     */
+    private ProtosObjectValue acquireRepositoryTestTool(
+            Session session,
+            Path core,
+            Path distributionRoot,
+            Path invocationWorkingDirectory,
+            ProtosModuleResolver standardLibraryResolver,
+            ProtosModuleResolver logicalCaseFallbackResolver,
+            TestToolInvocationResources resources,
+            PrintStream err)
+            throws IOException {
         Path testsRoot = distributionRoot.resolve("tests");
         Path conformanceRoot = testsRoot.resolve("conformance");
         Path processSnapshotRoot = conformanceRoot.resolve("process");
@@ -1175,21 +1349,6 @@ public final class ProtosCli {
                                         packageToolProjectProjectionRoot));
 
         Path packageToolRoot = distributionRoot.resolve("tools").resolve("package");
-        Path testToolRoot = distributionRoot.resolve("tools").resolve("test");
-        ProtosModuleResolver standardLibraryResolver =
-                new ProtosStandardLibraryModuleResolver(core.getParent());
-        ProtosModuleResolver logicalCaseFallbackResolver =
-                new ProtosBundledToolModuleResolver(
-                        "test",
-                        testToolRoot,
-                        testToolRoot.resolveSibling("shared"),
-                        standardLibraryResolver);
-        // TOOL009-C Slice 3 infrastructure: the Actor-flavored suite-native logical
-        // Case route reuses the same ordinary bundled Test Tool fallback resolver,
-        // overlaid with the Actor-specific "workers" module exactly as actorPrelude
-        // below does, so Actor.spawn("workers", ...) inside a selected Test body
-        // resolves the Actor-flavored blueprint set instead of falling back to the
-        // ordinary test resolver.
         ProtosModuleResolver actorLogicalCaseFallbackResolver =
                 new ProtosExactModuleOverlayResolver(
                         Map.of(
@@ -1317,153 +1476,345 @@ public final class ProtosCli {
                                                         ProtosModuleKey.source("tool002-group:workers"),
                                                         groupModulesRoot.resolve("workers.protos"))),
                                         standardLibraryResolver));
-        try (ProtosNioReadOnlyTreeFilesystemBackend filesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(conformanceRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend processSnapshotFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(processSnapshotRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend packageTomlFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(packageTomlRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend actorFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(actorRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend groupFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(groupRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend libraryFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(libraryRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend packageToolVersionFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(packageToolVersionRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend packageToolLockFilesystemBackend =
-                        new ProtosNioReadOnlyTreeFilesystemBackend(packageToolLockRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolResolutionInputFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolResolutionInputRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolContentIdentityFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolContentIdentityRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolResolutionInputLockFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolResolutionInputLockRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolResolutionRootFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolResolutionRootRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolExecutionPlanFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolExecutionPlanRoot);
-                ProtosNioReadOnlyTreeFilesystemBackend
-                        packageToolProjectProjectionFilesystemBackend =
-                                new ProtosNioReadOnlyTreeFilesystemBackend(
-                                        packageToolProjectProjectionRoot)) {
-            return runBundledTool(
-                    "test",
-                    "Test",
-                    args,
-                    in,
-                    out,
-                    err,
-                    session -> {
-                        ProtosTestToolAsyncExecutionScope executionScope =
-                                ProtosTestToolAsyncExecutionScope.installWithProjectTreeAuthorities(
-                                        session.activation,
-                                        session.runtimeHost,
+        ProtosNioReadOnlyTreeFilesystemBackend filesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(conformanceRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend processSnapshotFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(processSnapshotRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageTomlFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageTomlRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend actorFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(actorRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend groupFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(groupRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend libraryFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(libraryRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolVersionFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolVersionRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolLockFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolLockRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolResolutionInputFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolResolutionInputRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolContentIdentityFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolContentIdentityRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolResolutionInputLockFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolResolutionInputLockRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolResolutionRootFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolResolutionRootRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolExecutionPlanFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolExecutionPlanRoot));
+        ProtosNioReadOnlyTreeFilesystemBackend packageToolProjectProjectionFilesystemBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(packageToolProjectProjectionRoot));
+        resources.execution(
+                ProtosTestToolAsyncExecutionScope.installWithProjectTreeAuthorities(
+                        session.activation,
+                        session.runtimeHost,
+                        core,
+                        logicalCaseFallbackResolver,
+                        actorLogicalCaseFallbackResolver,
+                        groupLogicalCaseFallbackResolver,
+                        packageLogicalCaseFallbackResolver,
+                        fileSelectionSourceRoots,
+                        actorPrelude,
+                        groupPrelude,
+                        packagePrelude,
+                        packageToolContentIdentityRoot.resolve("cases"),
+                        packageToolResolutionInputLockRoot.resolve("cases"),
+                        packageToolResolutionRootRoot.resolve("cases"),
+                        packageToolExecutionPlanRoot.resolve("cases"),
+                        packageToolProjectProjectionRoot.resolve("cases"),
+                        err));
+        installBundledToolFilesystem(
+                session, "filesystem", filesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "processSnapshotFilesystem",
+                processSnapshotFilesystemBackend);
+        installBundledToolFilesystem(
+                session, "actorFilesystem", actorFilesystemBackend);
+        installBundledToolFilesystem(
+                session, "groupFilesystem", groupFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageTomlFilesystem",
+                packageTomlFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "libraryFilesystem",
+                libraryFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolVersionFilesystem",
+                packageToolVersionFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolLockFilesystem",
+                packageToolLockFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolResolutionInputFilesystem",
+                packageToolResolutionInputFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolContentIdentityFilesystem",
+                packageToolContentIdentityFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolResolutionInputLockFilesystem",
+                packageToolResolutionInputLockFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolResolutionRootFilesystem",
+                packageToolResolutionRootFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolExecutionPlanFilesystem",
+                packageToolExecutionPlanFilesystemBackend);
+        installBundledToolFilesystem(
+                session,
+                "packageToolProjectProjectionFilesystem",
+                packageToolProjectProjectionFilesystemBackend);
+        ProtosTestCorpusRegistry.install(session.activation);
+        ProtosTestExecutionRequirementRegistry.install(session.activation);
+        ProtosTestToolFileSelectionFacility.install(
+                session.activation,
+                invocationWorkingDirectory,
+                fileSelectionSourceRoots);
+
+        ProtosObjectValue binding = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        binding.createLocalSlot(
+                "corpusBindings",
+                requiredBootstrapSlot(session, ProtosTestCorpusRegistry.REGISTRY_SLOT));
+        binding.createLocalSlot(
+                "executionRequirementBindings",
+                requiredBootstrapSlot(session, ProtosTestExecutionRequirementRegistry.REGISTRY_SLOT));
+        binding.createLocalSlot(
+                "discovery",
+                requiredBootstrapSlot(session, ProtosTestLogicalCaseDiscoveryFacility.BOOTSTRAP_SLOT));
+        binding.createLocalSlot(
+                "fileSourceResolver",
+                requiredBootstrapSlot(session, ProtosTestToolFileSelectionFacility.BOOTSTRAP_SLOT));
+        binding.createLocalSlot(
+                "directorySourceResolver",
+                requiredBootstrapSlot(
+                        session, ProtosTestToolFileSelectionFacility.DIRECTORY_BOOTSTRAP_SLOT));
+        binding.freeze();
+        return binding;
+    }
+
+    private static Object requiredBootstrapSlot(Session session, String slotName) {
+        return session.activation
+                .context()
+                .readLocalSlot(slotName)
+                .orElseThrow(
+                        () -> new IllegalStateException("missing Test Tool facility: " + slotName));
+    }
+
+    /**
+     * Explicitly selected external project acquisition. The project root is resolved from the
+     * invocation working directory without ancestor search; an invalid root fails instead of
+     * selecting the repository corpus. The existing Package Tool validation and verified local
+     * dependency materialization prepare the existing package resolver; nothing is installed,
+     * downloaded, updated or newly resolved. The returned frozen binding exposes the validated
+     * package ID, the read-only project planning Filesystem (to the Test Tool only) and the
+     * existing discovery, source-selection and logical execution facilities bound to this project.
+     */
+    private ProtosObjectValue acquireProjectTestTool(
+            Session session,
+            ProtosActivation caller,
+            List<?> supplied,
+            Path core,
+            Path distributionRoot,
+            Path invocationWorkingDirectory,
+            ProtosModuleResolver standardLibraryResolver,
+            ProtosModuleResolver testToolResolver,
+            TestToolInvocationResources resources,
+            PrintStream err)
+            throws IOException {
+        if (supplied.size() != 3
+                || !(supplied.get(0) instanceof ProtosStringValue projectLocator)
+                || projectLocator.value().isEmpty()
+                || !(supplied.get(1) instanceof ProtosStringValue
+                        || supplied.get(1) == ProtosNullValue.INSTANCE)
+                || !(supplied.get(2) instanceof Boolean allowTiming)) {
+            throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
+        }
+        String fixturesLocator =
+                supplied.get(1) instanceof ProtosStringValue fixtures ? fixtures.value() : null;
+
+        final Path projectRoot;
+        try {
+            Path parsed = Path.of(projectLocator.value());
+            projectRoot =
+                    (parsed.isAbsolute() ? parsed : invocationWorkingDirectory.resolve(parsed))
+                            .toAbsolutePath()
+                            .normalize();
+        } catch (InvalidPathException invalid) {
+            throw new IOException("invalid project locator", invalid);
+        }
+        if (!Files.isDirectory(projectRoot)) {
+            throw new IOException("selected project is not a directory: " + projectRoot);
+        }
+        if (rejectLegacyPackageManifest(projectRoot, err)) {
+            throw new IOException("selected project carries a forbidden protos.toml");
+        }
+        for (String required : List.of("package.toml", "protos.lock", "tests.toml")) {
+            if (!Files.isRegularFile(projectRoot.resolve(required), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("selected project has no " + required);
+            }
+        }
+
+        ProtosPackageRunDriver.Prepared prepared =
+                resources.retain(
+                        ProtosPackageRunDriver.prepare(
+                                core,
+                                distributionRoot.resolve("tools").resolve("package"),
+                                projectRoot,
+                                standardLibraryResolver,
+                                testToolResolver,
+                                exactPackageMaterializationProviderFactory.create(
+                                        distributionRoot)));
+
+        ProtosNioReadOnlyTreeFilesystemBackend projectBackend =
+                resources.retain(new ProtosNioReadOnlyTreeFilesystemBackend(projectRoot));
+        if (!projectBackend.secureConfinementAvailable()) {
+            throw new IOException("secure project confinement is unavailable");
+        }
+        ProtosFilesystemValue planningFilesystem =
+                bundledToolFilesystem(session, projectBackend);
+
+        ProtosTestToolFileSelectionFacility.ProjectSources sources =
+                new ProtosTestToolFileSelectionFacility.ProjectSources(
+                        projectRoot, projectBackend, prepared);
+        List<String> fixtureComponents =
+                fixturesLocator == null
+                        ? null
+                        : ProtosTestToolFileSelectionFacility.resolveFixtureDirectory(
+                                projectRoot, projectBackend, fixturesLocator);
+
+        ProtosTestToolAsyncExecutionScope executionScope =
+                resources.execution(
+                        ProtosTestToolAsyncExecutionScope.openProject(
+                                session.runtimeHost,
+                                core,
+                                new ProtosTestLogicalCaseExecutionFacility.ProjectExecution(
+                                        sources, fixtureComponents, allowTiming)));
+        Object logicalCaseExecution = executionScope.projectLogicalCaseExecution();
+
+        // The CorpusId is derived by the Test Tool from the validated PackageId and supplied once
+        // to the private registration Closure; the project bindings exist only afterwards.
+        ProtosObjectValue binding = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        binding.createLocalSlot("packageId", new ProtosStringValue(prepared.rootPackageId()));
+        binding.createLocalSlot("filesystem", planningFilesystem);
+        binding.createLocalSlot(
+                "registerSources",
+                ProtosTestToolFileSelectionFacility.sourceRegistration(
+                        sources,
+                        registered ->
+                                projectBindings(
+                                        registered,
+                                        planningFilesystem,
+                                        logicalCaseExecution,
                                         core,
-                                        logicalCaseFallbackResolver,
-                                        actorLogicalCaseFallbackResolver,
-                                        groupLogicalCaseFallbackResolver,
-                                        packageLogicalCaseFallbackResolver,
-                                        fileSelectionSourceRoots,
-                                        actorPrelude,
-                                        groupPrelude,
-                                        packagePrelude,
-                                        packageToolContentIdentityRoot.resolve("cases"),
-                                        packageToolResolutionInputLockRoot.resolve("cases"),
-                                        packageToolResolutionRootRoot.resolve("cases"),
-                                        packageToolExecutionPlanRoot.resolve("cases"),
-                                        packageToolProjectProjectionRoot.resolve("cases"),
-                                        err);
-                        boolean provisioned = false;
-                        try {
-                            installBundledToolFilesystem(
-                                    session, "filesystem", filesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "processSnapshotFilesystem",
-                                    processSnapshotFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session, "actorFilesystem", actorFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session, "groupFilesystem", groupFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageTomlFilesystem",
-                                    packageTomlFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "libraryFilesystem",
-                                    libraryFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolVersionFilesystem",
-                                    packageToolVersionFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolLockFilesystem",
-                                    packageToolLockFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolResolutionInputFilesystem",
-                                    packageToolResolutionInputFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolContentIdentityFilesystem",
-                                    packageToolContentIdentityFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolResolutionInputLockFilesystem",
-                                    packageToolResolutionInputLockFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolResolutionRootFilesystem",
-                                    packageToolResolutionRootFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolExecutionPlanFilesystem",
-                                    packageToolExecutionPlanFilesystemBackend);
-                            installBundledToolFilesystem(
-                                    session,
-                                    "packageToolProjectProjectionFilesystem",
-                                    packageToolProjectProjectionFilesystemBackend);
-                            ProtosTestCorpusRegistry.install(
-                                    session.activation);
-                            ProtosTestExecutionRequirementRegistry.install(
-                                    session.activation);
-                            ProtosTestToolCatalogAcquisitionFacility.install(
-                                    session.activation,
-                                    invocationWorkingDirectory);
-                            ProtosTestToolFileSelectionFacility.install(
-                                    session.activation,
-                                    invocationWorkingDirectory,
-                                    fileSelectionSourceRoots);
-                            ProtosTestToolStalledCaseDiagnosticFacility stalledCaseDiagnostic =
-                                    ProtosTestToolStalledCaseDiagnosticFacility.install(
-                                            session.activation, err);
-                            provisioned = true;
-                            return () -> {
-                                try {
-                                    stalledCaseDiagnostic.close();
-                                } finally {
-                                    executionScope.close();
-                                }
-                            };
-                        } finally {
-                            if (!provisioned) {
-                                executionScope.close();
-                            }
-                        }
-                    });
+                                        invocationWorkingDirectory,
+                                        err)));
+        binding.freeze();
+        return binding;
+    }
+
+    /** The existing registry and facility shapes, bound to the registered project corpus. */
+    private static ProtosObjectValue projectBindings(
+            ProtosTestToolFileSelectionFacility.ProjectSources sources,
+            ProtosFilesystemValue planningFilesystem,
+            Object logicalCaseExecution,
+            Path core,
+            Path invocationWorkingDirectory,
+            PrintStream err) {
+        ProtosObjectValue binding = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        binding.createLocalSlot(
+                "corpusBindings",
+                ProtosTestCorpusRegistry.projectRegistry(sources.corpusId(), planningFilesystem));
+        binding.createLocalSlot(
+                "executionRequirementBindings",
+                ProtosTestExecutionRequirementRegistry.projectRegistry(logicalCaseExecution));
+        binding.createLocalSlot(
+                "discovery",
+                ProtosTestLogicalCaseDiscoveryFacility.projectDiscovery(core, sources, err));
+        binding.createLocalSlot(
+                "fileSourceResolver",
+                ProtosTestToolFileSelectionFacility.fileSelector(
+                        invocationWorkingDirectory, sources.sourceRoots()));
+        binding.createLocalSlot(
+                "directorySourceResolver",
+                ProtosTestToolFileSelectionFacility.directorySelector(
+                        invocationWorkingDirectory, sources.sourceRoots()));
+        binding.freeze();
+        return binding;
+    }
+
+    /**
+     * Invocation-scoped host resources of the bundled Test Tool. The async execution scope closes
+     * first, before the session terminates, awaiting every admitted Case; acquired corpus backends
+     * and verified package custody close only afterwards.
+     */
+    private static final class TestToolInvocationResources {
+        private final ArrayList<AutoCloseable> acquired = new ArrayList<>();
+        private ProtosTestToolAsyncExecutionScope execution;
+        private boolean acquisitionStarted;
+
+        synchronized boolean beginAcquisition() {
+            if (acquisitionStarted) {
+                return false;
+            }
+            acquisitionStarted = true;
+            return true;
+        }
+
+        synchronized <T extends AutoCloseable> T retain(T resource) {
+            acquired.add(Objects.requireNonNull(resource, "resource"));
+            return resource;
+        }
+
+        synchronized ProtosTestToolAsyncExecutionScope execution(
+                ProtosTestToolAsyncExecutionScope scope) {
+            if (execution != null) {
+                scope.close();
+                throw new IllegalStateException("Test Tool execution scope already exists");
+            }
+            execution = Objects.requireNonNull(scope, "scope");
+            return scope;
+        }
+
+        void closeExecution() {
+            ProtosTestToolAsyncExecutionScope scope;
+            synchronized (this) {
+                scope = execution;
+            }
+            if (scope != null) {
+                scope.close();
+            }
+        }
+
+        void closeAcquired() throws Exception {
+            ArrayList<AutoCloseable> resources;
+            synchronized (this) {
+                resources = new ArrayList<>(acquired);
+                acquired.clear();
+            }
+            Exception failure = null;
+            for (int index = resources.size() - 1; index >= 0; index--) {
+                try {
+                    resources.get(index).close();
+                } catch (Exception closeFailure) {
+                    if (failure == null) {
+                        failure = closeFailure;
+                    } else {
+                        failure.addSuppressed(closeFailure);
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
         }
     }
 
@@ -1706,6 +2057,17 @@ public final class ProtosCli {
             Session session,
             String slotName,
             ProtosStandardFilesystemProtocol.Backend filesystemBackend) {
+        ProtosFilesystemValue filesystem = bundledToolFilesystem(session, filesystemBackend);
+        if (session.activation.context().hasLocalSlot(slotName)) {
+            throw new IllegalStateException(
+                    "bundled tool Filesystem bootstrap slot already exists: " + slotName);
+        }
+        session.activation.context().createLocalSlot(slotName, filesystem);
+    }
+
+    private static ProtosFilesystemValue bundledToolFilesystem(
+            Session session,
+            ProtosStandardFilesystemProtocol.Backend filesystemBackend) {
         ProtosObjectValue rawFilesystem =
                 ProtosStandardFilesystemProtocol.createCapability(
                         session.activation
@@ -1718,11 +2080,7 @@ public final class ProtosCli {
             throw new IllegalStateException(
                     "standard Filesystem bridge returned the wrong value family");
         }
-        if (session.activation.context().hasLocalSlot(slotName)) {
-            throw new IllegalStateException(
-                    "bundled tool Filesystem bootstrap slot already exists: " + slotName);
-        }
-        session.activation.context().createLocalSlot(slotName, filesystem);
+        return filesystem;
     }
 
     @FunctionalInterface
@@ -2572,6 +2930,7 @@ public final class ProtosCli {
                         + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
+                        + "  protos test --project <dir> [--group <name>] [--allow-timing] [--fixtures <dir>] [--show-output] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
                         + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution]\n"

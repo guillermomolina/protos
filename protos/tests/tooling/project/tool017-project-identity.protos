@@ -1,0 +1,148 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// TOOL017 external project corpus, plan and logical Case identity policy.
+Assertions: import("std:test/assertions")
+Manifest: import("./Manifest.protos")
+ProjectSuite: import("./ProjectSuite.protos")
+Declaration: import("./Declaration.protos")
+LogicalCasePlan: import("./LogicalCasePlan.protos")
+CaseRef: import("./CaseRef.protos")
+TestValue: import("std:test/test")
+
+rejects: (body) => {
+    failed: false
+    Error.handle(
+        () => {
+            body()
+            null
+        },
+        (error) => {
+            failed = true
+            null
+        }
+    )
+    failed
+}
+
+association: (corpus, path) => {
+    value: Array(corpus, path)
+    value.freeze()
+}
+
+refFor: (corpus, path, signature, selector) => {
+    plan: LogicalCasePlan.projectionFromSignature(association(corpus, path), signature)[1]
+    found: null
+    for(entry in plan) {
+        if(LogicalCasePlan.selector(entry) == selector) {
+            found = CaseRef.ref(entry)
+        }
+    }
+    found
+}
+
+// The corpus identity derives only from the validated, opaque PackageId.
+corpus: ProjectSuite.corpusId("site")
+Assertions.require(corpus == "project/corpus/site")
+Assertions.require(ProjectSuite.corpusId("protos-website") == "project/corpus/protos-website")
+Assertions.require(ProjectSuite.corpusId("acme/site") == "project/corpus/acme/site")
+
+// Package IDs outside the namespaced-ID grammar use the reserved encoding.
+Assertions.require(ProjectSuite.corpusId("Org/Example") == "project/corpus/0/4f72672f4578616d706c65")
+Assertions.require(ProjectSuite.corpusId("caf\u{e9}") == "project/corpus/0/636166c3a9")
+Assertions.require(ProjectSuite.corpusId("my pkg") == "project/corpus/0/6d7920706b67")
+Assertions.require(ProjectSuite.corpusId("a\\b") == "project/corpus/0/615c62")
+Assertions.require(ProjectSuite.corpusId("/leading") == "project/corpus/0/2f6c656164696e67")
+
+// The reserved prefix is always encoded, so literal and encoded identities
+// never collide.
+encodedAbc: ProjectSuite.corpusId("0/abc")
+Assertions.require(encodedAbc == "project/corpus/0/302f616263")
+lookalike: ProjectSuite.corpusId("0/302f616263")
+Assertions.require((lookalike == encodedAbc) == false)
+Assertions.require(ProjectSuite.corpusId("0") == "project/corpus/0")
+Assertions.require(rejects(() => { ProjectSuite.corpusId("") }))
+
+// Identity stays stable for the same PackageId under any other change.
+upper: ProjectSuite.corpusId("Org/Example")
+Assertions.require(upper == ProjectSuite.corpusId("Org/Example"))
+
+// Registered sources become ordinary suite-native CaseSpecs, in order, with
+// the canonical source path as Case ID and Case path and no CaseAuthority.
+plan: Manifest.projectSourcePlan(Array("tests/B.protos", "tests/A.protos"))
+specs: Manifest.planCases(plan)
+Assertions.require(specs.size() == 2)
+Assertions.require(Manifest.caseId(specs[0]) == "tests/B.protos")
+Assertions.require(Manifest.casePath(specs[0]) == "tests/B.protos")
+Assertions.require(Manifest.caseExpectation(specs[0]) == "suite-native")
+Assertions.require(Manifest.caseExpected(specs[0]) == "-")
+Assertions.require(Manifest.caseRequirements(specs[0]).size() == 0)
+Assertions.require(Manifest.caseAuthorityDescriptor(specs[0]) === null)
+Assertions.require(Manifest.casePath(specs[1]) == "tests/A.protos")
+Assertions.require(rejects(() => { Manifest.projectSourcePlan(Array("../escape.protos")) }))
+
+// One ordinary progress group named after the selected group.
+keys: Array(Array("tests/B.protos", "first"), Array("tests/A.protos", "second"))
+assignment: ProjectSuite.progressGroupAssignment("performance", keys)
+Assertions.require(assignment.names.size() == 1)
+Assertions.require(assignment.names[0] == "performance")
+Assertions.require(assignment.caseGroupIndexes.size() == 2)
+Assertions.require(assignment.caseGroupIndexes[0] == 0)
+Assertions.require(assignment.caseGroupIndexes[1] == 0)
+
+// CaseRef identity: project corpus + canonical source path + local Test name.
+// It has no physical root, project version, group, position, job or shard input,
+// so relocation, version changes and group membership cannot change it: the
+// only inputs are the CorpusId, the source path and the Test name.
+stable: refFor(corpus, "tests/MathTest.protos", Array("adds", "squares"), "squares")
+Assertions.require(stable == CaseRef.derive(association(corpus, "tests/MathTest.protos"), "squares"))
+
+// Declaration reordering does not change identity.
+reordered: refFor(corpus, "tests/MathTest.protos", Array("squares", "adds"), "squares")
+Assertions.require(stable == reordered)
+
+// Equal Test names in different sources are distinct accepted identities.
+other: refFor(corpus, "tests/OtherTest.protos", Array("squares"), "squares")
+Assertions.require((other === null) == false)
+Assertions.require((other == stable) == false)
+
+// Encoded package identities work with the unchanged CaseRef V1 codec.
+encodedRef: refFor(upper, "tests/MathTest.protos", Array("squares"), "squares")
+Assertions.require(encodedRef == CaseRef.derive(association(upper, "tests/MathTest.protos"), "squares"))
+Assertions.require((encodedRef == stable) == false)
+
+// Distinct packages are distinct corpora.
+Assertions.require(
+    (refFor(ProjectSuite.corpusId("other"), "tests/MathTest.protos", Array("squares"), "squares") == stable) == false
+)
+
+// Duplicate local Test names in one source are rejected by declaration
+// signature validation before any planning.
+Assertions.require(rejects(() => {
+    Declaration.declarationSignature(Array(
+        TestValue("same", () => null),
+        TestValue("same", () => null)
+    ))
+}))
+Assertions.require(
+    Declaration.declarationSignature(Array(TestValue("same", () => null))).size() == 1
+)
+
+// The extracted projection equals the established Discovery contract.
+projection: LogicalCasePlan.projectionFromSignature(association(corpus, "tests/A.protos"), Array("x"))
+Assertions.require(projection[0][0] == "x")
+Assertions.require(LogicalCasePlan.declarationPosition(projection[1][0]) == 0)
+
+true

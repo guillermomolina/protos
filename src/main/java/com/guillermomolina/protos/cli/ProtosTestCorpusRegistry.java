@@ -232,6 +232,28 @@ final class ProtosTestCorpusRegistry {
         activation.context().createLocalSlot(REGISTRY_SLOT, registry);
     }
 
+    /** Plan-loading identity of an explicitly selected external project corpus. */
+    static final String PROJECT_PLAN_LOADER = "project";
+
+    /**
+     * The registry of one explicitly selected external project invocation, in the same frozen
+     * binding representation as the repository registry: exactly the validated project corpus,
+     * its read-only planning Filesystem and its plan-loading identity. It is never installed as a
+     * bootstrap slot and never contains repository corpora.
+     */
+    static ProtosObjectValue projectRegistry(String corpusId, ProtosFilesystemValue filesystem) {
+        Objects.requireNonNull(corpusId, "corpusId");
+        Objects.requireNonNull(filesystem, "filesystem");
+        ProtosObjectValue registry = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosObjectValue binding = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        binding.createLocalSlot("filesystem", filesystem);
+        binding.createLocalSlot("planLoader", new ProtosStringValue(PROJECT_PLAN_LOADER));
+        binding.freeze();
+        registry.createLocalSlot(corpusId, binding);
+        registry.freeze();
+        return registry;
+    }
+
     private static void addBinding(
             ProtosObjectValue registry,
             ProtosActivation activation,

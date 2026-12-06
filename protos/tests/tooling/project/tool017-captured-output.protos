@@ -1,0 +1,137 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// TOOL017 captured output presentation: deterministic reversible escaping and
+// logical-order attribution.
+Assertions: import("std:test/assertions")
+CapturedOutput: import("./CapturedOutput.protos")
+LogicalCaseResult: import("./LogicalCaseResult.protos")
+
+bytesOf: (...octets) => {
+    bytes: Encoding.UTF8.encode("")
+    for(octet in octets) {
+        bytes.add(octet)
+    }
+    bytes
+}
+
+// Printable ASCII stays readable; LF ends a presentation line.
+plain: CapturedOutput.escapedLines(Encoding.UTF8.encode("hello world\nsecond"))
+Assertions.require(plain.size() == 2)
+Assertions.require(plain[0] == "hello world\\n")
+Assertions.require(plain[1] == "second")
+
+// Backslash, CR, TAB, ESC and non-ASCII bytes are escaped; ANSI sequences are
+// never emitted raw.
+escaped: CapturedOutput.escapedLines(bytesOf(27, 91, 51, 49, 109, 92, 13, 9, 200, 0))
+Assertions.require(escaped.size() == 1)
+Assertions.require(escaped[0] == "\\x1b[31m\\\\\\r\\t\\xc8\\x00")
+
+// Empty capture has no lines.
+Assertions.require(CapturedOutput.escapedLines(Encoding.UTF8.encode("")).size() == 0)
+
+// Results are written in the given logical order with separate streams; an
+// infrastructure completion without capture produces nothing.
+captured: (stdoutText, stderrText) => {
+    observation: {
+        state: "completed"
+        value: null
+        error: null
+        stdout: Encoding.UTF8.encode(stdoutText)
+        stderr: Encoding.UTF8.encode(stderrText)
+    }
+    observation.freeze()
+    completion: {
+        phase: "case-execution"
+        observation: observation
+    }
+    completion.freeze()
+    LogicalCaseResult.project(completion)
+}
+uncaptured: () => {
+    observation: {
+        state: "failed"
+        error: Error()
+    }
+    observation.freeze()
+    completion: {
+        phase: "execution-error"
+        observation: observation
+    }
+    completion.freeze()
+    LogicalCaseResult.project(completion)
+}
+
+lines: Array()
+writer: {
+    writeLine: (line) => {
+        lines = Array(...lines, line)
+        (() => null).future()
+    }
+}
+
+CapturedOutput.write(
+    writer,
+    Array("v1.aa", "v1.bb", "v1.cc"),
+    Array(captured("one\n", ""), uncaptured(), captured("", "err"))
+)
+
+Assertions.require(lines.size() == 6)
+Assertions.require(lines[0] == "[output] v1.aa stdout")
+Assertions.require(lines[1] == "| one\\n")
+Assertions.require(lines[2] == "[output] v1.aa stderr")
+Assertions.require(lines[3] == "[output] v1.cc stdout")
+Assertions.require(lines[4] == "[output] v1.cc stderr")
+Assertions.require(lines[5] == "| err")
+
+// A forged section header in captured guest output is always a marked
+// payload line, never indistinguishable from a trusted header.
+forgedLines: Array()
+forgedWriter: {
+    writeLine: (line) => {
+        forgedLines = Array(...forgedLines, line)
+        (() => null).future()
+    }
+}
+CapturedOutput.write(
+    forgedWriter,
+    Array("v1.dd"),
+    Array(captured("[output] v1.ee stdout\nplain\n", ""))
+)
+Assertions.require(forgedLines.size() == 4)
+Assertions.require(forgedLines[0] == "[output] v1.dd stdout")
+Assertions.require(forgedLines[1] == "| [output] v1.ee stdout\\n")
+Assertions.require(forgedLines[2] == "| plain\\n")
+Assertions.require(forgedLines[3] == "[output] v1.dd stderr")
+for(line in forgedLines) {
+    isHeader: (line == "[output] v1.dd stdout") || (line == "[output] v1.dd stderr")
+    if(isHeader == false) {
+        Assertions.require(line[0] == "|")
+    }
+}
+
+// A large multi-line capture keeps every line, in order.
+large: ""
+index: 0
+while(index < 2000) {
+    large = large + "line\n"
+    index = index + 1
+}
+largeLines: CapturedOutput.escapedLines(Encoding.UTF8.encode(large))
+Assertions.require(largeLines.size() == 2000)
+Assertions.require(largeLines[0] == "line\\n")
+Assertions.require(largeLines[1999] == "line\\n")
+
+true

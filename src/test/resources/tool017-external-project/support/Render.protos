@@ -1,0 +1,104 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Project-local Markdown to HTML rendering over the Standard Library Markdown
+// AST and structured HTML generation.
+Markdown: import("std:markdown")
+Html: import("std:html")
+Arrays: import("std:collections/array")
+
+profile: "commonmark-0.31.2-gfm-extensions"
+
+convert: null
+
+childrenOf: (node) => {
+    Arrays.map(node.children, (child) => convert(child))
+}
+
+heading: (level, children) => {
+    result: null
+    if(level == 1) { result = Html.h1(...children) }
+    if(level == 2) { result = Html.h2(...children) }
+    if(level == 3) { result = Html.h3(...children) }
+    if(result === null) { Error().signal() }
+    result
+}
+
+cells: (row, header) => {
+    Arrays.map(row.children, (cell) => {
+        content: childrenOf(cell)
+        result: Html.td(...content)
+        if(header) { result = Html.th(...content) }
+        result
+    })
+}
+
+table: (node) => {
+    rows: node.children
+    headerRow: Html.tr(...cells(rows[0], true))
+    bodyRows: Arrays.map(Arrays.slice(rows, 1, rows.size()), (row) => Html.tr(...cells(row, false)))
+    Html.table(Html.thead(headerRow), Html.tbody(...bodyRows))
+}
+
+codeBlock: (node) => {
+    language: node.info
+    labelled: (language === null) == false
+    if(labelled) {
+        labelled = language != ""
+    }
+    code: Html.code(node.value)
+    if(labelled) {
+        code = Html.code(%{"class": "language-" + language}, node.value)
+    }
+    Html.pre(code)
+}
+
+convert = (node) => {
+    kind: node.kind
+    result: null
+    if(kind == "document") { result = Html.fragment(...childrenOf(node)) }
+    if(kind == "paragraph") { result = Html.p(...childrenOf(node)) }
+    if(kind == "heading") { result = heading(node.level, childrenOf(node)) }
+    if(kind == "text") { result = node.value }
+    if(kind == "softBreak") { result = "\n" }
+    if(kind == "emphasis") { result = Html.em(...childrenOf(node)) }
+    if(kind == "strong") { result = Html.strong(...childrenOf(node)) }
+    if(kind == "codeSpan") { result = Html.code(node.value) }
+    if(kind == "link") { result = Html.a(%{"href": node.destination}, ...childrenOf(node)) }
+    if(kind == "table") { result = table(node) }
+    if(kind == "codeBlock") { result = codeBlock(node) }
+    if(result === null) { Error().signal() }
+    result
+}
+
+parse: (source) => {
+    Markdown.parse(source, profile: profile)
+}
+
+toHtml: (document) => {
+    Html.render(convert(document))
+}
+
+render: (source) => {
+    toHtml(parse(source))
+}
+
+guideHtml:
+    "<h1>Protos Guide</h1>" +
+    "<p>Protos is <em>prototype-based</em> and <strong>small</strong>. " +
+    "Read the <a href=\"https://example.com/docs\">docs</a>.</p>" +
+    "<table><thead><tr><th>Name</th><th>Kind</th></tr></thead>" +
+    "<tbody><tr><td>Arith</td><td>module</td></tr></tbody></table>" +
+    "<pre><code class=\"language-protos\">answer: 42\n</code></pre>"

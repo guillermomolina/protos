@@ -1,0 +1,165 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! TOOL017 selected external project corpus.
+//!
+//! One explicitly selected project contributes exactly one SuiteGraph leaf for
+//! its selected tests.toml group. The corpus identity is a Tool-side projection
+//! of the validated, opaque PackageId only; the execution requirement is
+//! host-owned. The group name participates in suite presentation and progress
+//! only, never in logical Case identity.
+SuiteGraph: import("./SuiteGraph.protos")
+Manifest: import("./Manifest.protos")
+ProjectManifest: import("./ProjectManifest.protos")
+LowercaseHex: import("./LowercaseHex.protos")
+Arrays: import("std:collections/array")
+
+corpusPrefix: "project/corpus/"
+suitePrefix: "project/suite/"
+encodedPrefix: "0/"
+executionRequirement: "project/test/ordinary"
+
+suiteError: () => {
+    Error().signal()
+}
+
+startsWithEncodedPrefix: (packageId) => {
+    octets: Encoding.UTF8.encode(packageId)
+    (octets.size() >= 2) && (octets[0] == 48) && (octets[1] == 47)
+}
+
+// True when the existing namespaced-ID grammar accepts `packageId` unchanged.
+ordinarySpelling: (packageId) => {
+    accepted: true
+    Error.handle(
+        () => {
+            SuiteGraph.validateCorpusId(packageId)
+            null
+        },
+        (error) => {
+            accepted = false
+            null
+        }
+    )
+    accepted
+}
+
+/// The canonical logical CorpusId of one validated, opaque PackageId.
+///
+/// A PackageId the namespaced-ID grammar already accepts keeps its spelling:
+/// `project/corpus/<package-id>`. Any other PackageId, and every PackageId that
+/// begins with the reserved `0/` prefix, uses `project/corpus/0/` followed by
+/// the lowercase hexadecimal UTF-8 octets of the complete PackageId. A literal
+/// PackageId can therefore never collide with an encoded one.
+corpusId: (packageId) => {
+    String.recognizes(packageId).ifFalse(() => {
+        suiteError()
+    })
+    if(packageId == "") {
+        suiteError()
+    }
+
+    suffix: packageId
+    encoded: startsWithEncodedPrefix(packageId) || (ordinarySpelling(packageId) == false)
+    if(encoded) {
+        suffix = encodedPrefix + LowercaseHex.encode(Encoding.UTF8.encode(packageId))
+    }
+
+    corpus: corpusPrefix + suffix
+    SuiteGraph.validateCorpusId(corpus)
+    corpus
+}
+
+/// Validates the complete descriptor, registers every source under the derived
+/// CorpusId before any group is selected, then answers the selected planned
+/// suites in Main's planned suite shape (one frozen record with leaf,
+/// corpusBinding, binding and plan) together with the project-bound selection,
+/// discovery and execution bindings answered by registration.
+plannedSuites: (acquisition, groupName) => {
+    corpus: corpusId(acquisition.packageId)
+    descriptor: ProjectManifest.load(acquisition.filesystem)
+
+    // Existence and exact host association of every registered source, across
+    // every group, before any group is selected or any declaration evaluated.
+    invocation:
+        acquisition.registerSources(
+            corpus,
+            ProjectManifest.registeredSources(descriptor)
+        )
+    sources: ProjectManifest.groupSources(descriptor, groupName)
+    // An empty selected group is a configuration error, never an unintended
+    // success; a valid empty shard is decided later by ordinary sharding.
+    if(sources.size() == 0) {
+        suiteError()
+    }
+
+    // One invocation authorizes exactly one project, so the SuiteId derives
+    // from the selected group alone.
+    leaf: SuiteGraph.leaf(
+        suitePrefix + groupName,
+        corpus,
+        executionRequirement
+    )
+
+    invocation.corpusBindings.hasSlot(corpus).ifFalse(() => {
+        suiteError()
+    })
+    corpusBinding: invocation.corpusBindings.slotValue(corpus)
+    (corpusBinding.planLoader == "project").ifFalse(() => {
+        suiteError()
+    })
+
+    invocation.executionRequirementBindings.hasSlot(executionRequirement).ifFalse(() => {
+        suiteError()
+    })
+    binding: invocation.executionRequirementBindings.slotValue(executionRequirement)
+    binding.hasSlot("logicalCaseExecutionAsync").ifFalse(() => {
+        suiteError()
+    })
+
+    planned: {
+        leaf: leaf
+        corpusBinding: corpusBinding
+        binding: binding
+        plan: Manifest.projectSourcePlan(sources)
+    }
+    planned.freeze()
+
+    suites: Array(planned)
+    suites.freeze()
+
+    selected: {
+        invocation: invocation
+        suites: suites
+    }
+    selected.freeze()
+}
+
+/// Progress assignment in the shape of RepositorySuite.progressGroupAssignment:
+/// one ordinary progress group named after the selected project group, and
+/// every retained Case, in retained order, assigned to it.
+progressGroupAssignment: (groupName, caseKeys) => {
+    names: Array(groupName)
+    names.freeze()
+
+    caseGroupIndexes: Arrays.map(caseKeys, (ignored) => 0)
+    caseGroupIndexes.freeze()
+
+    assignment: {
+        names: names
+        caseGroupIndexes: caseGroupIndexes
+    }
+    assignment.freeze()
+}

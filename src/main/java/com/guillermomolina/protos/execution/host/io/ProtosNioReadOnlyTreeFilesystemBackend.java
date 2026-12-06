@@ -73,6 +73,48 @@ public final class ProtosNioReadOnlyTreeFilesystemBackend
         this.secureRoot = secure;
     }
 
+    /** Adopts one already selected secure directory stream as the pinned root of a subtree. */
+    private ProtosNioReadOnlyTreeFilesystemBackend(
+            Path authorityRoot, SecureDirectoryStream<Path> adoptedRoot) {
+        this.authorityRoot = authorityRoot;
+        this.secureRoot = Objects.requireNonNull(adoptedRoot, "adoptedRoot");
+    }
+
+    /**
+     * Host-only selection of a read-only subtree relative to this backend's pinned root.
+     *
+     * <p>Every component is traversed through the existing descriptor-relative
+     * {@link #selectDirectory} without following symbolic links, so a component replaced by a
+     * link is rejected and the physical pathname is never reopened. The returned backend
+     * independently owns the final selected directory stream; intermediate handles are closed,
+     * and every newly opened handle is closed on failure. An empty component list selects this
+     * root. A backend without secure confinement fails closed.
+     */
+    public ProtosNioReadOnlyTreeFilesystemBackend openSubtree(List<String> components)
+            throws IOException {
+        Objects.requireNonNull(components, "components");
+        if (closed || secureRoot == null) {
+            throw new IOException("secure read-only subtree selection is unavailable");
+        }
+        for (String name : components) {
+            if (name == null || !portableNativeComponent(name)) {
+                throw new IOException("invalid read-only subtree component");
+            }
+        }
+        ArrayList<SecureDirectoryStream<Path>> openedDirectories = new ArrayList<>();
+        SecureDirectoryStream<Path> selected;
+        try {
+            selected = selectDirectory(List.copyOf(components), openedDirectories);
+        } catch (IOException | RuntimeException failure) {
+            closeDirectories(openedDirectories);
+            throw failure;
+        }
+        // Custody of the final stream transfers to the new backend; the others close now.
+        openedDirectories.remove(openedDirectories.size() - 1);
+        closeDirectories(openedDirectories);
+        return new ProtosNioReadOnlyTreeFilesystemBackend(authorityRoot, selected);
+    }
+
     public boolean secureConfinementAvailable() {
         return secureRoot != null;
     }

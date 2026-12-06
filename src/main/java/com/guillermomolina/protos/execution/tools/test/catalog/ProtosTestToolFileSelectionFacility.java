@@ -23,14 +23,17 @@ import com.guillermomolina.protos.runtime.ProtosCoreErrors;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Invocation-local host resolver for Test Tool source selection.
@@ -90,23 +93,239 @@ public final class ProtosTestToolFileSelectionFacility {
 
         activation.context().createLocalSlot(
                 BOOTSTRAP_SLOT,
-                ProtosClosureValue.nativeClosure(
-                        (callActivation, supplied) ->
-                                resolveFile(
-                                        callActivation,
-                                        supplied,
-                                        capturedWorkingDirectory,
-                                        immutableRoots)));
+                fileSelector(capturedWorkingDirectory, immutableRoots));
 
         activation.context().createLocalSlot(
                 DIRECTORY_BOOTSTRAP_SLOT,
-                ProtosClosureValue.nativeClosure(
-                        (callActivation, supplied) ->
-                                resolveDirectory(
-                                        callActivation,
-                                        supplied,
-                                        capturedWorkingDirectory,
-                                        immutableRoots)));
+                directorySelector(capturedWorkingDirectory, immutableRoots));
+    }
+
+    /**
+     * The existing file selector bound to exactly {@code sourceRoots}, as an ordinary closure value
+     * rather than an installed bootstrap slot. Relative locators stay relative to the invocation
+     * working directory.
+     */
+    public static ProtosClosureValue fileSelector(
+            Path invocationWorkingDirectory,
+            List<CorpusSourceRoot> sourceRoots) {
+        Path capturedWorkingDirectory =
+                Objects.requireNonNull(invocationWorkingDirectory, "invocationWorkingDirectory")
+                        .toAbsolutePath()
+                        .normalize();
+        List<CorpusSourceRoot> immutableRoots = List.copyOf(sourceRoots);
+        return ProtosClosureValue.nativeClosure(
+                (callActivation, supplied) ->
+                        resolveFile(
+                                callActivation,
+                                supplied,
+                                capturedWorkingDirectory,
+                                immutableRoots));
+    }
+
+    /** Directory counterpart of {@link #fileSelector}. */
+    public static ProtosClosureValue directorySelector(
+            Path invocationWorkingDirectory,
+            List<CorpusSourceRoot> sourceRoots) {
+        Path capturedWorkingDirectory =
+                Objects.requireNonNull(invocationWorkingDirectory, "invocationWorkingDirectory")
+                        .toAbsolutePath()
+                        .normalize();
+        List<CorpusSourceRoot> immutableRoots = List.copyOf(sourceRoots);
+        return ProtosClosureValue.nativeClosure(
+                (callActivation, supplied) ->
+                        resolveDirectory(
+                                callActivation,
+                                supplied,
+                                capturedWorkingDirectory,
+                                immutableRoots));
+    }
+
+    /**
+     * Source authority of one explicitly selected external project.
+     *
+     * <p>Source existence and registration authority stay separate: the project root is the only
+     * physical root, but a logical source is authorized only after the Test Tool registered it from
+     * the validated {@code tests.toml} descriptor, together with the canonical project CorpusId the
+     * Test Tool derived from the validated PackageId. Registration reuses the exact-path, canonical
+     * spelling, regular-source and symlink-alias checks of {@link #resolveAuthorizedSource} and
+     * additionally requires the prepared package resolver's exact root-package SOURCE entry, so a
+     * path crossing an owned package boundary is rejected even when it lies physically beneath the
+     * project root. The pinned project backend is the custody every fixture subtree is selected
+     * from.
+     */
+    public static final class ProjectSources {
+        private final Path projectRoot;
+        private final ProtosNioReadOnlyTreeFilesystemBackend projectBackend;
+        private final ProtosPackageRunDriver.Prepared prepared;
+        private CorpusSourceRoot sourceRoot;
+        private Set<String> registered;
+
+        public ProjectSources(
+                Path projectRoot,
+                ProtosNioReadOnlyTreeFilesystemBackend projectBackend,
+                ProtosPackageRunDriver.Prepared prepared) {
+            this.projectRoot =
+                    Objects.requireNonNull(projectRoot, "projectRoot").toAbsolutePath().normalize();
+            this.projectBackend = Objects.requireNonNull(projectBackend, "projectBackend");
+            this.prepared = Objects.requireNonNull(prepared, "prepared");
+        }
+
+        public String packageId() {
+            return prepared.rootPackageId();
+        }
+
+        public Path projectRoot() {
+            return projectRoot;
+        }
+
+        public ProtosNioReadOnlyTreeFilesystemBackend projectBackend() {
+            return projectBackend;
+        }
+
+        public synchronized String corpusId() {
+            if (sourceRoot == null) {
+                throw new IllegalStateException("project sources are not registered");
+            }
+            return sourceRoot.corpusId();
+        }
+
+        public synchronized List<CorpusSourceRoot> sourceRoots() {
+            if (sourceRoot == null) {
+                throw new IllegalStateException("project sources are not registered");
+            }
+            return List.of(sourceRoot);
+        }
+
+        public ProtosModuleResolver resolver() {
+            return prepared.resolver();
+        }
+
+        /**
+         * Registers the complete descriptor source set exactly once under the Tool-derived
+         * CorpusId, validating every entry before any is authorized.
+         */
+        synchronized void register(String corpusId, List<String> sourcePaths) throws IOException {
+            if (registered != null) {
+                throw new IOException("project sources are already registered");
+            }
+            CorpusSourceRoot root = new CorpusSourceRoot(corpusId, projectRoot);
+            LinkedHashSet<String> accepted = new LinkedHashSet<>();
+            for (String sourcePath : sourcePaths) {
+                if (!accepted.add(sourcePath)) {
+                    throw new IOException("duplicate registered project source");
+                }
+                resolveAuthorizedSource(List.of(root), corpusId, sourcePath);
+                prepared.entrySource(sourcePath);
+            }
+            sourceRoot = root;
+            registered = Set.copyOf(accepted);
+        }
+
+        /** Physical locator of one registered source of this invocation's project corpus. */
+        public synchronized Path requireRegistered(String corpusId, String sourcePath)
+                throws IOException {
+            if (registered == null
+                    || !sourceRoot.corpusId().equals(corpusId)
+                    || !registered.contains(sourcePath)) {
+                throw new IOException("source is not registered in the selected project");
+            }
+            return resolveAuthorizedSource(List.of(sourceRoot), corpusId, sourcePath);
+        }
+
+        /** Exact root-package SOURCE identity of one registered source. */
+        public ProtosModuleKey entrySource(String sourcePath) throws IOException {
+            return prepared.entrySource(sourcePath);
+        }
+    }
+
+    /**
+     * The invocation's one-shot project source registration operation, private to the bundled
+     * Test Tool. It accepts the Tool-derived canonical CorpusId String and one Array of canonical
+     * relative source path Strings, validates the complete set before any declaration is
+     * evaluated, and answers the project's bindings as built by {@code bindings} for the now
+     * registered sources. Every rejection is an ordinary Error.
+     */
+    public static ProtosClosureValue sourceRegistration(
+            ProjectSources sources,
+            java.util.function.Function<ProjectSources, Object> bindings) {
+        Objects.requireNonNull(sources, "sources");
+        Objects.requireNonNull(bindings, "bindings");
+        return ProtosClosureValue.nativeClosure(
+                (callActivation, supplied) ->
+                        registerSources(callActivation, supplied, sources, bindings));
+    }
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private static Object registerSources(
+            ProtosActivation activation,
+            List<?> supplied,
+            ProjectSources sources,
+            java.util.function.Function<ProjectSources, Object> bindings) {
+        if (supplied.size() != 2
+                || !(supplied.get(0) instanceof ProtosStringValue corpusId)
+                || corpusId.value().isEmpty()
+                || !(supplied.get(1) instanceof ProtosArrayValue paths)) {
+            throw toolError(activation);
+        }
+        ArrayList<String> sourcePaths = new ArrayList<>();
+        for (Object value : paths.indexedSnapshot()) {
+            if (!(value instanceof ProtosStringValue path) || path.value().isEmpty()) {
+                throw toolError(activation);
+            }
+            sourcePaths.add(path.value());
+        }
+        try {
+            sources.register(corpusId.value(), sourcePaths);
+        } catch (IOException | RuntimeException rejected) {
+            throw toolError(activation);
+        }
+        return bindings.apply(sources);
+    }
+
+    /**
+     * Resolves one fixture directory locator against the selected project root into validated
+     * relative components. The directory must be at or beneath the project root, reached without
+     * symlink or reparse aliases, and selectable through the pinned project backend; the
+     * components, not the physical path, are the retained authority. Each Case later selects its
+     * own subtree from that same pinned custody.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public static List<String> resolveFixtureDirectory(
+            Path projectRoot,
+            ProtosNioReadOnlyTreeFilesystemBackend projectBackend,
+            String locator)
+            throws IOException {
+        Objects.requireNonNull(projectRoot, "projectRoot");
+        Objects.requireNonNull(projectBackend, "projectBackend");
+        Objects.requireNonNull(locator, "locator");
+        Path root = projectRoot.toAbsolutePath().normalize();
+        final Path candidate;
+        try {
+            Path parsed = Path.of(locator);
+            candidate =
+                    (parsed.isAbsolute() ? parsed : root.resolve(parsed))
+                            .toAbsolutePath()
+                            .normalize();
+        } catch (InvalidPathException invalid) {
+            throw new IOException("invalid fixture directory locator", invalid);
+        }
+        if (locator.isEmpty() || !candidate.startsWith(root)) {
+            throw new IOException("fixture directory escapes the selected project");
+        }
+        Path relative = root.relativize(candidate);
+        if (!isExactDirectory(root, relative, candidate)) {
+            throw new IOException("fixture directory is not an exact confined directory");
+        }
+        ArrayList<String> components = new ArrayList<>();
+        for (Path component : relative) {
+            if (!component.toString().isEmpty()) {
+                components.add(component.toString());
+            }
+        }
+        try (ProtosNioReadOnlyTreeFilesystemBackend ignored =
+                projectBackend.openSubtree(components)) {
+            return List.copyOf(components);
+        }
     }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
