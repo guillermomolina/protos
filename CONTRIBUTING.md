@@ -554,6 +554,42 @@ Contributions are evaluated on correctness, coherence, reviewability, evidence,
 and maintainability, not on whether the author is a maintainer or an external
 contributor.
 
+### Automatic PR rebase
+
+When enabled, `.github/workflows/auto-rebase.yml` runs after every push to
+`main` (and on manual dispatch):
+
+- only the earliest eligible maintainer PR with active Auto-merge (ordered by
+  Auto-merge activation time, then PR number) is considered;
+- if it is already current with `main`, nothing is updated;
+- otherwise it is rebased through GitHub's native expected-head-guarded branch
+  update; the exhaustive PR CI and native Auto-merge remain unchanged and do
+  the rest;
+- a conflicted or otherwise blocked queue head is reported and never skipped:
+  it needs maintainer intervention;
+- manually dispatching the workflow recovers after a missed event or a
+  resolved conflict; and
+- the mechanism serializes automatic updates only, not GitHub's native merge
+  scheduler.
+
+Rebasing rewrites the selected PR branch's commit identities: maintainers with
+local copies of that branch must account for this before further work.
+
+Initial configuration (no branch-protection bypass or administrative
+permissions are ever granted):
+
+1. Create a private GitHub App.
+2. Install it exclusively in this repository.
+3. Grant it Contents and Pull requests write permissions.
+4. Create the `auto-rebase` environment restricted to `main`.
+5. Configure the `PROTOS_AUTO_REBASE_APP_CLIENT_ID` variable.
+6. Configure `PROTOS_AUTO_REBASE_APP_PRIVATE_KEY` as an environment secret.
+7. Set `PROTOS_AUTO_REBASE_ENABLED=true` only when ready to activate.
+
+If GitHub rejects rebasing a PR that modifies workflows because additional
+permissions are required, stop and report it instead of broadening the App's
+permissions.
+
 ## Licensing
 
 Protos is distributed under the Adaptive Public License 1.0 (APL-1.0). See

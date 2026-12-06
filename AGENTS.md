@@ -307,6 +307,13 @@ create or push temporary remote branches. The agent does not itself create
 releases, tags, branches, or pull requests; the ordinary PR branch and Pull
 Request are human-executed operations the agent may hand over as commands.
 
+Narrow exception (GITHUB031): when the repository owner has explicitly enabled
+it, the dedicated `.github/workflows/auto-rebase.yml` workflow may rebase one
+explicitly eligible maintainer Pull Request branch per execution through
+GitHub's native `updatePullRequestBranch` operation guarded by
+`expectedHeadOid`. This exception never covers `main`, manual or agent
+force-pushes, branch-protection bypass, or any other history rewriting.
+
 Commit messages the agent suggests to the human MUST be a single line
 (`<ID>: <summary>`, in English, matching recent history) with no body and no
 trailers, including `Co-Authored-By` or other AI-attribution trailers. The
