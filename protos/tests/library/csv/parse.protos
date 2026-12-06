@@ -16,6 +16,43 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+decimalDigits: Array("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+
+// Decimal spelling of a non-negative Integer.
+decimal: (value) => {
+    text: decimalDigits[value % 10]
+    rest: value.div(10)
+    while(rest > 0) {
+        text = decimalDigits[rest % 10].concat(text)
+        rest = rest.div(10)
+    }
+    text
+}
+
+// Comma-separated row "p0,p1,...", answering its text.
+numberedRow: (prefix, count) => {
+    text: ""
+    index: 0
+    while(index < count) {
+        if(index > 0) { text = text.concat(",") }
+        text = text.concat(prefix, decimal(index))
+        index = index + 1
+    }
+    text
+}
+
 tests: [
     Test("parse basic", () => {
         tool009LegacyCase: () => {
@@ -130,6 +167,132 @@ tests: [
             true
         }
         Assertions.require(tool009LegacyCase())
+    }),
+    Test("parse long and quoted fields", () => {
+        CSV: import("std:csv/csv")
+
+        longPlain: repeat("abcdefgh", 1024)
+        plain: CSV.parse(longPlain.concat(",x"))
+        Assertions.require(plain.size() == 1)
+        Assertions.require(plain[0].size() == 2)
+        Assertions.require(plain[0][0] == longPlain)
+        Assertions.require(plain[0][1] == "x")
+
+        longQuotedContent: repeat("a,b\r\nc", 512)
+        quoted: CSV.parse("\"".concat(longQuotedContent, "\",y"))
+        Assertions.require(quoted[0].size() == 2)
+        Assertions.require(quoted[0][0] == longQuotedContent)
+        Assertions.require(quoted[0][1] == "y")
+
+        noEscapes: CSV.parse("\"plain text\"")
+        Assertions.require(noEscapes[0][0] == "plain text")
+
+        manyQuotes: CSV.parse("\"".concat(repeat("\"\"x", 300), "\""))
+        Assertions.require(manyQuotes[0][0] == repeat("\"x", 300))
+
+        edges: CSV.parse("\"\"\"lead\",\"trail\"\"\",\"\"\"\"\"\",\"\"\"\"")
+        Assertions.require(edges[0].size() == 4)
+        Assertions.require(edges[0][0] == "\"lead")
+        Assertions.require(edges[0][1] == "trail\"")
+        Assertions.require(edges[0][2] == "\"\"")
+        Assertions.require(edges[0][3] == "\"")
+
+        consecutive: CSV.parse(",,,,")
+        Assertions.require(consecutive[0].size() == 5)
+        for(field in consecutive[0]) {
+            Assertions.require(field == "")
+        }
+
+        // Neighbouring ranges in one feed never leak octets into each other.
+        mixed: CSV.parse("ab,\"c,d\",ef,\"\",\"g\"\"h\",i\r\n\"j\",k")
+        Assertions.require(mixed.size() == 2)
+        Assertions.require(mixed[0].size() == 6)
+        Assertions.require(mixed[0][0] == "ab")
+        Assertions.require(mixed[0][1] == "c,d")
+        Assertions.require(mixed[0][2] == "ef")
+        Assertions.require(mixed[0][3] == "")
+        Assertions.require(mixed[0][4] == "g\"h")
+        Assertions.require(mixed[0][5] == "i")
+        Assertions.require(mixed[1].size() == 2)
+        Assertions.require(mixed[1][0] == "j")
+        Assertions.require(mixed[1][1] == "k")
+    }),
+    Test("parse row widths around chunk capacity", () => {
+        CSV: import("std:csv/csv")
+
+        for(width in Array(1, 2, 63, 64, 65, 127, 128, 129)) {
+            table: CSV.parse(numberedRow("f", width))
+            Assertions.require(table.size() == 1)
+            Assertions.require(table[0].size() == width)
+            index: 0
+            for(field in table[0]) {
+                Assertions.require(field == "f".concat(decimal(index)))
+                index = index + 1
+            }
+        }
+
+        varying: CSV.parse(numberedRow("a", 129).concat("\n", numberedRow("b", 2), "\r\n", numberedRow("c", 65), "\r", "z"))
+        Assertions.require(varying.size() == 4)
+        Assertions.require(varying[0].size() == 129)
+        Assertions.require(varying[1].size() == 2)
+        Assertions.require(varying[1][0] == "b0")
+        Assertions.require(varying[1][1] == "b1")
+        Assertions.require(varying[2].size() == 65)
+        Assertions.require(varying[2][64] == "c64")
+        Assertions.require(varying[3].size() == 1)
+        Assertions.require(varying[3][0] == "z")
+
+        document: ""
+        rowIndex: 0
+        while(rowIndex < 300) {
+            document = document.concat(numberedRow("r".concat(decimal(rowIndex), "_"), 70), "\r\n")
+            rowIndex = rowIndex + 1
+        }
+        large: CSV.parse(document)
+        Assertions.require(large.size() == 300)
+        Assertions.require(large[0].size() == 70)
+        Assertions.require(large[0][0] == "r0_0")
+        Assertions.require(large[299].size() == 70)
+        Assertions.require(large[299][69] == "r299_69")
+        Assertions.require(large[150][64] == "r150_64")
+    }),
+    Test("parse unicode and control octets", () => {
+        CSV: import("std:csv/csv")
+
+        widths: CSV.parse("a,é,雪,🙂,\"🙂,𝄞\"")
+        Assertions.require(widths[0].size() == 5)
+        Assertions.require(widths[0][0] == "a")
+        Assertions.require(widths[0][1] == "é")
+        Assertions.require(widths[0][2] == "雪")
+        Assertions.require(widths[0][3] == "🙂")
+        Assertions.require(widths[0][4] == "🙂,𝄞")
+        Assertions.require(widths[0][4].size() == 3)
+
+        combining: CSV.parse("e\u{301},\"e\u{301}\"")
+        Assertions.require(combining[0][0] == "e\u{301}")
+        Assertions.require(combining[0][0].size() == 2)
+        Assertions.require(combining[0][1] == "e\u{301}")
+        Assertions.require((combining[0][0] == "\u{E9}") == false)
+
+        nul: CSV.parse("a\u{0}b,\"\u{0}\"")
+        Assertions.require(nul[0][0] == "a\u{0}b")
+        Assertions.require(nul[0][0].size() == 3)
+        Assertions.require(nul[0][1] == "\u{0}")
+
+        crlfInside: CSV.parse("\"x\r\ny\"\r\nz\r\n")
+        Assertions.require(crlfInside.size() == 2)
+        Assertions.require(crlfInside[0][0] == "x\r\ny")
+        Assertions.require(crlfInside[1][0] == "z")
+    }),
+    Test("parse errors after long prefixes", () => {
+        CSV: import("std:csv/csv")
+
+        prefix: repeat("abcdefgh", 512)
+        Assertions.signals(Error, () => { CSV.parse(prefix.concat("\"")) })
+        Assertions.signals(Error, () => { CSV.parse("ok,row\n".concat(prefix, "\"x")) })
+        Assertions.signals(Error, () => { CSV.parse("\"".concat(prefix, "\"x")) })
+        Assertions.signals(Error, () => { CSV.parse("\"".concat(prefix, "\" ")) })
+        Assertions.signals(Error, () => { CSV.parse("\"".concat(prefix)) })
     }),
     Test("arity domain rejection", () => {
         tool009LegacyCase: () => {
