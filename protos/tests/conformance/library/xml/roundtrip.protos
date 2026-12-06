@@ -47,6 +47,20 @@ tests: [
         elementRoot.children = []; document.prolog = [elementRoot]
         F.error("argument", () => { XML.encode(document) })
         true
+    }),
+    Test("namespaces references CDATA misc and multi-block text round-trip canonically", () => {
+        source: "<?xml version='1.0' standalone='yes'?><!--c😀--><?p d?><n:r xmlns:n='urn:a' xmlns='urn:b' n:a='&amp;\u{feff}' b='&#x1F600;\t'>\u{feff}😀&lt;<![CDATA[<&>]]><!--x--><?q y?><c/>".concat(F.repeat("é😀", 4100), "&#65;</n:r><!--e-->")
+        original: XML.parse(source)
+        canonical: XML.encode(original)
+        copy: XML.parse(canonical)
+        Assertions.require(F.equal(original, copy))
+        Assertions.require(XML.encode(copy) == canonical)
+        Assertions.require(original.root.children.size() == 5)
+        Assertions.require(original.root.children[0].value == "\u{feff}😀<<&>")
+        Assertions.require(original.root.children[4].value == F.repeat("é😀", 4100).concat("A"))
+        Assertions.require(XML.attribute(original.root, "urn:a", "a") == "&\u{feff}")
+        Assertions.require(XML.encode(XML.parse("<n:r xmlns:n='u' n:a='1'>\u{feff}&amp;<![CDATA[]]>😀</n:r>")) == "<n:r xmlns:n=\"u\" n:a=\"1\">\u{feff}&amp;😀</n:r>")
+        true
     })
 ]
 tests.freeze()

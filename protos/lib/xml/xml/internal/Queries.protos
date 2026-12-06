@@ -58,7 +58,7 @@ create: (errors, characters, records) => {
     }
     textContent: (element) => {
         records.element(element)
-        output: Builders.text(); active: IdentityMap()
+        output: Builders.array(); active: IdentityMap()
         active[element] = true
         stack: { node: element; index: 0; next: null }
         while(stack !== null) {
@@ -69,14 +69,14 @@ create: (errors, characters, records) => {
             if(stack === frame) {
                 child: frame.node.children[frame.index]; frame.index = frame.index + 1
                 kind: childKind(child)
-                if(kind == "text") { Builders.append(output, child.value) }
+                if(kind == "text") { Builders.push(output, child.value) }
                 if(kind == "element") {
                     if(active.containsKey(child)) { errors.argument() }
                     active[child] = true; stack = { node: child; index: 0; next: frame }
                 }
             }
         }
-        Builders.string(output)
+        Builders.joinStrings(output)
     }
     result: {}
     result.createSlot("elements", elements); result.createSlot("firstElement", firstElement)

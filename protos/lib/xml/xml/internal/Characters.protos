@@ -14,35 +14,72 @@
 // the specific language governing rights and limitations under the License.
 
 //! XML scalar classes, independent of Protos identifier and locale rules.
-scalar: (character) => {
-    bytes: Encoding.UTF8.encode(character)
-    head: bytes[0]
-    value: head
-    if(head >= 192) { value = head - 192 }
-    if(head >= 224) { value = head - 224 }
-    if(head >= 240) { value = head - 240 }
-    i: 1
-    while(i < bytes.size()) { value = value * 64 + bytes[i] - 128; i = i + 1 }
-    value
+Builders: import("./Builders.protos")
+
+// Octet width of a UTF-8 sequence from its lead octet. Only Bytes produced by
+// Encoding.UTF8.encode of a valid String are traversed; no validation here.
+width: (lead) => {
+    result: 1
+    if(lead >= 192) {
+        if(lead >= 240) {
+            result = 4
+        } else {
+            if(lead >= 224) { result = 3 } else { result = 2 }
+        }
+    }
+    result
+}
+scalarAt: (bytes, offset) => {
+    lead: bytes[offset]
+    result: lead
+    if(lead >= 192) {
+        if(lead >= 240) {
+            result = (lead - 240) * 262144 + (bytes[offset + 1] - 128) * 4096 +
+                (bytes[offset + 2] - 128) * 64 + bytes[offset + 3] - 128
+        } else {
+            if(lead >= 224) {
+                result = (lead - 224) * 4096 + (bytes[offset + 1] - 128) * 64 + bytes[offset + 2] - 128
+            } else {
+                result = (lead - 192) * 64 + bytes[offset + 1] - 128
+            }
+        }
+    }
+    result
 }
 char: (c) => {
-    (c == 9) || (c == 10) || (c == 13) ||
-    ((c >= 32) && (c <= 55295)) || ((c >= 57344) && (c <= 65533)) ||
-    ((c >= 65536) && (c <= 1114111))
+    result: false
+    if(c < 128) {
+        result = (c >= 32) || (c == 9) || (c == 10) || (c == 13)
+    } else {
+        result = (c <= 55295) || ((c >= 57344) && (c <= 65533)) || ((c >= 65536) && (c <= 1114111))
+    }
+    result
 }
 space: (c) => { (c == 32) || (c == 9) || (c == 10) || (c == 13) }
 start: (c) => {
-    (c == 58) || (c == 95) || ((c >= 65) && (c <= 90)) || ((c >= 97) && (c <= 122)) ||
-    ((c >= 192) && (c <= 214)) || ((c >= 216) && (c <= 246)) ||
-    ((c >= 248) && (c <= 767)) || ((c >= 880) && (c <= 893)) ||
-    ((c >= 895) && (c <= 8191)) || ((c >= 8204) && (c <= 8205)) ||
-    ((c >= 8304) && (c <= 8591)) || ((c >= 11264) && (c <= 12271)) ||
-    ((c >= 12289) && (c <= 55295)) || ((c >= 63744) && (c <= 64975)) ||
-    ((c >= 65008) && (c <= 65533)) || ((c >= 65536) && (c <= 983039))
+    result: false
+    if(c < 128) {
+        result = ((c >= 97) && (c <= 122)) || ((c >= 65) && (c <= 90)) || (c == 95) || (c == 58)
+    } else {
+        result = ((c >= 192) && (c <= 214)) || ((c >= 216) && (c <= 246)) ||
+            ((c >= 248) && (c <= 767)) || ((c >= 880) && (c <= 893)) ||
+            ((c >= 895) && (c <= 8191)) || ((c >= 8204) && (c <= 8205)) ||
+            ((c >= 8304) && (c <= 8591)) || ((c >= 11264) && (c <= 12271)) ||
+            ((c >= 12289) && (c <= 55295)) || ((c >= 63744) && (c <= 64975)) ||
+            ((c >= 65008) && (c <= 65533)) || ((c >= 65536) && (c <= 983039))
+    }
+    result
 }
 name: (c) => {
-    start(c) || (c == 45) || (c == 46) || ((c >= 48) && (c <= 57)) ||
-    (c == 183) || ((c >= 768) && (c <= 879)) || ((c >= 8255) && (c <= 8256))
+    result: false
+    if(c < 128) {
+        // Letters, underscore, colon (58), digits (48..57), hyphen and full stop.
+        result = ((c >= 97) && (c <= 122)) || ((c >= 65) && (c <= 90)) || ((c >= 48) && (c <= 58)) ||
+            (c == 95) || (c == 45) || (c == 46)
+    } else {
+        result = start(c) || (c == 183) || ((c >= 768) && (c <= 879)) || ((c >= 8255) && (c <= 8256))
+    }
+    result
 }
 digit: (c, radix) => {
     value: -1
@@ -55,50 +92,75 @@ digit: (c, radix) => {
 ncName: (text) => {
     if(!String.recognizes(text)) { ^false }
     if(text.size() == 0) { ^false }
-    i: 0
-    for(character in text) {
-        c: scalar(character)
-        if((c == 58) || !name(c) || ((i == 0) && !start(c))) { ^false }
-        i = i + 1
+    bytes: Encoding.UTF8.encode(text)
+    limit: bytes.size()
+    first: scalarAt(bytes, 0)
+    valid: (first != 58) && start(first)
+    i: width(bytes[0])
+    while(valid && (i < limit)) {
+        lead: bytes[i]
+        c: lead
+        if(lead < 128) {
+            i = i + 1
+        } else {
+            c = scalarAt(bytes, i)
+            i = i + width(lead)
+        }
+        if((c == 58) || !name(c)) { valid = false }
     }
-    true
+    valid
 }
+// One pass validates both components; only a prefixed name decodes two ranges.
 qName: (text) => {
     if(!String.recognizes(text)) { ^null }
-    prefix: null
-    local: ""
-    left: Encoding.UTF8.encode("\u{feff}")
-    right: Encoding.UTF8.encode("\u{feff}")
-    colon: false
-    for(character in text) {
-        if(character == ":") {
-            if(colon) { ^null }
-            colon = true
-            prefix = Encoding.UTF8.decode(left)
+    bytes: Encoding.UTF8.encode(text)
+    limit: bytes.size()
+    i: 0
+    colon: -1
+    beginning: true
+    valid: true
+    while(valid && (i < limit)) {
+        lead: bytes[i]
+        c: lead
+        if(lead < 128) {
+            i = i + 1
+        } else {
+            c = scalarAt(bytes, i)
+            i = i + width(lead)
         }
-        if(character != ":") {
-            destination: left
-            if(colon) { destination = right }
-            for(octet in Encoding.UTF8.encode(character)) { destination.add(octet) }
+        if(c == 58) {
+            if(beginning || (colon >= 0)) { valid = false }
+            colon = i - 1
+            beginning = true
+        } else {
+            if(beginning) {
+                valid = start(c)
+            } else {
+                valid = name(c)
+            }
+            beginning = false
         }
     }
-    local = Encoding.UTF8.decode(left)
-    if(colon) { local = Encoding.UTF8.decode(right) }
-    if(!ncName(local)) { ^null }
-    if(colon && !ncName(prefix)) { ^null }
-    lexicalPrefix: prefix
+    // An empty name, empty local part or trailing colon leaves a component open.
+    if(!valid || beginning) { ^null }
+    if(colon < 0) { ^{ prefix: null; localName: text } }
+    lexicalPrefix: Builders.decodeRange(bytes, 0, colon)
+    local: Builders.decodeRange(bytes, colon + 1, limit)
     { prefix: lexicalPrefix; localName: local }
 }
 encName: (text) => {
     if(!String.recognizes(text) || (text.size() == 0)) { ^false }
+    bytes: Encoding.UTF8.encode(text)
+    limit: bytes.size()
     i: 0
-    for(character in text) {
-        c: scalar(character)
+    valid: true
+    while(valid && (i < limit)) {
+        c: bytes[i]
         letter: ((c >= 65) && (c <= 90)) || ((c >= 97) && (c <= 122))
-        if(!letter && ((i == 0) || !(((c >= 48) && (c <= 57)) || (c == 46) || (c == 95) || (c == 45)))) { ^false }
+        if((c >= 128) || (!letter && ((i == 0) || !(((c >= 48) && (c <= 57)) || (c == 46) || (c == 95) || (c == 45))))) { valid = false }
         i = i + 1
     }
-    true
+    valid
 }
 reservedTarget: (text) => {
     if(text.size() != 3) { ^false }
