@@ -28,6 +28,7 @@ import importlib.util
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -128,28 +129,159 @@ def section_contracts(context):
     return f"{public} installed public and {private} private repository-source tests"
 
 
+CARRIER_TABLES = (
+    ("xidStartRanges", 1382),
+    ("xidContinueRanges", 1612),
+    ("combiningRanges", 1209),
+    ("decompositionScalars", 2081),
+    ("decompositionOffsets", 2082),
+    ("decompositionData", 3127),
+    ("compositionKeys", 961),
+    ("compositionValues", 961),
+)
+COMPOSITION_KEY_FACTOR = 2097152
+
+
+def carrier_tables(carrier):
+    """Independently reads the eight literal Integer tables of the carrier text."""
+    require('\nversion: "17.0.0"\n' in carrier, "declared Unicode version")
+    names = re.findall(r"^(\w+): \[$", carrier, re.M)
+    require(names == [name for name, _ in CARRIER_TABLES], f"carrier tables: {names}")
+    tables = {}
+    for name, expected in CARRIER_TABLES:
+        matches = re.findall(rf"^{name}: \[\n(.*?)\n\]\n{name}\.freeze\(\)$", carrier, re.M | re.S)
+        require(len(matches) == 1, f"{name}: missing, duplicated or unfrozen literal")
+        require(carrier.count(f"{name}.freeze()") == 1, f"{name}: freeze() count")
+        tokens = [token.strip() for token in matches[0].replace("\n", " ").split(",")]
+        for token in tokens:
+            require(re.fullmatch(r"0|[1-9][0-9]*", token) is not None,
+                    f"{name}: non-decimal or negative element {token!r}")
+        values = [int(token) for token in tokens]
+        require(len(values) == expected, f"{name}: {len(values)} elements, expected {expected}")
+        tables[name] = values
+    return tables
+
+
+def check_carrier_structure(tables):
+    def scalar(value, label):
+        require(
+            0 <= value <= MAX_SCALAR and not 0xD800 <= value <= 0xDFFF,
+            f"{label}: invalid scalar {value}",
+        )
+
+    for name, width in (("xidStartRanges", 2), ("xidContinueRanges", 2), ("combiningRanges", 3)):
+        values = tables[name]
+        require(len(values) % width == 0, f"{name}: width")
+        previous = -1
+        for index in range(0, len(values), width):
+            low, high = values[index], values[index + 1]
+            scalar(low, name)
+            scalar(high, name)
+            require(previous < low <= high, f"{name}: range {index // width} not ascending/disjoint")
+            require(high < 0xD800 or low > 0xDFFF, f"{name}: surrogate range")
+            if width == 3:
+                require(1 <= values[index + 2] <= 254, f"{name}: combining class")
+            previous = high
+    scalars = tables["decompositionScalars"]
+    offsets = tables["decompositionOffsets"]
+    data = tables["decompositionData"]
+    require(len(offsets) == len(scalars) + 1, "decomposition offset count")
+    require(offsets[0] == 0 and offsets[-1] == len(data), "decomposition offset bounds")
+    for index, value in enumerate(scalars):
+        scalar(value, "decompositionScalars")
+        require(index == 0 or scalars[index - 1] < value, "decomposition scalars not ascending")
+        require(offsets[index] < offsets[index + 1], "empty decomposition")
+    for value in data:
+        scalar(value, "decompositionData")
+    keys = tables["compositionKeys"]
+    require(len(keys) == len(tables["compositionValues"]), "composition key/value lengths")
+    for index, key in enumerate(keys):
+        require(index == 0 or keys[index - 1] < key, "composition keys not ascending")
+        scalar(key // COMPOSITION_KEY_FACTOR, "composition first")
+        scalar(key % COMPOSITION_KEY_FACTOR, "composition second")
+    for value in tables["compositionValues"]:
+        scalar(value, "compositionValues")
+
+
+def rebuild_binary(tables):
+    """Independent reconstruction of the original big-endian binary payload."""
+    words = [0x50543137, 17, 0, 0]
+    for name, width in (("xidStartRanges", 2), ("xidContinueRanges", 2), ("combiningRanges", 3)):
+        words.append(len(tables[name]) // width)
+        words.extend(tables[name])
+    scalars = tables["decompositionScalars"]
+    offsets = tables["decompositionOffsets"]
+    data = tables["decompositionData"]
+    words.append(len(scalars))
+    words.append(len(data))
+    for index, composite in enumerate(scalars):
+        words.append(composite)
+        words.append(offsets[index + 1] - offsets[index])
+        words.extend(data[offsets[index]:offsets[index + 1]])
+    keys = tables["compositionKeys"]
+    words.append(len(keys))
+    for key, composed in zip(keys, tables["compositionValues"]):
+        words.extend((key // COMPOSITION_KEY_FACTOR, key % COMPOSITION_KEY_FACTOR, composed))
+    return struct.pack(f">{len(words)}i", *words)
+
+
+def check_corrupt_rejections(generator, binary, tables):
+    def put(payload, offset, value):
+        corrupted = bytearray(payload)
+        struct.pack_into(">i", corrupted, offset, value)
+        return bytes(corrupted)
+
+    xid_start = 20
+    ccc_count = 16 + 4 + len(tables["xidStartRanges"]) * 4 + 4 + len(tables["xidContinueRanges"]) * 4
+    decompositions = ccc_count + 4 + len(tables["combiningRanges"]) * 4
+    compositions = (decompositions + 8 + len(tables["decompositionScalars"]) * 8
+                    + len(tables["decompositionData"]) * 4)
+    first_triple = binary[compositions + 4:compositions + 16]
+    second_triple = binary[compositions + 16:compositions + 28]
+    swapped = (binary[:compositions + 4] + second_triple + first_triple + binary[compositions + 28:])
+    cases = {
+        "wrong magic": put(binary, 0, 0x50543136),
+        "wrong major": put(binary, 4, 16),
+        "truncated": binary[:-4],
+        "truncated mid-word": binary[:-1],
+        "trailing bytes": binary + b"\0\0\0\0",
+        "inverted range": put(binary, xid_start + 4, tables["xidStartRanges"][0] - 1),
+        "negative range count": put(binary, 16, -1),
+        "surrogate scalar": put(binary, xid_start, 0xD800),
+        "out-of-range scalar": put(binary, xid_start, 0x110000),
+        "combining class 0": put(binary, ccc_count + 12, 0),
+        "combining class 255": put(binary, ccc_count + 12, 255),
+        "decomposition length": put(binary, decompositions + 12, 4096),
+        "decomposition entry count": put(binary, decompositions + 4,
+                                         len(tables["decompositionData"]) + 1),
+        "unordered composition": swapped,
+    }
+    for label, payload in cases.items():
+        try:
+            generator.decode_payload(payload)
+        except RuntimeError:
+            continue
+        raise AssertionError(f"corrupt payload accepted: {label}")
+    return len(cases)
+
+
 def section_carrier(context):
     binary = BINARY.read_bytes()
     carrier = exact_text(CARRIER)
-    chunks = re.findall(r'^    "([A-Za-z0-9_-]*)"', carrier, re.M)
-    require(chunks, "no carrier chunks")
-    decoded = bytearray()
-    for index, chunk in enumerate(chunks):
-        piece = base64.urlsafe_b64decode(chunk + "=" * (-len(chunk) % 4))
-        require(base64.urlsafe_b64encode(piece).decode("ascii").rstrip("=") == chunk,
-                f"chunk {index} is not canonical unpadded Base64url")
-        if index < len(chunks) - 1:
-            require(len(piece) == 3072, f"chunk {index} has {len(piece)} bytes")
-        decoded.extend(piece)
-    require(bytes(decoded) == binary, "carrier payload differs from unicode17.bin")
-    require(f"byteCount: {len(binary)}\n" in carrier, "declared byte count")
+    require(f"\nbyteCount: {len(binary)}\n" in carrier, "declared byte count")
+    tables = carrier_tables(carrier)
+    check_carrier_structure(tables)
+    require(rebuild_binary(tables) == binary, "carrier tables do not rebuild unicode17.bin")
     spec = importlib.util.spec_from_file_location("i185_unicode_generator", GENERATOR)
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
     rendered = generator.render_guest_carrier(binary)
     require(rendered == generator.render_guest_carrier(binary), "generator is not deterministic")
     require(rendered == carrier, "committed carrier differs from the generator's rendering")
-    return f"{len(binary)} bytes in {len(chunks)} chunks"
+    rejected = check_corrupt_rejections(generator, binary, tables)
+    elements = sum(len(values) for values in tables.values())
+    return (f"{len(tables)} tables, {elements} elements rebuilding {len(binary)} original bytes; "
+            f"{rejected} corrupt payloads rejected")
 
 
 def section_xid(context):

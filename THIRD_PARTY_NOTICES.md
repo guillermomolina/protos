@@ -6,8 +6,9 @@
 from the Unicode Character Database, Version 17.0.0.
 
 `protos/lib/source/internal/UnicodeData.protos` is a generated guest data
-carrier holding the byte-identical payload of `unicode17.bin`, encoded as
-unpadded Base64url by `tools/generate_unicode17_data.py`. It contains Unicode
+carrier holding literal Integer tables generated deterministically from
+`unicode17.bin` by `tools/generate_unicode17_data.py`, as an exact, reversible
+transformation of that payload. It contains Unicode
 data only and is subject to the same notice below; the Protos Adaptive Public
 License notice does not apply to that generated data.
 

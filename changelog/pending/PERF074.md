@@ -1,0 +1,1 @@
+- Eliminate repeated Unicode table decoding during source library initialization by generating frozen Integer arrays directly from Unicode 17.0.0 data, preserving exact XID and NFC behavior.
