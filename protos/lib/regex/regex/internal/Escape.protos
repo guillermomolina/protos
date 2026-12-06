@@ -13,111 +13,135 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex escape implementation.
 
+Scalars: import("./Scalars.protos")
+width: Scalars.slotValue("width")
+scalarAt: Scalars.slotValue("scalarAt")
+appendByteRange: Scalars.slotValue("appendByteRange")
+newOutput: Scalars.slotValue("newOutput")
+decodeOutput: Scalars.slotValue("decodeOutput")
+
+// ASCII scalars that gain a backslash: every syntax character, space, `#`,
+// `-`, and `&`.
+backslashed: (() => {
+    table: [false]
+    while(table.size() < 128) {
+        table = Array(...table, ...table)
+    }
+    for(octet in [32, 35, 36, 38, 40, 41, 42, 43, 45, 46, 63, 91, 92, 93, 94, 123, 124, 125]) {
+        table[octet] = true
+    }
+    table.freeze()
+    table
+})()
+
+appendAscii: (output, spelling) => {
+    for(octet in Encoding.UTF8.encode(spelling)) {
+        output.add(octet)
+    }
+}
+
+// Appends `\u{HEX}` with uppercase digits and no leading zeros; `scalar` is
+// positive.
+appendHexEscape: (output, scalar) => {
+    output.add(92)
+    output.add(117)
+    output.add(123)
+    power: 1
+    while((power * 16) <= scalar) {
+        power = power * 16
+    }
+    while(power > 0) {
+        digit: scalar.div(power) % 16
+        if(digit < 10) {
+            output.add(48 + digit)
+        } else {
+            output.add(55 + digit)
+        }
+        power = power.div(16)
+    }
+    output.add(125)
+}
+
+// The argument is encoded once and walked by octet offsets: a scalar that
+// needs no escape is copied as its original octets.
 escape: (text) => {
     String.recognizes(text).ifFalse(() => {
         Error().signal()
     })
-    output: Encoding.UTF8.encode("")
-    appendAscii: (spelling) => {
-        for(octet in Encoding.UTF8.encode(spelling)) {
-            output.add(octet)
-        }
-    }
-    appendHexEscape: (scalar) => {
-        digits: "0123456789ABCDEF"
-        hex: ""
-        remaining: scalar
-        while(remaining > 0) {
-            hex = digits[remaining % 16] + hex
-            remaining = remaining.div(16)
-        }
-        appendAscii("\\u{" + hex + "}")
-    }
-    // Multi-byte UTF-8 sequences are collected whole so the scalars that are
-    // Pattern_White_Space can be recognized.
-    pending: Encoding.UTF8.encode("")
-    expected: 0
-    scalar: 0
-    for(octet in Encoding.UTF8.encode(text)) {
-        if(expected == 0) {
-            if(octet < 128) {
-                handled: false
-                if(octet == 9) {
-                    appendAscii("\\t")
-                    handled = true
-                }
-                if(octet == 10) {
-                    appendAscii("\\n")
-                    handled = true
-                }
-                if(octet == 13) {
-                    appendAscii("\\r")
-                    handled = true
-                }
-                if(octet == 12) {
-                    appendAscii("\\f")
-                    handled = true
-                }
-                if(octet == 11) {
-                    appendHexEscape(11)
-                    handled = true
-                }
-                handled.ifFalse(() => {
-                    special: (octet == 32) || (octet == 35) || (octet == 36) || (octet == 38) ||
-                        (octet == 40) || (octet == 41) || (octet == 42) || (octet == 43) ||
-                        (octet == 45) || (octet == 46) || (octet == 63) || (octet == 91) ||
-                        (octet == 92) || (octet == 93) || (octet == 94) || (octet == 123) ||
-                        (octet == 124) || (octet == 125)
-                    if(special) {
-                        output.add(92)
-                    }
-                    output.add(octet)
-                })
+    output: newOutput()
+    bytes: Encoding.UTF8.encode(text)
+    count: bytes.size()
+    offset: 0
+    while(offset < count) {
+        octet: bytes[offset]
+        if(octet < 128) {
+            if(octet == 9) {
+                appendAscii(output, "\\t")
             } else {
-                pending.add(octet)
-                scalar = octet - 192
-                expected = 1
-                if(octet >= 224) {
-                    scalar = octet - 224
-                    expected = 2
-                }
-                if(octet >= 240) {
-                    scalar = octet - 240
-                    expected = 3
-                }
-            }
-        } else {
-            pending.add(octet)
-            scalar = scalar * 64 + (octet - 128)
-            expected = expected - 1
-            if(expected == 0) {
-                if((scalar == 133) || (scalar == 8206) || (scalar == 8207) || (scalar == 8232) ||
-                    (scalar == 8233)) {
-                    appendHexEscape(scalar)
+                if(octet == 10) {
+                    appendAscii(output, "\\n")
                 } else {
-                    for(held in pending) {
-                        output.add(held)
+                    if(octet == 13) {
+                        appendAscii(output, "\\r")
+                    } else {
+                        if(octet == 12) {
+                            appendAscii(output, "\\f")
+                        } else {
+                            if(octet == 11) {
+                                appendHexEscape(output, 11)
+                            } else {
+                                if(backslashed[octet]) {
+                                    output.add(92)
+                                }
+                                output.add(octet)
+                            }
+                        }
                     }
                 }
-                pending = Encoding.UTF8.encode("")
             }
+            offset = offset + 1
+        } else {
+            length: width(octet)
+            scalar: scalarAt(bytes, offset)
+            if((scalar == 133) || (scalar == 8206) || (scalar == 8207) || (scalar == 8232) ||
+                (scalar == 8233)) {
+                appendHexEscape(output, scalar)
+            } else {
+                appendByteRange(output, bytes, offset, offset + length)
+            }
+            offset = offset + length
         }
     }
-    Encoding.UTF8.decode(output)
+    decodeOutput(output)
 }
 
 escapeReplacement: (text) => {
     String.recognizes(text).ifFalse(() => {
         Error().signal()
     })
-    output: Encoding.UTF8.encode("")
-    for(octet in Encoding.UTF8.encode(text)) {
-        if(octet == 36) {
-            output.add(36)
-        }
-        output.add(octet)
+    bytes: Encoding.UTF8.encode(text)
+    count: bytes.size()
+    first: 0
+    while((first < count) && (bytes[first] != 36)) {
+        first = first + 1
     }
-    Encoding.UTF8.decode(output)
+    result: text
+    if(first < count) {
+        output: newOutput()
+        appendByteRange(output, bytes, 0, first)
+        index: first
+        while(index < count) {
+            octet: bytes[index]
+            if(octet == 36) {
+                output.add(36)
+            }
+            output.add(octet)
+            index = index + 1
+        }
+        result = decodeOutput(output)
+    }
+    result
 }

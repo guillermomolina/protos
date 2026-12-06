@@ -37,6 +37,59 @@ stringValue: (source) => {
 }
 
 tests: [
+    Test("ASCII runs and Unicode comment boundaries retain a lossless partition", () => {
+        source: " \tabc_12éZ/*水😀*/...()//e\u{301}😀\r\nlast"
+        result: Lexer.lex(source)
+        Support.checkPartition(source, result)
+        pieces: result.pieces
+        Assertions.require(pieces.size() == 10)
+        Assertions.require((pieces[0].kind == "HORIZONTAL_WHITESPACE") && (pieces[0].rawText == " \t"))
+        Assertions.require((pieces[1].lexeme == "abc_12éZ") && (pieces[1].start == 2) && (pieces[1].end == 10))
+        Assertions.require((pieces[2].kind == "BLOCK_COMMENT") && (pieces[2].rawText == "/*水😀*/"))
+        Assertions.require((pieces[2].start == 10) && (pieces[2].end == 16))
+        Assertions.require((pieces[3].kind == "ELLIPSIS") && (pieces[3].lexeme == "..."))
+        Assertions.require((pieces[6].kind == "LINE_COMMENT") && (pieces[6].rawText == "//e\u{301}😀"))
+        Assertions.require((pieces[7].kind == "NEWLINE") && (pieces[7].rawText == "\r\n") && (pieces[7].lexeme == "\n"))
+        Assertions.require((pieces[8].lexeme == "last") && (pieces[9].kind == "EOF"))
+        exact: Lexer.lex(source, maxPieces: pieces.size())
+        Assertions.require(exact.pieces.size() == pieces.size())
+        Assertions.signals(Lexer.LexerLimitError, () => { Lexer.lex(source, maxPieces: pieces.size() - 1) })
+    }),
+    Test("fixed punctuation and ellipsis preserve spellings at exact piece limits", () => {
+        source: "...(){}[].,:;"
+        spellings: ["...", "(", ")", "{", "}", "[", "]", ".", ",", ":", ";"]
+        result: Lexer.lex(source, maxPieces: spellings.size() + 1)
+        Support.checkPartition(source, result)
+        Assertions.require(kinds(source) == "ELLIPSIS LPAREN RPAREN LBRACE RBRACE LBRACKET RBRACKET DOT COMMA COLON SEMICOLON EOF")
+        index: 0
+        while(index < spellings.size()) {
+            piece: result.pieces[index]
+            Assertions.require((piece.rawText == spellings[index]) && (piece.lexeme == spellings[index]))
+            Assertions.require(piece.escapeSpans.size() == 0)
+            index = index + 1
+        }
+        Assertions.signals(Lexer.LexerLimitError, () => { Lexer.lex(source, maxPieces: spellings.size()) })
+        Assertions.require(kinds("..é....x") == "DOT DOT IDENTIFIER ELLIPSIS DOT IDENTIFIER EOF")
+    }),
+    Test("ASCII quote lookahead preserves supplementary text and escape spans", () => {
+        for(example in [["\"é\"", "é"], ["\"😀\"", "😀"], ["\"\"\"é😀\"\"\"", "é😀"]]) {
+            piece: Support.only(example[0])
+            Assertions.require((piece.kind == "STRING") && (piece.rawText == example[0]) && (piece.lexeme == example[1]))
+        }
+        Assertions.require(kinds("\"\"é") == "STRING IDENTIFIER EOF")
+        escaped: Support.only("\"😀\\n\"")
+        Assertions.require((escaped.lexeme == "😀\n") && (escaped.escapeSpans.size() == 1))
+        Assertions.require((escaped.escapeSpans[0].start == 2) && (escaped.escapeSpans[0].end == 4))
+    }),
+    Test("comment runs retain NUL BOM and supplementary scalars", () => {
+        for(example in [["//\u{0}\u{FEFF}😀", "LINE_COMMENT"], ["/*\u{0}\u{FEFF}😀*/", "BLOCK_COMMENT"]]) {
+            result: Lexer.lex(example[0], maxPieces: 2)
+            Support.checkPartition(example[0], result)
+            Assertions.require((result.pieces[0].kind == example[1]) && (result.pieces[0].rawText == example[0]))
+            Assertions.require((result.pieces[0].end == example[0].size()) && (result.pieces[0].lexeme === null))
+        }
+        null
+    }),
     Test("reserved words are exactly the six reserved spellings", () => {
         require(kinds("this context super true false null") == "THIS CONTEXT SUPER TRUE FALSE NULL EOF")
         require(kinds("This Null _ nullx this_") == "IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER EOF")

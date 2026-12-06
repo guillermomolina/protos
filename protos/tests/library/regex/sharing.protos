@@ -109,5 +109,64 @@ tests: [
             index = index + 1
         }
         null
+    }),
+    Test("concurrent searches with counters and findAll stay independent", () => {
+        pattern: Regex.compile("(a{2,3})b|(?<w>\\w{4})")
+        short: "aab xyzw"
+        long: ""
+        while(long.size() < 600) {
+            long = long + "aaab wxyz "
+        }
+        expectedShort: summary(pattern.findAll(short))
+        expectedLong: summary(pattern.findAll(long))
+        futures: Map()
+        index: 0
+        while(index < 6) {
+            text: short
+            if((index % 2) == 1) {
+                text = long
+            }
+            futures[index] = (() => summary(pattern.findAll(text))).future()
+            index = index + 1
+        }
+        index = 0
+        while(index < 6) {
+            expected: expectedShort
+            if((index % 2) == 1) {
+                expected = expectedLong
+            }
+            Assertions.require(futures[index].value() == expected)
+            index = index + 1
+        }
+    }),
+    Test("reentrant traversal inside a Task keeps separate state", () => {
+        pattern: Regex.compile("\\w+")
+        future: (() => {
+            outer: Array("", "")
+            count: [0]
+            pattern.eachMatch("ab cd", (found) => {
+                inner: pattern.findAll("x y z")
+                Assertions.require(inner.size() == 3)
+                outer[count[0]] = found.group(0)
+                count[0] = count[0] + 1
+            })
+            outer[0] + "|" + outer[1]
+        }).future()
+        Assertions.require(future.value() == "ab|cd")
+    }),
+    Test("Patterns and Matches publish no private execution slots", () => {
+        for(name in Array("accumulators", "sized", "newInput", "Scalars", "selectSpans",
+                "traverseSpans", "newWorkspace", "materializeMatch", "MatcherSource")) {
+            Assertions.require(Regex.hasSlot(name) === false)
+        }
+        pattern: Regex.compile("(a)")
+        found: pattern.search("ba")
+        for(name in Array("program", "run", "newWorkspace", "selectSpans", "traverseSpans", "materializeMatch", "workspace")) {
+            Assertions.require(pattern.hasSlot(name) === false)
+        }
+        for(name in Array("input", "subject", "spans", "workspace", "program")) {
+            Assertions.require(found.hasSlot(name) === false)
+        }
+        Assertions.require(found.group(1) == "a")
     })
 ]

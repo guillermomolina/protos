@@ -19,6 +19,8 @@
 //! LINE_COMMENT, BLOCK_COMMENT and ERROR are tool pieces for lossless source
 //! partitions; they are not grammar tokens.
 
+Builder: import("./ArrayBuilder.protos")
+
 IDENTIFIER: "IDENTIFIER"
 NUMBER: "NUMBER"
 STRING: "STRING"
@@ -109,19 +111,17 @@ symbolicTokens["<<"] = SHIFT_LEFT
 symbolicTokens[">>"] = SHIFT_RIGHT
 symbolicTokens.freeze()
 
-// Structural punctuation, keyed by ASCII scalar. `...` is recognized first.
-structuralTokens: Map()
-structuralTokens[40] = LPAREN
-structuralTokens[41] = RPAREN
-structuralTokens[123] = LBRACE
-structuralTokens[125] = RBRACE
-structuralTokens[91] = LBRACKET
-structuralTokens[93] = RBRACKET
-structuralTokens[46] = DOT
-structuralTokens[44] = COMMA
-structuralTokens[58] = COLON
-structuralTokens[59] = SEMICOLON
-structuralTokens.freeze()
+// Fixed kinds and spellings keyed by ASCII scalar. Ellipsis is recognized first.
+structuralPunctuation: Map()
+for(definition in [["(", LPAREN], [")", RPAREN], ["{", LBRACE], ["}", RBRACE], ["[", LBRACKET],
+        ["]", RBRACKET], [".", DOT], [",", COMMA], [":", COLON], [";", SEMICOLON]]) {
+    structuralPunctuation[Encoding.UTF8.encode(definition[0])[0]] = {
+        kind: definition[1]
+        spelling: definition[0]
+    }.freeze()
+}
+structuralPunctuation.freeze()
+ELLIPSIS_SPELLING: "..."
 
 // The maximal symbolic candidate alphabet: ! $ % & * + - / < = > ? @ \ ^ | ~
 isOperatorCharacter: (scalar) => {
@@ -131,3 +131,22 @@ isOperatorCharacter: (scalar) => {
         (scalar == 64) || (scalar == 92) || (scalar == 94) || (scalar == 124) ||
         (scalar == 126)
 }
+
+isHorizontalWhitespace: (scalar) => {
+    (scalar == 32) || (scalar == 9)
+}
+
+// Membership is derived from the grammar-owned predicates, not a second alphabet.
+asciiTable: (admits) => {
+    table: Builder.sized(128)
+    scalar: 0
+    while(scalar < 128) {
+        table[scalar] = admits(scalar)
+        scalar = scalar + 1
+    }
+    table.freeze()
+    table
+}
+
+horizontalWhitespaceTable: asciiTable(isHorizontalWhitespace)
+operatorCharacterTable: asciiTable(isOperatorCharacter)

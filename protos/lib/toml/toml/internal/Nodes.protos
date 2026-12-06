@@ -63,25 +63,27 @@ boolean: (value) => {
     }
 }
 
-array: (...nodes) => {
-    validateNode: (node) => {
-        kind: node.kind
-        valid: kind === "string"
-        if(kind === "integer") { valid = true }
-        if(kind === "float") { valid = true }
-        if(kind === "boolean") { valid = true }
-        if(kind === "offsetDateTime") { valid = true }
-        if(kind === "localDateTime") { valid = true }
-        if(kind === "localDate") { valid = true }
-        if(kind === "localTime") { valid = true }
-        if(kind === "array") { valid = true }
-        if(kind === "table") { valid = true }
-        valid.ifFalse(() => {
-            Error().signal()
-        })
-        ignoredValue: node.value
-    }
+// Checks only a node's immediate envelope: its kind names one of the ten TOML
+// semantic kinds and it carries a value. Descendants are not inspected.
+validateNode: (node) => {
+    kind: node.kind
+    valid: kind === "string"
+    if(kind === "integer") { valid = true }
+    if(kind === "float") { valid = true }
+    if(kind === "boolean") { valid = true }
+    if(kind === "offsetDateTime") { valid = true }
+    if(kind === "localDateTime") { valid = true }
+    if(kind === "localDate") { valid = true }
+    if(kind === "localTime") { valid = true }
+    if(kind === "array") { valid = true }
+    if(kind === "table") { valid = true }
+    valid.ifFalse(() => {
+        Error().signal()
+    })
+    ignoredValue: node.value
+}
 
+array: (...nodes) => {
     for(node in nodes) {
         validateNode(node)
     }
@@ -93,24 +95,6 @@ array: (...nodes) => {
 }
 
 table: (...nameNodePairs) => {
-    validateNode: (node) => {
-        kind: node.kind
-        valid: kind === "string"
-        if(kind === "integer") { valid = true }
-        if(kind === "float") { valid = true }
-        if(kind === "boolean") { valid = true }
-        if(kind === "offsetDateTime") { valid = true }
-        if(kind === "localDateTime") { valid = true }
-        if(kind === "localDate") { valid = true }
-        if(kind === "localTime") { valid = true }
-        if(kind === "array") { valid = true }
-        if(kind === "table") { valid = true }
-        valid.ifFalse(() => {
-            Error().signal()
-        })
-        ignoredValue: node.value
-    }
-
     result: Map()
     pendingName: null
     expectingName: true

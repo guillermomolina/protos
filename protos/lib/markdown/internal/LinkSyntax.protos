@@ -17,6 +17,7 @@
 Source: import("./Source.protos")
 Characters: import("./Characters.protos")
 Entities: import("./Entities.protos")
+Builders: import("./Builders.protos")
 
 space: (s, start) => {
     i: start
@@ -29,7 +30,8 @@ label: (s, start) => {
     i: start + 1
     nonspace: false
     count: 0
-    while(i < Source.size(s)) {
+    length: Source.size(s)
+    while(i < length) {
         c: Source.at(s, i)
         if(c == 93) {
             if((count == 0) || (nonspace === false)) { ^null }
@@ -50,32 +52,36 @@ label: (s, start) => {
     null
 }
 
-state: () => { { bare: null; angles: null; titleFailures: Map() } }
+// Destination indexes are prepared on first use; title failures are recorded
+// only after a title search fails.
+state: () => { { bare: null; angles: null; titleFailures: null } }
 
 // Integer endpoints are shared by speculative candidates. Parentheses are
 // matched without recursion; no candidate decodes a destination before commit.
 indexDestinations: (s, state) => {
-    pairs: Map()
+    end: Source.size(s)
+    // pairs[i] is the matching closer of an opening parenthesis, or -1.
+    pairs: Builders.sized(end + 2, -1)
     stack: null
+    depth: 0
     i: 0
-    while(i < Source.size(s)) {
+    while(i < end) {
         c: Source.at(s, i)
         escaped: (c == 92) && Characters.escapable(Source.at(s, i + 1))
         if(escaped) { i = i + 2 }
         escaped.ifFalse(() => {
-            if((c <= 32) || (c == 127)) { stack = null }
-            if(c == 40) { stack = { start: i; previous: stack } }
-            if((c == 41) && (stack !== null)) { pairs[stack.start] = i; stack = stack.previous }
+            if((c <= 32) || (c == 127)) { depth = 0 }
+            if(c == 40) {
+                if(stack === null) { stack = Builders.sized(end, 0) }
+                stack[depth] = i
+                depth = depth + 1
+            }
+            if((c == 41) && (depth > 0)) { depth = depth - 1; pairs[stack[depth]] = i }
             i = i + 1
         })
     }
-    bare: Map()
-    angle: Map()
-    end: Source.size(s)
-    bare[end] = end
-    bare[end + 1] = end
-    angle[end] = end
-    angle[end + 1] = end
+    bare: Builders.sized(end + 2, end)
+    angle: Builders.sized(end + 2, end)
     i = end - 1
     while(i >= 0) {
         c: Source.at(s, i)
@@ -85,7 +91,7 @@ indexDestinations: (s, state) => {
         if((c <= 32) || (c == 127) || (c == 41)) { bare[i] = i }
         if(c == 40) {
             bare[i] = -1
-            if(pairs.containsKey(i)) { bare[i] = bare[pairs[i] + 1] }
+            if(pairs[i] >= 0) { bare[i] = bare[pairs[i] + 1] }
         }
         if((c == 10) || (c == 13) || (c == 60) || (c == 62)) { angle[i] = i }
         if(escaped) { bare[i] = bare[i + 2]; angle[i] = angle[i + 2] }
@@ -96,9 +102,13 @@ indexDestinations: (s, state) => {
 }
 
 destination: (s, start, scan) => {
-    if((start < 0) || (start > Source.size(s))) { ^null }
+    length: Source.size(s)
+    if((start < 0) || (start > length)) { ^null }
+    first: Source.at(s, start)
+    // An empty bare destination ends at its own terminator without an index.
+    if((first <= 32) || (first == 127) || (first == 41)) { ^{ subject: Source.slice(s, start, start); end: start } }
     if(scan.bare === null) { indexDestinations(s, scan) }
-    if(Source.at(s, start) == 60) {
+    if(first == 60) {
         end: scan.angles[start + 1]
         if(Source.at(s, end) != 62) { ^null }
         ^{ subject: Source.slice(s, start + 1, end); end: end + 1 }
@@ -114,12 +124,18 @@ title: (s, start, scan) => {
     closer: opener
     if(opener == 40) { closer = 41 }
     i: start + 1
-    if(scan.titleFailures.containsKey(opener)) {
-        failed: scan.titleFailures[opener]
+    failures: scan.titleFailures
+    if((failures !== null) && failures.containsKey(opener)) {
+        failed: failures[opener]
         if((i >= failed.begin) && (i < failed.end)) { ^null }
     }
-    fail: (end) => { scan.titleFailures[opener] = { begin: start + 1; end: end }; null }
-    while(i < Source.size(s)) {
+    fail: (end) => {
+        if(scan.titleFailures === null) { scan.titleFailures = Map() }
+        scan.titleFailures[opener] = { begin: start + 1; end: end }
+        null
+    }
+    length: Source.size(s)
+    while(i < length) {
         c: Source.at(s, i)
         if(c == closer) { ^{ subject: Source.slice(s, start + 1, i); end: i + 1 } }
         if((opener == 40) && (c == 40)) { ^fail(i) }
@@ -151,10 +167,10 @@ inline: (s, start, scan) => {
     { destinationRange: dest.subject; titleRange: caption; end: i + 1 }
 }
 
-commit: (candidate) => {
-    destination: Entities.decode(candidate.destinationRange)
+commit: (candidate, names: null) => {
+    destination: Entities.decode(candidate.destinationRange, names)
     title: null
-    if(candidate.titleRange !== null) { title = Entities.decode(candidate.titleRange) }
+    if(candidate.titleRange !== null) { title = Entities.decode(candidate.titleRange, names) }
     cost: destination.size()
     if(title !== null) { cost = cost + title.size() }
     { destination: destination; title: title; textSize: cost; end: candidate.end }

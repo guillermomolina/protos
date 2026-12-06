@@ -213,6 +213,155 @@ tests: [
         Assertions.require(encoded.size() == 419)
         Assertions.require(parsed.value["time"].value.fraction.coefficient == 7)
         Assertions.require(parsed.value["time"].value.fraction.digits == 400)
+    }),
+    Test("encode canonical Integer spellings across nine-digit blocks", () => {
+        TOML: import("std:toml/toml")
+
+        encoded: TOML.encode(
+            TOML.table(
+                "zero", TOML.integer(0),
+                "negative", TOML.integer(-42),
+                "min64", TOML.integer(0 - 9223372036854775808),
+                "max64", TOML.integer(9223372036854775807),
+                "billion", TOML.integer(1000000000),
+                "belowBillion", TOML.integer(999999999),
+                "interiorZeros", TOML.integer(1000000000000000000000000000001),
+                "shortFirstBlock", TOML.integer(-123456789012345678901),
+                "huge", TOML.integer(123456789012345678901234567890123456789012345678901234567890)
+            )
+        )
+
+        Assertions.require(
+            encoded ==
+                "\"zero\" = 0\n" +
+                "\"negative\" = -42\n" +
+                "\"min64\" = -9223372036854775808\n" +
+                "\"max64\" = 9223372036854775807\n" +
+                "\"billion\" = 1000000000\n" +
+                "\"belowBillion\" = 999999999\n" +
+                "\"interiorZeros\" = 1000000000000000000000000000001\n" +
+                "\"shortFirstBlock\" = -123456789012345678901\n" +
+                "\"huge\" = 123456789012345678901234567890123456789012345678901234567890\n"
+        )
+    }),
+    Test("encode temporal padding and long fractions", () => {
+        TOML: import("std:toml/toml")
+
+        encoded: TOML.encode(
+            TOML.table(
+                "date", TOML.localDate(5, 3, 7),
+                "time", TOML.localTime(1, 2, 3, 42, 7),
+                "offset", TOML.offsetDateTime(10, 1, 2, 3, 4, 5, 0, 0, -61),
+                "east", TOML.offsetDateTime(9999, 12, 31, 23, 59, 60, 9, 1, 1439),
+                "local", TOML.localDateTime(2024, 2, 29, 0, 0, 0, 0, 3),
+                "long", TOML.localTime(0, 0, 0, 123456789012345678901234567890, 40)
+            )
+        )
+
+        Assertions.require(
+            encoded ==
+                "\"date\" = 0005-03-07\n" +
+                "\"time\" = 01:02:03.0000042\n" +
+                "\"offset\" = 0010-01-02T03:04:05-01:01\n" +
+                "\"east\" = 9999-12-31T23:59:60.9+23:59\n" +
+                "\"local\" = 2024-02-29T00:00:00.000\n" +
+                "\"long\" = 00:00:00.0000000000123456789012345678901234567890\n"
+        )
+    }),
+    Test("encode documents with hundreds of entries and large arrays and tables", () => {
+        TOML: import("std:toml/toml")
+
+        root: TOML.table()
+        expected: ""
+        name: ""
+        count: 0
+        while(count < 300) {
+            name = name + "k"
+            root.value[name] = TOML.integer(1)
+            expected = expected + "\"" + name + "\" = 1\n"
+            count = count + 1
+        }
+
+        items: Array()
+        itemsText: ""
+        nested: TOML.table()
+        nestedText: ""
+        tableName: ""
+        count = 0
+        while(count < 200) {
+            items = Array(...items, TOML.integer(7))
+            if(count > 0) {
+                itemsText = itemsText + ", "
+                nestedText = nestedText + ", "
+            }
+            itemsText = itemsText + "7"
+            tableName = tableName + "t"
+            nested.value[tableName] = TOML.boolean(count == 0)
+            if(count == 0) {
+                nestedText = nestedText + "\"" + tableName + "\" = true"
+            } else {
+                nestedText = nestedText + "\"" + tableName + "\" = false"
+            }
+            count = count + 1
+        }
+        root.value["items"] = TOML.array(...items)
+        root.value["nested"] = nested
+        expected = expected + "\"items\" = [" + itemsText + "]\n"
+        expected = expected + "\"nested\" = {" + nestedText + "}\n"
+
+        encoded: TOML.encode(root)
+        parsed: TOML.parse(encoded)
+
+        Assertions.require(encoded == expected)
+        Assertions.require(parsed.value.size() == 302)
+        Assertions.require(parsed.value["items"].value.size() == 200)
+        Assertions.require(parsed.value["nested"].value.size() == 200)
+    }),
+    Test("encode shortest round-trip Floats at binary64 and spelling boundaries", () => {
+        TOML: import("std:toml/toml")
+
+        cases: [
+            ["0.0", "0.0"],
+            ["-0.0", "-0.0"],
+            ["inf", "inf"],
+            ["-inf", "-inf"],
+            ["nan", "nan"],
+            ["5e-324", "5e-324"],
+            ["2.225073858507201e-308", "2.225073858507201e-308"],
+            ["2.2250738585072014e-308", "2.2250738585072014e-308"],
+            ["1.7976931348623157e308", "1.7976931348623157e308"],
+            ["-1.7976931348623157e308", "-1.7976931348623157e308"],
+            ["1024.0", "1024.0"],
+            ["0.25", "0.25"],
+            ["0.0009765625", "9.765625e-4"],
+            ["9007199254740992.0", "9007199254740992.0"],
+            ["9007199254740993.0", "9007199254740992.0"],
+            ["1e23", "1e23"],
+            ["0.30000000000000004", "0.30000000000000004"],
+            ["0.01", "0.01"],
+            ["0.001", "1e-3"],
+            ["100.0", "1e2"],
+            ["123.0", "123.0"],
+            ["1200.0", "1.2e3"],
+            ["1e300", "1e300"],
+            ["-1.5e-300", "-1.5e-300"]
+        ]
+
+        cases.each((pair) => {
+            original: TOML.parse("x = " + pair[0] + "\n").value["x"]
+            encoded: TOML.encode(TOML.table("x", original))
+            Assertions.require(encoded == "\"x\" = " + pair[1] + "\n")
+
+            reparsed: TOML.parse(encoded).value["x"].value
+            value: original.value
+            if(value == value) {
+                Assertions.require(reparsed == value)
+                Assertions.require((1.0 / reparsed) == (1.0 / value))
+            } else {
+                Assertions.require((reparsed == reparsed) === false)
+            }
+        })
+        null
     })
 ]
 tests.freeze()

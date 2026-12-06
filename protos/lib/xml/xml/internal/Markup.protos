@@ -16,6 +16,17 @@
 //! Persistent lexical states retain bounded tokens, never complete input feeds.
 Builders: import("./Builders.protos")
 create: (errors, characters, limits, references, records) => {
+    // Fixed ASCII sequences, prepared once and compared octet by scalar.
+    commentOpen: Encoding.UTF8.encode("<!--")
+    cdataOpen: Encoding.UTF8.encode("<![CDATA[")
+    doctypeOpen: Encoding.UTF8.encode("<!DOCTYPE")
+    versionWord: Encoding.UTF8.encode("version")
+    encodingWord: Encoding.UTF8.encode("encoding")
+    standaloneWord: Encoding.UTF8.encode("standalone")
+    yesWord: Encoding.UTF8.encode("yes")
+    noWord: Encoding.UTF8.encode("no")
+    // A candidate stays possible while its next octet matches the next scalar.
+    advance: (live, candidate, matched, c) => { live && (matched < candidate.size()) && (candidate[matched] == c) }
     {
         lexer: (bounds, deliver, text, beginCDATA) => {
             state: "idle"
@@ -31,7 +42,10 @@ create: (errors, characters, limits, references, records) => {
             attributes: null
             quote: 0
             reference: null
-            probe: ""
+            matched: 0
+            commentLive: false
+            cdataLive: false
+            doctypeLive: false
             pending: 0
             target: null
             separator: false
@@ -39,11 +53,12 @@ create: (errors, characters, limits, references, records) => {
             closing: false
             declarationStage: 0
             declarationField: null
+            fieldWord: null
             fieldIndex: 0
             fieldLength: 0
             fieldBuffer: null
             supportedVersion: true
-            standaloneWord: null
+            standaloneValue: null
             declaredEncoding: null
             declaredStandalone: null
             startName: (c, position) => {
@@ -70,37 +85,44 @@ create: (errors, characters, limits, references, records) => {
             }
             endTag: (empty, position) => {
                 // QName and duplicate admission belongs to a completed lexical tag.
-                if(characters.qName(tagName) === null) { errors.namespace(opening) }
+                elementParts: characters.qName(tagName)
+                if(elementParts === null) { errors.namespace(opening) }
                 state = "idle"
                 if(closing) { deliver({ kind: "close"; lexical: tagName }, opening, position) }
                 if(!closing) {
-                    ordinary: Builders.array(); bindings: Builders.array(); seen: Map()
+                    ordinary: Builders.array(); bindings: Builders.array(); seen: null
                     for(attribute in Builders.finish(attributes)) {
                         spelling: attribute.lexical
-                        parts: characters.qName(spelling)
-                        if(parts === null) { errors.namespace(opening) }
+                        attributeParts: characters.qName(spelling)
+                        if(attributeParts === null) { errors.namespace(opening) }
+                        if(seen === null) { seen = Map() }
                         if(seen.containsKey(spelling)) { errors.namespace(opening) }
                         seen[spelling] = true
-                        if((spelling == "xmlns") || (parts.prefix == "xmlns")) {
-                            prefix: parts.localName
-                            if(spelling == "xmlns") { prefix = null }
+                        defaultBinding: (attributeParts.prefix === null) && (attributeParts.localName == "xmlns")
+                        declaration: defaultBinding || (attributeParts.prefix == "xmlns")
+                        if(declaration) {
+                            prefix: attributeParts.localName
+                            if(defaultBinding) { prefix = null }
                             uri: attribute.value
                             if(uri.size() == 0) { uri = null }
                             Builders.push(bindings, records.makeNamespace(prefix, uri))
                         }
-                        if((spelling != "xmlns") && (parts.prefix != "xmlns")) { Builders.push(ordinary, attribute) }
+                        if(!declaration) {
+                            content: attribute.value
+                            Builders.push(ordinary, { lexical: spelling; parts: attributeParts; value: content })
+                        }
                     }
                     ordinaryAttributes: Builders.finish(ordinary)
                     namespaceBindings: Builders.finish(bindings); isEmpty: empty
-                    deliver({ kind: "open"; lexical: tagName; attributes: ordinaryAttributes; namespaceDeclarations: namespaceBindings; empty: isEmpty }, opening, position)
+                    deliver({ kind: "open"; lexical: tagName; parts: elementParts; attributes: ordinaryAttributes; namespaceDeclarations: namespaceBindings; empty: isEmpty }, opening, position)
                 }
                 buffer = null; nameBuffer = null; attributeValue = null; attributes = null
             }
             startDeclarationField: (c) => {
                 declarationField = null
-                if((declarationStage == 0) && (c == 118)) { declarationField = "version" }
-                if((declarationStage == 1) && (c == 101)) { declarationField = "encoding" }
-                if(((declarationStage == 1) || (declarationStage == 2)) && (c == 115)) { declarationField = "standalone" }
+                if((declarationStage == 0) && (c == 118)) { declarationField = "version"; fieldWord = versionWord }
+                if((declarationStage == 1) && (c == 101)) { declarationField = "encoding"; fieldWord = encodingWord }
+                if(((declarationStage == 1) || (declarationStage == 2)) && (c == 115)) { declarationField = "standalone"; fieldWord = standaloneWord }
                 if(declarationField === null) { errors.syntax(opening) }
                 fieldIndex = 1; state = "declarationField"
             }
@@ -115,10 +137,10 @@ create: (errors, characters, limits, references, records) => {
                     declaredEncoding = Builders.string(fieldBuffer); declarationStage = 2
                 }
                 if(declarationField == "standalone") {
-                    if((standaloneWord === null) || (fieldLength != standaloneWord.size())) { errors.syntax(opening) }
-                    declaredStandalone = standaloneWord == "yes"; declarationStage = 3
+                    if((standaloneValue === null) || (fieldLength != standaloneValue.size())) { errors.syntax(opening) }
+                    declaredStandalone = standaloneValue === yesWord; declarationStage = 3
                 }
-                fieldBuffer = null; declarationField = null; state = "declarationAfterValue"
+                fieldBuffer = null; declarationField = null; fieldWord = null; state = "declarationAfterValue"
             }
             endPI: (position) => {
                 event: records.makePI(target, Builders.string(buffer))
@@ -165,7 +187,10 @@ create: (errors, characters, limits, references, records) => {
                     if(!handled && (state == "lt")) {
                         handled = true; closing = false
                         if(c == 47) { closing = true; state = "closeFirst" }
-                        if(c == 33) { probe = "<!"; state = "bang" }
+                        if(c == 33) {
+                            matched = 2; commentLive = true; cdataLive = true; doctypeLive = true
+                            state = "bang"
+                        }
                         if(c == 63) { state = "piFirst"; buffer = Builders.text(); separator = false; question = false }
                         if((c != 47) && (c != 33) && (c != 63)) {
                             startName(c, position); state = "tagName"
@@ -177,20 +202,19 @@ create: (errors, characters, limits, references, records) => {
                     }
                     if(!handled && (state == "bang")) {
                         handled = true
-                        output: Builders.text(); Builders.scalar(output, c); probe = probe.concat(Builders.string(output))
-                        if(probe == "<!DOCTYPE") { errors.unsupported(opening) }
-                        if(probe == "<!--") { state = "comment"; buffer = Builders.text(); pending = 0 }
-                        if(probe == "<![CDATA[") { beginCDATA(opening); state = "cdata"; pending = 0 }
-                        if((probe != "<!--") && (probe != "<![CDATA[")) {
-                            expected: false
-                            for(candidate in ["<!--", "<![CDATA[", "<!DOCTYPE"]) {
-                                if(probe.size() <= candidate.size()) {
-                                    match: true; i: 0
-                                    while(i < probe.size()) { if(probe[i] != candidate[i]) { match = false }; i = i + 1 }
-                                    if(match) { expected = true }
-                                }
+                        commentLive = advance(commentLive, commentOpen, matched, c)
+                        cdataLive = advance(cdataLive, cdataOpen, matched, c)
+                        doctypeLive = advance(doctypeLive, doctypeOpen, matched, c)
+                        matched = matched + 1
+                        if(doctypeLive && (matched == doctypeOpen.size())) { errors.unsupported(opening) }
+                        if(commentLive && (matched == commentOpen.size())) {
+                            state = "comment"; buffer = Builders.text(); pending = 0
+                        } else {
+                            if(cdataLive && (matched == cdataOpen.size())) {
+                                beginCDATA(opening); state = "cdata"; pending = 0
+                            } else {
+                                if(!commentLive && !cdataLive && !doctypeLive) { errors.syntax(opening) }
                             }
-                            if(!expected) { errors.syntax(opening) }
                         }
                     }
                     if(!handled && (state == "comment")) {
@@ -204,7 +228,7 @@ create: (errors, characters, limits, references, records) => {
                         if(!ending) {
                             if(c == 45) { pending = pending + 1 }
                             if(c != 45) {
-                                if(pending == 1) { Builders.append(buffer, "-"); pending = 0 }
+                                if(pending == 1) { Builders.scalar(buffer, 45); pending = 0 }
                                 Builders.scalar(buffer, c)
                             }
                         }
@@ -250,9 +274,9 @@ create: (errors, characters, limits, references, records) => {
                     }
                     if(!handled && (state == "declarationField")) {
                         handled = true
-                        continuing: fieldIndex < declarationField.size()
+                        continuing: fieldIndex < fieldWord.size()
                         if(continuing) {
-                            if(c != characters.scalar(declarationField[fieldIndex])) { errors.syntax(opening) }
+                            if(c != fieldWord[fieldIndex]) { errors.syntax(opening) }
                             fieldIndex = fieldIndex + 1
                         }
                         if(!continuing) {
@@ -274,7 +298,7 @@ create: (errors, characters, limits, references, records) => {
                         handled = true
                         if(!characters.space(c)) {
                             if((c != 34) && (c != 39)) { errors.syntax(opening) }
-                            quote = c; fieldLength = 0; supportedVersion = true; standaloneWord = null
+                            quote = c; fieldLength = 0; supportedVersion = true; standaloneValue = null
                             if(declarationField == "encoding") { fieldBuffer = Builders.text() }
                             state = "declarationValue"
                         }
@@ -299,11 +323,11 @@ create: (errors, characters, limits, references, records) => {
                             }
                             if(declarationField == "standalone") {
                                 if(fieldLength == 0) {
-                                    if(c == 121) { standaloneWord = "yes" }
-                                    if(c == 110) { standaloneWord = "no" }
+                                    if(c == 121) { standaloneValue = yesWord }
+                                    if(c == 110) { standaloneValue = noWord }
                                 }
-                                if((standaloneWord === null) || (fieldLength >= standaloneWord.size())) { errors.syntax(opening) }
-                                if(c != characters.scalar(standaloneWord[fieldLength])) { errors.syntax(opening) }
+                                if((standaloneValue === null) || (fieldLength >= standaloneValue.size())) { errors.syntax(opening) }
+                                if(c != standaloneValue[fieldLength]) { errors.syntax(opening) }
                             }
                             fieldLength = fieldLength + 1
                         }
@@ -328,7 +352,7 @@ create: (errors, characters, limits, references, records) => {
                         ending: question && (c == 62)
                         if(ending) { endPI(position) }
                         if(!ending) {
-                            if(question) { Builders.append(buffer, "?"); question = false; separator = false }
+                            if(question) { Builders.scalar(buffer, 63); question = false; separator = false }
                             if(c == 63) { question = true }
                             if(c != 63) {
                                 if(!(separator && characters.space(c))) {

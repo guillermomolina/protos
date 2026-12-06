@@ -13,446 +13,249 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Private TOML valueparser implementation.
+//! Private TOML value recognition over a cursor { source; index; last }.
+//!
+//! Nested arrays and inline tables are recognized iteratively with explicit
+//! frames, so source nesting depth never becomes call depth.
 
-StringParser: import("./StringParser.protos")
+Builders: import("./Builders.protos")
+Utf8: import("./Utf8.protos")
 NumericParser: import("./NumericParser.protos")
 TemporalParser: import("./TemporalParser.protos")
 
-create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime) => {
-    syntaxValue: (text) => {
-        String.recognizes(text).ifFalse(() => {
-            Error().signal()
-        })
-        source: Encoding.UTF8.encode(text)
-        index: 0
-        length: source.size()
+trueOctets: Encoding.UTF8.encode("true")
+trueOctets.freeze()
+falseOctets: Encoding.UTF8.encode("false")
+falseOctets.freeze()
 
-        peek: () => {
-            result: -1
-            if(index < length) {
-                result = source[index]
-            }
-            result
+create: (toml11, strings, recognizeKeyPath, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime) => {
+    parseBasicString: strings.slotValue("parseBasicString")
+    parseLiteralString: strings.slotValue("parseLiteralString")
+    temporal: TemporalParser.create(toml11, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime)
+    temporalFromToken: temporal.slotValue("temporalFromToken")
+
+    isSpace: (octet) => {
+        (octet == 32) || (octet == 9)
+    }
+
+    isNewlineStart: (octet) => {
+        (octet == 10) || (octet == 13)
+    }
+
+    peek: (cursor) => {
+        result: -1
+        if(cursor.index < cursor.last) {
+            result = cursor.source[cursor.index]
         }
+        result
+    }
 
-        take: () => {
-            if(index >= length) {
+    take: (cursor) => {
+        index: cursor.index
+        if(index >= cursor.last) {
+            fail()
+        }
+        cursor.index = index + 1
+        cursor.source[index]
+    }
+
+    consumeNewline: (cursor) => {
+        octet: take(cursor)
+        if(octet == 13) {
+            (peek(cursor) == 10).ifFalse(() => {
                 fail()
-            }
-            result: source[index]
-            index = index + 1
-            result
+            })
+            cursor.index = cursor.index + 1
+        } else {
+            (octet == 10).ifFalse(() => {
+                fail()
+            })
         }
+    }
 
-        isSpace: (octet) => {
-            result: octet == 32
-            if(octet == 9) {
-                result = true
-            }
-            result
+    skipSpaces: (cursor) => {
+        source: cursor.source
+        last: cursor.last
+        position: cursor.index
+        while((position < last) && isSpace(source[position])) {
+            position = position + 1
         }
+        cursor.index = position
+    }
 
-        isNewlineStart: (octet) => {
-            result: octet == 10
-            if(octet == 13) {
-                result = true
-            }
-            result
-        }
-
-        consumeNewline: () => {
-            octet: take()
-            valid: octet == 10
-            if(octet == 13) {
-                valid = true
-                (peek() == 10).ifFalse(() => {
+    // Consumes a comment body up to, but excluding, its line break.
+    skipComment: (cursor) => {
+        source: cursor.source
+        last: cursor.last
+        position: cursor.index
+        scanning: true
+        while(scanning && (position < last)) {
+            octet: source[position]
+            if(isNewlineStart(octet)) {
+                scanning = false
+            } else {
+                if(((octet < 32) && (octet != 9)) || (octet == 127)) {
                     fail()
-                })
-                take()
-            }
-            valid.ifFalse(() => {
-                fail()
-            })
-        }
-
-        skipSpaces: () => {
-            scanning: true
-            while(scanning && (index < length)) {
-                whitespace: isSpace(source[index])
-                if(whitespace) {
-                    index = index + 1
                 }
-                whitespace.ifFalse(() => {
-                    scanning = false
-                })
+                position = position + 1
             }
         }
+        cursor.index = position
+    }
 
-        skipComment: () => {
-            scanning: true
-            while(scanning && (index < length)) {
-                octet: source[index]
-                newline: isNewlineStart(octet)
-                if(newline) {
-                    scanning = false
-                }
-                newline.ifFalse(() => {
-                    invalidControl: octet < 32
-                    if(octet == 127) {
-                        invalidControl = true
-                    }
-                    if(octet == 9) {
-                        invalidControl = false
-                    }
-                    if(invalidControl) {
-                        fail()
-                    }
-                    index = index + 1
-                })
-            }
-        }
-
-        skipArrayTrivia: () => {
-            progressed: true
-            while(progressed) {
-                progressed = false
-                if(index < length) {
-                    octet: source[index]
-                    if(isSpace(octet)) {
-                        index = index + 1
-                        progressed = true
-                    }
-                    if(isNewlineStart(octet)) {
-                        consumeNewline()
-                        progressed = true
-                    }
+    // Consumes spaces, tabs, line breaks, and comments up to the next
+    // significant octet; delimiters are never consumed.
+    skipArrayTrivia: (cursor) => {
+        scanning: true
+        while(scanning && (cursor.index < cursor.last)) {
+            octet: cursor.source[cursor.index]
+            if(isSpace(octet)) {
+                skipSpaces(cursor)
+            } else {
+                if(isNewlineStart(octet)) {
+                    consumeNewline(cursor)
+                } else {
                     if(octet == 35) {
-                        index = index + 1
-                        skipComment()
-                        progressed = true
+                        cursor.index = cursor.index + 1
+                        skipComment(cursor)
+                    } else {
+                        scanning = false
                     }
                 }
             }
         }
+    }
 
-        strings: StringParser.create(
-            source, length, peek, take, isSpace, isNewlineStart, consumeNewline, toml11,
-            () => index, (value) => { index = value }
-        )
-        hexDigit: strings.slotValue("hexDigit")
-        appendScalarUtf8: strings.slotValue("appendScalarUtf8")
-        parseUnicodeEscape: strings.slotValue("parseUnicodeEscape")
-        parseBasicString: strings.slotValue("parseBasicString")
-        parseLiteralString: strings.slotValue("parseLiteralString")
-        numbers: NumericParser.create(hexDigit)
-        decimalDigit: numbers.slotValue("decimalDigit")
-        radixDigit: numbers.slotValue("radixDigit")
-        integerFromToken: numbers.slotValue("integerFromToken")
-        powerOfTen: numbers.slotValue("powerOfTen")
-        floatFromToken: numbers.slotValue("floatFromToken")
-        temporal: TemporalParser.create(decimalDigit, toml11, publicLocalDate, publicLocalTime, publicLocalDateTime, publicOffsetDateTime)
-        twoDigitsAt: temporal.slotValue("twoDigitsAt")
-        fourDigitsAt: temporal.slotValue("fourDigitsAt")
-        timeAt: temporal.slotValue("timeAt")
-        temporalFromToken: temporal.slotValue("temporalFromToken")
-
-        // TOML 1.0 inline tables are single-line, so only spaces and tabs may
-        // separate their tokens; TOML 1.1 also admits newlines and comments.
-        skipInlineTableTrivia: () => {
-            if(toml11) {
-                skipArrayTrivia()
-            }
-            toml11.ifFalse(() => {
-                skipSpaces()
-            })
+    // TOML 1.0 inline tables are single-line, so only spaces and tabs may
+    // separate their tokens; TOML 1.1 also admits newlines and comments.
+    skipInlineTableTrivia: (cursor) => {
+        if(toml11) {
+            skipArrayTrivia(cursor)
+        } else {
+            skipSpaces(cursor)
         }
+    }
 
-        isBareKeyOctet: (octet) => {
-            result: false
-            if(octet >= 48) {
-                if(octet <= 57) { result = true }
-            }
-            if(octet >= 65) {
-                if(octet <= 90) { result = true }
-            }
-            if(octet >= 97) {
-                if(octet <= 122) { result = true }
-            }
-            if(octet == 95) { result = true }
-            if(octet == 45) { result = true }
-            result
-        }
+    // Only a table created by an earlier dotted key of the same inline
+    // table may be extended; an inline-table value is already complete.
+    putPath: (map, parts, dottedTables, valueNode) => {
+        current: map
+        position: 0
+        count: parts.size()
 
-        parseKeyPart: () => {
-            skipSpaces()
-            first: peek()
-            result: null
+        while(position < count) {
+            name: parts[position]
+            present: current.containsKey(name)
 
-            if(first == 34) {
-                result = parseBasicString(false)
-            }
-            if(first == 39) {
-                result = parseLiteralString(false)
-            }
-
-            (first == 34).ifFalse(() => {
-                (first == 39).ifFalse(() => {
-                    buffer: Encoding.UTF8.encode("")
-
-                    gathering: true
-                    while(gathering && (index < length)) {
-                        octet: source[index]
-                        bare: isBareKeyOctet(octet)
-                        if(bare) {
-                            buffer.add(octet)
-                            index = index + 1
-                        }
-                        bare.ifFalse(() => {
-                            gathering = false
-                        })
-                    }
-                    if(buffer.size() == 0) {
-                        fail()
-                    }
-                    result = Encoding.UTF8.decode(buffer)
-                })
-            })
-
-            result
-        }
-
-        parseKeyPath: () => {
-            chunks: Map()
-            maxLevel: -1
-
-            appendPart: (part) => {
-                chunk: Array(part)
-                level: 0
-                carrying: true
-
-                while(carrying) {
-                    present: chunks.containsKey(level)
-                    if(present) {
-                        left: chunks[level]
-                        chunks.remove(level)
-                        chunk = Array(...left, ...chunk)
-                        level = level + 1
-                    }
-                    present.ifFalse(() => {
-                        chunks[level] = chunk
-                        if(level > maxLevel) {
-                            maxLevel = level
-                        }
-                        carrying = false
-                    })
-                }
-            }
-
-            appendPart(parseKeyPart())
-            more: true
-
-            while(more) {
-                skipSpaces()
-                hasDot: peek() == 46
-                if(hasDot) {
-                    index = index + 1
-                    appendPart(parseKeyPart())
-                }
-                hasDot.ifFalse(() => {
-                    more = false
-                })
-            }
-
-            parts: Array()
-            level: maxLevel
-            while(level >= 0) {
-                if(chunks.containsKey(level)) {
-                    parts = Array(...parts, ...chunks[level])
-                }
-                level = level - 1
-            }
-            parts
-        }
-
-        // Only a table created by an earlier dotted key of the same inline
-        // table may be extended; an inline-table value is already complete.
-        putPath: (map, parts, dottedTables, valueNode) => {
-            current: map
-            position: 0
-
-            while(position < parts.size()) {
-                name: parts[position]
-                last: position == parts.size() - 1
-
-                if(last) {
-                    if(current.containsKey(name)) {
-                        fail()
-                    }
-                    current[name] = valueNode
-                    position = parts.size()
-                }
-
-                last.ifFalse(() => {
-                    child: null
-                    if(current.containsKey(name)) {
-                        child = current[name]
-                        (child.kind == "table").ifFalse(() => {
-                            fail()
-                        })
-                        dottedTables.containsKey(child).ifFalse(() => {
-                            fail()
-                        })
-                    }
-                    current.containsKey(name).ifFalse(() => {
-                        child = syntaxNode("table", Map())
-                        current[name] = child
-                        dottedTables[child] = true
-                    })
-                    current = child.value
-                    position = position + 1
-                })
-            }
-        }
-
-        carryFrameChunk: (frame, initialChunk, initialLevel) => {
-            chunk: initialChunk
-            level: initialLevel
-            carrying: true
-            while(carrying) {
-                present: frame.chunks.containsKey(level)
+            if(position == count - 1) {
                 if(present) {
-                    left: frame.chunks[level]
-                    frame.chunks.remove(level)
-                    chunk = Array(...left, ...chunk)
-                    level = level + 1
+                    fail()
                 }
-                present.ifFalse(() => {
-                    frame.chunks[level] = chunk
-                    if(level > frame.maxLevel) {
-                        frame.maxLevel = level
-                    }
-                    carrying = false
-                })
-            }
-        }
-
-        collectFrameChunks: (frame, initialLevel, initialResult) => {
-            level: initialLevel
-            result: initialResult
-            while(level >= 0) {
-                if(frame.chunks.containsKey(level)) {
-                    result = Array(...result, ...frame.chunks[level])
-                }
-                level = level - 1
-            }
-            result
-        }
-
-        isBareTerminator: (octet) => {
-            result: octet < 0
-            if(isSpace(octet)) { result = true }
-            if(isNewlineStart(octet)) { result = true }
-            if(octet == 35) { result = true }
-            if(octet == 44) { result = true }
-            if(octet == 93) { result = true }
-            if(octet == 125) { result = true }
-            result
-        }
-
-        parseBareValue: () => {
-            token: Encoding.UTF8.encode("")
-
-            gathering: true
-            while(gathering) {
-                octet: peek()
-                terminator: octet < 0
-                if(isNewlineStart(octet)) { terminator = true }
-                if(octet == 35) { terminator = true }
-                if(octet == 44) { terminator = true }
-                if(octet == 93) { terminator = true }
-                if(octet == 125) { terminator = true }
-
-                if(terminator) {
-                    gathering = false
-                }
-                terminator.ifFalse(() => {
-                    invalidControl: octet < 32
-                    if(octet == 9) {
-                        invalidControl = false
-                    }
-                    if(octet == 127) {
-                        invalidControl = true
-                    }
-                    if(invalidControl) {
+                current[name] = valueNode
+                position = count
+            } else {
+                child: null
+                if(present) {
+                    child = current[name]
+                    (child.kind == "table").ifFalse(() => {
                         fail()
-                    }
-                    token.add(take())
-                })
-            }
-            if(token.size() == 0) {
-                fail()
-            }
-
-            right: token.size()
-            trimming: true
-            while(trimming && (right > 0)) {
-                whitespace: isSpace(token[right - 1])
-                if(whitespace) {
-                    right = right - 1
+                    })
+                    dottedTables.containsKey(child).ifFalse(() => {
+                        fail()
+                    })
+                } else {
+                    child = syntaxNode("table", Map())
+                    current[name] = child
+                    dottedTables[child] = true
                 }
-                whitespace.ifFalse(() => {
-                    trimming = false
-                })
+                current = child.value
+                position = position + 1
             }
+        }
+    }
 
-            trimmed: Encoding.UTF8.encode("")
-            copyIndex: 0
-            while(copyIndex < right) {
-                trimmed.add(token[copyIndex])
-                copyIndex = copyIndex + 1
+    // A bare value spans up to the next terminator; its interior spaces are
+    // kept (a date and a time may be separated by one) and trailing spaces
+    // and tabs are excluded. It is recognized in the order Boolean, Integer,
+    // temporal, Float.
+    parseBareValue: (cursor) => {
+        source: cursor.source
+        last: cursor.last
+        firstToken: cursor.index
+        position: firstToken
+
+        gathering: true
+        while(gathering && (position < last)) {
+            octet: source[position]
+            terminator: (octet == 10) || (octet == 13) || (octet == 35) || (octet == 44) ||
+                (octet == 93) || (octet == 125)
+            if(terminator) {
+                gathering = false
+            } else {
+                if(((octet < 32) && (octet != 9)) || (octet == 127)) {
+                    fail()
+                }
+                position = position + 1
             }
+        }
+        cursor.index = position
+        if(position == firstToken) {
+            fail()
+        }
 
-            if(trimmed.size() == 0) {
-                fail()
-            }
+        lastToken: position
+        while((lastToken > firstToken) && isSpace(source[lastToken - 1])) {
+            lastToken = lastToken - 1
+        }
+        if(lastToken == firstToken) {
+            fail()
+        }
 
-            decoded: Encoding.UTF8.decode(trimmed)
-            result: null
+        result: null
 
-            if(decoded == "true") {
-                result = syntaxNode("boolean", true)
-            }
-            if(decoded == "false") {
+        if(Utf8.matchesAscii(source, firstToken, lastToken, trueOctets)) {
+            result = syntaxNode("boolean", true)
+        } else {
+            if(Utf8.matchesAscii(source, firstToken, lastToken, falseOctets)) {
                 result = syntaxNode("boolean", false)
             }
+        }
 
-            if(result === null) {
-                integer: integerFromToken(trimmed)
-                if(integer.valid) {
-                    result = syntaxNode("integer", integer.value)
-                }
+        if(result === null) {
+            integer: NumericParser.integerFromToken(source, firstToken, lastToken)
+            if(integer.valid) {
+                result = syntaxNode("integer", integer.value)
             }
+        }
 
-            if(result === null) {
-                temporal: temporalFromToken(trimmed)
-                if(temporal.valid) {
-                    result = temporal.value
-                }
+        if(result === null) {
+            temporalValue: temporalFromToken(source, firstToken, lastToken)
+            if(temporalValue.valid) {
+                result = temporalValue.value
             }
+        }
 
-            if(result === null) {
-                floating: floatFromToken(trimmed)
-                if(floating.valid) {
-                    result = syntaxNode("float", floating.value)
-                }
+        if(result === null) {
+            floating: NumericParser.floatFromToken(source, firstToken, lastToken)
+            if(floating.valid) {
+                result = syntaxNode("float", floating.value)
             }
+        }
 
-            if(result === null) {
-                fail()
-            }
+        if(result === null) {
+            fail()
+        }
 
-            result
+        result
+    }
+
+    // The value that occupies exactly the octet interval [first, last), apart
+    // from surrounding spaces, an optional trailing comment and line break.
+    syntaxValue: (source, first, last) => {
+        cursor: {
+            source: source
+            index: first
+            last: last
         }
 
         topFrame: null
@@ -465,8 +268,7 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
                 parent: topFrame
                 kind: "array"
                 phase: "valueOrEnd"
-                chunks: Map()
-                maxLevel: -1
+                items: Builders.array()
             }
             topFrame = frame
             depth = depth + 1
@@ -486,7 +288,7 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
         }
 
         appendArrayValue: (frame, valueNode) => {
-            carryFrameChunk(frame, Array(valueNode), 0)
+            Builders.push(frame.items, valueNode)
             frame.phase = "commaOrEnd"
         }
 
@@ -495,9 +297,7 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
                 if(rootDone) { fail() }
                 rootValue = valueNode
                 rootDone = true
-            }
-
-            if(depth > 0) {
+            } else {
                 frame: topFrame
 
                 if(frame.kind == "array") {
@@ -522,12 +322,10 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
         closeArrayFrame: () => {
             frame: topFrame
             (frame.kind == "array").ifFalse(() => { fail() })
-            validPhase: frame.phase == "valueOrEnd"
-            if(frame.phase == "commaOrEnd") { validPhase = true }
+            validPhase: (frame.phase == "valueOrEnd") || (frame.phase == "commaOrEnd")
             validPhase.ifFalse(() => { fail() })
 
-            materialized: collectFrameChunks(frame, frame.maxLevel, Array())
-            valueNode: syntaxNode("array", materialized)
+            valueNode: syntaxNode("array", Builders.finish(frame.items))
             topFrame = frame.parent
             depth = depth - 1
             acceptValue(valueNode)
@@ -536,8 +334,7 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
         closeInlineTableFrame: () => {
             frame: topFrame
             (frame.kind == "inlineTable").ifFalse(() => { fail() })
-            validPhase: frame.phase == "keyOrEnd"
-            if(frame.phase == "commaOrEnd") { validPhase = true }
+            validPhase: (frame.phase == "keyOrEnd") || (frame.phase == "commaOrEnd")
             validPhase.ifFalse(() => { fail() })
 
             valueNode: syntaxNode("table", frame.entries)
@@ -546,82 +343,63 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
             acceptValue(valueNode)
         }
 
+        // Whether three quote octets start at the cursor.
+        tripleQuote: (quote) => {
+            index: cursor.index
+            (index + 2 < last) && (source[index + 1] == quote) && (source[index + 2] == quote)
+        }
+
         startValue: () => {
-            skipSpaces()
-            first: peek()
+            skipSpaces(cursor)
+            first: peek(cursor)
             if(first < 0) { fail() }
-            handled: false
 
             if(first == 91) {
-                index = index + 1
+                cursor.index = cursor.index + 1
                 pushArrayFrame()
-                handled = true
-            }
-            if(first == 123) {
-                index = index + 1
-                pushInlineTableFrame()
-                handled = true
-            }
-
-            handled.ifFalse(() => {
-                result: null
-                if(first == 34) {
-                    multiline: false
-                    if(index + 2 < length) {
-                        if((source[index + 1] == 34) &&
-                            (source[index + 2] == 34)) {
-                            multiline = true
+            } else {
+                if(first == 123) {
+                    cursor.index = cursor.index + 1
+                    pushInlineTableFrame()
+                } else {
+                    result: null
+                    if(first == 34) {
+                        result = syntaxNode("string", parseBasicString(cursor, tripleQuote(34)))
+                    } else {
+                        if(first == 39) {
+                            result = syntaxNode("string", parseLiteralString(cursor, tripleQuote(39)))
+                        } else {
+                            result = parseBareValue(cursor)
                         }
                     }
-                    result = syntaxNode("string", parseBasicString(multiline))
+                    acceptValue(result)
                 }
-                if(first == 39) {
-                    multiline: false
-                    if(index + 2 < length) {
-                        if((source[index + 1] == 39) &&
-                            (source[index + 2] == 39)) {
-                            multiline = true
-                        }
-                    }
-                    result = syntaxNode("string", parseLiteralString(multiline))
-                }
-                if(result === null) {
-                    result = parseBareValue()
-                }
-                acceptValue(result)
-            })
+            }
         }
 
         running: true
         while(running) {
-            wasTopLevel: depth == 0
-
-            if(wasTopLevel) {
+            if(depth == 0) {
                 if(rootDone) {
                     running = false
-                }
-                rootDone.ifFalse(() => {
+                } else {
                     startValue()
-                })
-            }
-
-            wasTopLevel.ifFalse(() => {
+                }
+            } else {
                 frame: topFrame
                 phase: frame.phase
 
                 if(frame.kind == "array") {
-                    skipArrayTrivia()
+                    skipArrayTrivia(cursor)
 
                     if(phase == "valueOrEnd") {
-                        closing: peek() == 93
-                        if(closing) {
-                            index = index + 1
+                        if(peek(cursor) == 93) {
+                            cursor.index = cursor.index + 1
                             closeArrayFrame()
-                        }
-                        closing.ifFalse(() => {
+                        } else {
                             frame.phase = "awaitValue"
                             startValue()
-                        })
+                        }
                     }
 
                     if(phase == "value") {
@@ -630,46 +408,38 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
                     }
 
                     if(phase == "commaOrEnd") {
-                        comma: peek() == 44
-                        closing: peek() == 93
-                        if(comma) {
-                            index = index + 1
-                            skipArrayTrivia()
-                            trailing: peek() == 93
-                            if(trailing) {
-                                index = index + 1
+                        next: peek(cursor)
+                        if(next == 44) {
+                            cursor.index = cursor.index + 1
+                            skipArrayTrivia(cursor)
+                            if(peek(cursor) == 93) {
+                                cursor.index = cursor.index + 1
                                 closeArrayFrame()
-                            }
-                            trailing.ifFalse(() => {
+                            } else {
                                 frame.phase = "value"
-                            })
-                        }
-                        comma.ifFalse(() => {
-                            if(closing) {
-                                index = index + 1
-                                closeArrayFrame()
                             }
-                            closing.ifFalse(() => { fail() })
-                        })
+                        } else {
+                            (next == 93).ifFalse(() => { fail() })
+                            cursor.index = cursor.index + 1
+                            closeArrayFrame()
+                        }
                     }
                 }
 
                 if(frame.kind == "inlineTable") {
-                    skipInlineTableTrivia()
+                    skipInlineTableTrivia(cursor)
 
                     if(phase == "keyOrEnd") {
-                        closing: peek() == 125
-                        if(closing) {
-                            index = index + 1
+                        if(peek(cursor) == 125) {
+                            cursor.index = cursor.index + 1
                             closeInlineTableFrame()
-                        }
-                        closing.ifFalse(() => {
-                            frame.pendingPath = parseKeyPath()
-                            skipSpaces()
-                            (take() == 61).ifFalse(() => { fail() })
-                            skipSpaces()
+                        } else {
+                            frame.pendingPath = recognizeKeyPath(cursor)
+                            skipSpaces(cursor)
+                            (take(cursor) == 61).ifFalse(() => { fail() })
+                            skipSpaces(cursor)
                             frame.phase = "value"
-                        })
+                        }
                     }
 
                     if(phase == "value") {
@@ -678,47 +448,39 @@ create: (toml11, syntaxNode, publicLocalDate, publicLocalTime, publicLocalDateTi
                     }
 
                     if(phase == "commaOrEnd") {
-                        comma: peek() == 44
-                        closing: peek() == 125
-                        if(comma) {
-                            index = index + 1
-                            skipInlineTableTrivia()
-                            trailing: peek() == 125
-                            if(trailing) {
+                        next: peek(cursor)
+                        if(next == 44) {
+                            cursor.index = cursor.index + 1
+                            skipInlineTableTrivia(cursor)
+                            if(peek(cursor) == 125) {
                                 // TOML 1.0 forbids a trailing comma in an inline table.
                                 toml11.ifFalse(() => { fail() })
-                                index = index + 1
+                                cursor.index = cursor.index + 1
                                 closeInlineTableFrame()
-                            }
-                            trailing.ifFalse(() => {
+                            } else {
                                 frame.phase = "keyOrEnd"
-                            })
-                        }
-                        comma.ifFalse(() => {
-                            if(closing) {
-                                index = index + 1
-                                closeInlineTableFrame()
                             }
-                            closing.ifFalse(() => { fail() })
-                        })
+                        } else {
+                            (next == 125).ifFalse(() => { fail() })
+                            cursor.index = cursor.index + 1
+                            closeInlineTableFrame()
+                        }
                     }
                 }
-            })
+            }
         }
 
-        result: rootValue
-        skipSpaces()
-        if(peek() == 35) {
-            index = index + 1
-            skipComment()
+        skipSpaces(cursor)
+        if(peek(cursor) == 35) {
+            cursor.index = cursor.index + 1
+            skipComment(cursor)
         }
-        if(index < length) {
-            if(isNewlineStart(peek())) { consumeNewline() }
+        if(isNewlineStart(peek(cursor))) {
+            consumeNewline(cursor)
         }
-        skipSpaces()
-        (index == length).ifFalse(() => { fail() })
-        result
-
+        skipSpaces(cursor)
+        (cursor.index == last).ifFalse(() => { fail() })
+        rootValue
     }
 
     {

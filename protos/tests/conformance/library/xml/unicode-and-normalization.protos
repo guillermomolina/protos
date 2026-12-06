@@ -57,6 +57,53 @@ tests: [
     Test("replacement text is interpreted once and literal forbidden sequences stay distinct", () => {
         Assertions.require(XML.textContent(XML.parse("<r>&amp;lt;&lt;x&gt;]]&gt;<![CDATA[]]>></r>").root) == "&lt;<x>]]>>")
         true
+    }),
+    Test("UTF-8 width and XML Char boundaries survive parsing and canonical output", () => {
+        for(value in ["\u{9}", "\u{20}", "\u{7f}", "\u{80}", "\u{7ff}", "\u{800}", "\u{d7ff}", "\u{e000}", "\u{fffd}", "\u{10000}", "\u{10ffff}"]) {
+            document: XML.parse("<r a='".concat(value, "'>", value, "</r>"))
+            Assertions.require(XML.textContent(document.root) == value)
+            if(value != "\u{9}") { Assertions.require(XML.attribute(document.root, null, "a") == value) }
+            Assertions.require(XML.encode(XML.parse("<r>".concat(value, "</r>"))) == "<r>".concat(value, "</r>"))
+        }
+        for(value in ["\u{0}", "\u{8}", "\u{b}", "\u{1f}", "\u{fffe}", "\u{ffff}"]) {
+            F.error("syntax", () => { XML.parse("<r>".concat(value, "</r>")) }, 3)
+            F.error("syntax", () => { XML.parse("<r>😀😀".concat(value, "</r>")) }, 5)
+            F.error("syntax", () => { XML.parse("<r a='😀".concat(value, "'/>")) }, 7)
+        }
+        true
+    }),
+    Test("NameChar boundaries and supplementary QName components", () => {
+        for(lexicalName in ["a0", "a9", "a-", "a.", "a\u{b7}", "a\u{300}", "a\u{36f}", "a\u{203f}", "a\u{2040}", "a\u{effff}", "\u{feff}"]) {
+            Assertions.require(XML.parse("<".concat(lexicalName, "/>")).root.name.localName == lexicalName)
+        }
+        for(lexicalName in ["a\u{2041}", "a\u{37e}", "a\u{f0000}"]) {
+            F.error("syntax", () => { XML.parse("<".concat(lexicalName, "/>")) }, 0)
+        }
+        document: XML.parse("<𐀀:𐀁 xmlns:𐀀='u' 𐀀:é='1' \u{feff}b='2'/>")
+        Assertions.require(document.root.name.prefix == "𐀀")
+        Assertions.require(document.root.name.localName == "𐀁")
+        Assertions.require(document.root.name.namespaceURI == "u")
+        Assertions.require(XML.attribute(document.root, "u", "é") == "1")
+        Assertions.require(XML.attribute(document.root, null, "\u{feff}b") == "2")
+        marked: XML.parse("<\u{feff}p:\u{feff}l xmlns:\u{feff}p='u'/>").root.name
+        Assertions.require(marked.prefix == "\u{feff}p"); Assertions.require(marked.prefix.size() == 2)
+        Assertions.require(marked.localName == "\u{feff}l"); Assertions.require(marked.localName.size() == 2)
+        for(source in ["<:a/>", "<a:/>", "<a::b/>", "<a:b:c xmlns:a='u'/>", "<a:0 xmlns:a='u'/>", "<a:-b xmlns:a='u'/>", "<a:\u{b7} xmlns:a='u'/>", "<r :a=''/>", "<r a:=''/>"]) {
+            F.error("namespace", () => { XML.parse(source) }, 0)
+        }
+        Assertions.require(XML.parse("<a:\u{c0}0 xmlns:a='u'/>").root.name.localName == "\u{c0}0")
+        F.error("argument", () => { XML.elements(document.root, null, "a:") })
+        F.error("argument", () => { XML.elements(document.root, null, ":a") })
+        true
+    }),
+    Test("U+FEFF is ordinary content in text and attributes but not before the root", () => {
+        document: XML.parse("<r a='\u{feff}x\u{feff}'>\u{feff}</r>")
+        Assertions.require(XML.attribute(document.root, null, "a") == "\u{feff}x\u{feff}")
+        Assertions.require(XML.textContent(document.root) == "\u{feff}")
+        Assertions.require(XML.encode(document) == "<r a=\"\u{feff}x\u{feff}\">\u{feff}</r>")
+        F.error("syntax", () => { XML.parse("\u{feff}\u{feff}<r/>") }, 0)
+        F.error("syntax", () => { XML.parse("<r/>\u{feff}") }, 4)
+        true
     })
 ]
 tests.freeze()

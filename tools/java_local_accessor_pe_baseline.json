@@ -592,7 +592,7 @@
       "class": "ProtosBytecodeRootNode.BinarySubscriptCellLocal",
       "method": "perform(LocalAccessor,LocalAccessor,LocalAccessor,VirtualFrame,BytecodeNode,ProtosBytecodeRootNode,CellLocalSubscriptNode)",
       "family": "LocalAccessor",
-      "operation": "getLong",
+      "operation": "getObject",
       "receiver": "index",
       "bytecode_node": "bytecode",
       "occurrence": 0,

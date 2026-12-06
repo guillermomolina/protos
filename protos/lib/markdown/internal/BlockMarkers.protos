@@ -18,20 +18,27 @@ Source: import("./Source.protos")
 Characters: import("./Characters.protos")
 Html: import("./HtmlSyntax.protos")
 
+// Every recognizer accepts the indentation record of its exact range, so a
+// caller that already measured the range never measures it again.
 indent: (s) => {
     i: 0
     column: 0
-    while((Source.at(s, i) == 32) || (Source.at(s, i) == 9)) {
-        if(Source.at(s, i) == 32) { column = column + 1 }
-        if(Source.at(s, i) == 9) { column = column + 4 - Source.originColumn(s, i) % 4 }
+    c: Source.at(s, 0)
+    while((c == 32) || (c == 9)) {
+        if(c == 32) { column = column + 1 } else { column = column + 4 - Source.originColumn(s, i) % 4 }
         i = i + 1
+        c = Source.at(s, i)
     }
     { index: i; columns: column }
 }
-blank: (s) => { indent(s).index == Source.size(s) }
+measured: (s, prefix) => {
+    if(prefix === null) { ^indent(s) }
+    prefix
+}
+blank: (s, prefix: null) => { measured(s, prefix).index == Source.size(s) }
 
-quote: (s) => {
-    prefix: indent(s)
+quote: (s, known: null) => {
+    prefix: measured(s, known)
     if((prefix.columns > 3) || (Source.at(s, prefix.index) != 62)) { ^null }
     i: prefix.index + 1
     rest: Source.slice(s, i, Source.size(s))
@@ -39,8 +46,8 @@ quote: (s) => {
     rest
 }
 
-thematic: (s) => {
-    prefix: indent(s)
+thematic: (s, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^false }
     mark: Source.at(s, prefix.index)
     if((mark != 42) && (mark != 45) && (mark != 95)) { ^false }
@@ -55,8 +62,8 @@ thematic: (s) => {
     count >= 3
 }
 
-setext: (s) => {
-    prefix: indent(s)
+setext: (s, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^null }
     mark: Source.at(s, prefix.index)
     if((mark != 61) && (mark != 45)) { ^null }
@@ -69,8 +76,8 @@ setext: (s) => {
     level
 }
 
-heading: (s) => {
-    prefix: indent(s)
+heading: (s, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^null }
     i: prefix.index
     while(Source.at(s, i) == 35) { i = i + 1 }
@@ -89,8 +96,8 @@ heading: (s) => {
     { level: level; subject: Source.trim(Source.slice(s, begin, end)) }
 }
 
-fence: (s) => {
-    prefix: indent(s)
+fence: (s, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^null }
     mark: Source.at(s, prefix.index)
     if((mark != 96) && (mark != 126)) { ^null }
@@ -103,8 +110,8 @@ fence: (s) => {
     { mark: mark; width: width; indent: prefix.columns; info: info }
 }
 
-closeFence: (s, opener) => {
-    prefix: indent(s)
+closeFence: (s, opener, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^false }
     i: prefix.index
     while(Source.at(s, i) == opener.mark) { i = i + 1 }
@@ -112,8 +119,8 @@ closeFence: (s, opener) => {
     blank(Source.slice(s, i, Source.size(s)))
 }
 
-list: (s, paragraph) => {
-    prefix: indent(s)
+list: (s, paragraph, known: null) => {
+    prefix: measured(s, known)
     if(prefix.columns > 3) { ^null }
     i: prefix.index
     start: null
@@ -139,21 +146,26 @@ list: (s, paragraph) => {
     if((c != -1) && (c != 32) && (c != 9)) { ^null }
     markerWidth: i - prefix.index
     after: Source.slice(s, i, Source.size(s))
-    padding: indent(after).columns
-    empty: blank(after)
+    following: indent(after)
+    padding: following.columns
+    empty: following.index == Source.size(after)
     if(paragraph && empty) { ^null }
     if(empty || (padding < 1) || (padding > 4)) { padding = 1 }
     content: Source.indent(after, padding).subject
     { ordered: ordered; start: start; mark: mark; indent: prefix.columns + markerWidth + padding; subject: content }
 }
 
-interrupts: (s) => {
-    if(quote(s) !== null) { ^true }
-    if(heading(s) !== null) { ^true }
-    if(thematic(s)) { ^true }
-    if(fence(s) !== null) { ^true }
-    if(list(s, true) !== null) { ^true }
-    prefix: indent(s)
-    if(prefix.columns <= 3) { if(Html.block(s, prefix.index, true) !== null) { ^true } }
+// Every interrupting construct needs at most three columns of indentation;
+// the first significant scalar selects the only recognizers that can apply.
+interrupts: (s, known: null) => {
+    prefix: measured(s, known)
+    if(prefix.columns > 3) { ^false }
+    c: Source.at(s, prefix.index)
+    if(c == 62) { ^true }
+    if(c == 35) { ^(heading(s, prefix) !== null) }
+    if(c == 60) { ^(Html.block(s, prefix.index, true) !== null) }
+    if((c == 96) || (c == 126)) { ^(fence(s, prefix) !== null) }
+    if(((c == 42) || (c == 45) || (c == 95)) && thematic(s, prefix)) { ^true }
+    if((c == 42) || (c == 45) || (c == 43) || Characters.digit(c)) { ^(list(s, true, prefix) !== null) }
     false
 }

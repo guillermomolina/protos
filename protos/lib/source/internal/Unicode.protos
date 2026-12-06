@@ -438,3 +438,12 @@ isIdentifierContinue: (scalar) => {
     }
     result
 }
+
+// Derived from the identifier predicate itself, including underscore.
+asciiIdentifierContinue: Builder.sized(128)
+asciiScalar = 0
+while(asciiScalar < 128) {
+    asciiIdentifierContinue[asciiScalar] = isIdentifierContinue(asciiScalar)
+    asciiScalar = asciiScalar + 1
+}
+frozen(asciiIdentifierContinue)

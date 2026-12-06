@@ -16,6 +16,7 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Markdown: import("std:markdown")
+Fixtures: import("./Fixtures.protos")
 
 tests: [
     Test("literal BOM supplementary and combining scalars survive", () => {
@@ -94,6 +95,48 @@ tests: [
     Test("invalid numeric references are replaced or stay literal", () => {
         value: Markdown.parse("&#xDFFF; &#x110000; &#; &#x; &#12345678;").children[0].children[0].value
         Assertions.require(value == "\u{fffd} \u{fffd} &#; &#x; &#12345678;")
+    }),
+    Test("entities repeated many times in one invocation", () => {
+        node: Markdown.parse(Fixtures.repeat("&amp;&copy;", 400)).children[0].children[0]
+        Assertions.require(node.value == Fixtures.repeat("&©", 400))
+    }),
+    Test("valid unknown and incomplete entities mix", () => {
+        node: Markdown.parse("&copy; &bogus; &amp &#; &#x; &zzzz;").children[0].children[0]
+        Assertions.require(node.value == "© &bogus; &amp &#; &#x; &zzzz;")
+    }),
+    Test("two-scalar entities decode to both scalars", () => {
+        node: Markdown.parse("a&NotEqualTilde;b").children[0].children[0]
+        Assertions.require(node.value == "a\u{2242}\u{338}b")
+        Assertions.require(node.value.size() == 4)
+    }),
+    Test("ordinary Unicode text needs no transformation", () => {
+        source: "héllo wörld 😀 ∑ e\u{301}"
+        Assertions.require(Markdown.parse(source).children[0].children[0].value == source)
+    }),
+    Test("entities in destinations titles and fence info", () => {
+        link: Markdown.parse("[a](/&ouml; \"&ouml;\")").children[0].children[0]
+        Assertions.require(link.destination == "/ö")
+        Assertions.require(link.title == "ö")
+        Assertions.require(Markdown.parse("```&ouml; x\\_y\nz\n```").children[0].info == "ö x_y")
+    }),
+    Test("BOM NUL and supplementary scalars", () => {
+        Assertions.require(Markdown.parse("&#xFEFF;a").children[0].children[0].value == "\u{feff}a")
+        Assertions.require(Markdown.parse("&#0;&#x1F600;").children[0].children[0].value == "\u{fffd}😀")
+        Assertions.require(Markdown.parse("a\u{0}b").children[0].children[0].value == "a\u{fffd}b")
+    }),
+    Test("numeric reference length limits", () => {
+        Assertions.require(Markdown.parse("&#1234567;").children[0].children[0].value == "\u{fffd}")
+        Assertions.require(Markdown.parse("&#12345678;").children[0].children[0].value == "&#12345678;")
+        Assertions.require(Markdown.parse("&#x10FFFF;").children[0].children[0].value == "\u{10ffff}")
+        Assertions.require(Markdown.parse("&#x0010FFFF;").children[0].children[0].value == "&#x0010FFFF;")
+    }),
+    Test("non-ASCII case folding with and without a mapping", () => {
+        Assertions.require(Markdown.parse("[Ä]\n\n[ä]: /u").children[0].children[0].kind == "link")
+        Assertions.require(Markdown.parse("[ä]\n\n[ä]: /u").children[0].children[0].kind == "link")
+        Assertions.require(Markdown.parse("[😀]\n\n[😀]: /u").children[0].children[0].kind == "link")
+        nodes: Markdown.parse("[ä]\n\n[a]: /u").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == "[ä]")
     })
 ]
 tests.freeze()

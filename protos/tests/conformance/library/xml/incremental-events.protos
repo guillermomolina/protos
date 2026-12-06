@@ -138,6 +138,49 @@ tests: [
             }
         }
         true
+    }),
+    Test("whole partitioned and scalar feeds agree for every lexical content class", () => {
+        sources: [
+            "<?xml version='1.0' encoding='UTF-8' standalone='yes'?><r>a\u{feff}b😀</r>",
+            "<r a='x\r\ny'>\r\n\r\r\n</r>",
+            "<r b='&amp;&#x1F600;'>&lt;&#65;&quot;&#x10FFFF;</r>",
+            "<r><![CDATA[a]]b]😀]]]></r>",
+            "<!--c-😀--><?pi d?d?><r><!---->\u{feff}<?é ?></r>",
+            "<é:ñ xmlns:é='u' é:𐀀='v'>t</é:ñ>"
+        ]
+        for(source in sources) {
+            expected: F.collect(source, [])
+            cut: 0
+            while(cut <= source.size()) { Assertions.require(F.equal(expected, F.collect(source, [cut]))); cut = cut + 1 }
+            cuts: []; position: 2
+            while(position < source.size()) { cuts = Array(...cuts, position); position = position + 3 }
+            Assertions.require(F.equal(expected, F.collect(source, cuts)))
+            seen: []; parser: XML.eventParser((event) => { seen = Array(...seen, event) })
+            for(character in source) { parser.feed(character); parser.feed("") }
+            parser.finish(); Assertions.require(F.equal(expected, seen))
+        }
+        true
+    }),
+    Test("mixed literal reference and CDATA block boundaries ignore feed partitions", () => {
+        for(count in [4095, 4096, 4097]) {
+            body: F.repeat("x", count - 3).concat("&#65;<![CDATA[😀]]>\u{feff}")
+            source: "<r>".concat(body, "</r>")
+            expected: F.collect(source, [])
+            texts: 1
+            if(count > 4096) { texts = 2 }
+            Assertions.require(expected.size() == texts + 2)
+            Assertions.require(expected[1].value.size() == count - (texts - 1))
+            if(count > 4096) { Assertions.require(expected[2].value == "\u{feff}") }
+            Assertions.require(F.equal(expected, F.collect(source, [1, 4, 2000, count - 2, count, count + 5])))
+            seen: []; parser: XML.eventParser((event) => { seen = Array(...seen, event) })
+            for(character in source) { parser.feed(character) }
+            parser.finish(); Assertions.require(F.equal(expected, seen))
+            early: 0
+            pending: XML.eventParser((event) => { if(event.kind == "text") { early = early + 1 } })
+            pending.feed("<r>".concat(body))
+            if(count >= 4096) { Assertions.require(early == 1) } else { Assertions.require(early == 0) }
+        }
+        true
     })
 ]
 tests.freeze()

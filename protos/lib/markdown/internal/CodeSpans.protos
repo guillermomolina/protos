@@ -19,31 +19,33 @@ Builders: import("./Builders.protos")
 
 index: (s) => {
     grouped: Map()
-    rawEnd: Map()
     length: Source.size(s)
-    i: 0
-    while(i < length) {
-        if(Source.at(s, i) == 96) {
-            start: i
-            while(Source.at(s, i) == 96) { i = i + 1 }
-            width: i - start
-            if(grouped.containsKey(width) === false) { grouped[width] = Builders.array() }
-            Builders.push(grouped[width], start)
-            j: start
-            while(j < i) { rawEnd[j] = i; j = j + 1 }
-        }
-        (Source.at(s, i) == 96).ifFalse(() => { i = i + 1 })
+    i: Source.find(s, 0, length, 96)
+    while(i >= 0) {
+        start: i
+        while(Source.at(s, i) == 96) { i = i + 1 }
+        width: i - start
+        if(grouped.containsKey(width) === false) { grouped[width] = Builders.array() }
+        Builders.push(grouped[width], start)
+        i = Source.find(s, i, length, 96)
     }
     positions: Map()
     grouped.each((width, builder) => { positions[width] = Builders.finish(builder) })
-    { positions: positions; rawEnd: rawEnd }
+    { positions: positions }
 }
 
+space: (c) => { (c == 32) || (c == 10) || (c == 13) }
+
+// The opening run extends from start to the end of its physical run; start
+// may follow an escaped backtick, so the effective width can be a suffix.
+// Only a whole physical run of exactly that width closes. Without a closer
+// the value is null and end is the end of the opening run.
 recognize: (s, start, runs) => {
-    if(runs.rawEnd.containsKey(start) === false) { ^null }
-    begin: runs.rawEnd[start]
+    begin: start
+    while(Source.at(s, begin) == 96) { begin = begin + 1 }
     width: begin - start
-    if(runs.positions.containsKey(width) === false) { ^null }
+    none: { value: null; end: begin }
+    if(runs.positions.containsKey(width) === false) { ^none }
     candidates: runs.positions[width]
     low: 0
     high: candidates.size()
@@ -52,25 +54,30 @@ recognize: (s, start, runs) => {
         if(candidates[mid] < begin) { low = mid + 1 }
         (candidates[mid] < begin).ifFalse(() => { high = mid })
     }
-    if(low == candidates.size()) { ^null }
+    if(low == candidates.size()) { ^none }
     end: candidates[low]
-    allSpaces: true
-    i: begin
-    while(i < end) {
-        c: Source.at(s, i)
-        if((c != 32) && (c != 10) && (c != 13)) { allSpaces = false }
-        i = i + 1
-    }
-    space: (c) => { (c == 32) || (c == 10) || (c == 13) }
     finish: end
-    if((allSpaces === false) && space(Source.at(s, begin)) && space(Source.at(s, end - 1))) { begin = begin + 1; finish = finish - 1 }
+    if(space(Source.at(s, begin)) && space(Source.at(s, end - 1))) {
+        allSpaces: true
+        i: begin
+        while((i < end) && allSpaces) {
+            allSpaces = space(Source.at(s, i))
+            i = i + 1
+        }
+        if(allSpaces === false) { begin = begin + 1; finish = finish - 1 }
+    }
     output: Builders.text()
-    i = begin
+    copied: begin
+    i: begin
     while(i < finish) {
         c: Source.at(s, i)
-        if((c == 10) || (c == 13)) { c = 32 }
-        Builders.scalar(output, c)
+        if((c == 10) || (c == 13)) {
+            Source.appendRange(output, s, copied, i)
+            Builders.scalar(output, 32)
+            copied = i + 1
+        }
         i = i + 1
     }
+    Source.appendRange(output, s, copied, finish)
     { value: Builders.string(output); end: end + width }
 }

@@ -107,6 +107,46 @@ tests: [
         writer.feed(F.collect("<r/>", [])[1]); writer.finish()
         Assertions.require(XML.textContent(XML.parse(output).root).size() == 5001)
         true
+    }),
+    Test("writer output is exact for long plain Unicode escaped and attribute Strings", () => {
+        documentOf: (content) => {
+            { kind: "document"; declaration: null; prolog: []; root: { kind: "element"; name: { namespaceURI: null; localName: "r"; prefix: null }; attributes: []; namespaceDeclarations: []; children: content }; epilog: [] }
+        }
+        for(plain in [F.repeat("plain ascii ", 1000), F.repeat("é😀\u{feff}ñ", 1500), "\u{feff}", "\"'\t\n"]) {
+            Assertions.require(XML.encode(documentOf([{ kind: "text"; value: plain }])) == "<r>".concat(plain, "</r>"))
+        }
+        escapes: F.repeat("a&<>\r😀", 800)
+        Assertions.require(XML.encode(documentOf([{ kind: "text"; value: escapes }])) == "<r>".concat(F.repeat("a&amp;&lt;&gt;&#xD;😀", 800), "</r>"))
+        attributed: {
+            kind: "document"; declaration: null; prolog: []; epilog: []
+            root: {
+                kind: "element"; name: { namespaceURI: "u"; localName: "r"; prefix: "p" }
+                attributes: [{ name: { namespaceURI: null; localName: "a"; prefix: null }; value: "\"\r\n\t'<&>😀\u{feff}" }, { name: { namespaceURI: "u"; localName: "b"; prefix: "p" }; value: "" }]
+                namespaceDeclarations: [{ prefix: "p"; namespaceURI: "u" }, { prefix: null; namespaceURI: "v&" }]
+                children: [{ kind: "comment"; value: "😀-😀 " }, { kind: "processingInstruction"; target: "é"; data: "😀? x" }]
+            }
+        }
+        Assertions.require(XML.encode(attributed) == "<p:r xmlns:p=\"u\" xmlns=\"v&amp;\" a=\"&quot;&#xD;&#xA;&#x9;'&lt;&amp;&gt;😀\u{feff}\" p:b=\"\"><!--😀-😀 --><?é 😀? x?></p:r>")
+        true
+    }),
+    Test("invalid comments PI and text after long prefixes emit nothing", () => {
+        for(event in [
+            { kind: "comment"; value: F.repeat("x", 5000).concat("--") },
+            { kind: "comment"; value: F.repeat("😀", 5000).concat("\u{1}") },
+            { kind: "comment"; value: F.repeat("y", 5000).concat("-") },
+            { kind: "processingInstruction"; target: "p"; data: F.repeat("😀", 5000).concat("?>") },
+            { kind: "processingInstruction"; target: "p"; data: F.repeat("z", 5000).concat("\r") }
+        ]) {
+            chunks: 0; writer: XML.eventWriter((text) => { chunks = chunks + 1 })
+            F.error("syntax", () => { writer.feed(event) })
+            Assertions.require(chunks == 0)
+        }
+        textChunks: 0; textWriter: XML.eventWriter((text) => { textChunks = textChunks + 1 })
+        textWriter.feed(F.collect("<r/>", [])[0])
+        F.error("syntax", () => { textWriter.feed({ kind: "text"; value: F.repeat("é", 5000).concat("\u{fffe}") }) })
+        Assertions.require(textChunks == 1)
+        F.error("lifecycle", () => { textWriter.finish() })
+        true
     })
 ]
 tests.freeze()

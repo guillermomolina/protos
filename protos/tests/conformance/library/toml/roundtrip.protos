@@ -89,6 +89,128 @@ tests: [
 
         Assertions.require(root.value.containsKey("extra") === false)
         Assertions.require(root.value["value"].value == 1)
+    }),
+    Test("rich TOML 1.1 document with CRLF, Unicode, and extreme values round-trips", () => {
+        TOML: import("std:toml/toml")
+
+        long: ""
+        count: 0
+        while(count < 1000) {
+            long = long + "ab"
+            count = count + 1
+        }
+
+        input:
+            "# leading comment\r\n" +
+            "\"\u{feff}key\" = \"\u{feff}value\" # mark inside key and value\r\n" +
+            "escapedMark = \"\\uFEFFx\"\r\n" +
+            "escaped = \"\\u0000nul \\\" quote \\\\ back \\t tab \\x7F\"\r\n" +
+            "supplementary = \"\u{1F600}\\U0001F601\"\r\n" +
+            "combining = \"e\u{301}\"\r\n" +
+            "big = 123456789012345678901234567890123456789\r\n" +
+            "tiny = 5e-324\r\n" +
+            "huge = -1.7976931348623157e308\r\n" +
+            "time = 12:34:56.000000000000000000000000000001\r\n" +
+            "mixed = [1, \"two\", 3.0, true, 1979-05-27, [4], {five = 5}] # comment\r\n" +
+            "[nested.inner]\r\n" +
+            "long = \"" + long + "\"\r\n" +
+            "[[items]]\r\n" +
+            "n = 1\r\n" +
+            "[[items]]\r\n" +
+            "n = 2\r\n"
+
+        first: TOML.parse(input)
+        second: TOML.parse(TOML.encode(first))
+
+        [first, second].each((root) => {
+            Assertions.require(root.value.size() == 12)
+            Assertions.require(root.value["\u{feff}key"].value == "\u{feff}value")
+            Assertions.require(root.value["\u{feff}key"].value.size() == 6)
+            Assertions.require(root.value["escapedMark"].value == "\u{feff}x")
+            Assertions.require(
+                root.value["escaped"].value ==
+                    "\u{0}nul \" quote \\ back \u{9} tab \u{7f}"
+            )
+            Assertions.require(root.value["supplementary"].value == "\u{1F600}\u{1F601}")
+            Assertions.require(root.value["combining"].value == "e\u{301}")
+            Assertions.require(root.value["combining"].value.size() == 2)
+            Assertions.require(
+                root.value["big"].value == 123456789012345678901234567890123456789
+            )
+            Assertions.require(root.value["tiny"].value == 5e-324)
+            Assertions.require(root.value["huge"].value == -1.7976931348623157e308)
+            Assertions.require(root.value["time"].value.fraction.coefficient == 1)
+            Assertions.require(root.value["time"].value.fraction.digits == 30)
+            mixed: root.value["mixed"].value
+            Assertions.require(mixed.size() == 7)
+            Assertions.require(mixed[1].value == "two")
+            Assertions.require(mixed[4].kind === "localDate")
+            Assertions.require(mixed[5].value[0].value == 4)
+            Assertions.require(mixed[6].value["five"].value == 5)
+            Assertions.require(
+                root.value["nested"].value["inner"].value["long"].value == long
+            )
+            Assertions.require(root.value["items"].value.size() == 2)
+            Assertions.require(root.value["items"].value[1].value["n"].value == 2)
+        })
+        null
+    }),
+    Test("two parse results are independent and expose only public node data", () => {
+        TOML: import("std:toml/toml")
+
+        input:
+            "arr = [1, 2, 3]\n" +
+            "tbl = { x = 1 }\n" +
+            "time = 01:02:03.5\n" +
+            "[[items]]\nn = 1\n" +
+            "[[items]]\nn = 2\n"
+
+        first: TOML.parse(input)
+        second: TOML.parse(input)
+
+        first.value["arr"].value[0] = TOML.integer(99)
+        first.value["tbl"].value["y"] = TOML.integer(2)
+        first.value["items"].value[1].value["n"] = TOML.integer(9)
+        first.value["time"].value.fraction.coefficient = 7
+
+        Assertions.require(first.value["arr"].value[0].value == 99)
+        Assertions.require(second.value["arr"].value[0].value == 1)
+        Assertions.require(second.value["tbl"].value.containsKey("y") === false)
+        Assertions.require(second.value["items"].value[1].value["n"].value == 2)
+        Assertions.require(second.value["time"].value.fraction.coefficient == 5)
+
+        visited: 0
+        visit: null
+        visit = (node) => {
+            visited = visited + 1
+            kind: node.kind
+            value: node.value
+            if(kind === "table") {
+                value.each((name, child) => {
+                    Assertions.require(String.recognizes(name))
+                    visit(child)
+                })
+            }
+            if(kind === "array") {
+                Assertions.require(Array.recognizes(value))
+                value.each((child) => {
+                    visit(child)
+                })
+            }
+            if(kind === "integer") {
+                Assertions.require(Integer.recognizes(value))
+            }
+            if(kind === "localTime") {
+                Assertions.require(Integer.recognizes(value.fraction.coefficient))
+                Assertions.require(Integer.recognizes(value.fraction.digits))
+            }
+            known: (kind === "table") || (kind === "array") || (kind === "integer") ||
+                (kind === "localTime")
+            Assertions.require(known)
+        }
+        visit(second)
+
+        Assertions.require(visited == 13)
     })
 ]
 tests.freeze()
