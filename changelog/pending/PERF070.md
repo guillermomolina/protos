@@ -1,0 +1,1 @@
+- Cache the private source parser cursor's current token and kind through synchronized position changes, and admit matched control headers before scanning their elements.
