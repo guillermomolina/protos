@@ -13,16 +13,11 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
+
 //! Private Regex scalars implementation.
 
-// Decodes the UTF-8 encoding of a String into a Map from scalar index to
-// Unicode scalar value. Core String indexing is not constant time, so the
-// parser reads this Map instead.
-
-// Per-operation subject: the scalars are decoded once so the matcher reads
-// each one in constant time. `appendSpan` appends the UTF-8 encoding of a
-// half-open scalar span to a byte buffer, and `slice` rebuilds the exact
-// String of such a span, both without normalization.
+// The UTF-8 operations here read only Bytes produced by Encoding.UTF8.encode
+// from a String, which is always well formed; they never validate.
 
 isAsciiLetter: (scalar) => {
     ((scalar >= 65) && (scalar <= 90)) || ((scalar >= 97) && (scalar <= 122))
@@ -36,12 +31,14 @@ hexValue: (scalar) => {
     result: -1
     if(isAsciiDigit(scalar)) {
         result = scalar - 48
-    }
-    if((scalar >= 65) && (scalar <= 70)) {
-        result = scalar - 55
-    }
-    if((scalar >= 97) && (scalar <= 102)) {
-        result = scalar - 87
+    } else {
+        if((scalar >= 65) && (scalar <= 70)) {
+            result = scalar - 55
+        } else {
+            if((scalar >= 97) && (scalar <= 102)) {
+                result = scalar - 87
+            }
+        }
     }
     result
 }
@@ -51,77 +48,177 @@ isPatternWhiteSpace: (scalar) => {
         (scalar == 8206) || (scalar == 8207) || (scalar == 8232) || (scalar == 8233)
 }
 
-decodeScalars: (text) => {
-    scalars: Map()
-    count: 0
-    pending: 0
-    value: 0
-    for(octet in Encoding.UTF8.encode(text)) {
-        if(pending > 0) {
-            value = value * 64 + (octet - 128)
-            pending = pending - 1
+// Answers the length of the UTF-8 sequence that starts with `lead`.
+width: (lead) => {
+    result: 4
+    if(lead < 128) {
+        result = 1
+    } else {
+        if(lead < 224) {
+            result = 2
         } else {
-            value = octet
-            if((octet >= 192) && (octet < 224)) {
-                value = octet - 192
-                pending = 1
+            if(lead < 240) {
+                result = 3
             }
-            if((octet >= 224) && (octet < 240)) {
-                value = octet - 224
-                pending = 2
-            }
-            if(octet >= 240) {
-                value = octet - 240
-                pending = 3
-            }
-        }
-        if(pending == 0) {
-            scalars[count] = value
-            count = count + 1
         }
     }
-    scalars
+    result
+}
+
+// Answers the scalar whose UTF-8 sequence starts at `offset`.
+scalarAt: (bytes, offset) => {
+    lead: bytes[offset]
+    result: lead
+    if(lead >= 128) {
+        if(lead < 224) {
+            result = ((lead - 192) * 64) + (bytes[offset + 1] - 128)
+        } else {
+            if(lead < 240) {
+                result = ((lead - 224) * 4096) + ((bytes[offset + 1] - 128) * 64) + (bytes[offset + 2] - 128)
+            } else {
+                result = ((lead - 240) * 262144) + ((bytes[offset + 1] - 128) * 4096) +
+                    ((bytes[offset + 2] - 128) * 64) + (bytes[offset + 3] - 128)
+            }
+        }
+    }
+    result
 }
 
 appendScalar: (bytes, scalar) => {
     if(scalar < 128) {
         bytes.add(scalar)
+    } else {
+        if(scalar < 2048) {
+            bytes.add(192 + scalar.div(64))
+            bytes.add(128 + (scalar % 64))
+        } else {
+            if(scalar < 65536) {
+                bytes.add(224 + scalar.div(4096))
+                bytes.add(128 + (scalar.div(64) % 64))
+                bytes.add(128 + (scalar % 64))
+            } else {
+                bytes.add(240 + scalar.div(262144))
+                bytes.add(128 + (scalar.div(4096) % 64))
+                bytes.add(128 + (scalar.div(64) % 64))
+                bytes.add(128 + (scalar % 64))
+            }
+        }
     }
-    if((scalar >= 128) && (scalar < 2048)) {
-        bytes.add(192 + scalar.div(64))
-        bytes.add(128 + (scalar % 64))
-    }
-    if((scalar >= 2048) && (scalar < 65536)) {
-        bytes.add(224 + scalar.div(4096))
-        bytes.add(128 + (scalar.div(64) % 64))
-        bytes.add(128 + (scalar % 64))
-    }
-    if(scalar >= 65536) {
-        bytes.add(240 + scalar.div(262144))
-        bytes.add(128 + (scalar.div(4096) % 64))
-        bytes.add(128 + (scalar.div(64) % 64))
-        bytes.add(128 + (scalar % 64))
-    }
+    bytes
 }
 
-newInput: (text) => {
-    scalars: decodeScalars(text)
-    appendSpan: (bytes, first, last) => {
-        index: first
-        while(index < last) {
-            appendScalar(bytes, scalars[index])
-            index = index + 1
-        }
+// Appends the octets source[first..last) to `output`.
+appendByteRange: (output, source, first, last) => {
+    index: first
+    while(index < last) {
+        output.add(source[index])
+        index = index + 1
     }
-    input: {
-        scalars: scalars
-        size: scalars.size()
-        appendSpan: appendSpan
-        slice: (first, last) => {
-            bytes: Encoding.UTF8.encode("")
-            appendSpan(bytes, first, last)
-            Encoding.UTF8.decode(bytes)
+    output
+}
+
+// Output buffers start with a synthetic BOM, which the ordinary decoder
+// consumes; any U+FEFF written after it, even at the very beginning of the
+// text, therefore survives decoding.
+newOutput: () => {
+    Encoding.UTF8.encode("\u{feff}")
+}
+
+decodeOutput: (output) => {
+    Encoding.UTF8.decode(output)
+}
+
+create: (sized) => {
+    // Fills `scalars` (and `offsets`, unless null, with the first octet of
+    // each scalar and a final bytes.size()) from the UTF-8 octets of a String.
+    decodeInto: (bytes, scalars, offsets) => {
+        count: scalars.size()
+        if(bytes.size() == count) {
+            index: 0
+            while(index < count) {
+                scalars[index] = bytes[index]
+                index = index + 1
+            }
+        } else {
+            offset: 0
+            index: 0
+            if(offsets === null) {
+                while(index < count) {
+                    scalars[index] = scalarAt(bytes, offset)
+                    offset = offset + width(bytes[offset])
+                    index = index + 1
+                }
+            } else {
+                while(index < count) {
+                    offsets[index] = offset
+                    scalars[index] = scalarAt(bytes, offset)
+                    offset = offset + width(bytes[offset])
+                    index = index + 1
+                }
+                offsets[count] = offset
+            }
         }
+        scalars
     }
-    input
+
+    // Answers a fresh dense Array of the Unicode scalars of a String.
+    decodeScalars: (text) => {
+        decodeInto(Encoding.UTF8.encode(text), sized(text.size(), 0), null)
+    }
+
+    // Per-operation subject: the String is encoded once and its scalars are
+    // decoded once, so the matcher reads each one in constant time.
+    // `appendSpan` appends the octets of a half-open scalar span to a byte
+    // buffer and `slice` answers the exact String of such a span, both by
+    // copying the original octets, without normalization. An all-ASCII
+    // subject needs no octet offsets: they equal the scalar offsets.
+    newInput: (text) => {
+        bytes: Encoding.UTF8.encode(text)
+        count: text.size()
+        offsets: null
+        if(bytes.size() != count) {
+            offsets = sized(count + 1, 0)
+        }
+        scalars: decodeInto(bytes, sized(count, 0), offsets)
+        byteOffset: (index) => {
+            result: index
+            (offsets === null).ifFalse(() => {
+                result = offsets[index]
+            })
+            result
+        }
+        appendSpan: (output, first, last) => {
+            appendByteRange(output, bytes, byteOffset(first), byteOffset(last))
+        }
+        input: {
+            text: text
+            scalars: scalars
+            size: count
+            appendSpan: appendSpan
+            slice: (first, last) => {
+                result: ""
+                if(first < last) {
+                    if((first == 0) && (last == count)) {
+                        result = text
+                    } else {
+                        output: null
+                        if(scalars[first] == 65279) {
+                            output = newOutput()
+                        } else {
+                            output = Encoding.UTF8.encode("")
+                        }
+                        appendSpan(output, first, last)
+                        result = Encoding.UTF8.decode(output)
+                    }
+                }
+                result
+            }
+        }
+        input
+    }
+
+    {
+        decodeScalars: decodeScalars
+        newInput: newInput
+    }
 }

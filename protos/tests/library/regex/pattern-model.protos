@@ -127,5 +127,74 @@ tests: [
         Assertions.require(classes.captureCount == 0)
         alternatives: Regex.compile(repeated("a|", 12) + "b")
         Assertions.require(alternatives.captureCount == 0)
+    }),
+    Test("class set operations answer exact memberships", () => {
+        // Requires each sample to match `source` exactly when it is a member.
+        members: (source, flags, inside, outside) => {
+            pattern: Regex.compileWithFlags(source, flags)
+            for(sample in inside) {
+                Assertions.require(pattern.fullMatch(sample) !== null)
+            }
+            for(sample in outside) {
+                Assertions.require(pattern.fullMatch(sample) === null)
+            }
+            true
+        }
+        members("[a-c]", "", Array("a", "b", "c"), Array("`", "d"))
+        members("[a[b-c][[d]]]", "", Array("a", "b", "c", "d"), Array("e", "`"))
+        members("[a-fc-h]", "", Array("a", "d", "h"), Array("i", "`"))
+        members("[a-cd-f]", "", Array("a", "c", "d", "f"), Array("g"))
+        members("[acegikmoqsuwy]", "", Array("a", "m", "y"), Array("b", "n", "z"))
+        members("[a-z&&[d-f]]", "", Array("d", "e", "f"), Array("c", "g"))
+        members("[a-z--[m]]", "", Array("a", "l", "n", "z"), Array("m"))
+        members("[a-z--[c-x]]", "", Array("a", "b", "y", "z"), Array("c", "m", "x"))
+        members("[a-c--[a-z]]", "", Array(), Array("a", "b", "c"))
+        members("[a-z--[b-c]--[x-y]]", "", Array("a", "d", "w", "z"), Array("b", "c", "x", "y"))
+        members("[^a]", "", Array("b", "\u{0}", "\u{10FFFF}", "\u{D7FF}", "\u{E000}"), Array("a"))
+        members("[^\\u{0}-\\u{D7FE}]", "", Array("\u{D7FF}", "\u{E000}", "\u{10FFFF}"), Array("\u{D7FE}", "a"))
+        members("[^\\u{E001}-\\u{10FFFF}]", "", Array("\u{E000}", "\u{D7FF}", "\u{0}"), Array("\u{E001}", "\u{10FFFF}"))
+        members("[\\u{10FFFF}]", "", Array("\u{10FFFF}"), Array("\u{10FFFE}"))
+        members("[^\\u{10FFFE}]", "", Array("\u{10FFFF}", "\u{0}"), Array("\u{10FFFE}"))
+        members("[^[^a-c]]", "", Array("a", "c"), Array("d"))
+        members("[a-z--[k]]", "i", Array("a", "L", "z"), Array("k", "K", "\u{212A}"))
+        members("[a-z&&[K]]", "i", Array("k", "K", "\u{212A}"), Array("a", "L"))
+        // Ranges whose valid ends enclose the surrogate block keep only scalars.
+        members("[\\u{D7FF}-\\u{E000}]", "", Array("\u{D7FF}", "\u{E000}"), Array("\u{D7FE}", "\u{E001}"))
+        members("[\\u{D000}-\\u{F000}]", "", Array("\u{D000}", "\u{D7FF}", "\u{E000}", "\u{F000}"),
+            Array("\u{CFFF}", "\u{F001}"))
+        members("[a\\u{D7FF}-\\u{E000}]", "", Array("a", "\u{D7FF}", "\u{E000}"), Array("b", "\u{D7FE}", "\u{E001}"))
+        members("[^\\u{D7FF}-\\u{E000}]", "", Array("\u{D7FE}", "\u{E001}", "a"), Array("\u{D7FF}", "\u{E000}"))
+        members("[^\\u{D000}-\\u{F000}]", "", Array("\u{CFFF}", "\u{F001}"), Array("\u{D000}", "\u{E000}", "\u{F000}"))
+        members("[\\u{D000}-\\u{F000}--[\\u{D7FF}-\\u{E000}]]", "", Array("\u{D000}", "\u{D7FE}", "\u{E001}", "\u{F000}"),
+            Array("\u{D7FF}", "\u{E000}"))
+        members("[\\u{D000}-\\u{F000}&&[\\u{D7FF}-\\u{E001}]]", "", Array("\u{D7FF}", "\u{E000}", "\u{E001}"),
+            Array("\u{D7FE}", "\u{E002}", "\u{D000}"))
+        members("[\\u{D7FF}-\\u{E000}a]", "i", Array("a", "A", "\u{D7FF}", "\u{E000}"), Array("b", "\u{E001}"))
+        members("[^\\u{D7FF}-\\u{E000}a]", "i", Array("b", "\u{E001}"), Array("A", "a", "\u{D7FF}", "\u{E000}"))
+        members("[\\u{D000}-\\u{F000}--[\\u{D7FF}-\\u{E000}]]", "i", Array("\u{D7FE}", "\u{E001}"), Array("\u{D7FF}", "\u{E000}"))
+        members("[[\\u{D7FF}-\\u{E000}]&&[a\\u{E000}]]", "i", Array("\u{E000}"), Array("\u{D7FF}", "a"))
+    }),
+    Test("large nested unions are combined exactly", () => {
+        letters: "abcdefghijklmnopqrstuvwxyz"
+        upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        body: ""
+        index: 0
+        while(index < 26) {
+            body = body + "[" + letters[index] + "][" + upper[index] + "]"
+            index = index + 1
+        }
+        body = body + "\\d]"
+        pattern: Regex.compile("[" + body)
+        index = 0
+        while(index < 26) {
+            Assertions.require(pattern.fullMatch(letters[index]) !== null)
+            Assertions.require(pattern.fullMatch(upper[index]) !== null)
+            index = index + 1
+        }
+        Assertions.require(pattern.fullMatch("7") !== null)
+        Assertions.require(pattern.fullMatch("_") === null)
+        negated: Regex.compile("[^" + body)
+        Assertions.require(negated.fullMatch("_") !== null)
+        Assertions.require(negated.fullMatch("q") === null)
     })
 ]

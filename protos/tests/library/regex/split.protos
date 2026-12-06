@@ -83,5 +83,46 @@ tests: [
         }
         Array(null, 1, Encoding.UTF8.encode("a,b"), Array("a,b")).each(requireRejected)
         true
+    }),
+    Test("delimiter captures, present or absent, never become fields", () => {
+        requireFields(Regex.compile("(,)(;)?(x)?").split("a,b,;c"), "a", "b", "c")
+        requireFields(Regex.compile("(-)|(\\+)").split("a-b+c"), "a", "b", "c")
+        requireFields(Regex.compile("()").split("ab"), "", "a", "b", "")
+        requireFields(Regex.compile(",").split("abc"), "abc")
+        requireFields(Regex.compile(",").split(""), "")
+        requireFields(Regex.compile(",").split(",a,,b,"), "", "a", "", "b", "")
+    }),
+    Test("delimiters with more than 64 groups contribute no captures", () => {
+        source: ""
+        count: 0
+        while(count < 70) {
+            source = source + "(;)?"
+            count = count + 1
+        }
+        delimiter: Regex.compile(source + "(,)")
+        Assertions.require(delimiter.captureCount == 71)
+        fields: delimiter.split("a,b;;,c;,")
+        requireFields(fields, "a", "b", "c", "")
+        for(field in fields) {
+            Assertions.require((field != ",") && (field != ";"))
+        }
+        true
+    }),
+    Test("split keeps exact Unicode fields over thousands of matches", () => {
+        requireFields(Regex.compile("😀").split("a😀𝄞😀"), "a", "𝄞", "")
+        fields: Regex.compile(",").split("a,\u{FEFF}b")
+        requireFields(fields, "a", "\u{FEFF}b")
+        Assertions.require(fields[1].size() == 2)
+        requireFields(Regex.compile("\\u{0}").split("a\u{0}b"), "a", "b")
+        requireFields(Regex.compile(",").split("\u{0},\u{0}"), "\u{0}", "\u{0}")
+        text: "a,"
+        doubled: 0
+        while(doubled < 11) {
+            text = text + text
+            doubled = doubled + 1
+        }
+        many: Regex.compile(",").split(text)
+        Assertions.require(many.size() == 2049)
+        Assertions.require((many[0] == "a") && (many[2047] == "a") && (many[2048] == ""))
     })
 ]
