@@ -635,6 +635,7 @@ check-bytecode-api-pe:
 # check runs the packaged CLI with real synchronous Truffle compilation.
 check-generated-bytecode-bci-pe:
 	$(MVN) $(MVN_FLAGS) package -DskipTests
+	$(PYTHON) tools/tests/test_truffle_jvm_launch.py
 	$(PYTHON) tools/tests/test_java_generated_bytecode_bci_pe_guard.py
 	$(PYTHON) tools/tests/test_java_generated_bytecode_bci_compilation_check.py
 	$(PYTHON) tools/java_generated_bytecode_bci_pe_guard.py check \

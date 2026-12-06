@@ -229,8 +229,8 @@ def print_entry(entry, out, label: Optional[str] = None) -> None:
             print("  %s=%s" % (key, entry[key]), file=out)
     for failure in entry.get("failures", []):
         print("  " + failure, file=out)
-    for record in entry.get("records", []):
-        print(record, file=out)
+    if entry.get("records"):
+        print("  Compilation trace: %s" % entry["log"], file=out)
 
 
 def check(root: Path, java: str, modes: Sequence[str], test_arguments: Sequence[str], timeout: int,
@@ -242,8 +242,7 @@ def check(root: Path, java: str, modes: Sequence[str], test_arguments: Sequence[
         entries.append(entry)
         print_entry(entry, out)
         if entry["status"] != "PASS" and entry.get("exit_code") not in (None, 0):
-            print("--- %s output (tail) ---" % entry["mode"], file=out)
-            print("\n".join(entry["output_tail"][-60:]), file=out)
+            print("Full program output: %s" % entry["log"], file=out)
     write_report(report, entries)
     total = sum(entry.get("elapsed_seconds") or 0.0 for entry in entries)
     passed = all(entry["status"] == "PASS" for entry in entries)

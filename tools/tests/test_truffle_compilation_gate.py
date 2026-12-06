@@ -162,6 +162,20 @@ def fake_root(directory):
 
 class RunTest(unittest.TestCase):
 
+    def test_failed_program_output_is_saved_without_replaying_the_trace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = fake_root(directory)
+            out = io.StringIO()
+            output = PE_FAILURE + "\nunique-child-output\n"
+            with mock.patch.object(gate, "run_cli", return_value=(7, output, 1.0)):
+                status = gate.check(root, "java", [gate.SYNC], [], 10, root / "a", None, out=out)
+            self.assertEqual(status, 1)
+            self.assertNotIn("unique-child-output", out.getvalue())
+            self.assertNotIn("CompilerAsserts.java:111", out.getvalue())
+            log = root / "a" / "truffle_compilation_sync.log"
+            self.assertEqual(log.read_text(encoding="utf-8"), output)
+            self.assertIn(str(log), out.getvalue())
+
     def test_missing_artifact_is_error(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "report.json"
