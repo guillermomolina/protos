@@ -82,6 +82,7 @@ final class ProtosHttpUrlClientIntegrationTest {
     private static final Path STANDARD_LIBRARY = Path.of("protos", "lib");
     private static final String CORE = CORE_PATH.toAbsolutePath().toString();
     private static final int SAFETY_MILLIS = (int) TimeUnit.SECONDS.toMillis(5);
+    private static final int RESPONSE_CLOSE_MILLIS = (int) TimeUnit.SECONDS.toMillis(30);
     private static final String TLS13 = "TLSv1.3";
     private static final String SECURE_RESPONSE =
             "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecure";
@@ -733,8 +734,9 @@ final class ProtosHttpUrlClientIntegrationTest {
         ProtosTlsTestPeer tls = ProtosTlsTestPeer.server("service-leaf", TLS13);
         try (Peer peer = new Peer()) {
             Origin origin = new Origin(binaryResponse(body), true, tls);
-            assertBinaryResponse(peer.execute("callBinary", "https://127.0.0.1:" + origin.port() + "/"), body);
+            Value response = peer.execute("callBinary", "https://127.0.0.1:" + origin.port() + "/");
             assertEquals("", origin.afterResponse());
+            assertBinaryResponse(response, body);
             assertTrue(origin.request().startsWith("GET / HTTP/1.1\r\n"));
             assertEquals(TLS13, tls.server.getSession().getProtocol());
             assertEquals("http/1.1", tls.server.getApplicationProtocol());
@@ -836,7 +838,7 @@ final class ProtosHttpUrlClientIntegrationTest {
                                             after.complete(readToEnd(in));
                                         }
                                     } else {
-                                        serveTls(in, out, tls, response);
+                                        serveTls(socket, in, out, tls, response);
                                     }
                                 } catch (Throwable failure) {
                                     request.completeExceptionally(failure);
@@ -874,7 +876,7 @@ final class ProtosHttpUrlClientIntegrationTest {
 
         // Reuse the same verified JSSE engine peer as the in-memory TLS fixture,
         // with real loopback ciphertext transport and bounded socket waits.
-        private void serveTls(InputStream in, OutputStream out, ProtosTlsTestPeer tls, byte[] response)
+        private void serveTls(Socket socket, InputStream in, OutputStream out, ProtosTlsTestPeer tls, byte[] response)
                 throws IOException {
             ByteArrayOutputStream head = new ByteArrayOutputStream();
             byte[] incoming = new byte[16384];
@@ -890,6 +892,9 @@ final class ProtosHttpUrlClientIntegrationTest {
             request.complete(head.toString(StandardCharsets.ISO_8859_1));
             tls.write(response);
             flushTls(out, tls);
+            // Response processing may outlast the request-read budget.
+            // Keep the transport observation bounded by the test budget.
+            socket.setSoTimeout(RESPONSE_CLOSE_MILLIS);
             // An owning UrlClient closes TLS and the underlying TCP connection.
             while (true) {
                 int count = in.read(incoming);
