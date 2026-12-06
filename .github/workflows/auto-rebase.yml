@@ -70,7 +70,7 @@ jobs:
                 nodes {
                   id number state isDraft isCrossRepository
                   author { login }
-                  authorAssociation baseRefName baseRefOid headRefName headRefOid
+                  authorAssociation baseRefName headRefName headRefOid
                   headRepository { nameWithOwner }
                   mergeable viewerCanUpdateBranch
                   autoMergeRequest { enabledAt enabledBy { login } }
@@ -89,7 +89,7 @@ jobs:
             and .autoMergeRequest != null
             and .autoMergeRequest.enabledBy.login == $owner
             and (.id // "") != "" and (.number | type) == "number"
-            and (.baseRefOid // "") != "" and (.headRefOid // "") != ""
+            and (.headRefOid // "") != ""
             and (.autoMergeRequest.enabledAt // "") != "")'
 
           pages=$(gh api graphql --paginate --slurp -f query="$query")
@@ -104,7 +104,8 @@ jobs:
           fi
 
           id=$(jq -r .id <<<"$pr"); number=$(jq -r .number <<<"$pr")
-          base=$(jq -r .baseRefOid <<<"$pr"); head=$(jq -r .headRefOid <<<"$pr")
+          base=$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')
+          head=$(jq -r .headRefOid <<<"$pr")
           for oid in "$base" "$head"; do
             [[ "$oid" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid OID '$oid' for PR #$number"; exit 1; }
           done
@@ -134,6 +135,12 @@ jobs:
                 | sort_by(.autoMergeRequest.enabledAt, .number)
                 | first == \$previous" <<<"$recheck" >/dev/null; then
             echo "PR #$number changed since selection; stopping without mutation."; exit 0
+          fi
+
+          currentBase=$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')
+          if [ "$currentBase" != "$base" ]; then
+            echo "Main changed since selection; stopping without mutation."
+            exit 0
           fi
 
           read -r -d '' mutation <<'GRAPHQL' || true
