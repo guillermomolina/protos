@@ -293,6 +293,13 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertTrue(body.indexOf(classification) < body.indexOf(dispatch));
         assertTrue(body.indexOf(dispatch) < body.indexOf(nativeCall));
 
+        // PLAT084: the actual invocation body is obtained exactly once, before
+        // structured classification.
+        String invocationBody =
+                "ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime()";
+        assertEquals(1, occurrences(body, invocationBody));
+        assertTrue(body.indexOf(invocationBody) < body.indexOf(classification));
+
         // The structured branch returns before either ordinary native execution path.
         assertTrue(body.contains(
                 "if (structured != null) { return structuredCall.call( "
@@ -302,11 +309,11 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         // Structured capabilities precede every specialized String body
         // and both ordinary native execution paths.
         String[] stringBodies = {
-            "ProtosStandardStringProtocol.isSizeBody(body)",
-            "ProtosStandardStringProtocol.isAtBody(body)",
-            "ProtosStandardStringProtocol.isConcatenationBody(body)",
-            "ProtosStandardStringProtocol.isAggregateBody(body)",
-            "ProtosStandardHashSupport.isStringHashBody(body)"
+            "if (kind == Kind.STRING_SIZE)",
+            "if (kind == Kind.STRING_AT)",
+            "if (kind == Kind.STRING_CONCATENATION)",
+            "if (kind == Kind.STRING_AGGREGATE)",
+            "if (kind == Kind.STRING_HASH)"
         };
 
         String suppliedArguments =
@@ -328,9 +335,13 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         // Typed Encoding conversion follows the String kernels and precedes
         // generic supplied-argument materialization and native execution.
         String[] encodingBodies = {
-            "ProtosStandardEncodingProtocol.isEncodeBody(body)",
-            "ProtosStandardEncodingProtocol.isDecodeBody(body)"
+            "if (kind == Kind.ENCODING_ENCODE)",
+            "if (kind == Kind.ENCODING_DECODE)"
         };
+        for (int i = 1; i < stringBodies.length; i++) {
+            assertTrue(body.indexOf(stringBodies[i - 1]) < body.indexOf(stringBodies[i]),
+                    stringBodies[i]);
+        }
         for (String encodingBody : encodingBodies) {
             assertEquals(1, occurrences(body, encodingBody), encodingBody);
             assertTrue(body.indexOf(stringBodies[stringBodies.length - 1]) < body.indexOf(encodingBody),
@@ -342,6 +353,29 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertTrue(body.indexOf(suppliedArguments) < body.indexOf(continuationCall));
         assertTrue(body.indexOf(continuationCall) < body.indexOf(nativeCall));
         assertTrue(body.endsWith("return " + nativeCall + ";"));
+
+        // The kernel selector is computed once, separately from the
+        // constructor and the execution body; each predicate maps to its own Kind.
+        int kindStart = source.indexOf("static Kind kindOf(ProtosNativeClosureBody body) {");
+        assertTrue(kindStart >= 0, "Missing native body kind classification");
+        int kindEnd = source.indexOf("\n    }", kindStart);
+        assertTrue(kindEnd > kindStart, "Missing native body kind classification boundary");
+        String kindOf = source.substring(kindStart, kindEnd).replaceAll("\\s+", " ").strip();
+        String[][] mappings = {
+            {"ProtosStandardStringProtocol.isSizeBody(body)", "STRING_SIZE"},
+            {"ProtosStandardStringProtocol.isAtBody(body)", "STRING_AT"},
+            {"ProtosStandardStringProtocol.isConcatenationBody(body)", "STRING_CONCATENATION"},
+            {"ProtosStandardStringProtocol.isAggregateBody(body)", "STRING_AGGREGATE"},
+            {"ProtosStandardHashSupport.isStringHashBody(body)", "STRING_HASH"},
+            {"ProtosStandardEncodingProtocol.isEncodeBody(body)", "ENCODING_ENCODE"},
+            {"ProtosStandardEncodingProtocol.isDecodeBody(body)", "ENCODING_DECODE"}
+        };
+        for (String[] mapping : mappings) {
+            String branch = "if (" + mapping[0] + ") { return Kind." + mapping[1] + "; }";
+            assertEquals(1, occurrences(kindOf, branch), branch);
+            assertEquals(1, occurrences(source, mapping[0]), mapping[0]);
+        }
+        assertTrue(kindOf.endsWith("return Kind.GENERAL;"), "General case must return Kind.GENERAL");
     }
 
     @Test

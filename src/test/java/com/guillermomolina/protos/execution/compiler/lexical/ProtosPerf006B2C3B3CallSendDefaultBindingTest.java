@@ -117,6 +117,7 @@ final class ProtosPerf006B2C3B3CallSendDefaultBindingTest {
     }
 
     private static ProtosBytecodeRootNode yieldingLeafRoot(ProtosLanguage language, Source source, SourceSpan span, Object finalValue) {
+        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
         BytecodeRootNodes<ProtosBytecodeRootNode> roots = ProtosBytecodeRootNodeGen.create(language, BytecodeConfig.DEFAULT, builder -> {
             builder.beginSource(source);
             builder.beginSourceSection(span.startOffset(), span.length());
@@ -125,7 +126,9 @@ final class ProtosPerf006B2C3B3CallSendDefaultBindingTest {
             builder.beginReturn(); builder.emitLoadConstant(finalValue); builder.endReturn();
             builder.endRoot(); builder.endSourceSection(); builder.endSource();
         });
-        return roots.getNode(0);
+        ProtosBytecodeRootNode root = roots.getNode(0);
+        root.recordLoweredAfterStandardPublication(afterPublication);
+        return root;
     }
 
     private static ProtosClosureValue semanticClosure(CanonicalClosure def, ProtosClosureExecutionPlan plan, ProtosActivation creator) {

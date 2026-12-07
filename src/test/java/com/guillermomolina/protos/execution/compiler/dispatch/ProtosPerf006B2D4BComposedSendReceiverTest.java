@@ -488,6 +488,7 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
             SourceSpan span,
             Object finalValue,
             int yields) {
+        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
         BytecodeRootNodes<ProtosBytecodeRootNode> roots =
                 ProtosBytecodeRootNodeGen.create(
                         language,
@@ -510,7 +511,9 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
                             builder.endSourceSection();
                             builder.endSource();
                         });
-        return roots.getNode(0);
+        ProtosBytecodeRootNode root = roots.getNode(0);
+        root.recordLoweredAfterStandardPublication(afterPublication);
+        return root;
     }
 
     private static ProtosActivation activationOf(

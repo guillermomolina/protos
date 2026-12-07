@@ -50,6 +50,12 @@ final class ProtosPerf006B2BClosureContinuationCompositionTest {
     @Test
     void sourceLevelBytecodeClosureCallsComposeRepeatedChildSuspensionWithoutReplay()
             throws Exception {
+        // PLAT084: execute this scenario after standard Object publication,
+        // independently of JUnit execution order, so the synthetic root's
+        // recorded publication phase is what keeps it admissible.
+        new ProtosCoreBootstrap().bootstrap(
+                java.nio.file.Path.of("protos", "lib", "core"));
+        assertTrue(ProtosObjectValue.rootObject().isFrozen());
         try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
             context.initialize(ProtosLanguage.ID);
             context.enter();
@@ -75,6 +81,8 @@ final class ProtosPerf006B2BClosureContinuationCompositionTest {
                                 leafSource,
                                 leafDefinition.body().span(),
                                 finalValue);
+                assertTrue(syntheticLeafRoot.loweredAfterStandardPublication());
+                assertTrue(syntheticLeafRoot.admissibleForCurrentStandardPublication());
                 // The callee's no-home proof lives on its physical root and is
                 // recorded by the lowering; this hand-built root records the
                 // same proof, which holds because `() => { null }` has no `^`.
@@ -90,6 +98,14 @@ final class ProtosPerf006B2BClosureContinuationCompositionTest {
                                 leafDefinition,
                                 leafPlan,
                                 module);
+                // The admitted plan must be the synthetic yielding plan, not a
+                // projection of the canonical null-returning body.
+                assertSame(
+                        leafPlan,
+                        ProtosClosureCallPreparation.effectiveExecutionPlan(leaf, language));
+                assertSame(
+                        syntheticLeafRoot,
+                        leafPlan.bytecodeActivationRootForTesting());
                 module.context().createLocalSlot("child", leaf);
 
                 // PERF025: `^` keeps the caller-owned home observable, hence physical,
@@ -311,6 +327,7 @@ final class ProtosPerf006B2BClosureContinuationCompositionTest {
             Source source,
             SourceSpan bodySpan,
             Object finalValue) {
+        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
         BytecodeRootNodes<ProtosBytecodeRootNode> roots =
                 ProtosBytecodeRootNodeGen.create(
                         language,
@@ -338,7 +355,9 @@ final class ProtosPerf006B2BClosureContinuationCompositionTest {
                             builder.endSourceSection();
                             builder.endSource();
                         });
-        return roots.getNode(0);
+        ProtosBytecodeRootNode root = roots.getNode(0);
+        root.recordLoweredAfterStandardPublication(afterPublication);
+        return root;
     }
 
     private static ProtosActivation activationOf(

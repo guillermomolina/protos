@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -764,8 +765,32 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
         ProtosClosureValue closure = (ProtosClosureValue) value;
         assertNotNull(closure.definition(), selector + " lost source definition provenance");
         assertTrue(
-                closure.executionPlan().isPresent(),
-                selector + " lost its source execution plan");
+                closure.hasSourceExecutableDefinitionForRuntime(),
+                selector + " lost its source executable definition");
+        assertNotNull(
+                closure.executionTemplateOrNullForRuntime(),
+                selector + " lost its inert executable template");
+        if (object == ProtosObjectValue.rootObject()) {
+            // PLAT084: globally published Object Closures retain only their
+            // inert template; every invocation projects into the entered language.
+            assertTrue(object.isFrozen(), "Object is not published");
+            assertTrue(
+                    closure.isPublishedWithoutPhysicalPlanForRuntime(),
+                    selector + " retained a physical plan after global publication");
+            assertNull(
+                    closure.preparedExecutionPlanOrNullForRuntime(),
+                    selector + " retained a prepared physical plan");
+            assertTrue(
+                    closure.executionPlan().isEmpty(),
+                    selector + " exposes a physical execution plan");
+        } else {
+            assertFalse(
+                    closure.isPublishedWithoutPhysicalPlanForRuntime(),
+                    selector + " is unexpectedly detached for global publication");
+            assertTrue(
+                    closure.executionPlan().isPresent(),
+                    selector + " lost its source execution plan");
+        }
         assertTrue(
                 closure.nativeBody().isEmpty(),
                 selector + " regressed to native-only behavior");
