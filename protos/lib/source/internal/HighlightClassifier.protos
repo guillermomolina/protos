@@ -77,18 +77,38 @@ isReserved: (kind) => {
     reservedKinds.containsKey(kind)
 }
 
-// Balanced concatenation of parts [low, high), avoiding quadratic growth.
-joinRange: (parts, low, high) => {
-    result: ""
-    if((high - low) == 1) {
-        result = parts.get(low)
-    } else {
-        if(high > low) {
-            middle: (low + high).div(2)
-            result = joinRange(parts, low, middle) + joinRange(parts, middle, high)
+// Most fragments joined by one aggregate concatenation.
+JOIN_BLOCK: 64
+
+// Concatenates the fragments of `parts`, a fresh Array of Strings, with the
+// aggregate String concat. Larger sequences are joined in bounded blocks,
+// level by level, so partial results combine as a balanced tree and no
+// growing prefix is ever concatenated again.
+joinAll: (parts) => {
+    level: parts
+    while(level.size() > JOIN_BLOCK) {
+        count: level.size()
+        blocks: (count + JOIN_BLOCK - 1).div(JOIN_BLOCK)
+        joined: Builder.sized(blocks, "")
+        block: 0
+        while(block < blocks) {
+            first: block * JOIN_BLOCK
+            last: first + JOIN_BLOCK
+            if(last > count) {
+                last = count
+            }
+            fragments: Builder.sized(last - first, "")
+            index: first
+            while(index < last) {
+                fragments[index - first] = level[index]
+                index = index + 1
+            }
+            joined[block] = "".concat(...fragments)
+            block = block + 1
         }
+        level = joined
     }
-    result
+    "".concat(...level)
 }
 
 newRun: (runRole, first, last, runText) => {
@@ -115,7 +135,7 @@ classify: (pieces) => {
         (pendingRole === null).ifFalse(() => {
             text: pendingText
             (merged === null).ifFalse(() => {
-                text = joinRange(merged, 0, merged.size())
+                text = joinAll(merged.toArray())
             })
             runs.add(newRun(pendingRole, pendingStart, pendingEnd, text))
         })
@@ -143,37 +163,31 @@ classify: (pieces) => {
         null
     }
 
-    // Splits a valid String piece at its absolute escape spans.
+    // Splits a valid String piece at its absolute escape spans, in their
+    // original order, with one byte and scalar cursor over its raw text.
     pushString: (piece) => {
         bytes: Encoding.UTF8.encode(piece.rawText)
         byteIndex: 0
         scalarIndex: piece.start
-        segmentByte: 0
-        segmentScalar: piece.start
-        boundaries: Builder.create()
-        for(span in piece.escapeSpans) {
-            boundaries.add(span.start)
-            boundaries.add(span.end)
-        }
-        boundaries.add(piece.end)
-        position: 0
-        while(position < boundaries.size()) {
-            target: boundaries.get(position)
+        // Advances the cursor to the absolute scalar `target` and pushes the
+        // interval passed over, when it is not empty, with `role`.
+        segment: (role, target) => {
+            segmentByte: byteIndex
+            segmentScalar: scalarIndex
             while(scalarIndex < target) {
                 byteIndex = byteIndex + Utf8.width(bytes[byteIndex])
                 scalarIndex = scalarIndex + 1
             }
             if(target > segmentScalar) {
-                role: STRING
-                if((position % 2) == 1) {
-                    role = ESCAPE
-                }
                 push(role, segmentScalar, target, Utf8.decodeInterval(bytes, segmentByte, byteIndex))
             }
-            segmentByte = byteIndex
-            segmentScalar = target
-            position = position + 1
+            null
         }
+        for(span in piece.escapeSpans) {
+            segment(STRING, span.start)
+            segment(ESCAPE, span.end)
+        }
+        segment(STRING, piece.end)
         null
     }
 

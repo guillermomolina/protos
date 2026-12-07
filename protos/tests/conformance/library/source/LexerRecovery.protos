@@ -26,6 +26,17 @@ require: (condition) => {
     Assertions.require(condition)
 }
 
+// `text` repeated `count` times.
+repeatText: (text, count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + text
+        index = index + 1
+    }
+    result
+}
+
 // The whole source is one malformed region with `diagnosticCode`.
 wholeRegion: (source, diagnosticCode) => {
     Support.rejects(source, diagnosticCode, 0, source.size())
@@ -151,6 +162,67 @@ tests: [
         require(mark.rawText.size() == 1)
         require(mark.lexeme === null)
         require(Support.recovered("\u{0}\u{1F600}") == "ERROR[\u{0}] ERROR[\u{1F600}] EOF")
+    }),
+    Test("invalid numeric separators extend over the whole region", () => {
+        long: repeatText("7", 300)
+        for(source in [
+            "1_000_", "1__000", "12_x", "0b1_2", "1.0__1", "1e1__0", "0x_F", "0o7__7",
+            long + "__1", long + "_", "0x" + long + "_g"
+        ]) {
+            wholeRegion(source, "INVALID_NUMERIC_LITERAL")
+        }
+        require(Support.recovered("1_000_ + 2") == "ERROR[1_000_] PLUS NUMBER EOF")
+        Support.rejects("x = 3__4", "INVALID_NUMERIC_LITERAL", 4, 8)
+    }),
+    Test("invalid Unicode continuations after numbers", () => {
+        for(source in ["1\u{E9}", "0x1F\u{10437}", "12\u{663}x", "1.5\u{1D400}", "0b1\u{AC00}"]) {
+            wholeRegion(source, "INVALID_NUMERIC_LITERAL")
+        }
+        Support.rejects("a 1\u{1D400}\u{10437} b", "INVALID_NUMERIC_LITERAL", 2, 5)
+        require(Support.recovered("\u{1F600}9\u{E9}") == "ERROR[\u{1F600}] ERROR[9\u{E9}] EOF")
+    }),
+    Test("invalid symbolic operators of every length", () => {
+        for(source in ["@", "<=>", "====", "!===", "&&&&&", "=>=>", "<<<<<<<<", "||=", "+-*/%"]) {
+            wholeRegion(source, "INVALID_SYMBOLIC_OPERATOR")
+        }
+        Support.rejects("a <=> b", "INVALID_SYMBOLIC_OPERATOR", 2, 5)
+        Support.rejects("\u{10437} \u{1D400} ====", "INVALID_SYMBOLIC_OPERATOR", 4, 8)
+    }),
+    Test("invalid escapes after long ordinary String prefixes", () => {
+        long: repeatText("a\u{1F600}b", 200)
+        wholeRegion("'" + long + "\\q'", "INVALID_STRING_ESCAPE")
+        wholeRegion("\"" + long + "\\n" + long + "\\u{D800}\"", "INVALID_STRING_ESCAPE")
+        wholeRegion("\"\"\"" + long + "\\x\"\"\"", "INVALID_STRING_ESCAPE")
+        Support.rejects("x '" + long + "\\q", "INVALID_STRING_ESCAPE", 2, 605)
+    }),
+    Test("triple indentation failures after valid escapes", () => {
+        wholeRegion("\"\"\"\n  \\n\n \\t\n  \"\"\"", "INVALID_TRIPLE_INDENTATION")
+        wholeRegion("\"\"\"\r\n  \u{1F600}\\u{41}\r\n\tx\r\n  \"\"\"", "INVALID_TRIPLE_INDENTATION")
+        require(Support.recovered("\"\"\"\n  \\n\n b\n  \"\"\" z") ==
+            "ERROR[\"\"\"\n  \\n\n b\n  \"\"\"] IDENTIFIER EOF")
+    }),
+    Test("escape failures take precedence over invalid indentation", () => {
+        wholeRegion("\"\"\"\n  a\n \\q\n  \"\"\"", "INVALID_STRING_ESCAPE")
+        wholeRegion("\"\"\"\n x\n  \\n\\u{110000}\n  \"\"\"", "INVALID_STRING_ESCAPE")
+    }),
+    Test("malformed regions near the maxPieces limit", () => {
+        source: "a 0x \u{1F600}b"
+        recovered: Lexer.lex(source, recover: true, maxPieces: 7)
+        require(recovered.pieces.size() == 7)
+        require((recovered.pieces[2].kind == "ERROR") && (recovered.pieces[2].end == 4))
+        require(recovered.pieces[4].kind == "ERROR")
+        require((recovered.pieces[4].start == 5) && (recovered.pieces[4].end == 6))
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex(source, recover: true, maxPieces: 6)
+        })
+        Assertions.signals(Lexer.LexerLimitError, () => {
+            Lexer.lex(source, recover: true, maxPieces: 3)
+        })
+        // Strict recognition fails on the region before checking capacity.
+        failure: Assertions.signals(Lexer.LexicalError, () => {
+            Lexer.lex(source, maxPieces: 3)
+        })
+        require((failure.code == "INVALID_NUMERIC_LITERAL") && (failure.start == 2) && (failure.end == 4))
     }),
     Test("strict operation reports the first malformed region", () => {
         failure: Support.rejection("x @ 'abc")

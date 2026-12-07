@@ -763,7 +763,9 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
         Object value = object.readLocalSlot(selector).orElseThrow();
         assertTrue(value instanceof ProtosClosureValue, selector + " is not a Closure");
         ProtosClosureValue closure = (ProtosClosureValue) value;
-        assertNotNull(closure.definition(), selector + " lost source definition provenance");
+        assertNotNull(
+                closure.definitionMetadataForRuntime(),
+                selector + " lost source definition provenance");
         assertTrue(
                 closure.hasSourceExecutableDefinitionForRuntime(),
                 selector + " lost its source executable definition");

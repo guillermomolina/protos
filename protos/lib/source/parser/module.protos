@@ -15,8 +15,8 @@
 
 //! Strict recognition of Protos source text into its written Surface AST.
 //!
-//! The parser lexes the source once with the Standard Library lexer and recognizes the
-//! complete Core grammar. The result describes the syntax exactly as written:
+//! The parser calls the Standard Library lexer once in strict mode and recognizes
+//! the complete Core grammar. The result describes the syntax exactly as written:
 //! Groups, contextual control forms, numeric spellings, trailing bodies and
 //! operator spellings are kept, and nothing is canonicalized, lowered,
 //! resolved, evaluated or executed. Positions are zero-based half-open Unicode
@@ -80,7 +80,6 @@ this.parse: (
         maxPieces: maxPieces
     )
     tree: ParserEngine.parse(lexed.pieces, source.size(), maxRecords, maxDepth)
-
     keptSource: null
     keptPieces: null
     if(retainSource) {

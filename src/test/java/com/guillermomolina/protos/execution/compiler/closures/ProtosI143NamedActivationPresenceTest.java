@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -25,7 +26,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.Association;
 import com.guillermomolina.protos.execution.ProtosNamedArgumentAssociation.NamedValue;
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
@@ -274,7 +274,10 @@ class ProtosI143NamedActivationPresenceTest {
             List<?> positional,
             List<NamedValue> named) {
         return ProtosNamedArgumentAssociation.associate(
-                definition.parameters(), positional, named);
+                ProtosClosureExecutionPlan.DefinitionMetadata.fromCanonical(definition)
+                        .parameters(),
+                positional,
+                named);
     }
 
     private static ProtosActivation activation(
@@ -326,7 +329,7 @@ class ProtosI143NamedActivationPresenceTest {
 
     private static CanonicalClosure definition(String source) {
         SurfaceSequence program =
-                new ProtosParser(source).parseProgram();
+                ProtosTestFrontend.parse(source);
 
         return (CanonicalClosure)
                 new Canonicalizer().canonicalize(

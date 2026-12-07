@@ -25,6 +25,17 @@ require: (condition) => {
     Assertions.require(condition)
 }
 
+// `text` repeated `count` times.
+repeatText: (text, count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + text
+        index = index + 1
+    }
+    result
+}
+
 // Checks reconstruction and span invariants, answering "role:text|..." text.
 described: (source) => {
     result: Highlight.runs(source)
@@ -108,6 +119,43 @@ tests: [
         require(described("'\u{1F600}\\n' \u{10437}") == "string:'\u{1F600}|escape:\\n|string:'|plain: \u{10437}")
         runs: Highlight.runs("'\u{1F600}\\n'").runs
         require((runs[1].start == 2) && (runs[1].end == 4))
+    }),
+    Test("runs merge many fragments across concatenation blocks", () => {
+        for(count in [33, 65, 100, 2500]) {
+            source: repeatText("ab ", count)
+            require(described(source) == ("plain:" + source))
+            runs: Highlight.runs(source).runs
+            require(runs.size() == 1)
+            require((runs[0].start == 0) && (runs[0].end == source.size()))
+        }
+        operators: repeatText("a+", 200) + "a"
+        require(Highlight.runs(operators).runs.size() == 401)
+        null
+    }),
+    Test("Strings with numerous and consecutive escapes", () => {
+        escapes: repeatText("\\n", 200)
+        require(described("'" + escapes + "'") == ("string:'|escape:" + escapes + "|string:'"))
+        require(described("'\\n\\tx\\u{41}\\r'") == "string:'|escape:\\n\\t|string:x|escape:\\u{41}\\r|string:'")
+        alternating: "'" + repeatText("x\\n", 100) + "'"
+        runs: Highlight.runs(alternating).runs
+        require(runs.size() == 201)
+        require((runs[200].role == "string") && (runs[200].text == "'"))
+        require((runs[199].role == "escape") && (runs[199].start == 299) && (runs[199].end == 301))
+        described(alternating)
+    }),
+    Test("escape runs keep BOM, NUL, supplementary scalars and CRLF", () => {
+        source: "'\u{FEFF}\\n\u{0}\u{1F600}'\r\n\u{10437}"
+        require(described(source) == "string:'\u{FEFF}|escape:\\n|string:\u{0}\u{1F600}'|plain:\r\n\u{10437}")
+        runs: Highlight.runs(source).runs
+        require((runs[1].start == 2) && (runs[1].end == 4))
+        require((runs[2].start == 4) && (runs[2].end == 7))
+        require(runs[0].text.size() == 2)
+        triple: "\"\"\"\r\n  \\t\u{1F600}\\u{1F600}\r\n  \"\"\""
+        require(described(triple) ==
+            "string:\"\"\"\r\n  |escape:\\t|string:\u{1F600}|escape:\\u{1F600}|string:\r\n  \"\"\"")
+        tripleRuns: Highlight.runs(triple).runs
+        require((tripleRuns[1].start == 7) && (tripleRuns[1].end == 9))
+        require((tripleRuns[3].start == 10) && (tripleRuns[3].end == 19))
     }),
     Test("limits and arguments propagate unchanged", () => {
         failure: Assertions.signals(Lexer.LexerLimitError, () => {

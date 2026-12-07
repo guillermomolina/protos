@@ -31,7 +31,6 @@ import com.oracle.truffle.api.source.Source;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
 
 /** Host-side state owned by one initialized Polyglot Protos context. */
 final class ProtosLanguageContext {
@@ -91,13 +90,13 @@ final class ProtosLanguageContext {
      */
     private Map<String, String> applicationModules;
     /*
-     * I190-A experimental, owner-local Source recognition. Null on every ordinary Context, whose
-     * compilation therefore stays exactly the production parser path. compilerContext marks the
-     * explicitly authorized private compiler Context: it hosts no Process, yet may bootstrap Core
-     * and execute its confined modules while entered.
+     * The Protos compiler frontend owned by this requesting Context, created on the first
+     * recognition demand. A private compiler Context instead serves exactly one owner, bound
+     * before it compiles any source; it never allocates a frontend of its own and hosts no
+     * Process, yet may bootstrap Core and execute its confined modules while entered.
      */
-    private volatile Function<Source, SurfaceSequence> sourceRecognizer;
-    private volatile boolean compilerContext;
+    private ProtosCompilerFrontend compilerFrontend;
+    private volatile ProtosCompilerFrontend servedFrontend;
 
     ProtosLanguageContext(ProtosLanguage language, TruffleLanguage.Env env) {
         this.language = Objects.requireNonNull(language, "language");
@@ -181,45 +180,116 @@ final class ProtosLanguageContext {
     }
 
     /**
-     * I190-A experimental seam: installs the owner-local recognizer that every later compilation of
-     * this Context uses instead of the production parser. It is installed at most once and only
-     * before this Context hosts a Process; nothing in production calls it. With {@code
-     * compilerOwned} this Context becomes the explicitly authorized private compiler Context: it
-     * may bootstrap Core and execute modules while entered without hosting a Process.
+     * Binds this newly created private compiler Context to the frontend {@code owner} that created
+     * it. Bound at most once, before any source is compiled and before any Process exists.
      */
     @TruffleBoundary
-    void installSourceRecognizerForExperiment(
-            Function<Source, SurfaceSequence> recognizer, boolean compilerOwned) {
-        Objects.requireNonNull(recognizer, "recognizer");
+    void bindCompilerOwnerForRuntime(ProtosCompilerFrontend owner) {
+        Objects.requireNonNull(owner, "owner");
         synchronized (embeddedProcessLock) {
             synchronized (this) {
-                if (sourceRecognizer != null) {
-                    throw new IllegalStateException(
-                            "a source recognizer is already installed in this Context");
+                if (servedFrontend != null || compilerFrontend != null) {
+                    throw new IllegalStateException("this Context already has a compiler frontend");
                 }
                 if (standardEmbedding || embeddedProcess != null || hostExecutionContext != null) {
                     throw new IllegalStateException(
-                            "a source recognizer must be installed before this Context hosts a"
-                                    + " Protos Process");
+                            "a private compiler Context must not host a Protos Process");
                 }
-                compilerContext = compilerOwned;
-                sourceRecognizer = recognizer;
+                servedFrontend = owner;
             }
         }
     }
 
-    /** Whether this is an explicitly authorized private compiler Context (I190-A). */
+    /** Whether this is a private compiler Context serving the frontend of another Context. */
     boolean isCompilerContextForRuntime() {
-        return compilerContext;
+        return servedFrontend != null;
     }
 
     /**
-     * The owner-local I190-A recognizer of this Context, or {@code null} on every ordinary
-     * Context. Its recognized trees still reach the single compile-from-Surface tail. An
-     * implementation must never delegate to the handwritten Java lexer or parser.
+     * The compiler frontend owned by this requesting Context, created lazily on first use. It
+     * creates no Process. A private compiler Context has none of its own.
      */
-    Function<Source, SurfaceSequence> sourceRecognizerOrNullForRuntime() {
-        return sourceRecognizer;
+    @TruffleBoundary
+    ProtosCompilerFrontend compilerFrontendForRuntime() {
+        if (servedFrontend != null) {
+            throw new IllegalStateException(
+                    "a private compiler Context cannot own another compiler frontend");
+        }
+        synchronized (this) {
+            if (compilerFrontend == null) {
+                compilerFrontend = new ProtosCompilerFrontend(this);
+            }
+            return compilerFrontend;
+        }
+    }
+
+    /**
+     * The written Surface tree of {@code source} for compilation in this Context: recognized by
+     * this Context's own frontend, or, in a private compiler Context, by the frontend it serves.
+     */
+    @TruffleBoundary
+    SurfaceSequence recognizeForCompilation(Source source) {
+        ProtosCompilerFrontend served = servedFrontend;
+        if (served != null) {
+            return served.recognizeInCompiler(source);
+        }
+        return compilerFrontendForRuntime().recognize(source);
+    }
+
+    /**
+     * The prepared code selected for {@code source} before its recognition, or {@code null}. Only
+     * a private compiler Context selects prepared code, through the frontend it serves.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedCodeForCompilation(Source source) {
+        ProtosCompilerFrontend served = servedFrontend;
+        return served == null ? null : served.preparedInCompiler(this, source);
+    }
+
+    /**
+     * The prepared code of the Core source {@code relative} of the selected Core directory {@code
+     * coreDirectory}, materialized as {@code source}, for the real Core bootstrap; {@code null}
+     * when that source is compiled ordinarily.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedCoreCodeOrNull(Path coreDirectory, String relative, Source source) {
+        ProtosCompilerFrontend served = servedFrontend;
+        if (served != null) {
+            return served.preparedInCompiler(this, source);
+        }
+        return compilerFrontendForRuntime().preparedForCore(this, coreDirectory, relative, source);
+    }
+
+    /** The prepared code of the standard Object for its single publication in this Context. */
+    @TruffleBoundary
+    RootCallTarget preparedStandardObjectForRuntime() {
+        ProtosCompilerFrontend served = servedFrontend;
+        return (served != null ? served : compilerFrontendForRuntime()).preparedObject(this);
+    }
+
+    /** Closes this Context's compiler frontend, if one was created, while it can still close. */
+    void finalizeCompilerFrontend() {
+        ProtosCompilerFrontend existing;
+        synchronized (this) {
+            existing = compilerFrontend;
+        }
+        if (existing != null) {
+            existing.close();
+        }
+    }
+
+    /**
+     * Releases this Context's compiler frontend references at disposal, reached also after a
+     * cancelled or exiting close; the private Context closes with this Context as its child.
+     */
+    void disposeCompilerFrontend() {
+        ProtosCompilerFrontend existing;
+        synchronized (this) {
+            existing = compilerFrontend;
+        }
+        if (existing != null) {
+            existing.dispose();
+        }
     }
 
     /** The installed catalog, or {@code null}; read by the bootstrap under embeddedProcessLock. */
@@ -333,11 +403,7 @@ final class ProtosLanguageContext {
     ProtosClosureExecutionPlan bytecodeExecutionPlanForEnteredClosure(
             ProtosClosureValue closure, ProtosClosureExecutionPlan template) {
         Objects.requireNonNull(closure, "closure");
-        return bytecodeExecutionPlanForDefinition(
-                Objects.requireNonNull(
-                        closure.definition(),
-                        "entered Closure definition"),
-                template);
+        return bytecodeExecutionPlanForDefinition(closure.definition(), template);
     }
 
     /**
@@ -351,13 +417,17 @@ final class ProtosLanguageContext {
      */
     ProtosClosureExecutionPlan bytecodeExecutionPlanForDefinition(
             CanonicalClosure definition, ProtosClosureExecutionPlan template) {
-        Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(template, "template");
         if (definition != template.definitionForRuntime()) {
             throw new IllegalArgumentException(
                     "executable projection requires the template's own definition");
         }
         return language.effectiveExecutionPlan(template);
+    }
+
+    /** The prepared executable groups of this Context's language. */
+    ProtosPreparedCode.LocalGroups preparedCodeGroups(ProtosPreparedCode code) {
+        return language.preparedCodeGroups(code);
     }
 
     int projectedBytecodeExecutionPlanCountForTesting() {
@@ -390,17 +460,19 @@ final class ProtosLanguageContext {
     Source materializeFileSource(Path path, CharSequence characters) {
         Path exact = Objects.requireNonNull(path, "path").toAbsolutePath().normalize();
         Objects.requireNonNull(characters, "characters");
-        if (compilerContext) {
+        if (servedFrontend != null) {
             /*
-             * I190-A: the private compiler Context reads only trusted packaged implementation
-             * resources and has no I/O permission. The Source keeps the exact identity and
-             * characters and is never shared through the language's Source cache with an
-             * application Context.
+             * The private compiler Context reads only trusted packaged implementation resources
+             * and has no I/O permission. The Source keeps the exact identity and characters and is
+             * never shared through the language's Source cache with an application Context. It is
+             * an internal implementation Source, so tools that exclude internal sources do not
+             * observe the private compiler's roots among application execution.
              */
             return Source.newBuilder(ProtosLanguage.ID, characters, exact.toString())
                     .uri(exact.toUri())
                     .mimeType(ProtosLanguage.MIME_TYPE)
                     .cached(false)
+                    .internal(true)
                     .build();
         }
         if (hostExecutionContext == null && standardEmbedding) {
@@ -431,9 +503,9 @@ final class ProtosLanguageContext {
      * <p>In multi-context mode a cached internal source is resolved through the language-owned
      * import cache, which compiles a miss through the ordinary public parse route with an
      * uncached copy of the admitted Source, so Truffle's own source cache holds no second copy.
-     * Single-context mode, explicitly uncached sources and Contexts whose recognition inputs
-     * differ (an installed I190-A recognizer or the private compiler Context) never consult or
-     * populate the import cache.
+     * Single-context mode, explicitly uncached sources and private compiler Contexts
+     * never consult or populate the ordinary import cache. Admitted prepared code is
+     * shared through its language-owned executable groups.
      */
     @TruffleBoundary
     CallTarget compileAdmittedSource(Source source) {
@@ -441,7 +513,7 @@ final class ProtosLanguageContext {
         if (!ProtosLanguage.ID.equals(source.getLanguage())) {
             throw new IllegalArgumentException("Source belongs to another language");
         }
-        if (sourceRecognizer != null || compilerContext) {
+        if (isCompilerContextForRuntime()) {
             return parsePublic(source.isCached() ? uncachedCopy(source) : source);
         }
         if (!source.isCached() || language.isSingleContextForRuntime()) {

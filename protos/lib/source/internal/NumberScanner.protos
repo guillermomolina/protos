@@ -24,6 +24,7 @@
 
 Unicode: import("./Unicode.protos")
 Errors: import("./Errors.protos")
+Kinds: import("./TokenKinds.protos")
 
 isDecimalDigit: (scalar) => {
     (scalar >= 48) && (scalar <= 57)
@@ -62,33 +63,63 @@ radixAfterZero: (scalar) => {
     result
 }
 
+// Decimal spelling of each supported radix, for diagnostics.
+radixNames: Map()
+radixNames[2] = "2"
+radixNames[8] = "8"
+radixNames[16] = "16"
+radixNames.freeze()
+
+// Frozen ASCII digit membership table of each supported radix.
+radixTables: Map()
+for(tableRadix in [2, 8, 10, 16]) {
+    radixTables[tableRadix] = Kinds.asciiTable((scalar) => {
+        isDigitFor(scalar, tableRadix)
+    })
+}
+radixTables.freeze()
+
 // Reads digits of `radix` with single separators. Answers false when no digit
 // was read or a separator is not followed by a digit; the cursor then stays at
-// the offending position.
+// the offending position. Each digit run is consumed whole; a separator is
+// consumed only together with the digit run that follows it.
 readSeparated: (cursor, radix) => {
-    ok: true
-    consumed: false
-    going: true
-    while(going && isDigitFor(cursor.peek(), radix)) {
-        consumed = true
-        cursor.advanceAscii(1)
-        if(cursor.peek() == 95) {
-            if(isDigitFor(cursor.peekAt(1), radix)) {
-                cursor.advanceAscii(1)
-            } else {
-                ok = false
-                going = false
-            }
+    table: radixTables[radix]
+    start: cursor.byteOffset()
+    cursor.skipAscii(table)
+    ok: cursor.byteOffset() > start
+    going: ok
+    while(going && (cursor.leadByte() == 95)) {
+        after: cursor.byteAhead(1)
+        if((after >= 0) && (after < 128) && table[after]) {
+            cursor.advanceAscii(1)
+            cursor.skipAscii(table)
+        } else {
+            ok = false
+            going = false
         }
     }
-    ok && consumed
+    ok
 }
 
 // Recognizes the numeric literal at the cursor, which is at a decimal digit.
-// Answers null for a valid NUMBER, otherwise the diagnostic code; in both
-// cases the cursor ends at the end of the recognized region.
+// Answers null for a valid NUMBER, otherwise the private record
+// `{ code, hostOffset, hostMessage }` of its first failure; in both cases the
+// cursor ends at the end of the recognized region.
 scan: (cursor) => {
-    ok: true
+    literalStart: cursor.scalarOffset()
+    failure: null
+    fail: (offset, message) => {
+        failure = Errors.detail(Errors.INVALID_NUMERIC_LITERAL, offset, message)
+    }
+    // A separated digit sequence that began with a digit failed at the
+    // offending underscore, where `readSeparated` left the cursor.
+    separated: (radix) => {
+        ok: readSeparated(cursor, radix)
+        ok.ifFalse(() => { fail(cursor.scalarOffset(), "Invalid '_' placement in numeric literal") })
+        ok
+    }
+
     radix: 0
     if(cursor.peek() == 48) {
         radix = radixAfterZero(cursor.peekAt(1))
@@ -96,43 +127,49 @@ scan: (cursor) => {
 
     if(radix > 0) {
         cursor.advanceAscii(2)
-        ok = readSeparated(cursor, radix)
-        if(ok) {
-            next: cursor.peek()
-            if((next == 46) && isDecimalDigit(cursor.peekAt(1))) {
-                // An attempted radix fraction belongs to the invalid region.
-                ok = false
-                cursor.advanceAscii(1)
-            } else {
-                if(Unicode.isIdentifierContinue(next)) {
-                    ok = false
+        if(isDigitFor(cursor.peek(), radix)) {
+            if(separated(radix)) {
+                next: cursor.peek()
+                if((next == 46) && isDecimalDigit(cursor.peekAt(1))) {
+                    // An attempted radix fraction belongs to the invalid region.
+                    fail(literalStart, "Radix-prefixed floating-point literals are not supported")
+                    cursor.advanceAscii(1)
+                } else {
+                    if(Unicode.isIdentifierContinue(next)) {
+                        fail(cursor.scalarOffset(), "Invalid continuation after radix-prefixed numeric literal")
+                    }
                 }
             }
+        } else {
+            fail(literalStart, "Radix prefix is not followed by a valid base-" + radixNames[radix] + " digit")
         }
     } else {
-        ok = readSeparated(cursor, 10)
+        ok: separated(10)
         if(ok && (cursor.peek() == 46) && isDecimalDigit(cursor.peekAt(1))) {
             cursor.advanceAscii(1)
-            ok = readSeparated(cursor, 10)
+            ok = separated(10)
         }
         if(ok && ((cursor.peek() == 101) || (cursor.peek() == 69))) {
             cursor.advanceAscii(1)
             if((cursor.peek() == 43) || (cursor.peek() == 45)) {
                 cursor.advanceAscii(1)
             }
-            ok = readSeparated(cursor, 10)
+            if(isDecimalDigit(cursor.peek())) {
+                ok = separated(10)
+            } else {
+                ok = false
+                fail(literalStart, "Incomplete decimal exponent")
+            }
         }
         if(ok && Unicode.isIdentifierContinue(cursor.peek())) {
-            ok = false
+            fail(literalStart, "Identifier cannot begin immediately after a numeric literal")
         }
     }
 
-    result: null
-    if(!ok) {
+    if(failure !== null) {
         while(Unicode.isIdentifierContinue(cursor.peek())) {
             cursor.advance()
         }
-        result = Errors.INVALID_NUMERIC_LITERAL
     }
-    result
+    failure
 }

@@ -17,13 +17,13 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
@@ -232,7 +232,7 @@ final class ProtosPerf006B1BytecodeLiteralSequenceTest {
 
     private static CanonicalSequence canonicalize(String characters) {
         SurfaceSequence surface =
-                new ProtosParser(characters).parseProgram();
+                ProtosTestFrontend.parse(characters);
         return (CanonicalSequence)
                 new Canonicalizer().canonicalize(surface);
     }

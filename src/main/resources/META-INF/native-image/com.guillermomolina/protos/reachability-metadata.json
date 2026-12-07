@@ -147,6 +147,7 @@
   },
   "resources": [
     {"glob": "META-INF/protos/native/**"},
+    {"glob": "META-INF/protos/bootstrap/**"},
     {
       "glob": "com/ibm/icu/ICUConfig.properties"
     },

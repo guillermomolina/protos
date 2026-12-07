@@ -24,7 +24,8 @@ emptyBytes: () => {
     Encoding.UTF8.encode("")
 }
 
-// Number of bytes of the scalar whose leading byte is `lead`; ASCII is decided first.
+// Number of bytes of the scalar whose leading byte is `lead`. An ASCII lead
+// is decided by its first comparison.
 width: (lead) => {
     result: 1
     if(lead >= 128) {
@@ -44,7 +45,7 @@ width: (lead) => {
 }
 
 // Scalar value encoded at byte `offset` of valid UTF-8 `bytes`.
-// An ASCII lead is its own scalar and is decided first.
+// An ASCII lead is its own scalar and is decided by its first comparison.
 scalarAt: (bytes, offset) => {
     lead: bytes[offset]
     result: lead
@@ -105,24 +106,43 @@ startsWithMark: (bytes, first, last) => {
         (bytes[first + 2] == 191)
 }
 
-// Decodes the exact byte interval [first, last) of valid UTF-8 `bytes`,
-// preserving an initial U+FEFF.
-decodeInterval: (bytes, first, last) => {
+// Decodes [first, last) behind one synthetic mark, so that the initial
+// U+FEFF of the interval is kept.
+decodeMarked: (bytes, first, last) => {
     buffer: emptyBytes()
-    if(startsWithMark(bytes, first, last)) {
-        buffer.add(239)
-        buffer.add(187)
-        buffer.add(191)
-    }
+    buffer.add(239)
+    buffer.add(187)
+    buffer.add(191)
     appendInterval(buffer, bytes, first, last)
     Encoding.UTF8.decode(buffer)
+}
+
+// Decodes the exact byte interval [first, last) of valid UTF-8 `bytes`,
+// preserving an initial U+FEFF. An empty interval is the empty String, and
+// an unmarked interval covering all of `bytes` is decoded without a copy.
+decodeInterval: (bytes, first, last) => {
+    result: ""
+    if(last > first) {
+        if(startsWithMark(bytes, first, last)) {
+            result = decodeMarked(bytes, first, last)
+        } else {
+            if((first == 0) && (last == bytes.size())) {
+                result = Encoding.UTF8.decode(bytes)
+            } else {
+                buffer: emptyBytes()
+                appendInterval(buffer, bytes, first, last)
+                result = Encoding.UTF8.decode(buffer)
+            }
+        }
+    }
+    result
 }
 
 // Decodes a complete private buffer, preserving an initial U+FEFF.
 decodeBuffer: (buffer) => {
     result: null
     if(startsWithMark(buffer, 0, buffer.size())) {
-        result = decodeInterval(buffer, 0, buffer.size())
+        result = decodeMarked(buffer, 0, buffer.size())
     } else {
         result = Encoding.UTF8.decode(buffer)
     }

@@ -206,16 +206,23 @@ canonicalOrder: (sequence) => {
         runStart: index
         ordered: true
         previousClass: 0
-        while((index < count) && (combiningClass(sequence.get(index)) != 0)) {
+        // Each class is computed once: it both ends the run at a starter and
+        // decides whether the run is already ordered.
+        running: true
+        while(running && (index < count)) {
             current: combiningClass(sequence.get(index))
-            if(current < previousClass) {
-                ordered = false
+            if(current == 0) {
+                running = false
+            } else {
+                if(current < previousClass) {
+                    ordered = false
+                }
+                previousClass = current
+                index = index + 1
             }
-            previousClass = current
-            index = index + 1
         }
         if(!ordered) {
-            run: Builder.sized(index - runStart)
+            run: Builder.sized(index - runStart, 0)
             position: runStart
             while(position < index) {
                 run[position - runStart] = sequence.get(position)
@@ -300,8 +307,8 @@ isNfc: (scalars) => {
 
 // ASCII membership derived once from the generated tables, so the lexical hot
 // path avoids a binary search for ASCII scalars without a second table.
-asciiStart: Builder.sized(128)
-asciiContinue: Builder.sized(128)
+asciiStart: Builder.sized(128, false)
+asciiContinue: Builder.sized(128, false)
 asciiScalar: 0
 while(asciiScalar < 128) {
     asciiStart[asciiScalar] = isXidStart(asciiScalar)
@@ -336,7 +343,7 @@ isIdentifierContinue: (scalar) => {
 }
 
 // Derived from the identifier predicate itself, including underscore.
-asciiIdentifierContinue: Builder.sized(128)
+asciiIdentifierContinue: Builder.sized(128, false)
 asciiScalar = 0
 while(asciiScalar < 128) {
     asciiIdentifierContinue[asciiScalar] = isIdentifierContinue(asciiScalar)

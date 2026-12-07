@@ -115,20 +115,23 @@ final class ProtosLintCommand {
 
         // The source identity is a report label only; it is never a module identity.
         ProtosDocumentSnapshot snapshot = new ProtosDocumentSnapshot(source, 0L, characters);
-        ProtosStaticParseResult parsed = new ProtosStaticAnalysisCore().parse(snapshot);
         boolean valid;
         List<Report> reports;
-        if (parsed instanceof ProtosStaticParseResult.Parsed success) {
-            valid = true;
-            // ProtosStaticLint owns the canonical order: start, end, then rule ID.
-            reports = ProtosStaticLint.check(success).stream()
-                    .map(ProtosLintCommand::lintReport)
-                    .toList();
-        } else {
-            ProtosStaticParseResult.Failed failure = (ProtosStaticParseResult.Failed) parsed;
-            valid = false;
-            reports = List.of(
-                    new Report("parser", null, "error", failure.message(), failure.span()));
+        // One analysis owner serves the complete lint operation and is closed with it.
+        try (ProtosStaticAnalysisCore analysis = new ProtosStaticAnalysisCore()) {
+            ProtosStaticParseResult parsed = analysis.parse(snapshot);
+            if (parsed instanceof ProtosStaticParseResult.Parsed success) {
+                valid = true;
+                // ProtosStaticLint owns the canonical order: start, end, then rule ID.
+                reports = ProtosStaticLint.check(success).stream()
+                        .map(ProtosLintCommand::lintReport)
+                        .toList();
+            } else {
+                ProtosStaticParseResult.Failed failure = (ProtosStaticParseResult.Failed) parsed;
+                valid = false;
+                reports = List.of(
+                        new Report("parser", null, "error", failure.message(), failure.span()));
+            }
         }
 
         String rendered = output == Output.JSON

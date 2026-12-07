@@ -16,11 +16,12 @@
  */
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.lexer.HandwrittenLexerOracle;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
 import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.parser.HandwrittenParserOracle;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts;
 import com.guillermomolina.protos.parser.ast.SurfaceArgument;
 import com.guillermomolina.protos.parser.ast.SurfaceArrayConstruction;
@@ -64,7 +65,7 @@ import java.util.Set;
  * Test-only projection of the existing Java tooling parser into the test-local record
  * projection emitted by the dependent package fixture ({@code parse} modes).
  *
- * <p>The Java lexer and {@link ProtosParser#forTooling} parse the source; nothing is
+ * <p>The Java lexer and {@link HandwrittenParserOracle#forTooling} (the temporary test-only oracle) parse the source; nothing is
  * canonicalized, lowered, compiled or executed. The normalization is explicit and narrow: the
  * root Surface sequence becomes the Program spanning the whole source, UTF-16 offsets become
  * Unicode scalar offsets, a written Closure body is distinguished from the synthetic sequence of
@@ -129,14 +130,14 @@ final class SurfaceParserOracle {
     static Outcome parse(String source) {
         List<TokenOccurrence> occurrences;
         try {
-            occurrences = new ProtosLexer(source).tokenizeOccurrences();
-        } catch (ProtosLexer.LexicalError failure) {
+            occurrences = new HandwrittenLexerOracle(source).tokenizeOccurrences();
+        } catch (LexicalError failure) {
             return new Outcome(Status.LEXICAL, null);
         }
-        ProtosParserSourceFacts.Builder facts = new ProtosParserSourceFacts.Builder();
+        HandwrittenParserOracle.SourceFactsBuilder facts = new HandwrittenParserOracle.SourceFactsBuilder();
         SurfaceSequence program;
         try {
-            program = ProtosParser.forTooling(occurrences, facts).parseProgram();
+            program = HandwrittenParserOracle.forTooling(occurrences, facts).parseProgram();
         } catch (ParseError failure) {
             return new Outcome(Status.SYNTAX, null);
         }

@@ -18,8 +18,13 @@
 //! Single-quoted, double-quoted and triple-double-quoted literals use the same
 //! standard escapes. A valid literal answers its decoded value and the absolute
 //! source scalar interval of every escape. A malformed literal answers its
-//! first diagnostic code; it never answers a value and the cursor ends at the
-//! end of the malformed region. Values are built incrementally as Bytes.
+//! first diagnostic code with its private `hostOffset` and `hostMessage`; it
+//! never answers a value and the cursor ends at the end of the malformed
+//! region. Ordinary content is consumed in whole runs; a value without escapes
+//! is decoded directly from the source interval, and a Bytes buffer is
+//! materialized only by the first valid escape. A caller that does not read
+//! escape intervals passes `withEscapes: false`: recognition, decoding and
+//! failures are unchanged, no interval is collected and `escapes` is null.
 
 Utf8: import("./Utf8.protos")
 Builder: import("./ArrayBuilder.protos")
@@ -66,10 +71,19 @@ isScalarValue: (value) => {
     (value <= 1114111) && ((value < 55296) || (value > 57343))
 }
 
+// Failure reasons answered by `readEscape`; every reason is negative. An
+// unrecognized escape answers UNRECOGNIZED_ESCAPE minus its offending scalar.
+INCOMPLETE_ESCAPE: -1
+MISSING_UNICODE_BRACE: -2
+TOO_MANY_HEX_DIGITS: -3
+MALFORMED_UNICODE_ESCAPE: -4
+NOT_A_SCALAR: -5
+UNRECOGNIZED_ESCAPE: -6
+
 // Reads the escape at the cursor, which is at `\`. Answers the decoded scalar
-// and advances over the escape, or answers -1 for an invalid or incomplete
-// escape and advances over the backslash and its following scalar (but never
-// over a logical newline).
+// and advances over the escape, or answers a negative failure reason for an
+// invalid or incomplete escape and advances over the backslash and its
+// following scalar (but never over a logical newline).
 readEscape: (cursor) => {
     next: cursor.peekAt(1)
     result: simpleEscape(next)
@@ -77,6 +91,7 @@ readEscape: (cursor) => {
         cursor.advanceAscii(2)
     } else {
         if(next == 117) {
+            result = MISSING_UNICODE_BRACE
             valid: cursor.peekAt(2) == 123
             value: 0
             digits: 0
@@ -89,8 +104,20 @@ readEscape: (cursor) => {
                     distance = distance + 1
                     digit = hexValue(cursor.peekAt(distance))
                 }
-                valid = (digits >= 1) && (digits <= 6) && (cursor.peekAt(distance) == 125) &&
-                    isScalarValue(value)
+                if(digits > 6) {
+                    valid = false
+                    result = TOO_MANY_HEX_DIGITS
+                } else {
+                    if((digits < 1) || (cursor.peekAt(distance) != 125)) {
+                        valid = false
+                        result = MALFORMED_UNICODE_ESCAPE
+                    } else {
+                        if(!isScalarValue(value)) {
+                            valid = false
+                            result = NOT_A_SCALAR
+                        }
+                    }
+                }
             }
             if(valid) {
                 result = value
@@ -99,6 +126,11 @@ readEscape: (cursor) => {
                 cursor.advanceAscii(2)
             }
         } else {
+            if(next < 0) {
+                result = INCOMPLETE_ESCAPE
+            } else {
+                result = UNRECOGNIZED_ESCAPE - next
+            }
             cursor.advanceAscii(1)
             if((next >= 0) && (next != 10) && (next != 13)) {
                 cursor.advance()
@@ -106,6 +138,36 @@ readEscape: (cursor) => {
         }
     }
     result
+}
+
+// The private description of the failed escape whose backslash is at scalar
+// `escapeStart` inside the literal starting at `literalStart`. Answers
+// `{ hostOffset, hostMessage }`.
+escapeFailure: (reason, literalStart, escapeStart) => {
+    offset: literalStart
+    message: "Incomplete String escape"
+    if(reason == MISSING_UNICODE_BRACE) {
+        message = "Unicode escape requires '{' after \\u"
+    }
+    if(reason == TOO_MANY_HEX_DIGITS) {
+        message = "Unicode escape contains more than six hexadecimal digits"
+    }
+    if(reason == MALFORMED_UNICODE_ESCAPE) {
+        message = "Malformed Unicode escape"
+    }
+    if(reason == NOT_A_SCALAR) {
+        message = "Unicode escape does not denote a Unicode scalar value"
+    }
+    if(reason <= UNRECOGNIZED_ESCAPE) {
+        spelling: Utf8.emptyBytes()
+        Utf8.appendScalar(spelling, UNRECOGNIZED_ESCAPE - reason)
+        offset = escapeStart
+        message = "Invalid String escape '\\" + Utf8.decodeBuffer(spelling) + "'"
+    }
+    {
+        hostOffset: offset
+        hostMessage: message
+    }
 }
 
 escapeSpan: (first, last) => {
@@ -120,67 +182,118 @@ outcome: (diagnosticCode, decoded, spans) => {
         code: diagnosticCode
         value: decoded
         escapes: spans
+        hostOffset: null
+        hostMessage: null
+    }
+}
+
+// The escape intervals collected by `spans`: a fresh empty Array when
+// intervals were requested and none was found, or null when none were
+// requested.
+collected: (spans, withEscapes) => {
+    result: null
+    if(spans !== null) {
+        result = spans.toArray()
+    } else {
+        if(withEscapes) {
+            result = Array()
+        }
+    }
+    result
+}
+
+// The outcome of a malformed literal with its private diagnostic detail.
+failed: (diagnosticCode, offset, message) => {
+    {
+        code: diagnosticCode
+        value: null
+        escapes: Array()
+        hostOffset: offset
+        hostMessage: message
     }
 }
 
 // Ordinary single-line literal delimited by `quote` (39 or 34).
-scanQuoted: (cursor, quote) => {
+scanQuoted: (cursor, quote, withEscapes: true) => {
     bytes: cursor.bytes()
+    literalStart: cursor.scalarOffset()
     cursor.advanceAscii(1)
-    buffer: Utf8.emptyBytes()
-    spans: Builder.create()
+    contentStart: cursor.byteOffset()
+    contentEnd: contentStart
+    // Both are created by the first valid escape; until then the content is
+    // an untouched source interval.
+    buffer: null
+    spans: null
     diagnosticCode: null
-    runStart: cursor.byteOffset()
+    diagnosticOffset: literalStart
+    diagnosticMessage: null
+    runStart: contentStart
     done: false
 
     while(!done) {
-        current: cursor.peek()
+        cursor.skipStringRun(quote, false)
+        // Every byte that stops the run is ASCII, so the lead byte is exact.
+        current: cursor.leadByte()
         if((current < 0) || (current == 10) || (current == 13)) {
             if(diagnosticCode === null) {
                 if(current < 0) {
                     diagnosticCode = Errors.UNTERMINATED_STRING
+                    diagnosticMessage = "Unterminated String literal"
                 } else {
                     diagnosticCode = Errors.STRING_NEWLINE
+                    diagnosticMessage = "Raw logical newline is not allowed in a single-line String literal"
                 }
             }
             done = true
         } else {
             if(current == quote) {
-                if(diagnosticCode === null) {
-                    Utf8.appendInterval(buffer, bytes, runStart, cursor.byteOffset())
-                }
+                contentEnd = cursor.byteOffset()
                 cursor.advanceAscii(1)
                 done = true
             } else {
-                if(current == 92) {
+                // The run stopped at a backslash.
+                escapeStart: cursor.scalarOffset()
+                escapeByte: cursor.byteOffset()
+                decoded: readEscape(cursor)
+                if(decoded >= 0) {
                     if(diagnosticCode === null) {
-                        Utf8.appendInterval(buffer, bytes, runStart, cursor.byteOffset())
-                    }
-                    escapeStart: cursor.scalarOffset()
-                    decoded: readEscape(cursor)
-                    if(decoded >= 0) {
-                        if(diagnosticCode === null) {
-                            Utf8.appendScalar(buffer, decoded)
+                        if(buffer === null) {
+                            buffer = Utf8.emptyBytes()
+                            if(withEscapes) {
+                                spans = Builder.create()
+                            }
+                        }
+                        Utf8.appendInterval(buffer, bytes, runStart, escapeByte)
+                        Utf8.appendScalar(buffer, decoded)
+                        if(withEscapes) {
                             spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
                         }
-                    } else {
-                        if(diagnosticCode === null) {
-                            diagnosticCode = Errors.INVALID_STRING_ESCAPE
-                        }
                     }
-                    runStart = cursor.byteOffset()
                 } else {
-                    cursor.advance()
+                    if(diagnosticCode === null) {
+                        diagnosticCode = Errors.INVALID_STRING_ESCAPE
+                        observed: escapeFailure(decoded, literalStart, escapeStart)
+                        diagnosticOffset = observed.hostOffset
+                        diagnosticMessage = observed.hostMessage
+                    }
                 }
+                runStart = cursor.byteOffset()
             }
         }
     }
 
     result: null
     if(diagnosticCode === null) {
-        result = outcome(null, Utf8.decodeBuffer(buffer), spans.toArray())
+        value: null
+        if(buffer === null) {
+            value = Utf8.decodeInterval(bytes, contentStart, contentEnd)
+        } else {
+            Utf8.appendInterval(buffer, bytes, runStart, contentEnd)
+            value = Utf8.decodeBuffer(buffer)
+        }
+        result = outcome(null, value, collected(spans, withEscapes))
     } else {
-        result = outcome(diagnosticCode, null, Array())
+        result = failed(diagnosticCode, diagnosticOffset, diagnosticMessage)
     }
     result
 }
@@ -199,10 +312,54 @@ allIndentation: (bytes, first, last) => {
     result
 }
 
+// Appends the content of the validated byte interval [first, last) to
+// `target`, decoding its escapes. Escape introducers and their spellings are
+// ASCII and never cross a physical line, so a byte walk over any retained
+// line interval is exact.
+appendDecoded: (target, bytes, first, last) => {
+    index: first
+    while(index < last) {
+        octet: bytes[index]
+        if(octet == 92) {
+            next: bytes[index + 1]
+            simple: simpleEscape(next)
+            if(simple >= 0) {
+                target.add(simple)
+                index = index + 2
+            } else {
+                value: 0
+                index = index + 3
+                while(bytes[index] != 125) {
+                    value = (value * 16) + hexValue(bytes[index])
+                    index = index + 1
+                }
+                Utf8.appendScalar(target, value)
+                index = index + 1
+            }
+        } else {
+            target.add(octet)
+            index = index + 1
+        }
+    }
+    null
+}
+
 // Applies the triple-double indentation rules to the raw content bytes
-// [first, last). Answers the normalized raw Bytes, or null when a non-blank
-// line does not begin with the exact structural prefix.
-normalizeIndentation: (bytes, first, last) => {
+// [first, last) and answers the final content Bytes: each retained line
+// interval is appended with its escapes decoded when `escaped` is true, and
+// retained newlines keep their original bytes. Answers null, publishing
+// nothing, when a non-blank line does not begin with the exact structural
+// prefix.
+normalizeIndentation: (bytes, first, last, escaped) => {
+    append: (target, from, to) => {
+        if(escaped) {
+            appendDecoded(target, bytes, from, to)
+        } else {
+            Utf8.appendInterval(target, bytes, from, to)
+        }
+        null
+    }
+
     lastLineStart: -1
     scan: last - 1
     while((lastLineStart < 0) && (scan >= first)) {
@@ -244,7 +401,7 @@ normalizeIndentation: (bytes, first, last) => {
 
     output: Utf8.emptyBytes()
     if(!structural) {
-        Utf8.appendInterval(output, bytes, contentStart, contentEnd)
+        append(output, contentStart, contentEnd)
     } else {
         lineStart: contentStart
         going: true
@@ -261,7 +418,7 @@ normalizeIndentation: (bytes, first, last) => {
                     offset = offset + 1
                 }
                 if(matches) {
-                    Utf8.appendInterval(output, bytes, lineStart + prefixLength, lineEnd)
+                    append(output, lineStart + prefixLength, lineEnd)
                 } else {
                     output = null
                     going = false
@@ -284,90 +441,78 @@ normalizeIndentation: (bytes, first, last) => {
     output
 }
 
-// Decodes the already validated escapes of normalized raw content. Escape
-// introducers and their spellings are ASCII, so a byte walk is exact.
-decodeEscapes: (raw) => {
-    output: Utf8.emptyBytes()
-    count: raw.size()
-    index: 0
-    while(index < count) {
-        octet: raw[index]
-        if(octet == 92) {
-            next: raw[index + 1]
-            simple: simpleEscape(next)
-            if(simple >= 0) {
-                output.add(simple)
-                index = index + 2
-            } else {
-                value: 0
-                index = index + 3
-                while(raw[index] != 125) {
-                    value = (value * 16) + hexValue(raw[index])
-                    index = index + 1
-                }
-                Utf8.appendScalar(output, value)
-                index = index + 1
-            }
-        } else {
-            output.add(octet)
-            index = index + 1
-        }
-    }
-    Utf8.decodeBuffer(output)
-}
-
 // Triple-double-quoted multiline literal; the cursor is at its `"""`.
-scanTriple: (cursor) => {
+scanTriple: (cursor, withEscapes: true) => {
     bytes: cursor.bytes()
+    literalStart: cursor.scalarOffset()
     cursor.advanceAscii(3)
     contentStart: cursor.byteOffset()
     contentEnd: -1
-    spans: Builder.create()
+    // Created by the first valid escape, and only when intervals are read.
+    spans: null
+    escaped: false
     diagnosticCode: null
+    diagnosticOffset: literalStart
+    diagnosticMessage: null
     done: false
 
     while(!done) {
-        current: cursor.peek()
+        cursor.skipStringRun(34, true)
+        // Every byte that stops the run is ASCII, so the lead byte is exact.
+        current: cursor.leadByte()
         if(current < 0) {
             if(diagnosticCode === null) {
                 diagnosticCode = Errors.UNTERMINATED_STRING
+                diagnosticMessage = "Unterminated triple-double-quoted String literal"
             }
             done = true
         } else {
-            if((current == 34) && (cursor.peekAt(1) == 34) && (cursor.peekAt(2) == 34)) {
-                contentEnd = cursor.byteOffset()
-                cursor.advanceAscii(3)
-                done = true
+            if(current == 34) {
+                if((cursor.byteAhead(1) == 34) && (cursor.byteAhead(2) == 34)) {
+                    contentEnd = cursor.byteOffset()
+                    cursor.advanceAscii(3)
+                    done = true
+                } else {
+                    // A quote that does not close the literal is content.
+                    cursor.advanceAscii(1)
+                }
             } else {
-                if(current == 92) {
-                    escapeStart: cursor.scalarOffset()
-                    decoded: readEscape(cursor)
-                    if(decoded >= 0) {
-                        if(diagnosticCode === null) {
-                            spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
+                // The run stopped at a backslash.
+                escapeStart: cursor.scalarOffset()
+                decoded: readEscape(cursor)
+                if(decoded >= 0) {
+                    escaped = true
+                    if(withEscapes && (diagnosticCode === null)) {
+                        if(spans === null) {
+                            spans = Builder.create()
                         }
-                    } else {
-                        if(diagnosticCode === null) {
-                            diagnosticCode = Errors.INVALID_STRING_ESCAPE
-                        }
+                        spans.add(escapeSpan(escapeStart, cursor.scalarOffset()))
                     }
                 } else {
-                    cursor.advance()
+                    if(diagnosticCode === null) {
+                        diagnosticCode = Errors.INVALID_STRING_ESCAPE
+                        observed: escapeFailure(decoded, literalStart, escapeStart)
+                        diagnosticOffset = observed.hostOffset
+                        diagnosticMessage = observed.hostMessage
+                    }
                 }
             }
         }
     }
 
+    // Every escape was recognized before indentation is checked, so escape
+    // failures keep precedence over indentation failures.
     result: null
     if(diagnosticCode === null) {
-        normalized: normalizeIndentation(bytes, contentStart, contentEnd)
+        normalized: normalizeIndentation(bytes, contentStart, contentEnd, escaped)
         if(normalized === null) {
-            result = outcome(Errors.INVALID_TRIPLE_INDENTATION, null, Array())
+            result = failed(Errors.INVALID_TRIPLE_INDENTATION, literalStart,
+                "Triple-double-quoted String line does not match closing-delimiter indentation")
         } else {
-            result = outcome(null, decodeEscapes(normalized), spans.toArray())
+            result = outcome(null, Utf8.decodeBuffer(normalized), collected(spans, withEscapes))
         }
     } else {
-        result = outcome(diagnosticCode, null, Array())
+        result = failed(diagnosticCode, diagnosticOffset, diagnosticMessage)
     }
     result
 }

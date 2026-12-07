@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -24,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
@@ -435,7 +435,7 @@ final class ProtosPlat029IoOperationCPrimeDriverTest {
 
     private static CanonicalSequence canonicalize(String characters) {
         return (CanonicalSequence)
-                new Canonicalizer().canonicalize(new ProtosParser(characters).parseProgram());
+                new Canonicalizer().canonicalize(ProtosTestFrontend.parse(characters));
     }
 
     private static Source source(String characters, String sourceName) throws Exception {

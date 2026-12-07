@@ -83,35 +83,36 @@ reservedWords["false"] = FALSE
 reservedWords["null"] = NULL
 reservedWords.freeze()
 
-// The fixed standard symbolic tokens, keyed by complete maximal spelling.
-symbolicTokens: Map()
-symbolicTokens["=>"] = FAT_ARROW
-symbolicTokens["="] = EQUALS
-symbolicTokens["=="] = DOUBLE_EQUALS
-symbolicTokens["==="] = TRIPLE_EQUALS
-symbolicTokens["!="] = NOT_EQUALS
-symbolicTokens["!=="] = NOT_EQUALS_2
-symbolicTokens["<="] = LESS_EQUAL
-symbolicTokens[">="] = GREATER_EQUAL
-symbolicTokens["&&"] = AND
-symbolicTokens["||"] = OR
-symbolicTokens["+"] = PLUS
-symbolicTokens["-"] = MINUS
-symbolicTokens["*"] = STAR
-symbolicTokens["/"] = SLASH
-symbolicTokens["%"] = PERCENT
-symbolicTokens["<"] = LESS
-symbolicTokens[">"] = GREATER
-symbolicTokens["!"] = BANG
-symbolicTokens["^"] = CARET
-symbolicTokens["&"] = AMPERSAND
-symbolicTokens["|"] = PIPE
-symbolicTokens["~"] = TILDE
-symbolicTokens["<<"] = SHIFT_LEFT
-symbolicTokens[">>"] = SHIFT_RIGHT
-symbolicTokens.freeze()
+// The fixed standard symbolic tokens: the single definition of each spelling
+// and its kind. Every spelling is one to three ASCII bytes.
+symbolicDefinitions: [["=>", FAT_ARROW], ["=", EQUALS], ["==", DOUBLE_EQUALS],
+    ["===", TRIPLE_EQUALS], ["!=", NOT_EQUALS], ["!==", NOT_EQUALS_2], ["<=", LESS_EQUAL],
+    [">=", GREATER_EQUAL], ["&&", AND], ["||", OR], ["+", PLUS], ["-", MINUS], ["*", STAR],
+    ["/", SLASH], ["%", PERCENT], ["<", LESS], [">", GREATER], ["!", BANG], ["^", CARET],
+    ["&", AMPERSAND], ["|", PIPE], ["~", TILDE], ["<<", SHIFT_LEFT], [">>", SHIFT_RIGHT]]
 
-// Fixed kinds and spellings keyed by ASCII scalar. Ellipsis is recognized first.
+// The symbolic tokens keyed by complete maximal spelling.
+symbolicTokens: Map()
+// The same tokens keyed by the base-128 accumulation of their ASCII bytes,
+// `key = (key * 128) + byte`. Every byte is positive, so the key also
+// distinguishes lengths. Each entry keeps the kind and the spelling.
+symbolicKeys: Map()
+for(definition in symbolicDefinitions) {
+    symbolicTokens[definition[0]] = definition[1]
+    key: 0
+    for(octet in Encoding.UTF8.encode(definition[0])) {
+        key = (key * 128) + octet
+    }
+    symbolicKeys[key] = {
+        kind: definition[1]
+        spelling: definition[0]
+    }.freeze()
+}
+symbolicTokens.freeze()
+symbolicKeys.freeze()
+
+// Structural punctuation: the single definition of each kind and its fixed
+// ASCII spelling, keyed by that scalar. `...` is recognized first.
 structuralPunctuation: Map()
 for(definition in [["(", LPAREN], [")", RPAREN], ["{", LBRACE], ["}", RBRACE], ["[", LBRACKET],
         ["]", RBRACKET], [".", DOT], [",", COMMA], [":", COLON], [";", SEMICOLON]]) {
@@ -121,6 +122,8 @@ for(definition in [["(", LPAREN], [")", RPAREN], ["{", LBRACE], ["}", RBRACE], [
     }.freeze()
 }
 structuralPunctuation.freeze()
+
+// The fixed spelling of ELLIPSIS.
 ELLIPSIS_SPELLING: "..."
 
 // The maximal symbolic candidate alphabet: ! $ % & * + - / < = > ? @ \ ^ | ~
@@ -132,13 +135,14 @@ isOperatorCharacter: (scalar) => {
         (scalar == 126)
 }
 
+// Horizontal whitespace: space and tab.
 isHorizontalWhitespace: (scalar) => {
     (scalar == 32) || (scalar == 9)
 }
 
 // Membership is derived from the grammar-owned predicates, not a second alphabet.
 asciiTable: (admits) => {
-    table: Builder.sized(128)
+    table: Builder.sized(128, false)
     scalar: 0
     while(scalar < 128) {
         table[scalar] = admits(scalar)
@@ -148,5 +152,6 @@ asciiTable: (admits) => {
     table
 }
 
+// Derived from the predicates above; both alphabets are entirely ASCII.
 horizontalWhitespaceTable: asciiTable(isHorizontalWhitespace)
 operatorCharacterTable: asciiTable(isOperatorCharacter)

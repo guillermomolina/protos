@@ -218,6 +218,106 @@
                             </target>
                         </configuration>
                     </execution>
+                    <!-- I190-B: build-time generation of the prepared bootstrap artifact into
+                         target/generated-bootstrap. The generator and the generated Surface
+                         seed are build-only code: they are compiled from src/build/java into
+                         their own directory, never into target/classes, and run in a separate
+                         JVM over the compiled product. Any earlier packaged artifact and any
+                         stale seed class are removed from target/classes first; only a complete
+                         new artifact is packaged, with the expected GraalVM version and the
+                         digest of its index, as private resources below
+                         META-INF/protos/bootstrap. Any generation failure fails the build. -->
+                    <execution>
+                        <id>generate-prepared-bootstrap</id>
+                        <phase>process-classes</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <property name="bootstrap.generator.classes" value="${project.build.directory}/bootstrap-generator-classes"/>
+                                <property name="bootstrap.generated" value="${project.build.directory}/generated-bootstrap"/>
+                                <property name="bootstrap.packaged" value="${project.build.outputDirectory}/META-INF/protos/bootstrap"/>
+                                <delete dir="${bootstrap.packaged}" quiet="true"/>
+                                <delete dir="${bootstrap.generated}" quiet="true"/>
+                                <delete quiet="true">
+                                    <fileset dir="${project.build.outputDirectory}"
+                                             includes="com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed.class,com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed$*.class,com/guillermomolina/protos/execution/ProtosCompilerFrontend$SeedAdmission.class,com/guillermomolina/protos/execution/ProtosCompilerFrontend$SeedAdmission$*.class"/>
+                                </delete>
+                                <delete dir="${bootstrap.generator.classes}" quiet="true"/>
+                                <mkdir dir="${bootstrap.generator.classes}"/>
+                                <javac srcdir="${project.basedir}/src/build/java"
+                                       destdir="${bootstrap.generator.classes}"
+                                       release="${maven.compiler.release}"
+                                       encoding="UTF-8"
+                                       includeantruntime="false"
+                                       failonerror="true">
+                                    <classpath>
+                                        <pathelement location="${project.build.outputDirectory}"/>
+                                        <path refid="maven.runtime.classpath"/>
+                                    </classpath>
+                                    <compilerarg value="-proc:none"/>
+                                </javac>
+                                <java classname="com.guillermomolina.protos.execution.ProtosBootstrapArtifactGenerator"
+                                      fork="true"
+                                      failonerror="true">
+                                    <classpath>
+                                        <pathelement location="${project.build.outputDirectory}"/>
+                                        <pathelement location="${bootstrap.generator.classes}"/>
+                                        <path refid="maven.runtime.classpath"/>
+                                    </classpath>
+                                    <jvmarg value="--enable-native-access=ALL-UNNAMED"/>
+                                    <jvmarg value="--sun-misc-unsafe-memory-access=allow"/>
+                                    <sysproperty key="polyglot.engine.userResourceCache" value="${project.build.directory}/polyglot-resource-cache"/>
+                                    <arg value="${project.basedir}/protos"/>
+                                    <arg value="${bootstrap.generated}"/>
+                                    <arg value="${graalvm.version}"/>
+                                </java>
+                                <fail message="the prepared bootstrap generation produced no index">
+                                    <condition>
+                                        <not>
+                                            <available file="${bootstrap.generated}/index"/>
+                                        </not>
+                                    </condition>
+                                </fail>
+                                <resourcecount property="bootstrap.payload.count">
+                                    <fileset dir="${bootstrap.generated}" includes="*.code"/>
+                                </resourcecount>
+                                <fail message="the prepared bootstrap generation produced ${bootstrap.payload.count} payloads instead of 77">
+                                    <condition>
+                                        <not>
+                                            <equals arg1="${bootstrap.payload.count}" arg2="77"/>
+                                        </not>
+                                    </condition>
+                                </fail>
+                                <mkdir dir="${bootstrap.packaged}"/>
+                                <copy todir="${bootstrap.packaged}">
+                                    <fileset dir="${bootstrap.generated}" includes="index,*.code"/>
+                                </copy>
+                                <checksum file="${bootstrap.packaged}/index" algorithm="SHA-256" property="bootstrap.index.sha256"/>
+                                <echo file="${bootstrap.packaged}/index.sha256" message="${bootstrap.index.sha256}&#10;"/>
+                                <echo file="${bootstrap.packaged}/graalvm" message="${graalvm.version}&#10;"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <!-- Maintenance tests compare the Protos frontend with the generated
+                         seed and exercise the build-time admission; the build-only classes
+                         reach only the test class path, never target/classes. -->
+                    <execution>
+                        <id>stage-build-only-test-classes</id>
+                        <phase>process-test-resources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <copy todir="${project.build.testOutputDirectory}">
+                                    <fileset dir="${project.build.directory}/bootstrap-generator-classes"
+                                             includes="com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed*.class,com/guillermomolina/protos/execution/ProtosBootstrapArtifactGenerator*.class"/>
+                                </copy>
+                            </target>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>reset-canonical-graal-runtime-plane</id>
                         <phase>prepare-package</phase>
@@ -669,20 +769,16 @@
             </build>
         </profile>
         <!--
-            I190-A focused Native acceptance (explicit, test-only): one separate executable
-            target/i190-a/native/protos-i190-a-probe whose main class is the experimental
-            ProtosI190AFrontendProbe, built from the normal product classes and resources plus
-            only the I190-A probe and helper test classes. The production native profile, its
-            artifact identity and its initialization policy are not affected; target/native/protos
-            is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
+            Protos frontend Native acceptance (explicit, test-only): one separate executable
+            target/i190-a/native/protos-i190-a-probe whose main class is the maintenance and
+            acceptance probe ProtosI190AFrontendProbe of the production Protos compiler frontend,
+            built from the normal product classes and resources plus only the probe, its test
+            owner adapter and the temporary test-only differential oracle classes. The production
+            native profile, its artifact identity and its initialization policy are not affected;
+            target/native/protos is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
 
-            The isolated poison executable reuses this profile without restaging or recompiling:
-            the launcher (scripts/i190-a.py accept phase native-poison) copies the staged native
-            classes and init args into target/i190-a/poison-native, overlays the poisoned legacy
-            frontend classes, and links them with native:compile-no-fork@build-i190-a-probe,
-            selecting -Dprotos.i190a.directory, -Dprotos.i190a.classes,
-            -Dprotos.i190a.nativeOutput and -Dprotos.i190a.imageName, so neither the staged
-            product classes nor target/i190-a/native/protos-i190-a-probe are replaced.
+            -Dprotos.i190a.directory, -Dprotos.i190a.classes, -Dprotos.i190a.nativeOutput and
+            -Dprotos.i190a.imageName select the staging and output locations;
             -Dprotos.i190a.skipStaging=true skips the staging step when package is used.
         -->
         <profile>
@@ -717,9 +813,12 @@
                                         <copy todir="${protos.i190a.classes}">
                                             <fileset dir="${project.build.testOutputDirectory}">
                                                 <include name="com/guillermomolina/protos/execution/ProtosI190AFrontendProbe*.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AFrontend$*.class"/>
-                                                <include name="com/guillermomolina/protos/execution/ProtosI190AGuestSurfaceProjection*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosFrontendTestOwner*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed*.class"/>
+                                                <include name="com/guillermomolina/protos/lexer/HandwrittenLexerOracle*.class"/>
+                                                <include name="com/guillermomolina/protos/lexer/Unicode*.class"/>
+                                                <include name="com/guillermomolina/protos/parser/HandwrittenParserOracle*.class"/>
+                                                <include name="com/guillermomolina/protos/parser/HandwrittenOracleTokenCursor*.class"/>
                                             </fileset>
                                         </copy>
                                         <mkdir dir="${protos.i190a.classes}/META-INF/native-image/com.guillermomolina/protos-i190-a"/>
@@ -756,8 +855,8 @@
                             <classesDirectory>${protos.i190a.classes}</classesDirectory>
                             <buildArgs>
                                 <buildArg>-march=compatibility</buildArg>
-                                <buildArg>-H:+CopyLanguageResources</buildArg>
-                                <buildArg>-H:-IncludeLanguageResources</buildArg>
+                                <buildArg>-H:-CopyLanguageResources</buildArg>
+                                <buildArg>-H:+IncludeLanguageResources</buildArg>
                                 <buildArg>@${protos.i190a.directory}/native-image-init.args</buildArg>
                                 <buildArg>--enable-native-access=ALL-UNNAMED</buildArg>
                                 <buildArg>--initialize-at-run-time=com.guillermomolina.protos.execution.ProtosNioCapturedTreeFilesystemBackend</buildArg>

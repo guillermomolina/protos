@@ -246,7 +246,18 @@ class ProtosI143NamedArgumentAssociationTest {
             List<?> positional,
             List<NamedValue> named) {
         return ProtosNamedArgumentAssociation.associate(
-                parameters, positional, named);
+                signature(parameters), positional, named);
+    }
+
+    /* The prepared signature projection the association consumes. */
+    private static List<ProtosClosureExecutionPlan.DefinitionMetadata.Parameter> signature(
+            List<CanonicalParameter> parameters) {
+        return parameters.stream()
+                .map(parameter -> new ProtosClosureExecutionPlan.DefinitionMetadata.Parameter(
+                        parameter.name(),
+                        parameter.rest(),
+                        parameter.defaultValue().isPresent()))
+                .toList();
     }
 
     private static NamedValue named(String name, Object value) {

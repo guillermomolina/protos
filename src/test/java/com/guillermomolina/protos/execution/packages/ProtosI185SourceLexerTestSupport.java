@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.lexer.HandwrittenLexerOracle;
+import com.guillermomolina.protos.lexer.LexicalError;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -314,11 +316,11 @@ abstract class ProtosI185SourceLexerTestSupport {
     static Oracle oracle(String source) {
         int[] scalars = scalarIndex(source);
         List<OraclePiece> pieces = new ArrayList<>();
-        List<ProtosLexer.TriviaOccurrence> trivia = new ArrayList<>();
+        List<TriviaOccurrence> trivia = new ArrayList<>();
         List<TokenOccurrence> tokens;
         try {
-            tokens = new ProtosLexer(source).tokenizeOccurrencesWithTrivia(trivia::add);
-        } catch (ProtosLexer.LexicalError failure) {
+            tokens = new HandwrittenLexerOracle(source).tokenizeOccurrencesWithTrivia(trivia::add);
+        } catch (LexicalError failure) {
             int offset = failure.offset().orElseThrow();
             return new Oracle(null, scalars[Math.min(offset, source.length())]);
         }
@@ -329,7 +331,7 @@ abstract class ProtosI185SourceLexerTestSupport {
                     token.token().type().name(), scalars[start], scalars[end],
                     source.substring(start, end), token.token().lexeme()));
         }
-        for (ProtosLexer.TriviaOccurrence occurrence : trivia) {
+        for (TriviaOccurrence occurrence : trivia) {
             int start = occurrence.span().startOffset();
             int end = occurrence.span().endOffset();
             pieces.add(new OraclePiece(

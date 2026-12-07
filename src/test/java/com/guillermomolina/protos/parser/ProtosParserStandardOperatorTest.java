@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
@@ -180,7 +181,7 @@ class ProtosParserStandardOperatorTest {
 
     @Test
     void leadingTildeAfterCompleteExpressionStartsNewExpression() {
-        SurfaceSequence program = new ProtosParser("a\n~b").parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse("a\n~b");
         assertEquals(2, program.expressions().size());
         assertName("a", program.expressions().get(0));
         assertName("b", unary("~", program.expressions().get(1)).operand());
@@ -199,7 +200,7 @@ class ProtosParserStandardOperatorTest {
     }
 
     private SurfaceExpression only(String source) {
-        SurfaceSequence program = new ProtosParser(source).parseProgram();
+        SurfaceSequence program = ProtosTestFrontend.parse(source);
         assertEquals(1, program.expressions().size());
         return program.expressions().get(0);
     }

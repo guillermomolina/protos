@@ -17,13 +17,15 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts.SequenceContext;
@@ -40,7 +42,6 @@ import com.guillermomolina.protos.parser.ast.SurfaceMapConstruction;
 import com.guillermomolina.protos.parser.ast.SurfaceObject;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.source.SourceSpan;
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -118,17 +119,12 @@ class ProtosParserSourceFactsTest {
     void blockCommentNewlinesDoNotBreakTrailingClosureOrigin() {
         String source = "foo() /* one\n two */ { body() }";
 
-        List<ProtosLexer.TriviaOccurrence> trivia =
-                new ArrayList<>();
-        List<TokenOccurrence> tokens =
-                new ProtosLexer(source)
-                        .tokenizeOccurrencesWithTrivia(trivia::add);
-
-        ProtosParserSourceFacts.Builder facts =
-                new ProtosParserSourceFacts.Builder();
-        SurfaceSequence program =
-                ProtosParser.forTooling(tokens, facts).parseProgram();
-        ProtosParserSourceFacts built = facts.build();
+        ToolingProjection tooling = ProtosTestFrontend.tooling(source);
+        List<TriviaOccurrence> trivia = tooling.trivia();
+        List<TokenOccurrence> tokens = tooling.tokens();
+        ProtosParserSourceFacts facts = tooling.sourceFacts();
+        SurfaceSequence program = tooling.program();
+        ProtosParserSourceFacts built = facts;
 
         SurfaceCall call =
                 assertInstanceOf(
@@ -178,16 +174,11 @@ class ProtosParserSourceFactsTest {
     void blockCommentNewlinesDoNotBreakContextualWhile() {
         String source = "while(c) /* one\n two */ { body() }";
 
-        List<ProtosLexer.TriviaOccurrence> trivia =
-                new ArrayList<>();
-        List<TokenOccurrence> tokens =
-                new ProtosLexer(source)
-                        .tokenizeOccurrencesWithTrivia(trivia::add);
-
-        ProtosParserSourceFacts.Builder facts =
-                new ProtosParserSourceFacts.Builder();
-        SurfaceSequence program =
-                ProtosParser.forTooling(tokens, facts).parseProgram();
+        ToolingProjection tooling = ProtosTestFrontend.tooling(source);
+        List<TriviaOccurrence> trivia = tooling.trivia();
+        List<TokenOccurrence> tokens = tooling.tokens();
+        ProtosParserSourceFacts facts = tooling.sourceFacts();
+        SurfaceSequence program = tooling.program();
 
         assertEquals(1, program.expressions().size());
         SurfaceContextualWhile loop = assertInstanceOf(
@@ -195,7 +186,7 @@ class ProtosParserSourceFactsTest {
                 program.expressions().get(0));
         assertEquals(new SourceSpan(0, source.length()), loop.span());
         List<ProtosParserSourceFacts.TrailingClosureOrigin> origins =
-                facts.build().trailingClosureOrigins();
+                facts.trailingClosureOrigins();
         assertEquals(1, origins.size());
         assertSame(loop, origins.get(0).owner());
         assertSame(loop.body(), origins.get(0).closure());
@@ -205,16 +196,11 @@ class ProtosParserSourceFactsTest {
     void lineCommentNewlineDetachesContextualWhileBody() {
         String source = "while(c) // note\n{ body }";
 
-        List<ProtosLexer.TriviaOccurrence> trivia =
-                new ArrayList<>();
-        List<TokenOccurrence> tokens =
-                new ProtosLexer(source)
-                        .tokenizeOccurrencesWithTrivia(trivia::add);
-
-        ProtosParserSourceFacts.Builder facts =
-                new ProtosParserSourceFacts.Builder();
-        SurfaceSequence program =
-                ProtosParser.forTooling(tokens, facts).parseProgram();
+        ToolingProjection tooling = ProtosTestFrontend.tooling(source);
+        List<TriviaOccurrence> trivia = tooling.trivia();
+        List<TokenOccurrence> tokens = tooling.tokens();
+        ProtosParserSourceFacts facts = tooling.sourceFacts();
+        SurfaceSequence program = tooling.program();
 
         assertEquals(2, program.expressions().size());
         SurfaceCall call = assertInstanceOf(
@@ -222,7 +208,7 @@ class ProtosParserSourceFactsTest {
                 program.expressions().get(0));
         assertEquals(1, call.arguments().size());
         assertInstanceOf(SurfaceObject.class, program.expressions().get(1));
-        assertEquals(List.of(), facts.build().trailingClosureOrigins());
+        assertEquals(List.of(), facts.trailingClosureOrigins());
     }
 
     @Test
@@ -581,32 +567,18 @@ class ProtosParserSourceFactsTest {
     }
 
     private Parsed parseWithTrivia(String source) {
-        List<ProtosLexer.TriviaOccurrence> trivia =
-                new ArrayList<>();
-        List<TokenOccurrence> tokens =
-                new ProtosLexer(source)
-                        .tokenizeOccurrencesWithTrivia(trivia::add);
+        ToolingProjection tooling = ProtosTestFrontend.tooling(source);
+        List<TriviaOccurrence> trivia = tooling.trivia();
+        List<TokenOccurrence> tokens = tooling.tokens();
+        ProtosParserSourceFacts facts = tooling.sourceFacts();
+        SurfaceSequence program = tooling.program();
 
-        ProtosParserSourceFacts.Builder facts =
-                new ProtosParserSourceFacts.Builder();
-
-        SurfaceSequence program =
-                ProtosParser.forTooling(tokens, facts).parseProgram();
-
-        return new Parsed(program, facts.build());
+        return new Parsed(program, facts);
     }
 
     private Parsed parseWithFacts(String source) {
-        List<TokenOccurrence> tokens =
-                new ProtosLexer(source).tokenizeOccurrences();
-
-        ProtosParserSourceFacts.Builder facts =
-                new ProtosParserSourceFacts.Builder();
-
-        SurfaceSequence program =
-                ProtosParser.forTooling(tokens, facts).parseProgram();
-
-        return new Parsed(program, facts.build());
+        ToolingProjection tooling = ProtosTestFrontend.tooling(source);
+        return new Parsed(tooling.program(), tooling.sourceFacts());
     }
 
     private record Parsed(

@@ -62,7 +62,6 @@ import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
-import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.guillermomolina.protos.semantic.ast.CanonicalIntrinsic;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -6875,16 +6874,14 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @Specialization
         public static ProtosClosureValue perform(
                 ProtosActivation activation,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell) {
-            return new ProtosClosureValue(
-                    definition,
+            return ProtosClosureValue.fromPreparedPlan(
+                    executionPlanCell.plan(),
                     activation.lexicalEnvironmentForClosureCapture(),
                     activation.receiver(),
                     activation.methodHome().orElse(null),
                     activation.returnHome().orElse(null),
                     activation.prelude().orElse(null),
-                    executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null));
         }
     }
@@ -6954,7 +6951,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame,
                 @Bind("admittedCompactCreatorOrNull(frame)") ProtosClosureValue creator,
@@ -6965,7 +6961,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("cachedCreator.definingModuleKeyOrNullForRuntime()")
                         ProtosModuleKey cachedModuleKey) {
             return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan, cachedModuleKey, cachedPrelude);
+                    cachedPlan, cachedModuleKey, cachedPrelude);
         }
 
         /*
@@ -6989,13 +6985,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Cached("executionPlanCell") ProtosClosureExecutionPlanCell cachedCell,
                 @Cached("cachedCell.plan()") ProtosClosureExecutionPlan cachedPlan,
                 @Bind VirtualFrame frame) {
             return ProtosClosureValue.experimentalNonCapturing(
-                    definition, cachedPlan,
+                    cachedPlan,
                     ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
                             frame.getArguments()),
                     ProtosFrameArguments.creatorPreludeForClosureCreation(
@@ -7014,11 +7009,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             return ProtosClosureValue.experimentalNonCapturing(
-                    definition, executionPlanCell.plan(),
+                    executionPlanCell.plan(),
                     ProtosFrameArguments.admittedDefiningModuleKeyForClosureCreation(
                             frame.getArguments()),
                     ProtosFrameArguments.creatorPreludeForClosureCreation(
@@ -7034,19 +7028,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
+            return ProtosClosureValue.fromPreparedPlan(
+                    executionPlanCell.plan(),
                     activation.capturedLexicalEnvironmentForRuntime(),
                     activation.receiver(),
                     activation.methodHomeOrNullForRuntime(),
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null));
         }
 
@@ -7059,11 +7051,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             return ProtosFrameArguments.materializeCompactClosure(
-                    frame.getArguments(), definition, executionPlanCell,
+                    frame.getArguments(), executionPlanCell,
                     false, requiresInheritedLexicalEnvironment, mayObserveReturnHome);
         }
 
@@ -7076,19 +7067,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
+            return ProtosClosureValue.fromPreparedPlan(
+                    executionPlanCell.plan(),
                     activation.lexicalEnvironmentForMaterializedContextCaptureForRuntime(),
                     activation.receiver(),
                     activation.methodHomeOrNullForRuntime(),
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null));
         }
 
@@ -7101,19 +7090,17 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             ProtosActivation activation =
                     ProtosFrameArguments.publishedActivation(frame.getArguments());
-            return new ProtosClosureValue(
-                    definition,
+            return ProtosClosureValue.fromPreparedPlan(
+                    executionPlanCell.plan(),
                     activation.lexicalEnvironmentForClosureCapture(),
                     activation.receiver(),
                     activation.methodHomeOrNullForRuntime(),
                     activation.returnHomeOrNullForRuntime(),
                     activation.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
                     activation.currentModuleKey().orElse(null));
         }
 
@@ -7126,11 +7113,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             return ProtosFrameArguments.materializeCompactClosure(
-                    frame.getArguments(), definition, executionPlanCell,
+                    frame.getArguments(), executionPlanCell,
                     true, requiresInheritedLexicalEnvironment, mayObserveReturnHome);
         }
 
@@ -7143,12 +7129,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 boolean capturesCreatorContext,
                 boolean requiresInheritedLexicalEnvironment,
                 boolean mayObserveReturnHome,
-                CanonicalClosure definition,
                 ProtosClosureExecutionPlanCell executionPlanCell,
                 @Bind VirtualFrame frame) {
             return MaterializeClosure.perform(
                     ProtosFrameArguments.activation(frame),
-                    definition,
                     executionPlanCell);
         }
 

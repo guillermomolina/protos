@@ -63,7 +63,6 @@ final class ProtosTcpConnectionFoundationTest {
         var prototype=prelude.tcpConnectionPrototypeForRuntime();
         var abort=assertInstanceOf(com.guillermomolina.protos.runtime.ProtosClosureValue.class,
                 prototype.readLocalSlot("abort").orElseThrow());
-        assertNotNull(abort.definition());
         assertTrue(abort.executionPlan().isPresent());
         assertTrue(abort.nativeBody().isEmpty());
         for(var receiver:java.util.List.of(prototype,new ProtosObjectValue(prototype),

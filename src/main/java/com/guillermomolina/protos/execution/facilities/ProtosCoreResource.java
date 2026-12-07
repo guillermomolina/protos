@@ -27,8 +27,8 @@ import java.util.List;
  *
  * <p>The build (Maven {@code package-core-internal-resource}) copies {@code protos/lib} below
  * {@link #RESOURCE_ROOT}, writes the Truffle file list, and records a SHA-256 over the tree. Truffle
- * unpacks the files once per content hash into its own versioned internal-resource cache (in a
- * native image, next to the image at build time), so unpacking is per Core content, never per
+ * unpacks the files once per content hash into its own versioned internal-resource cache, including in native images with embedded language resources,
+ * so unpacking is per Core content, never per
  * Context or per call, and nothing Context-scoped survives the Context. The unpacked tree keeps
  * the distribution layout {@code lib/core} and {@code lib/<std modules>}, so Core bootstrap, the
  * {@code std:} resolver, and {@code ModuleKey} identities are exactly those of a distribution
@@ -38,7 +38,10 @@ import java.util.List;
  * is never handed to the guest and confers no filesystem authority ({@code PROCESS_IO.md} Standard
  * Polyglot embedding bootstrap and authority).
  */
-@InternalResource.Id(ProtosCoreResource.ID)
+@InternalResource.Id(
+        value = ProtosCoreResource.ID,
+        componentId = ProtosLanguage.ID,
+        optional = true)
 final class ProtosCoreResource implements InternalResource {
     static final String ID = "core";
 
@@ -48,7 +51,7 @@ final class ProtosCoreResource implements InternalResource {
     private static final Path RESOURCE_ROOT = Path.of("META-INF", "resources", "protos", ID);
 
     /**
-     * I190-A: the unpacked root of this resource for {@code env}, through the existing
+     * The unpacked root of this resource for {@code env}, through the existing
      * content-addressed Truffle unpacking. Host-side implementation resource only; it is never
      * handed to the guest and confers no filesystem authority.
      */

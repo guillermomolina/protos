@@ -40,8 +40,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>The numeric document version remains opaque metadata. This class does not
  * impose LSP ordering rules or reject decreasing/reused version values; the
  * protocol adapter owns protocol-specific ordering.</p>
+ *
+ * <p>The session owns its analysis core and therefore one Protos frontend for
+ * every workspace, document, edit and request it serves. {@link #close()}
+ * closes it once no admitted operation still uses it.</p>
  */
-public final class ProtosStaticAnalysisSession {
+public final class ProtosStaticAnalysisSession implements AutoCloseable {
     private final ProtosStaticAnalysisCore core;
     private final ConcurrentMap<String, WorkspaceState> workspaces = new ConcurrentHashMap<>();
 
@@ -51,6 +55,20 @@ public final class ProtosStaticAnalysisSession {
 
     ProtosStaticAnalysisSession(ProtosStaticAnalysisCore core) {
         this.core = Objects.requireNonNull(core, "core");
+    }
+
+    /** The analysis core, and Protos frontend, owned by this session. */
+    public ProtosStaticAnalysisCore core() {
+        return core;
+    }
+
+    /**
+     * Closes the session's analysis core and its frontend Context, waiting for operations that
+     * are still recognizing in it.
+     */
+    @Override
+    public void close() {
+        core.close();
     }
 
     /**

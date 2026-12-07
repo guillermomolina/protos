@@ -18,23 +18,34 @@
 //! Core Arrays have a fixed indexed length, so values are kept in bounded
 //! fixed-capacity Array chunks addressed by chunk index; a chunk is allocated
 //! only when the previous one is full, and no prefix is ever copied again.
-//! Indexed access resolves the chunk by quotient and the slot by remainder;
-//! sequential appends retain the current chunk and its next free slot.
+//! An empty builder holds no storage, and a single value is held directly;
+//! the first chunk is allocated by the second append and kept by direct
+//! reference, and the Map of further chunks is created only for a second
+//! chunk. Indexed access resolves the chunk by quotient and the slot by
+//! remainder; sequential appends keep the current chunk and slot instead.
 //! `toArray()` allocates one fresh exact-length Array and copies only the
 //! populated elements, so unused capacity and the internal storage never
 //! escape.
 
 CHUNK: 64
 
-// Allocates a fresh base Array with `count` indexed null placeholders.
+// Allocates a fresh base Array of `count` indexed elements, each `value`.
+// Halves are doubled by expansion, so an Integer or Boolean `value` builds a
+// homogeneous Array from the start instead of filling null placeholders.
 sized: null
-sized = (count) => {
-    result: Array()
-    if(count > 0) {
-        half: sized(count.div(2))
-        result = Array(...half, ...half)
-        if((count % 2) == 1) {
-            result = Array(...result, null)
+sized = (count, value: null) => {
+    result: null
+    if(count == 1) {
+        result = Array(value)
+    } else {
+        if(count > 1) {
+            half: sized(count.div(2), value)
+            result = Array(...half, ...half)
+            if((count % 2) == 1) {
+                result = Array(...result, value)
+            }
+        } else {
+            result = Array()
         }
     }
     result
@@ -45,9 +56,16 @@ emptyChunk.freeze()
 
 // Answers a private builder. The builder itself never escapes the package.
 create: () => {
-    chunks: Map()
     count: 0
-    // CHUNK means that the append chunk is absent or full.
+    // The only value while count is 1. Presence is decided by count, never
+    // by the value, because null is a legitimate element.
+    single: null
+    // Chunk 0, allocated by the second append, and the Map of chunks from
+    // index 1, created only when chunk 1 is allocated.
+    first: null
+    chunks: null
+    // The chunk receiving the next append and its next free slot. A slot of
+    // CHUNK means the current chunk is full.
     current: null
     slot: CHUNK
 
@@ -58,15 +76,40 @@ create: () => {
         null
     }
 
+    chunkAt: (chunkIndex) => {
+        result: first
+        if(chunkIndex > 0) {
+            result = chunks[chunkIndex]
+        }
+        result
+    }
+
     builder: {
         add: (value) => {
-            if(slot == CHUNK) {
-                current = Array(...emptyChunk)
-                chunks[count.div(CHUNK)] = current
-                slot = 0
+            if(count == 0) {
+                single = value
+            } else {
+                if(count == 1) {
+                    first = Array(...emptyChunk)
+                    first[0] = single
+                    single = null
+                    current = first
+                    slot = 1
+                } else {
+                    if(slot == CHUNK) {
+                        // count is a multiple of CHUNK here, so this is the
+                        // chunk that random access resolves by quotient.
+                        current = Array(...emptyChunk)
+                        if(chunks == null) {
+                            chunks = Map()
+                        }
+                        chunks[count.div(CHUNK)] = current
+                        slot = 0
+                    }
+                }
+                current[slot] = value
+                slot = slot + 1
             }
-            current[slot] = value
-            slot = slot + 1
             count = count + 1
             null
         }
@@ -75,30 +118,51 @@ create: () => {
         }
         get: (index) => {
             requireIndex(index)
-            chunks[index.div(CHUNK)][index % CHUNK]
+            result: single
+            if(count > 1) {
+                result = chunkAt(index.div(CHUNK))[index % CHUNK]
+            }
+            result
         }
         put: (index, value) => {
             requireIndex(index)
-            chunks[index.div(CHUNK)][index % CHUNK] = value
+            if(count > 1) {
+                chunkAt(index.div(CHUNK))[index % CHUNK] = value
+            } else {
+                single = value
+            }
             null
         }
         last: () => {
             requireIndex(count - 1)
-            chunks[(count - 1).div(CHUNK)][(count - 1) % CHUNK]
+            result: single
+            if(count > 1) {
+                result = current[slot - 1]
+            }
+            result
         }
         toArray: () => {
-            result: sized(count)
-            index: 0
-            chunkIndex: 0
-            while(index < count) {
-                chunk: chunks[chunkIndex]
-                within: 0
-                while((within < CHUNK) && (index < count)) {
-                    result[index] = chunk[within]
-                    within = within + 1
-                    index = index + 1
+            result: null
+            if(count > 1) {
+                result = sized(count)
+                index: 0
+                chunkIndex: 0
+                while(index < count) {
+                    chunk: chunkAt(chunkIndex)
+                    within: 0
+                    while((within < CHUNK) && (index < count)) {
+                        result[index] = chunk[within]
+                        within = within + 1
+                        index = index + 1
+                    }
+                    chunkIndex = chunkIndex + 1
                 }
-                chunkIndex = chunkIndex + 1
+            } else {
+                if(count == 1) {
+                    result = Array(single)
+                } else {
+                    result = Array()
+                }
             }
             result
         }

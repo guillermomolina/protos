@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -46,7 +47,7 @@ import org.junit.jupiter.api.Test;
 
 class ProtosSourceLayoutViewTest {
     private final ProtosStaticAnalysisCore core =
-            new ProtosStaticAnalysisCore();
+            ProtosTestFrontend.analysis();
 
     @Test
     void bug040ProjectsMapEntryAndObjectItemCommentBoundaries() {

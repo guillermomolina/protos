@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -302,7 +303,9 @@ class ProtosAPlusExecutionProjectionTest {
         ProtosPrelude secondPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
         for (ProtosPrelude prelude : List.of(firstPrelude, secondPrelude)) {
             ProtosClosureValue method = prelude.filesystemOpenMethodForRuntime();
-            assertTrue(method.definition() != null);
+            assertTrue(method.hasSourceExecutableDefinitionForRuntime());
+            assertNotNull(method.definitionMetadataForRuntime());
+            assertNotNull(method.executionTemplateOrNullForRuntime());
             assertTrue(method.executionPlan().isPresent());
             assertTrue(method.nativeBody().isEmpty());
             assertFalse(method.isPublishedWithoutPhysicalPlanForRuntime());

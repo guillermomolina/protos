@@ -30,6 +30,8 @@ Errors: import("./Errors.protos")
 Builder: import("./ArrayBuilder.protos")
 Utf8: import("./Utf8.protos")
 
+// ASCII membership tables of the sequential runs, each derived from its
+// recognition predicate.
 horizontalWhitespace: Kinds.horizontalWhitespaceTable
 operatorCharacters: Kinds.operatorCharacterTable
 identifierContinue: Unicode.asciiIdentifierContinue
@@ -45,6 +47,17 @@ newPiece: (pieceKind, first, last, raw, spelling, spans) => {
     }
 }
 
+// A significant token as read by the parser: only its kind, exact scalar
+// interval and lexeme are materialized.
+newToken: (pieceKind, first, last, spelling) => {
+    {
+        kind: pieceKind
+        start: first
+        end: last
+        lexeme: spelling
+    }
+}
+
 newDiagnostic: (diagnosticCode, first, last) => {
     {
         code: diagnosticCode
@@ -53,24 +66,131 @@ newDiagnostic: (diagnosticCode, first, last) => {
     }
 }
 
+// Scalars of the uppercase hexadecimal digits, by value.
+HEX_DIGITS: [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70]
+
+// The String of the single scalar `scalar`.
+scalarText: (scalar) => {
+    bytes: Utf8.emptyBytes()
+    Utf8.appendScalar(bytes, scalar)
+    Utf8.decodeBuffer(bytes)
+}
+
+// `U+` and at least four uppercase hexadecimal digits of `scalar`.
+codePointName: (scalar) => {
+    digits: ""
+    rest: scalar
+    count: 0
+    while((rest > 0) || (count < 4)) {
+        digit: rest % 16
+        digits = scalarText(HEX_DIGITS[digit]) + digits
+        rest = rest.div(16)
+        count = count + 1
+    }
+    "U+" + digits
+}
+
+// Whether a diagnostic names `scalar` by code point only: control scalars and
+// whitespace, other than the no-break spaces.
+namedByCodePoint: (scalar) => {
+    (scalar <= 32) || ((scalar >= 127) && (scalar <= 159)) || (scalar == 5760) ||
+        ((scalar >= 8192) && (scalar <= 8202) && (scalar != 8199)) || (scalar == 8232) ||
+        (scalar == 8233) || (scalar == 8287) || (scalar == 12288)
+}
+
+// The private description of an unexpected source scalar.
+unexpectedScalarMessage: (scalar) => {
+    name: codePointName(scalar)
+    if(!namedByCodePoint(scalar)) {
+        name = "'" + scalarText(scalar) + "' (" + name + ")"
+    }
+    "Unexpected source character " + name
+}
+
+// Private lexical entry shared by `std:source/lexer` and the private frontend.
+// Checks the arguments and the scalar budget, then recognizes `source`. With
+// `hostDiagnostics: true` a strict failure also carries the private
+// `hostOffset` and `hostMessage` of its first diagnostic; recovery results
+// never carry them.
+//
+// `significantOnly` selects the materialization, never the recognition: the
+// default `false` answers the complete lossless partition. `true` is
+// admitted only for strict recognition and answers in `pieces` the
+// significant tokens alone (NEWLINE, EOF and every grammar token), each a
+// `{ kind, start, end, lexeme }` record: trivia is recognized, validated and
+// counted against `maxPieces` exactly as before but never materialized, and
+// no raw text or escape span is built. Positions, lexemes, limits and the
+// first failure are identical in both modes.
+lex: (source, recover, maxScalars, maxPieces, hostDiagnostics: false, significantOnly: false) => {
+    String.recognizes(source).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    ((recover === true) || (recover === false)).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    Integer.recognizes(maxScalars).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (maxScalars >= 0).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    Integer.recognizes(maxPieces).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (maxPieces >= 1).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    ((hostDiagnostics === true) || (hostDiagnostics === false)).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    ((significantOnly === false) || ((significantOnly === true) && (recover === false))).ifFalse(() => {
+        Errors.signalArgument()
+    })
+    (source.size() <= maxScalars).ifFalse(() => {
+        Errors.signalLimit("maxScalars", maxScalars)
+    })
+
+    scan(source, recover, maxPieces, hostDiagnostics, significantOnly)
+}
+
 // Recognizes the complete `source`. Recognition decides each region first;
 // output for it is materialized only after its capacity check.
 // `maxPieces` already passed its domain
 // check; at most `maxPieces - 1` non-EOF pieces are admitted so that EOF
-// always fits.
-scan: (source, recover, maxPieces) => {
+// always fits. `pieceCount` counts every admitted logical piece, whether or
+// not it is materialized.
+scan: (source, recover, maxPieces, hostDiagnostics, significantOnly) => {
     cursor: Cursor.create(source)
     bytes: cursor.bytes()
     byteLimit: cursor.byteSize()
     pieces: Builder.create()
     diagnostics: Builder.create()
+    pieceCount: 0
 
     // Capacity is checked before any output is materialized, so a refused
-    // piece never copies source text or allocates its record.
+    // piece never copies source text or allocates its record. Every admitted
+    // piece is counted here, including trivia that is not materialized.
     reserve: () => {
-        ((pieces.size() + 1) < maxPieces).ifFalse(() => {
+        ((pieceCount + 1) < maxPieces).ifFalse(() => {
             Errors.signalLimit("maxPieces", maxPieces)
         })
+        pieceCount = pieceCount + 1
+        null
+    }
+
+    // Records a reserved significant piece ending at the cursor. `raw` and
+    // `spans` are used only by the lossless materialization; a null `spans`
+    // stands for a fresh empty Array.
+    emit: (pieceKind, startScalar, raw, spelling, spans) => {
+        if(significantOnly) {
+            pieces.add(newToken(pieceKind, startScalar, cursor.scalarOffset(), spelling))
+        } else {
+            escapes: spans
+            if(escapes === null) {
+                escapes = Array()
+            }
+            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, spelling, escapes))
+        }
         null
     }
 
@@ -78,33 +198,40 @@ scan: (source, recover, maxPieces) => {
     emitSpelled: (pieceKind, startByte, startScalar) => {
         reserve()
         spelling: cursor.text(startByte, cursor.byteOffset())
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
-        null
+        emit(pieceKind, startScalar, spelling, spelling, null)
     }
 
     // Emits a valid piece whose spelling was already materialized.
     emitKnown: (pieceKind, startScalar, spelling) => {
         reserve()
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
-        null
+        emit(pieceKind, startScalar, spelling, spelling, null)
     }
 
-    // Emits trivia, whose lexeme is null.
+    // Emits trivia, whose lexeme is null. Significant-token scanning only
+    // counts it.
     emitTrivia: (pieceKind, startByte, startScalar) => {
         reserve()
-        raw: cursor.text(startByte, cursor.byteOffset())
-        pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, null, Array()))
+        if(!significantOnly) {
+            raw: cursor.text(startByte, cursor.byteOffset())
+            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), raw, null, Array()))
+        }
         null
     }
 
     // Handles one malformed region ending at the cursor. Strict operation
     // signals the lexical failure before any capacity check; recovery checks
     // capacity before materializing the ERROR piece and its diagnostic.
-    // `known` is the already materialized region text, or null.
-    malformed: (diagnosticCode, startByte, startScalar, known) => {
+    // `known` is the already materialized region text, or null. `hostOffset`
+    // is the exact scalar position of the diagnostic and `describe` answers
+    // its description; both are used only by private strict recognition.
+    malformed: (diagnosticCode, startByte, startScalar, known, hostOffset, describe) => {
         endScalar: cursor.scalarOffset()
         recover.ifFalse(() => {
-            Errors.signalLexical(diagnosticCode, startScalar, endScalar)
+            if(hostDiagnostics) {
+                Errors.signalHostLexical(diagnosticCode, startScalar, endScalar, hostOffset, describe())
+            } else {
+                Errors.signalLexical(diagnosticCode, startScalar, endScalar)
+            }
         })
         reserve()
         raw: known
@@ -116,8 +243,11 @@ scan: (source, recover, maxPieces) => {
         null
     }
 
+    // The start scalar was already admitted by isIdentifierStart. ASCII
+    // continuation runs are consumed through their membership table; each
+    // non-ASCII scalar is decoded and classified by isIdentifierContinue.
     recognizeIdentifier: (startByte, startScalar) => {
-        ascii: cursor.peek() < 128
+        ascii: cursor.leadByte() < 128
         cursor.advance()
         running: true
         while(running) {
@@ -133,52 +263,82 @@ scan: (source, recover, maxPieces) => {
         endByte: cursor.byteOffset()
         normalized: true
         if(!ascii) {
-            scalars: Builder.create()
+            // Every scalar of the interval is written once into an exactly
+            // sized Integer Array.
+            scalars: Builder.sized(cursor.scalarOffset() - startScalar, 0)
             index: startByte
+            position: 0
             while(index < endByte) {
-                scalars.add(Utf8.scalarAt(bytes, index))
+                scalars[position] = Utf8.scalarAt(bytes, index)
                 index = index + Utf8.width(bytes[index])
+                position = position + 1
             }
-            normalized = Unicode.isNfc(scalars.toArray())
+            normalized = Unicode.isNfc(scalars)
         }
         if(normalized) {
             reserve()
             spelling: cursor.text(startByte, endByte)
             pieceKind: Kinds.IDENTIFIER
-            if(Kinds.reservedWords.containsKey(spelling)) {
+            // Every reserved word is ASCII and four to seven bytes long.
+            length: endByte - startByte
+            if(ascii && (length >= 4) && (length <= 7) && Kinds.reservedWords.containsKey(spelling)) {
                 pieceKind = Kinds.reservedWords[spelling]
             }
-            pieces.add(newPiece(pieceKind, startScalar, cursor.scalarOffset(), spelling, spelling, Array()))
+            emit(pieceKind, startScalar, spelling, spelling, null)
         } else {
-            malformed(Errors.NON_NFC_IDENTIFIER, startByte, startScalar, null)
+            // The spelling is built only for the recovery piece or the
+            // private diagnostic.
+            malformed(Errors.NON_NFC_IDENTIFIER, startByte, startScalar, null, startScalar,
+                () => { "Identifier is not in Unicode NFC: '" + cursor.text(startByte, endByte) + "'" })
         }
         null
     }
 
     recognizeString: (startByte, startScalar, triple) => {
         found: null
+        lossless: !significantOnly
         if(triple) {
-            found = Strings.scanTriple(cursor)
+            found = Strings.scanTriple(cursor, lossless)
         } else {
-            found = Strings.scanQuoted(cursor, cursor.peek())
+            found = Strings.scanQuoted(cursor, cursor.peek(), lossless)
         }
         if(found.code === null) {
             reserve()
-            raw: cursor.text(startByte, cursor.byteOffset())
-            pieces.add(newPiece(Kinds.STRING, startScalar, cursor.scalarOffset(), raw, found.value, found.escapes))
+            raw: null
+            if(lossless) {
+                raw = cursor.text(startByte, cursor.byteOffset())
+            }
+            emit(Kinds.STRING, startScalar, raw, found.value, found.escapes)
         } else {
-            malformed(found.code, startByte, startScalar, null)
+            malformed(found.code, startByte, startScalar, null, found.hostOffset,
+                () => { found.hostMessage })
         }
         null
     }
 
+    // The maximal operator run is classified by the base-128 key of its
+    // ASCII bytes; a valid operator is never copied or decoded. An invalid
+    // run is one malformed region, never split into valid operators.
     recognizeSymbolic: (startByte, startScalar) => {
         cursor.skipAscii(operatorCharacters)
-        spelling: cursor.text(startByte, cursor.byteOffset())
-        if(Kinds.symbolicTokens.containsKey(spelling)) {
-            emitKnown(Kinds.symbolicTokens[spelling], startScalar, spelling)
+        endByte: cursor.byteOffset()
+        entry: null
+        if((endByte - startByte) <= 3) {
+            key: 0
+            index: startByte
+            while(index < endByte) {
+                key = (key * 128) + bytes[index]
+                index = index + 1
+            }
+            if(Kinds.symbolicKeys.containsKey(key)) {
+                entry = Kinds.symbolicKeys[key]
+            }
+        }
+        if(entry !== null) {
+            emitKnown(entry.kind, startScalar, entry.spelling)
         } else {
-            malformed(Errors.INVALID_SYMBOLIC_OPERATOR, startByte, startScalar, spelling)
+            malformed(Errors.INVALID_SYMBOLIC_OPERATOR, startByte, startScalar, null, startScalar,
+                () => { "Unsupported symbolic operator '" + cursor.text(startByte, endByte) + "'" })
         }
         null
     }
@@ -188,7 +348,8 @@ scan: (source, recover, maxPieces) => {
         if(cursor.skipBlockComment()) {
             emitTrivia(Kinds.BLOCK_COMMENT, startByte, startScalar)
         } else {
-            malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null)
+            malformed(Errors.UNTERMINATED_BLOCK_COMMENT, startByte, startScalar, null, startScalar,
+                () => { "Unterminated block comment" })
         }
         null
     }
@@ -198,6 +359,8 @@ scan: (source, recover, maxPieces) => {
         startScalar: cursor.scalarOffset()
         current: cursor.peek()
 
+        // Bytes ahead are read only after an ASCII `/`, `"` or `.`, and only
+        // compared with ASCII scalars, so they stand for the scalars ahead.
         if((current < 128) && horizontalWhitespace[current]) {
             cursor.skipAscii(horizontalWhitespace)
             emitTrivia(Kinds.HORIZONTAL_WHITESPACE, startByte, startScalar)
@@ -205,58 +368,60 @@ scan: (source, recover, maxPieces) => {
             if((current == 10) || (current == 13)) {
                 cursor.advanceAscii(cursor.newlineLength())
                 reserve()
-                raw: cursor.text(startByte, cursor.byteOffset())
-                pieces.add(newPiece(Kinds.NEWLINE, startScalar, cursor.scalarOffset(), raw, "\n", Array()))
-            } else {
-                // Raw lookahead is compared only with ASCII and only after
-                // an inspected ASCII delimiter. No continuation byte can match.
-                next: -1
-                if(((current == 47) || (current == 34) || (current == 46)) &&
-                        ((startByte + 1) < byteLimit)) {
-                    next = bytes[startByte + 1]
+                raw: null
+                if(!significantOnly) {
+                    raw = cursor.text(startByte, cursor.byteOffset())
                 }
-                if((current == 47) && (next == 47)) {
-                    cursor.skipLine()
-                    emitTrivia(Kinds.LINE_COMMENT, startByte, startScalar)
-                } else {
-                    if((current == 47) && (next == 42)) {
-                        recognizeBlockComment(startByte, startScalar)
+                emit(Kinds.NEWLINE, startScalar, raw, "\n", null)
+            } else {
+                if(current == 47) {
+                    next: cursor.byteAhead(1)
+                    if(next == 47) {
+                        cursor.skipLine()
+                        emitTrivia(Kinds.LINE_COMMENT, startByte, startScalar)
                     } else {
-                        if(Unicode.isIdentifierStart(current)) {
-                            recognizeIdentifier(startByte, startScalar)
+                        if(next == 42) {
+                            recognizeBlockComment(startByte, startScalar)
                         } else {
-                            if((current >= 48) && (current <= 57)) {
-                                diagnosticCode: Numbers.scan(cursor)
-                                if(diagnosticCode === null) {
-                                    emitSpelled(Kinds.NUMBER, startByte, startScalar)
-                                } else {
-                                    malformed(diagnosticCode, startByte, startScalar, null)
-                                }
+                            recognizeSymbolic(startByte, startScalar)
+                        }
+                    }
+                } else {
+                    if(Unicode.isIdentifierStart(current)) {
+                        recognizeIdentifier(startByte, startScalar)
+                    } else {
+                        if((current >= 48) && (current <= 57)) {
+                            found: Numbers.scan(cursor)
+                            if(found === null) {
+                                emitSpelled(Kinds.NUMBER, startByte, startScalar)
                             } else {
-                                if(current == 39) {
-                                    recognizeString(startByte, startScalar, false)
+                                malformed(found.code, startByte, startScalar, null, found.hostOffset,
+                                    () => { found.hostMessage })
+                            }
+                        } else {
+                            if(current == 39) {
+                                recognizeString(startByte, startScalar, false)
+                            } else {
+                                if(current == 34) {
+                                    recognizeString(startByte, startScalar,
+                                        (cursor.byteAhead(1) == 34) && (cursor.byteAhead(2) == 34))
                                 } else {
-                                    if(current == 34) {
-                                        recognizeString(startByte, startScalar,
-                                            (next == 34) && ((startByte + 2) < byteLimit) &&
-                                                (bytes[startByte + 2] == 34))
+                                    if((current == 46) && (cursor.byteAhead(1) == 46) &&
+                                            (cursor.byteAhead(2) == 46)) {
+                                        cursor.advanceAscii(3)
+                                        emitKnown(Kinds.ELLIPSIS, startScalar, Kinds.ELLIPSIS_SPELLING)
                                     } else {
-                                        if((current == 46) && (next == 46) && ((startByte + 2) < byteLimit) &&
-                                                (bytes[startByte + 2] == 46)) {
-                                            cursor.advanceAscii(3)
-                                            emitKnown(Kinds.ELLIPSIS, startScalar, Kinds.ELLIPSIS_SPELLING)
+                                        if((current < 128) && Kinds.structuralPunctuation.containsKey(current)) {
+                                            punctuation: Kinds.structuralPunctuation[current]
+                                            cursor.advanceAscii(1)
+                                            emitKnown(punctuation.kind, startScalar, punctuation.spelling)
                                         } else {
-                                            if((current < 128) && Kinds.structuralPunctuation.containsKey(current)) {
-                                                punctuation: Kinds.structuralPunctuation[current]
-                                                cursor.advanceAscii(1)
-                                                emitKnown(punctuation.kind, startScalar, punctuation.spelling)
+                                            if((current < 128) && operatorCharacters[current]) {
+                                                recognizeSymbolic(startByte, startScalar)
                                             } else {
-                                                if((current < 128) && operatorCharacters[current]) {
-                                                    recognizeSymbolic(startByte, startScalar)
-                                                } else {
-                                                    cursor.advance()
-                                                    malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null)
-                                                }
+                                                cursor.advance()
+                                                malformed(Errors.UNEXPECTED_SCALAR, startByte, startScalar, null,
+                                                    startScalar, () => { unexpectedScalarMessage(current) })
                                             }
                                         }
                                     }
@@ -274,7 +439,7 @@ scan: (source, recover, maxPieces) => {
     }
 
     sourceEnd: cursor.scalarOffset()
-    pieces.add(newPiece(Kinds.EOF, sourceEnd, sourceEnd, "", "", Array()))
+    emit(Kinds.EOF, sourceEnd, "", "", null)
     pieceArray: pieces.toArray()
     diagnosticArray: diagnostics.toArray()
     {

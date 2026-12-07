@@ -29,6 +29,30 @@ kinds: (source) => {
     Support.kinds(source)
 }
 
+// `text` repeated `count` times.
+repeatText: (text, count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + text
+        index = index + 1
+    }
+    result
+}
+
+// Requires the absolute scalar escape intervals of a STRING piece.
+requireSpans: (piece, expected) => {
+    spans: piece.escapeSpans
+    require(spans.size() == expected.size())
+    index: 0
+    while(index < expected.size()) {
+        require(spans[index].start == expected[index][0])
+        require(spans[index].end == expected[index][1])
+        index = index + 1
+    }
+    null
+}
+
 stringValue: (source) => {
     piece: Support.only(source)
     require(piece.kind == "STRING")
@@ -293,6 +317,130 @@ tests: [
         Support.rejects("\u{AC00}\u{11A8}", "NON_NFC_IDENTIFIER", 0, 2)
         spelled: Support.only("\u{E9}t\u{E9}")
         require(spelled.lexeme == "\u{E9}t\u{E9}")
+    }),
+    Test("long digit runs in every radix", () => {
+        for(source in [
+            repeatText("9", 600), "0x" + repeatText("Ff", 150), "0b" + repeatText("10", 200),
+            "0o" + repeatText("7", 300), repeatText("12_", 100) + "3",
+            "0x" + repeatText("aB_", 80) + "c", "0b" + repeatText("1_", 90) + "0",
+            "0o" + repeatText("6_", 70) + "5",
+            repeatText("4", 300) + "." + repeatText("5", 300) + "e-" + repeatText("6", 50)
+        ]) {
+            piece: Support.only(source)
+            require(piece.kind == "NUMBER")
+            require(piece.lexeme == source)
+            require(piece.rawText == source)
+            require((piece.start == 0) && (piece.end == source.size()))
+        }
+        null
+    }),
+    Test("numeric separators, fractions and exponents keep their spelling", () => {
+        for(source in [
+            "1_000_000.000_1e+1_0", "9.9E9", "3e-0", "0xA_B_C", "0b1_0_1", "0o1_2_3",
+            "10_0.0_1", "5E+5_5"
+        ]) {
+            piece: Support.only(source)
+            require(piece.kind == "NUMBER")
+            require((piece.lexeme == source) && (piece.rawText == source))
+        }
+        require(kinds("1_0+0x1_F-0b1_1") == "NUMBER PLUS NUMBER MINUS NUMBER EOF")
+    }),
+    Test("each symbolic operator alone keeps its kind and spelling", () => {
+        for(definition in [
+            ["=>", "FAT_ARROW"], ["=", "EQUALS"], ["==", "DOUBLE_EQUALS"], ["===", "TRIPLE_EQUALS"],
+            ["!=", "NOT_EQUALS"], ["!==", "NOT_EQUALS_2"], ["<=", "LESS_EQUAL"],
+            [">=", "GREATER_EQUAL"], ["&&", "AND"], ["||", "OR"], ["+", "PLUS"], ["-", "MINUS"],
+            ["*", "STAR"], ["/", "SLASH"], ["%", "PERCENT"], ["<", "LESS"], [">", "GREATER"],
+            ["!", "BANG"], ["^", "CARET"], ["&", "AMPERSAND"], ["|", "PIPE"], ["~", "TILDE"],
+            ["<<", "SHIFT_LEFT"], [">>", "SHIFT_RIGHT"]
+        ]) {
+            spelling: definition[0]
+            piece: Support.only(spelling)
+            require(piece.kind == definition[1])
+            require((piece.lexeme == spelling) && (piece.rawText == spelling))
+            require((piece.start == 0) && (piece.end == spelling.size()))
+            embedded: Lexer.lex("a" + spelling + "b").pieces
+            require(embedded.size() == 4)
+            require((embedded[1].kind == definition[1]) && (embedded[1].lexeme == spelling))
+            require(embedded[2].start == (1 + spelling.size()))
+        }
+        null
+    }),
+    Test("long ordinary String content and empty Strings", () => {
+        body: repeatText("ab\u{1F600}c\u{E9} ", 400)
+        for(quote in ["'", "\""]) {
+            piece: Support.only(quote + body + quote)
+            require(piece.lexeme == body)
+            require(piece.rawText == (quote + body + quote))
+            require(piece.escapeSpans.size() == 0)
+            require(piece.end == (body.size() + 2))
+            empty: Support.only(quote + quote)
+            require((empty.lexeme == "") && (empty.escapeSpans.size() == 0))
+        }
+        first: Support.only("'plain'")
+        second: Support.only("'plain'")
+        require(first.escapeSpans !== second.escapeSpans)
+    }),
+    Test("ordinary String escapes at the start, middle and end", () => {
+        piece: Support.only("'\\nab\\tcd\\r'")
+        require(piece.lexeme == "\nab\tcd\r")
+        requireSpans(piece, [[1, 3], [5, 7], [9, 11]])
+        consecutive: Support.only("\"\\n\\t\\u{41}\"")
+        require(consecutive.lexeme == "\n\tA")
+        requireSpans(consecutive, [[1, 3], [3, 5], [5, 11]])
+        long: repeatText("x\u{10437}", 300)
+        late: Support.only("'" + long + "\\n" + long + "'")
+        require(late.lexeme == (long + "\n" + long))
+        requireSpans(late, [[601, 603]])
+        require(late.rawText == ("'" + long + "\\n" + long + "'"))
+    }),
+    Test("ordinary Strings keep BOM, NUL and supplementary scalars around escapes", () => {
+        marked: Support.only("'\u{FEFF}\\n\u{0}'")
+        require(marked.lexeme == "\u{FEFF}\n\u{0}")
+        require(marked.lexeme.size() == 3)
+        requireSpans(marked, [[2, 4]])
+        supplementary: Support.only("'\u{1F600}\\n'")
+        require(supplementary.lexeme == "\u{1F600}\n")
+        requireSpans(supplementary, [[2, 4]])
+        escapedMark: Support.only("'\\u{FEFF}x'")
+        require(escapedMark.lexeme == "\u{FEFF}x")
+        require(escapedMark.lexeme.size() == 2)
+        plainMark: stringValue("\"\u{FEFF}\u{0}\u{10FFFF}\"")
+        require((plainMark == "\u{FEFF}\u{0}\u{10FFFF}") && (plainMark.size() == 3))
+    }),
+    Test("triple Strings with and without escapes", () => {
+        source: "\"\"\"\n  \u{FEFF}\\t\u{1F600}\u{0}\r\n  b\\n\r\n  \"\"\""
+        piece: Support.only(source)
+        require(piece.lexeme == "\u{FEFF}\t\u{1F600}\u{0}\r\nb\n")
+        require(piece.lexeme.size() == 8)
+        requireSpans(piece, [[7, 9], [16, 18]])
+        require(piece.rawText == source)
+        require(stringValue("\"\"\"\r\n\t\tx\r\n\t\t  y\r\n\t\t\"\"\"") == "x\r\n  y")
+        require(stringValue("\"\"\"a\\tb\n c\"\"\"") == "a\tb\n c")
+        require(stringValue("\"\"\"\n    \\u{41}\\n\n      \\\"\"\n    \"\"\"") == "A\n\n  \"\"")
+        noEscapes: Support.only("\"\"\"\n  a\n  \"\"\"")
+        require(noEscapes.escapeSpans.size() == 0)
+        long: repeatText("q\"r\"\"s", 120)
+        require(stringValue("\"\"\"" + long + "\"\"\"") == long)
+    }),
+    Test("long ASCII and Unicode identifiers", () => {
+        ascii: repeatText("a_1", 400)
+        piece: Support.only(ascii)
+        require((piece.kind == "IDENTIFIER") && (piece.lexeme == ascii) && (piece.rawText == ascii))
+        unicode: repeatText("\u{E9}\u{10437}\u{AC00}", 300)
+        wide: Support.only(unicode)
+        require((wide.kind == "IDENTIFIER") && (wide.lexeme == unicode))
+        require((wide.start == 0) && (wide.end == 900))
+        mixed: Support.only("x" + unicode + "_9")
+        require((mixed.kind == "IDENTIFIER") && (mixed.end == 903))
+    }),
+    Test("identifiers that partially match reserved words", () => {
+        require(kinds("thi thiss nul nulls supe superb fals falsee contex contextual tru truex") ==
+            "IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER " +
+            "IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER EOF")
+        require(kinds("_this tHis NULL tr\u{FC}e n\u{FC}ll") ==
+            "IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER IDENTIFIER EOF")
+        require(kinds("t th thi this") == "IDENTIFIER IDENTIFIER IDENTIFIER THIS EOF")
     }),
     Test("unknown source scalars are rejected one at a time", () => {
         for(scalar in ["\u{0}", "\u{A0}", "\u{2028}", "\u{200B}", "\u{B}", "\u{C}", "\u{FEFF}", "#", "`"]) {

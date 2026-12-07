@@ -17,9 +17,9 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.ProtosBytesValue;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
@@ -802,7 +802,7 @@ final class ProtosPerf006Plat031BufferedWriterCPrimeTest {
         return (CanonicalSequence)
                 new Canonicalizer()
                         .canonicalize(
-                                new ProtosParser(characters).parseProgram());
+                                ProtosTestFrontend.parse(characters));
     }
 
     private static Source source(String characters, String sourceName)

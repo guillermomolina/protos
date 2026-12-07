@@ -45,7 +45,7 @@ final class ProtosClosureCallPreparation {
         if (closure == null
                 || enteredContext == null
                 || closure.hasNativeBody()
-                || closure.definition() == null) {
+                || !closure.hasSourceExecutableDefinitionForRuntime()) {
             return null;
         }
         return effectiveExecutionPlan(closure, enteredContext.languageForRuntime())

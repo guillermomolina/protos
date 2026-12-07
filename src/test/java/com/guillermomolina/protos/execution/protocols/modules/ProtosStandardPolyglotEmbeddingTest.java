@@ -25,9 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.source.SourceSpan;
+import com.oracle.truffle.api.interop.ExceptionType;
+import com.oracle.truffle.api.interop.InteropLibrary;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
@@ -162,54 +163,110 @@ final class ProtosStandardPolyglotEmbeddingTest {
         }
     }
 
+    /**
+     * The production frontend always supplies a validated lexical offset.
+     * An unavailable location nevertheless remains a valid representation
+     * of a parse failure at the embedding boundary.
+     */
     @Test
-    void unknownLexicalOffsetKeepsUnavailableLocationAndSyntaxClassification() {
-        try (Context context = builder().build()) {
-            context.initialize(ProtosLanguage.ID);
-            languageContext(context).installSourceRecognizerForExperiment(
-                    source -> { throw new ProtosLexer.LexicalError("unknown lexical position"); },
-                    false);
-            PolyglotException failure =
-                    assertThrows(
-                            PolyglotException.class,
-                            // A recognizer never consumes a production-parser cached target.
-                            () -> context.eval(Source.newBuilder(ProtosLanguage.ID, "x", "x.protos")
-                                    .cached(false)
-                                    .buildLiteral()));
-            assertTrue(failure.isSyntaxError());
-            assertFalse(failure.isIncompleteSource());
-            assertFalse(failure.isInternalError());
-            assertNotNull(failure.getSourceLocation());
-            assertFalse(failure.getSourceLocation().isAvailable());
-            assertTrue(failure.getMessage().contains("unknown lexical position"));
-            assertNull(embedded(context));
-        }
+    void unavailableSourceLocationKeepsParseErrorClassification()
+            throws Exception {
+        LexicalError lexical =
+                new LexicalError("unknown lexical position");
+
+        assertTrue(lexical.offset().isEmpty());
+
+        com.oracle.truffle.api.source.Source source =
+                com.oracle.truffle.api.source.Source
+                        .newBuilder(ProtosLanguage.ID, "x", "x.protos")
+                        .build();
+
+        ProtosEmbeddingException failure =
+                new ProtosEmbeddingException(
+                        lexical.getMessage(),
+                        source.createUnavailableSection(),
+                        false);
+
+        InteropLibrary interop = InteropLibrary.getUncached();
+
+        assertTrue(interop.isException(failure));
+        assertEquals(
+                ExceptionType.PARSE_ERROR,
+                interop.getExceptionType(failure));
+        assertFalse(interop.isExceptionIncompleteSource(failure));
+        assertTrue(interop.hasSourceLocation(failure));
+        assertFalse(interop.getSourceLocation(failure).isAvailable());
+        assertEquals(
+                "unknown lexical position",
+                interop.asString(interop.getExceptionMessage(failure)));
     }
 
+    /**
+     * Exercise the real private compiler Context, not an injected
+     * experimental recognizer.
+     */
     @Test
-    void experimentalCompilerContextKeepsOriginalParserAndLexerExceptions() {
-        for (boolean lexical : List.of(false, true)) {
-            try (Context context = builder().build()) {
-                context.initialize(ProtosLanguage.ID);
-                RuntimeException original = lexical
-                        ? new ProtosLexer.LexicalError("compiler lexical failure")
-                        : new ParseError("compiler parse failure", new SourceSpan(0, 1));
-                ProtosLanguageContext language = languageContext(context);
-                language.installSourceRecognizerForExperiment(source -> { throw original; }, true);
-                context.enter();
-                try {
-                    RuntimeException failure = assertThrows(
-                            original.getClass(),
-                            () -> language.parsePublic(com.oracle.truffle.api.source.Source
-                                    .newBuilder(ProtosLanguage.ID, "x", "compiler-error.protos")
-                                    .cached(false)
-                                    .build()));
-                    assertSame(original, failure);
-                } finally {
-                    context.leave();
-                }
-                assertNull(embedded(context));
-            }
+    void privateCompilerContextKeepsRawParserAndLexerExceptions() {
+        try (ProtosFrontendTestOwner owner =
+                ProtosFrontendTestOwner.open()) {
+
+            owner.recognize("1");
+
+            assertTrue(owner.isReady(), owner.failure());
+            assertNull(owner.owner().embeddedProcessOrNull());
+
+            owner.withCompilerEntered(() -> {
+                ProtosLanguageContext compiler =
+                        ProtosLanguageContext.current();
+
+                assertTrue(compiler.isCompilerContextForRuntime());
+                assertNotSame(owner.owner(), compiler);
+                assertNull(compiler.embeddedProcessOrNull());
+
+                IllegalStateException refused = assertThrows(
+                        IllegalStateException.class,
+                        () -> compiler.parsePublic(
+                                com.oracle.truffle.api.source.Source
+                                        .newBuilder(
+                                                ProtosLanguage.ID,
+                                                "42",
+                                                "untrusted-compiler-source.protos")
+                                        .cached(false)
+                                        .build()));
+
+                assertTrue(
+                        refused.getMessage().contains("trusted sources only"),
+                        refused.toString());
+
+                assertNull(compiler.embeddedProcessOrNull());
+                return null;
+            });
+
+            // Recognition of application text is requested through
+            // the owner and executed by its actual private frontend.
+            ParseError syntax = assertThrows(
+                    ParseError.class,
+                    () -> owner.recognize("x: ("));
+
+            assertTrue(syntax.isUnexpectedEndOfSource());
+
+            LexicalError lexical = assertThrows(
+                    LexicalError.class,
+                    () -> owner.recognize("\u00A7"));
+
+            assertEquals(0, lexical.offset().orElseThrow());
+
+            assertTrue(owner.isReady(), owner.failure());
+            assertNull(owner.owner().embeddedProcessOrNull());
+
+            assertEquals(
+                    1,
+                    owner.recognize("42").expressions().size());
+
+            assertEquals(
+                    42L,
+                    owner.context().eval(
+                            ProtosLanguage.ID, "42").asLong());
         }
     }
 

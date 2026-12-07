@@ -17,11 +17,11 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalCall;
@@ -98,7 +98,7 @@ class ProtosI143NamedArgumentRoutingTest {
 
     private static CanonicalExpression only(String source) {
         SurfaceSequence parsed =
-                new ProtosParser(source).parseProgram();
+                ProtosTestFrontend.parse(source);
         return new Canonicalizer().canonicalize(
                 parsed.expressions().get(0));
     }

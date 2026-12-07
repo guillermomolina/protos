@@ -872,8 +872,8 @@ class GraphFailureClassificationTest(GateCase):
             if profile_id == "native-i190-a":
                 self.assertEqual(args, [
                     "-march=compatibility",
-                    "-H:+CopyLanguageResources",
-                    "-H:-IncludeLanguageResources",
+                    "-H:-CopyLanguageResources",
+                    "-H:+IncludeLanguageResources",
                     "@${protos.i190a.directory}/native-image-init.args",
                     "--enable-native-access=ALL-UNNAMED",
                     deferred_init,

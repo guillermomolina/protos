@@ -16,9 +16,9 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -467,7 +467,7 @@ final class ProtosPlat029FutureValueNonTaskCPrimeTest {
     private static ProtosBytecodeRootNode lowerRoot(ProtosLanguage language,String chars,String name) throws Exception {
         Source source=Source.newBuilder(ProtosLanguage.ID,chars,name).build();
         return new CanonicalToBytecodeLowerer(language,source).lowerRoot(
-                (CanonicalSequence)new Canonicalizer().canonicalize(new ProtosParser(chars).parseProgram()));
+                (CanonicalSequence)new Canonicalizer().canonicalize(ProtosTestFrontend.parse(chars)));
     }
 
     private static LanguageScope languageScope() {

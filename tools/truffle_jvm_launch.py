@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import codecs
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 

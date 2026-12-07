@@ -28,7 +28,6 @@ import com.guillermomolina.protos.runtime.numeric.ProtosNumericHashKey;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferRecord;
 import com.guillermomolina.protos.runtime.ProtosSemanticTransferValue;
-import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -499,8 +498,7 @@ public final class ProtosParallelRuntime {
             }
             if(v instanceof ProtosClosureValue x){
                 java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer=null;
-                CanonicalClosure definition=x.definition();
-                if(definition!=null){
+                if(x.hasSourceDefinitionForRuntime()){
                     /*
                      * PLAT084-C: the destination retains only the inert definition template,
                      * never the source physical plan; the entered language resolves its own

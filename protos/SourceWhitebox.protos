@@ -20,7 +20,8 @@ mode: arguments[0]
 if(mode == "contracts") {
     suites: [
         ["UnicodeContract", import("./tests/parser/source/whitebox/UnicodeContract.protos")],
-        ["ArrayBuilderContract", import("./tests/parser/source/whitebox/ArrayBuilderContract.protos")]
+        ["ArrayBuilderContract", import("./tests/parser/source/whitebox/ArrayBuilderContract.protos")],
+        ["FrontendMaterialization", import("./tests/parser/source/whitebox/FrontendMaterialization.protos")]
     ]
     writer: TextWriter(process.stdout(), process.stdoutEncoding())
 

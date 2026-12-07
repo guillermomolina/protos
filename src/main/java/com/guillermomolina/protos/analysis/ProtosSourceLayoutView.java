@@ -17,12 +17,11 @@
 
 package com.guillermomolina.protos.analysis;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
-import com.guillermomolina.protos.lexer.ProtosLexer.TriviaKind;
-import com.guillermomolina.protos.lexer.ProtosLexer.TriviaOccurrence;
+import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
-import com.guillermomolina.protos.parser.ProtosParser;
+import com.guillermomolina.protos.lexer.TriviaKind;
+import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts.ExpressionElement;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts.MapEntryElement;
@@ -385,26 +384,21 @@ public final class ProtosSourceLayoutView {
                         "structuralIndex");
     }
 
-    public static ProtosSourceLayoutView create(
-            ProtosDocumentSnapshot snapshot) {
+    /**
+     * Builds the layout of {@code snapshot} from its one strict tooling projection: the
+     * projected Program, token and trivia occurrences and parser source facts are reused as
+     * recognized; nothing is lexed, parsed or reconstructed here.
+     */
+    static ProtosSourceLayoutView create(
+            ProtosDocumentSnapshot snapshot,
+            ToolingProjection tooling) {
         Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(tooling, "tooling");
 
-        List<TriviaOccurrence> trivia = new ArrayList<>();
-        List<TokenOccurrence> tokenOccurrences =
-                new ProtosLexer(snapshot.characters())
-                        .tokenizeOccurrencesWithTrivia(trivia::add);
-
-        ProtosParserSourceFacts.Builder sourceFacts =
-                new ProtosParserSourceFacts.Builder();
-
-        SurfaceSequence program =
-                ProtosParser.forTooling(
-                                tokenOccurrences,
-                                sourceFacts)
-                        .parseProgram();
-
-        ProtosParserSourceFacts builtSourceFacts =
-                sourceFacts.build();
+        List<TriviaOccurrence> trivia = tooling.trivia();
+        List<TokenOccurrence> tokenOccurrences = tooling.tokens();
+        SurfaceSequence program = tooling.program();
+        ProtosParserSourceFacts builtSourceFacts = tooling.sourceFacts();
 
         StructuralIndex structuralIndex =
                 StructuralIndex.create(program);

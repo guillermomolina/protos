@@ -17,12 +17,12 @@
 
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -305,8 +305,7 @@ final class ProtosPerf013SliceA3ObjectBodyHelperSharedGroupingTest {
         return (CanonicalSequence)
                 new Canonicalizer()
                         .canonicalize(
-                                new ProtosParser(characters)
-                                        .parseProgram());
+                                ProtosTestFrontend.parse(characters));
     }
 
     private static ProtosActivation moduleActivation() {

@@ -32,8 +32,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import java_generated_bytecode_bci_compilation_check as check  # noqa: E402
 
-DONE = ("[engine] opt done   id=12   ProtosBytecodeRootNodeGen@1a2b |Tier 2|Time   120(  90+30  )ms|AST   40\n"
-        "[engine] opt done   id=13   ProtosBytecodeRootNodeGen@3c4d |Tier 2|Time   80(  60+20  )ms|AST   9")
+SEMANTIC_DONE = (
+    "[engine] opt done id=12 "
+    "protos-root:0123456789abcdef[CLOSURE|truffle:%3Ceval%3E|0+42] "
+    "|Tier 2|Time 120ms|AST 40"
+)
+AUXILIARY_DONE = (
+    "[engine] opt done id=13 ProtosBytecodeRootNodeGen@3c4d "
+    "|Tier 2|Time 80ms|AST 9"
+)
+DONE = SEMANTIC_DONE + "\n" + AUXILIARY_DONE
 OUTPUT = "600\n200\n"
 GENERATED_FAILURE = """[engine] opt failed id=7    work                    |Tier 2|Time   300|Reason: jdk.graal.compiler.core.common.PermanentBailoutException: Partial evaluation did not reduce value to a constant, is a regular compiler node: 36664|Pi
 	at com.oracle.truffle.api.CompilerAsserts.partialEvaluationConstant(CompilerAsserts.java:111)
@@ -50,6 +58,8 @@ class EvaluateTest(unittest.TestCase):
         result = check.evaluate(DONE + "\n" + OUTPUT, 0)
         self.assertEqual(result["failures"], [])
         self.assertEqual(result["COMPILATIONS_DONE"], 2)
+        self.assertEqual(result["SEMANTIC_ROOTS_COMPILED"], 1)
+        self.assertEqual(result["AUXILIARY_ROOTS_COMPILED"], 1)
         self.assertEqual(result["GENERATED_BCI_COMPILATION_FAILURES"], 0)
 
     def test_generated_bci_failure_fails(self):
@@ -77,9 +87,43 @@ class EvaluateTest(unittest.TestCase):
     def test_each_generated_root_must_compile(self):
         # I111-B: a compilation of some other root does not prove the generated interpreter compiled.
         only_other = "[engine] opt done   id=12   ProtosOtherRootNode@1a2b |Tier 2|Time   120(  90+30  )ms|AST   40"
-        result = check.evaluate(only_other + "\n" + OUTPUT, 0)
+        result = check.evaluate(
+            SEMANTIC_DONE + "\n" + only_other + "\n" + OUTPUT, 0)
         self.assertEqual(result["failures"],
                          ["ROOT_NOT_COMPILED no successful compilation of a ProtosBytecodeRootNodeGen root"])
+
+    def test_auxiliary_compilation_alone_is_insufficient(self):
+        result = check.evaluate(AUXILIARY_DONE + "\n" + OUTPUT, 0)
+        self.assertTrue(any(
+            failure.startswith("SEMANTIC_ROOT_NOT_COMPILED")
+            for failure in result["failures"]
+        ))
+
+    def test_semantic_compilation_alone_is_insufficient(self):
+        result = check.evaluate(SEMANTIC_DONE + "\n" + OUTPUT, 0)
+        self.assertTrue(any(
+            failure.startswith("ROOT_NOT_COMPILED")
+            for failure in result["failures"]
+        ))
+
+    def test_unrelated_semantic_root_is_insufficient(self):
+        unrelated = SEMANTIC_DONE.replace("%3Ceval%3E", "Parser.protos")
+        result = check.evaluate(
+            unrelated + "\n" + AUXILIARY_DONE + "\n" + OUTPUT, 0)
+        self.assertTrue(any(
+            failure.startswith("SEMANTIC_ROOT_NOT_COMPILED")
+            for failure in result["failures"]
+        ))
+
+    def test_compilation_scope_options(self):
+        self.assertIn(
+            "-Dprotos.diagnostic.stableRootIdentity=true",
+            check.ENGINE_OPTIONS
+        )
+        self.assertIn(
+            "-Dpolyglot.engine.CompileOnly=%3Ceval%3E,ProtosBytecodeRootNodeGen@",
+            check.ENGINE_OPTIONS
+        )
 
     def test_no_compilation_fails(self):
         result = check.evaluate(OUTPUT, 0)
@@ -94,10 +138,18 @@ class EvaluateTest(unittest.TestCase):
         self.assertTrue(any(failure.startswith("PROGRAM_EXIT_CODE") for failure in result["failures"]))
 
     def test_engine_options_are_the_verified_set(self):
-        for option in ("AllowExperimentalOptions=true", "CompileImmediately=true", "BackgroundCompilation=false",
-                       "CompilationFailureAction=Print"):
-            self.assertIn("-Dpolyglot.engine." + option, check.ENGINE_OPTIONS)
-        self.assertFalse(any("CompileOnly" in option for option in check.ENGINE_OPTIONS))
+        self.assertEqual(
+            check.ENGINE_OPTIONS,
+            (
+                "-Dpolyglot.engine.AllowExperimentalOptions=true",
+                "-Dpolyglot.engine.CompileImmediately=true",
+                "-Dpolyglot.engine.BackgroundCompilation=false",
+                "-Dpolyglot.engine.CompilationFailureAction=Print",
+                "-Dpolyglot.engine.TraceCompilation=true",
+                "-Dprotos.diagnostic.stableRootIdentity=true",
+                "-Dpolyglot.engine.CompileOnly=%3Ceval%3E,ProtosBytecodeRootNodeGen@",
+            ),
+        )
 
     def test_missing_build_fails_closed(self):
         with tempfile.TemporaryDirectory() as directory:

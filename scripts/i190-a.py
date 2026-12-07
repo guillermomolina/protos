@@ -26,23 +26,20 @@
       to target/i190-a/stage0-provenance.txt.
 
   accept [--phase PHASE ...]
-      Independently selectable acceptance phases (default: all, in this order):
-        focused        bounded JVM regression (ProtosI190AFrontendTest)
-        exhaustive     exhaustive JVM maintenance acceptance: self-parse + regeneration over
-                       one owner (A02, A03) and the fresh-process CoreRoot matrix (A07)
-        native         Native candidate acceptance (A09) with the implicit Engine
-        jvm-poison     JVM poison acceptance (A10, legacy Java recognition disabled)
-        native-poison  Native poison acceptance (A10 on an isolated poisoned executable)
-      --native-probe / --native-poison-probe reuse explicitly selected existing executables
-      instead of building them. --explicit-engine-diagnostic additionally runs the Native
-      cases with one explicit Engine; that result is reported separately and never replaces
-      implicit-Engine acceptance.
+      Independently selectable acceptance phases of the production Protos compiler frontend
+      (default: all, in this order):
+        focused     bounded JVM regression (ProtosCompilerFrontendTest, ProtosPrivateFrontendTest)
+        exhaustive  exhaustive JVM maintenance acceptance: whole-inventory self-parse and
+                    deterministic regeneration, and the fresh-process CoreRoot/Object matrix
+        native      Native acceptance with the implicit Engine
+        absence     production artifact absence of the handwritten Java recognizer
+      --native-probe reuses an explicitly selected existing Native probe executable instead of
+      building it.
 
 Every probe and Maven command has a bounded lifetime; a timed-out command and its process
 group are killed and reaped. A missing report, observation or executable, a skipped test,
 an empty result, a timeout or a nonzero exit fails its phase. Hard invariants and
-compatibility observations are reported separately: compatibility differences are
-feasibility evidence, never approval. All parsing, AST generation and seed policy are
+compatibility observations are reported separately. All parsing, AST generation and seed policy are
 Protos code; this script only selects commands, stages artifacts and collects outcomes. It
 never downloads or installs anything, never retries, and never changes the version,
 changelog, Git or issue state. Complete logs are written to target/i190-a/logs.
@@ -56,6 +53,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -64,98 +62,135 @@ WORK = ROOT / "target" / "i190-a"
 LOGS = WORK / "logs"
 GENERATOR_ENTRY = "protos/lib/source/internal/GenerateBootstrapSeed.protos"
 INVENTORY = "protos/lib/source/internal/bootstrap/sources.txt"
-SEED = ROOT / ("src/main/java/com/guillermomolina/protos/execution/host/embedding/generated/"
+SEED = ROOT / ("src/build/java/com/guillermomolina/protos/execution/host/embedding/generated/"
                "GeneratedFrontendSeed.java")
 STAGED_SEED = "target/i190-a/stage/GeneratedFrontendSeed.java"
 TRAILER = "// END OF GENERATED FRONTEND SEED"
 PROBE = "com.guillermomolina.protos.execution.ProtosI190AFrontendProbe"
-TEST_CLASS = "ProtosI190AFrontendTest"
-SUREFIRE_REPORT = ROOT / "target" / "surefire-reports" / (
-    f"TEST-com.guillermomolina.protos.execution.{TEST_CLASS}.xml")
-NATIVE_CLASSES = WORK / "native-classes"
-NATIVE_INIT_ARGS = WORK / "native-image-init.args"
+TEST_CLASSES = ("ProtosCompilerFrontendTest", "ProtosPrivateFrontendTest")
+# Mandatory focused witnesses: every listed case must be present in a fresh report and pass.
+FOCUSED_TESTS = {
+    "ProtosCompilerFrontendTest": (
+        "ordinaryParseAndEvalUseTheContextFrontend", "importedSourcesCompileThroughTheFrontend",
+        "repeatedImportsThroughTheParseAdmissionKeepOneModuleInstance",
+        "privateCompilerRootsDoNotReachApplicationInstrumentation",
+        "syntaxFailuresKeepTheirFamilyAndPosition", "incompleteSourceKeepsTheUnexpectedEndFlag",
+        "unsupportedOperatorSpellingIsALexicalFailureAtItsOffset",
+        "malformedHostUtf16IsRejectedNotSubstituted",
+        "supplementaryCharactersKeepTheirValueAndUtf16Spans",
+        "thePackagedInventoryMatchesTheGeneratedEntries", "aStaleOrCorruptInventoryIsRefused",
+        "changedMissingAndUnexpectedTrustedSourcesAreRefused",
+        "aSymbolicLinkEscapingTheTrustedRootIsRefusedDespiteAValidDigest",
+        "aSymbolicLinkInventoryEscapingTheTrustedRootIsRefused",
+        "theFrontendInitializesFromThePreparedArtifactWithoutSeedFactories",
+        "independentContextsOwnIndependentFrontendsAndNoProcess",
+        "ordinarySourceFailuresDoNotInvalidateAReadyOwner", "aCompilerContextCannotOwnAnotherFrontend",
+        "closingAnIdleParentClosesItsCompilerAndReleasesCustody",
+        "cancellingTheParentDuringAnActiveRecognitionReleasesCustody",
+        "ownersAreIsolatedAndOverlappingUseOfOneOwnerIsExclusive",
+        "typedToolingFactsReferToTheProjectedTreeByIdentity",
+        "oneAnalysisSessionReusesOneFrontendAcrossOperations"),
+    "ProtosPrivateFrontendTest": (
+        "semicolonAndLogicalNewlineSeparators", "nestedSequencesReportInnerSeparatorsFirst",
+        "newlineFactsFollowAllSemicolonsOfTheFollowingLine", "objectAndMapSequencesNameTheirContexts",
+        "consecutiveLogicalNewlinesFormOneInterval", "nonSeparatingNewlinesAreNotFacts",
+        "blockCommentNewlinesKeepTheTrailingBodyAttached", "bodyAfterLineCommentIsDetached",
+        "contextualTrailingBodiesElseAndUntil", "singleParameterClosureForms",
+        "factsDoNotChangeTheWrittenTree", "commentsAndLayoutDoNotDistinguishTrees",
+        "structurallyDifferentTreesAreDistinguished", "deepTreesAreComparedWithoutRecursion",
+        "lexicalProjectionMatchesTheOracle", "lexicalProjectionKeepsSpellingsDecodedValuesAndNewlineSpans",
+        "toolingProjectionMatchesTheOracle", "separatorFactsReferToTheProjectedElements",
+        "singleParameterFormsReferToTheProjectedClosures", "attachedClosureFactsReuseTheProjectedClosures",
+        "recoveringLexerPartitionsMalformedSourceLosslessly", "malformedProjectionInputIsRejected",
+        "factReferencesMustBelongToTheProjectedTree",
+        "sourceFailuresYieldNoToolingResultAndKeepTheOwnerUsable",
+        "identicalAndRelaidObjectTreesAreCompatible", "changedObjectTreesAreIncompatible",
+        "malformedObjectSourceFailsBeforeComparison", "privateSyntaxDiagnosticsNameTheActualToken",
+        "publicDiagnosticsKeepTheirExactShape", "generatedManifestDigestMatchesThePackagedInventory",
+        "hostUtf16AdmissionDiffersFromTheFormerRecognizerOnlyAsCharacterized"),
+}
+# Parameterized focused cases: (class, method) -> exact invocation count; their report names are
+# every case of the class that is not one of its listed plain tests.
+FOCUSED_PARAMETERIZED = {("ProtosPrivateFrontendTest", "privateLexicalDiagnosticsMatchTheOracle"): 60}
+# The private frontend battery stays exactly accounted for.
+FOCUSED_TOTALS = {"ProtosPrivateFrontendTest": 91}
+SUREFIRE_REPORTS = ROOT / "target" / "surefire-reports"
 NATIVE_PROBE = WORK / "native" / "protos-i190-a-probe"
-POISON = WORK / "poison"
-POISON_NATIVE = WORK / "poison-native"
-POISON_NATIVE_PROBE = POISON_NATIVE / "native" / "protos-i190-a-poison-probe"
 MVN = os.environ.get("MVN", "mvn")
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin" / "java") if os.environ.get("JAVA_HOME") else "java"
-JAVAC = str(Path(os.environ["JAVA_HOME"]) / "bin" / "javac") if os.environ.get("JAVA_HOME") else "javac"
 JVM_FLAGS = ["--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow",
              "-Dpolyglot.engine.WarnInterpreterOnly=false",
              f"-Dpolyglot.engine.userResourceCache={ROOT / 'target' / 'polyglot-resource-cache'}"]
-EXPLICIT_ENGINE = "-Dprotos.i190a.explicitEngine=true"
-PHASES = ("focused", "exhaustive", "native", "jvm-poison", "native-poison")
-ROOT_SCENARIOS = ("compiler-first", "application-first", "identical", "comments", "structural",
-                  "missing", "malformed", "independent", "close-first-owner")
-
-# Mandatory bounded JVM regression witnesses (test method -> witness).
-FOCUSED_TESTS = {
-    "a01SeedOnlyBootstrapInAFreshProcess": "A01",
-    "a01SeedAdmissionFailsClosed": "A01",
-    "a02TheInitializedParserParsesASampleOfItsOwnSeedSources": "A02",
-    "a04SurfaceAndCanonicalParityWithTheIndependentBaseline": "A04",
-    "a05LazyStandardEmbedding": "A05",
-    "a06OwnershipAndIsolation": "A06",
-    "a08CancellationDuringParsing": "A08",
-    "a08CancellationBeforeAndAfterSeedModulesInitialize": "A08",
-    "a08CancellationDuringRootPublicationInAFreshProcess": "A08",
-    "a08PostReadinessFailureEvictsTheModuleAndKeepsTheOwner": "A08",
-    "a10SelectedRoutesAreExplicit": "A10",
-}
-
-# Mandatory seed-cancellation and cleanup witnesses (cancel-init, cancel-root).
-CANCELLATION = ("cancellation callback reached at", "cancellation issued and observed",
-                "canceller finished without failure", "initialization cancelled at",
-                "cancellation classified", "closure confirmed", "compiler references released")
+PHASES = ("focused", "exhaustive", "native", "absence")
+ROOT_SCENARIOS = ("packaged", "identical", "comments", "structural", "missing-object",
+                  "malformed-object", "changed-other", "invalid-core-root", "frozen-structural",
+                  "frozen-comments", "parse-only-invalid", "syntax-first")
+# Production recognizer classes that must not exist in the product artifact.
+REMOVED_RECOGNIZERS = ("com/guillermomolina/protos/lexer/ProtosLexer",
+                       "com/guillermomolina/protos/parser/ProtosParser",
+                       "com/guillermomolina/protos/parser/TokenCursor",
+                       "com/guillermomolina/protos/lexer/HandwrittenLexerOracle",
+                       "com/guillermomolina/protos/parser/HandwrittenParserOracle",
+                       "com/guillermomolina/protos/parser/HandwrittenOracleTokenCursor")
+# Build-only classes: the generated Surface seed and the prepared bootstrap generator exist only in
+# the build and test class paths, never in the product classes or the product JAR.
+BUILD_ONLY_CLASSES = ("com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed",
+                      "com/guillermomolina/protos/execution/ProtosBootstrapArtifactGenerator")
 # The acceptance contract a probe executable must answer to `contract` before acceptance.
-PROBE_CONTRACT = ("i190-a-acceptance-3 maintenance cancellation-witness-3 reference-release-1 "
-                  "bounded-isolation std-source-layout-1")
+PROBE_CONTRACT = "protos-frontend-acceptance-2 production-route execution-gate-1 std-source-layout-1"
 
+# Mandatory cancellation witnesses of an actual recognition (active parse or initialization).
+CANCELLATION = ("the recognition reached the selected execution point",
+                "recognizer and canceller finished within the bound", "the canceller did not fail",
+                "the active recognition observed the cancellation",
+                "the recognition ended by cancellation, not as a source diagnostic",
+                "the private compiler Context is closed", "the requesting Context is closed",
+                "compiler references are released", "a cancelled owner recognizes nothing more")
 # Mandatory PASS details per probe case; each must be present in the probe output.
 REQUIRED = {
-    "bootstrap": ("seed closure is exactly the inventory", "seed hashes equal the exact",
-                  "currentIfEnteredForRuntime detects", "parsed program executes",
-                  "the application source is recognized by the Protos parser"),
-    "maintenance": ("every inventory source parsed", "regenerated seed is byte-for-byte identical",
-                    "seed metadata keeps inventory order", "the generator is compiled by the candidate",
-                    "both witnesses used one initialized frontend"),
-    "parity": ("unexpected EOF located", "unexpected token located", "lexical failure located",
-               "candidate-compiled program executes after rejections"),
-    "embedding": ("parse-only initializes the frontend", "catalog import compiled by the candidate"),
-    "isolation": ("distinct compiler Contexts",
-                  "first owner reached the selected parse callback",
-                  "another owner progresses while one owner is blocked",
-                  "overlapping recognition reached the owner-local lock",
-                  "isolation workers finished within the bound",
-                  "overlapping use of one owner is serialized",
-                  "application Task activation and execution paths are preserved"),
-    "cancel-parse": ("cancellation callback reached during guest parse",
-                     "cancellation issued without canceller failure", "parse cancelled",
-                     "parser and canceller finished within the bound",
-                     "parse cancellation classified",
-                     "closure confirmed", "terminal owner retains only inert diagnostics",
-                     "no fallback and no use after close"),
-    "cancel-init": CANCELLATION + ("a failed owner never falls back",),
-    "cancel-root": CANCELLATION + ("root unfrozen after the witnessed cancellation",
-                                   "a later ordinary bootstrap publishes",
+    "bootstrap": ("the frontend is lazy", "ordinary evaluation compiles through the Protos frontend",
+                  "the first compilation made the owner ready"),
+    "maintenance": ("every inventory source self-parses to its seed tree",
+                    "regeneration reproduces the checked-in seed exactly"),
+    "parity": ("rejections keep the owner ready",),
+    "embedding": ("Context.parse recognizes through the frontend", "parsing establishes no Process",
+                  "the parsed source executes", "a source failure keeps the owner ready"),
+    "isolation": ("independent Contexts own independent frontends",
+                  "an admitted recognition of the first owner is active",
+                  "another owner progresses while the first owner recognizes",
+                  "overlapping recognition of the same owner waits for its exclusion",
+                  "the overlapping recognition has not run",
+                  "both recognitions finished within the bound",
+                  "both overlapping recognitions completed",
+                  "a source failure poisons no owner", "closing one owner leaves the other usable"),
+    "close-idle": ("ready before close", "the parent close completed without failure",
+                   "the private compiler Context closed with its parent",
+                   "closing the parent releases compiler custody", "a closed owner recognizes nothing more"),
+    "cancel-parse": CANCELLATION,
+    "cancel-init": CANCELLATION + ("no partially initialized root was published",
+                                   "a later ordinary bootstrap publishes the root",
                                    "the shared root is fully frozen after publication"),
-    "root": ("single delegation root",),
-    "poison": ("legacy Java parser and lexer entries fail immediately",
-               "seed bootstrap, application Core, ordinary source and module imports avoid",
-               "self-parse avoids the legacy frontend"),
+    "absence": ("no handwritten recognizer is loadable",
+                "Core, application source and module imports compile"),
 }
-NATIVE_CASES = (
-    ("A01", ["bootstrap"]),
-    ("A02", ["maintenance", str(ROOT)]),
-    ("A04", ["parity"]),
-    ("A05", ["embedding"]),
-    ("A06", ["isolation"]),
-    ("A08", ["cancel-parse"]),
-    ("A08", ["cancel-init", "protos/lib/core/Context.protos", "no-retry"]),
-    ("A08", ["cancel-init", "protos/lib/source/internal/Unicode.protos"]),
-    ("A08", ["cancel-root"]),
-)
+ROOT_REQUIRED = {
+    "packaged": "packaged Core is accepted",
+    "identical": "an identical Object is accepted",
+    "comments": "a comments/layout-only Object is accepted",
+    "structural": "a structurally different Object is refused",
+    "missing-object": "a missing Object.protos is refused",
+    "malformed-object": "a malformed Object.protos is refused",
+    "changed-other": "a changed non-Object Core source keeps its selected origin",
+    "invalid-core-root": "an explicitly invalid CoreRoot is refused without fallback",
+    "frozen-structural": "an incompatible Object is refused although the root is frozen",
+    "frozen-comments": "a layout-equivalent Object is accepted with a frozen root",
+    "parse-only-invalid": "parse-only succeeds without bootstrap or Process",
+    "syntax-first": "a syntax failure precedes application bootstrap",
+}
+NATIVE_CASES = (["bootstrap"], ["maintenance", str(ROOT)], ["parity"], ["embedding"],
+                ["isolation"], ["close-idle"], ["cancel-parse"], ["absence"])
+# Cases that need an unpublished process-wide root: each runs first in its own fresh process.
+FRESH_CASES = (["cancel-init"],)
 
 
 class Failure(Exception):
@@ -179,15 +214,35 @@ def run(command, log_name, timeout_minutes, cwd=ROOT, env=None):
         process = subprocess.Popen([str(part) for part in command], cwd=cwd, env=env,
                                    stdin=subprocess.DEVNULL, stdout=sink,
                                    stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            code = process.wait(timeout=timeout_minutes * 60)
-        except subprocess.TimeoutExpired:
+        with open(log, "rb") as reader:
+            deadline = time.monotonic() + timeout_minutes * 60
+
+            def display_output():
+                sys.stdout.buffer.write(reader.read())
+                sys.stdout.buffer.flush()
+
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            code = None
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(
+                            command, timeout_minutes * 60
+                        )
+                    try:
+                        code = process.wait(timeout=min(0.2, remaining))
+                    except subprocess.TimeoutExpired:
+                        display_output()
+                        continue
+                    break
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+                code = None
+            finally:
+                display_output()
     output = log.read_text(encoding="utf-8", errors="replace")
     if code is None:
         with open(log, "a", encoding="utf-8") as sink:
@@ -294,7 +349,7 @@ def generate(stage0, timeout_minutes):
 
 # probe outcomes ------------------------------------------------------------------------------
 
-def probe_outcome(case, code, output, engine, arguments=()):
+def probe_outcome(case, code, output, required):
     """Hard result of one probe run: (passed, reasons, lines)."""
     lines = output.splitlines()
     reasons = []
@@ -307,20 +362,9 @@ def probe_outcome(case, code, output, engine, arguments=()):
     passes = [line for line in lines if line.startswith(f"PASS {case} ")]
     if not passes:
         reasons.append("empty result")
-    required = list(REQUIRED[case])
-    if case == "cancel-init" and arguments:
-        identity = arguments[0]
-        required.extend((
-            f"cancellation callback reached at {identity}",
-            f"initialization cancelled at {identity}",
-        ))
-        if "no-retry" not in arguments[1:]:
-            required.append("a new owner initializes after a cancelled one")
     for detail in required:
         if not any(line.startswith(f"PASS {case} {detail}") for line in passes):
             reasons.append(f"missing witness '{detail}'")
-    if engine is not None and f"OBSERVED engine mode={engine}" not in lines:
-        reasons.append(f"engine mode {engine} not confirmed")
     return not reasons, reasons, lines
 
 
@@ -329,28 +373,15 @@ def report(label, passed, reasons):
           flush=True)
 
 
-def root_matrix(launch, label, timeout_minutes, engine):
-    """Runs the 9x2 fresh-process root matrix; answers (hard pass, compatibility differences)."""
+def root_matrix(launch, label, timeout_minutes):
+    """Runs every CoreRoot/Object scenario in its own fresh process; answers the hard result."""
     hard = True
-    differences = []
     for scenario in ROOT_SCENARIOS:
-        seen = {}
-        for mode in ("baseline", "candidate"):
-            code, output = run(launch(["root", scenario, mode]),
-                               f"{label}-root-{scenario}-{mode}.log", timeout_minutes)
-            passed, reasons, lines = probe_outcome("root", code, output, engine)
-            prefix = f"OBSERVED root outcome.{scenario}.{mode}="
-            observed = next((line[len(prefix):] for line in lines if line.startswith(prefix)), None)
-            if observed is None:
-                passed = False
-                reasons.append("missing outcome observation")
-            seen[mode] = observed
-            hard &= passed
-            report(f"{label} A07 root {scenario} {mode}", passed, reasons)
-        if None not in seen.values() and seen["baseline"] != seen["candidate"]:
-            differences.append(f"{label} {scenario}: baseline={seen['baseline']} "
-                               f"candidate={seen['candidate']}")
-    return hard, differences
+        code, output = run(launch(["root", scenario]), f"{label}-root-{scenario}.log", timeout_minutes)
+        passed, reasons, _ = probe_outcome("root", code, output, (ROOT_REQUIRED[scenario],))
+        hard &= passed
+        report(f"{label} root {scenario}", passed, reasons)
+    return hard
 
 
 # phases --------------------------------------------------------------------------------------
@@ -359,13 +390,7 @@ class Acceptance:
     def __init__(self, options):
         self.options = options
         self.phases = {}
-        self.witnesses = {}
-        self.differences = []
-        self.diagnostics = {}
         self.jvm_classpath = None
-
-    def witness(self, identifier, passed):
-        self.witnesses[identifier] = self.witnesses.get(identifier, True) and passed
 
     def maven(self, arguments, log_name):
         code, output = run([MVN, *arguments], log_name, self.options.maven_timeout)
@@ -381,135 +406,160 @@ class Acceptance:
             self.jvm_classpath = output.read_text(encoding="utf-8").strip()
         return self.jvm_classpath
 
-    def jvm_launch(self, extra_classes=()):
-        path = os.pathsep.join([*map(str, extra_classes), str(ROOT / "target" / "test-classes"),
+    def jvm_launch(self):
+        path = os.pathsep.join([str(ROOT / "target" / "test-classes"),
                                 str(ROOT / "target" / "classes"), self.classpath()])
         return lambda arguments: [JAVA, *JVM_FLAGS, "-cp", path, PROBE, *arguments]
 
     def focused(self):
-        SUREFIRE_REPORT.unlink(missing_ok=True)
-        maven_ok, _ = self.maven([f"-Dtest={TEST_CLASS}", "-Dprotos.i190a=true",
+        reports = {name: SUREFIRE_REPORTS / f"TEST-com.guillermomolina.protos.execution.{name}.xml"
+                   for name in TEST_CLASSES}
+        for path in reports.values():
+            path.unlink(missing_ok=True)
+        maven_ok, _ = self.maven([f"-Dtest={','.join(TEST_CLASSES)}",
                                   "-Dsurefire.failIfNoSpecifiedTests=false", "test"], "focused.log")
         reasons = [] if maven_ok else ["Maven exited nonzero or timed out"]
-        results = {}
-        if SUREFIRE_REPORT.is_file():
-            for case in ElementTree.parse(SUREFIRE_REPORT).getroot().iter("testcase"):
+        for test_class, path in reports.items():
+            if not path.is_file():
+                reasons.append(f"no fresh Surefire report {path.name}")
+                continue
+            outcomes = []
+            for case in ElementTree.parse(path).getroot().iter("testcase"):
                 name = case.get("name", "").split("(")[0]
-                outcome = ("PASSED", "")
+                state = "PASSED"
                 for tag, label in (("error", "ERRORED"), ("failure", "FAILED"), ("skipped", "SKIPPED")):
-                    element = case.find(tag)
-                    if element is not None:
-                        message = (element.get("message") or "").strip().splitlines()
-                        outcome = (label, f"{element.get('type') or tag}: "
-                                          f"{message[0][:200] if message else ''}".rstrip(": "))
+                    if case.find(tag) is not None:
+                        state = label
                         break
-                results.setdefault(name, []).append(outcome)
-                for line in (case.findtext("system-out") or "").splitlines():
-                    if line.startswith("OBSERVED"):
-                        print(line)
-        else:
-            reasons.append("no fresh Surefire report")
-        for name, identifier in FOCUSED_TESTS.items():
-            outcomes = results.get(name, [])
-            if not outcomes:
-                state, detail = "MISSING", ""
-            elif len(outcomes) > 1:
-                state, detail = "DUPLICATE", f"{len(outcomes)} results: {outcomes}"
-            else:
-                state, detail = outcomes[0]
-            passed = state == "PASSED"
-            print(f"{'PASS' if passed else 'FAIL'} JVM {identifier} {name} {state}"
-                  + (f" ({detail})" if detail else ""), flush=True)
-            self.witness(identifier, passed)
-            if not passed:
-                reasons.append(f"{name} {state}")
+                outcomes.append((name, state))
+            plain = FOCUSED_TESTS.get(test_class, ())
+            for required in plain:
+                found = [state for name, state in outcomes if name == required]
+                state = ("MISSING" if not found else f"DUPLICATE {len(found)}" if len(found) > 1
+                         else found[0])
+                print(f"{'PASS' if state == 'PASSED' else 'FAIL'} JVM {test_class}.{required} {state}",
+                      flush=True)
+                if state != "PASSED":
+                    reasons.append(f"{test_class}.{required} {state}")
+            parameterized = [(name, state) for name, state in outcomes if name not in plain]
+            for (owner, method), count in FOCUSED_PARAMETERIZED.items():
+                if owner != test_class:
+                    continue
+                failed = [name for name, state in parameterized if state != "PASSED"]
+                ok = len(parameterized) == count and not failed
+                print(f"{'PASS' if ok else 'FAIL'} JVM {test_class}.{method} "
+                      f"{len(parameterized)}/{count} invocations", flush=True)
+                if not ok:
+                    reasons.append(f"{test_class}.{method}: {len(parameterized)}/{count} invocations, "
+                                   f"{len(failed)} not passed")
+            if not any(owner == test_class for owner, _ in FOCUSED_PARAMETERIZED) and parameterized:
+                reasons.append(f"{test_class}: unaccounted cases {[name for name, _ in parameterized][:5]}")
+            expected = FOCUSED_TOTALS.get(test_class)
+            if expected is not None and len(outcomes) != expected:
+                reasons.append(f"{test_class}: {len(outcomes)} cases, expected {expected}")
         return not reasons, reasons
 
     def exhaustive(self):
         launch = self.jvm_launch()
         code, output = run(launch(["maintenance", str(ROOT)]), "jvm-maintenance.log",
                            self.options.maintenance_timeout)
-        passed, reasons, _ = probe_outcome("maintenance", code, output, "implicit")
-        report("JVM A02+A03 maintenance", passed, reasons)
-        self.witness("A02", passed)
-        self.witness("A03", passed)
-        hard, differences = root_matrix(launch, "jvm", self.options.probe_timeout, "implicit")
-        self.witness("A07", hard)
-        self.differences += differences
-        failures = ([] if passed else ["maintenance"]) + ([] if hard else ["root matrix"])
+        passed, reasons, _ = probe_outcome("maintenance", code, output, REQUIRED["maintenance"])
+        report("JVM maintenance (self-parse + regeneration)", passed, reasons)
+        hard = root_matrix(launch, "jvm", self.options.probe_timeout)
+        for arguments in FRESH_CASES:
+            code, output = run(launch(arguments), f"jvm-{arguments[0]}.log", self.options.probe_timeout)
+            fresh, fresh_reasons, _ = probe_outcome(arguments[0], code, output, REQUIRED[arguments[0]])
+            report(f"JVM {arguments[0]} (fresh process)", fresh, fresh_reasons)
+            hard &= fresh
+        failures = ([] if passed else ["maintenance"]) + ([] if hard else ["root matrix or fresh cases"])
         return not failures, failures
 
-    def poison_classes(self):
-        """Compiles the two legacy frontend classes with their entry methods failing at once."""
-        sources = POISON / "src"
-        classes = POISON / "classes"
-        shutil.rmtree(POISON, ignore_errors=True)
-        targets = (
-            ("com/guillermomolina/protos/parser/ProtosParser.java",
-             r"(    public SurfaceSequence parseProgram\(\) \{\n)", "ProtosParser.parseProgram"),
-            ("com/guillermomolina/protos/lexer/ProtosLexer.java",
-             r"(    private List<TokenOccurrence> tokenizeOccurrences\(\n"
-             r"\s+java\.util\.function\.Consumer<LineCommentOccurrence> lineCommentSink,\n"
-             r"\s+java\.util\.function\.Consumer<TriviaOccurrence> triviaSink\) \{\n)",
-             "ProtosLexer.tokenizeOccurrences"),
+    @staticmethod
+    def product_jar():
+        """The current product JAR from the project coordinates (never a stage-zero JAR)."""
+        namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
+        project = ElementTree.parse(ROOT / "pom.xml").getroot()
+        artifact = project.findtext("m:artifactId", namespaces=namespace)
+        version = project.findtext("m:version", namespaces=namespace)
+        require(artifact and version, "cannot read the project coordinates from pom.xml")
+        return ROOT / "target" / f"{artifact}-{version}.jar"
+
+    def absence(self):
+        ok, _ = self.maven(
+            ["-DskipTests", "package"],
+            "absence-package.log"
         )
-        staged = []
-        for relative, pattern, label in targets:
-            text = (ROOT / "src" / "main" / "java" / relative).read_text(encoding="utf-8")
-            poisoned, count = re.subn(
-                pattern,
-                lambda match: match.group(1) + "        if (true) {\n            throw new AssertionError("
-                              f"\"I190-A poison: legacy {label}\");\n        }}\n",
-                text)
-            require(count == 1, f"cannot locate the exact entry method of {relative}")
-            target = sources / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(poisoned, encoding="utf-8")
-            staged.append(target)
-        classes.mkdir(parents=True, exist_ok=True)
-        code, _ = run([JAVAC, "-proc:none", "-d", classes, "-cp",
-                       f"{ROOT / 'target' / 'classes'}{os.pathsep}{self.classpath()}", *staged],
-                      "poison-compile.log", self.options.probe_timeout)
-        require(code == 0, "poison staging failed to compile")
-        require(any(classes.rglob("ProtosParser.class")) and any(classes.rglob("ProtosLexer.class")),
-                "poison staging produced no classes")
-        return classes
+        require(ok, "cannot package the current product JAR")
 
-    def jvm_poison(self):
-        classes = self.poison_classes()
-        code, output = run(self.jvm_launch([classes])(["poison"]), "jvm-poison.log",
-                           self.options.probe_timeout)
-        passed, reasons, _ = probe_outcome("poison", code, output, "implicit")
-        report("JVM A10 poison", passed, reasons)
-        self.witness("A10", passed)
-        return passed, reasons
+        classes = ROOT / "target" / "classes"
+        require(classes.is_dir(), "target/classes is missing: build the product first")
+        reasons = []
+        for removed in REMOVED_RECOGNIZERS:
+            present = []
+            exact = classes / (removed + ".class")
+            if exact.is_file():
+                present.append(exact)
+            present.extend(sorted(classes.glob(removed + "$*.class")))
+            if present:
+                reasons.append(f"recognizer class present in product classes: {present[0]}")
+        print(f"{'FAIL' if reasons else 'PASS'} product classes contain no handwritten recognizer", flush=True)
+        for build_only in BUILD_ONLY_CLASSES:
+            if (classes / (build_only + ".class")).is_file() or any(classes.glob(build_only + "$*.class")):
+                reasons.append(f"build-only class present in product classes: {build_only}")
+        if not (classes / "META-INF" / "protos" / "bootstrap" / "index").is_file():
+            reasons.append("product classes contain no prepared bootstrap index")
+        print(f"{'FAIL' if reasons else 'PASS'} product classes contain no generated seed", flush=True)
+        jar = self.product_jar()
+        newest_class = max((path.stat().st_mtime for path in classes.rglob("*.class")), default=0)
+        if not jar.is_file():
+            reasons.append(f"no current product JAR {jar.name}: run `mvn -DskipTests package` first")
+        elif jar.stat().st_mtime < newest_class:
+            reasons.append(f"stale product JAR {jar.name}: older than target/classes")
+        else:
+            code, output = run(["jar", "tf", jar], f"absence-{jar.name}.log", self.options.probe_timeout)
+            entries = output.splitlines()
+            if code != 0 or not entries:
+                reasons.append(f"cannot list {jar.name}")
+            for removed in REMOVED_RECOGNIZERS + BUILD_ONLY_CLASSES:
+                if any(entry == removed + ".class" or entry.startswith(removed + "$") for entry in entries):
+                    reasons.append(f"{jar.name} contains {removed}")
+            if "META-INF/protos/bootstrap/index" not in entries:
+                reasons.append(f"{jar.name} contains no prepared bootstrap index")
+            print(f"{'FAIL' if reasons else 'PASS'} product JAR {jar.name} contains no handwritten recognizer",
+                  flush=True)
+        code, output = run(self.jvm_launch()(["absence"]), "jvm-absence.log", self.options.probe_timeout)
+        passed, probe_reasons, _ = probe_outcome("absence", code, output, REQUIRED["absence"])
+        report("JVM ordinary frontend execution", passed, probe_reasons)
+        reasons += [] if passed else probe_reasons
+        return not reasons, reasons
 
-    def native_cases(self, executable, label, explicit):
-        engine = "explicit" if explicit else "implicit"
-        prefix = [executable, EXPLICIT_ENGINE] if explicit else [executable]
-        launch = lambda arguments: [*prefix, *arguments]
+    def native_cases(self, executable):
+        launch = lambda arguments: [executable, *arguments]
         hard = True
-        for identifier, arguments in NATIVE_CASES:
-            suffix = f"-{Path(arguments[1]).stem}" if arguments[0] == "cancel-init" else ""
+        for arguments in NATIVE_CASES:
             timeout = (self.options.maintenance_timeout if arguments[0] == "maintenance"
                        else self.options.probe_timeout)
-            code, output = run(launch(arguments), f"{label}-{arguments[0]}{suffix}.log", timeout)
-            passed, reasons, _ = probe_outcome(
-                arguments[0], code, output, engine, arguments[1:])
-            report(f"{label} {identifier} {arguments[0]}", passed, reasons)
+            code, output = run(launch(arguments), f"native-{arguments[0]}.log", timeout)
+            passed, reasons, _ = probe_outcome(arguments[0], code, output, REQUIRED[arguments[0]])
+            report(f"native {arguments[0]}", passed, reasons)
             hard &= passed
-        matrix, differences = root_matrix(launch, label, self.options.probe_timeout, engine)
-        return hard and matrix, differences
+        for arguments in FRESH_CASES:
+            code, output = run(launch(arguments), f"native-{arguments[0]}.log", self.options.probe_timeout)
+            passed, reasons, _ = probe_outcome(arguments[0], code, output, REQUIRED[arguments[0]])
+            report(f"native {arguments[0]} (fresh process)", passed, reasons)
+            hard &= passed
+        roots_passed = root_matrix(launch, "native", self.options.probe_timeout)
+        return hard and roots_passed
 
-    def check_contract(self, executable, label):
+    def check_contract(self, executable):
         """Rejects an executable that does not implement the current acceptance contract."""
         if not (executable.is_file() and os.access(executable, os.X_OK)):
-            return f"missing {label} executable {executable}"
-        code, output = run([executable, "contract"], f"{label}-contract.log", 1)
+            return f"missing native executable {executable}"
+        code, output = run([executable, "contract"], "native-contract.log", 1)
         answered = next((line[len("PROBE_CONTRACT="):] for line in output.splitlines()
                          if line.startswith("PROBE_CONTRACT=")), None)
         if code != 0 or answered != PROBE_CONTRACT:
-            return (f"incompatible {label} executable {executable}: contract "
+            return (f"incompatible native executable {executable}: contract "
                     f"{answered or '<none>'} (exit {code}), expected {PROBE_CONTRACT}; "
                     "rebuild it from the current probe sources")
         return None
@@ -521,73 +571,19 @@ class Acceptance:
             NATIVE_PROBE.unlink(missing_ok=True)
             ok, _ = self.maven(["-Pnative-i190-a", "-DskipTests", "package"], "native-build.log")
             if not ok:
-                self.witness("A09", False)
                 return False, ["Native build failed or timed out"]
             executable = NATIVE_PROBE
-        incompatible = self.check_contract(executable, "native")
+        incompatible = self.check_contract(executable)
         if incompatible:
-            self.witness("A09", False)
             return False, [incompatible]
-        passed, differences = self.native_cases(executable, "native", explicit=False)
-        self.witness("A09", passed)
-        self.differences += differences
-        if self.options.explicit_engine_diagnostic:
-            diagnostic, diagnostic_differences = self.native_cases(
-                executable, "native-explicit-engine", explicit=True)
-            self.diagnostics["NATIVE_EXPLICIT_ENGINE"] = diagnostic
-            self.differences += diagnostic_differences
+        passed = self.native_cases(executable)
         return passed, [] if passed else ["implicit-Engine Native witnesses failed"]
-
-    def native_poison(self):
-        if self.options.native_poison_probe:
-            executable = Path(self.options.native_poison_probe).absolute()
-        else:
-            require(NATIVE_CLASSES.is_dir() and NATIVE_INIT_ARGS.is_file(),
-                    "staged Native classes are missing: run the native phase (build) first")
-            poisoned = self.poison_classes()
-            classes = POISON_NATIVE / "classes"
-            shutil.rmtree(POISON_NATIVE, ignore_errors=True)
-            shutil.copytree(NATIVE_CLASSES, classes)
-            shutil.copyfile(NATIVE_INIT_ARGS, POISON_NATIVE / NATIVE_INIT_ARGS.name)
-            for path in poisoned.rglob("*.class"):
-                target = classes / path.relative_to(poisoned)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
-            # Links the already staged classes only: no Java compilation lifecycle.
-            ok, _ = self.maven(["-Pnative-i190-a", f"-Dprotos.i190a.directory={POISON_NATIVE}",
-                                f"-Dprotos.i190a.classes={classes}",
-                                f"-Dprotos.i190a.nativeOutput={POISON_NATIVE_PROBE.parent}",
-                                f"-Dprotos.i190a.imageName={POISON_NATIVE_PROBE.name}",
-                                "native:compile-no-fork@build-i190-a-probe"],
-                               "native-poison-build.log")
-            if not ok:
-                self.witness("A10", False)
-                return False, ["poisoned Native build failed or timed out"]
-            executable = POISON_NATIVE_PROBE
-        if NATIVE_PROBE.exists() and executable.resolve() == NATIVE_PROBE.resolve():
-            self.witness("A10", False)
-            return False, ["the poisoned executable must not be the ordinary experimental probe"]
-        incompatible = self.check_contract(executable, "native-poison")
-        if incompatible:
-            self.witness("A10", False)
-            return False, [incompatible]
-        code, output = run([executable, "poison"], "native-poison.log", self.options.probe_timeout)
-        passed, reasons, _ = probe_outcome("poison", code, output, "implicit")
-        report("NATIVE A10 poison", passed, reasons)
-        self.witness("A10", passed)
-        if self.options.explicit_engine_diagnostic:
-            code, output = run([executable, EXPLICIT_ENGINE, "poison"],
-                               "native-poison-explicit-engine.log", self.options.probe_timeout)
-            diagnostic, diagnostic_reasons, _ = probe_outcome("poison", code, output, "explicit")
-            report("NATIVE A10 poison (explicit-Engine diagnostic)", diagnostic, diagnostic_reasons)
-            self.diagnostics["NATIVE_POISON_EXPLICIT_ENGINE"] = diagnostic
-        return passed, reasons
 
     def execute(self, selected):
         count = inventory_count()
         require(SEED.is_file(), "the generated seed is missing: run `generate --stage0 <exe>` first")
         require(complete_seed(SEED.read_text(encoding="utf-8"), count), "the generated seed is incomplete")
-        if {"exhaustive", "jvm-poison"} & set(selected) and "focused" not in selected:
+        if "exhaustive" in selected and "focused" not in selected:
             ok, _ = self.maven(["-DskipTests", "test-compile"], "build-gate.log")
             require(ok, f"build gate failed; see {LOGS / 'build-gate.log'}")
         for phase in PHASES:
@@ -595,7 +591,7 @@ class Acceptance:
                 continue
             print(f"== phase {phase}", flush=True)
             try:
-                passed, reasons = getattr(self, phase.replace("-", "_"))()
+                passed, reasons = getattr(self, phase)()
             except Failure as failure:
                 passed, reasons = False, [str(failure)]
             self.phases[phase] = passed
@@ -603,30 +599,13 @@ class Acceptance:
 
     def summary(self, selected):
         print()
-        for difference in self.differences:
-            print(f"COMPATIBILITY DIFFERENCE {difference}")
-        print()
         for phase in PHASES:
             state = ("NOT_SELECTED" if phase not in selected
                      else "PASS" if self.phases.get(phase) else "FAIL")
-            print(f"I190_A_PHASE_{phase.upper().replace('-', '_')}={state}")
-        for identifier in sorted(self.witnesses):
-            print(f"I190_A_{identifier}={'PASS' if self.witnesses[identifier] else 'FAIL'}")
-        for name, passed in self.diagnostics.items():
-            print(f"I190_A_DIAGNOSTIC_{name}={'PASS' if passed else 'FAIL'} "
-                  "(diagnostic only; not implicit-Engine acceptance)")
-        print(f"I190_A_COMPATIBILITY_DIFFERENCES={len(self.differences)}")
+            print(f"FRONTEND_PHASE_{phase.upper()}={state}")
         hard = all(self.phases.get(phase) for phase in selected)
-        if not hard:
-            verdict = "FAIL"
-        elif set(selected) != set(PHASES):
-            verdict = "PARTIAL"
-        elif self.differences:
-            verdict = "PASS_WITH_UNRESOLVED_COMPATIBILITY"
-        else:
-            verdict = "PASS"
-        print(f"I190_A_ACCEPTANCE={verdict}")
-        print("Compatibility differences are feasibility evidence only; they are not approval.")
+        verdict = "FAIL" if not hard else "PARTIAL" if set(selected) != set(PHASES) else "PASS"
+        print(f"FRONTEND_ACCEPTANCE={verdict}")
         return 0 if hard else 1
 
 
@@ -642,10 +621,6 @@ def main():
     accept_parser.add_argument("--phase", action="append", choices=PHASES,
                                help="phase to run (repeatable; default: all)")
     accept_parser.add_argument("--native-probe", help="reuse this existing Native probe executable")
-    accept_parser.add_argument("--native-poison-probe",
-                               help="reuse this existing poisoned Native probe executable")
-    accept_parser.add_argument("--explicit-engine-diagnostic", action="store_true",
-                               help="also run Native cases with one explicit Engine (diagnostic only)")
     accept_parser.add_argument("--probe-timeout", type=int, default=10, help="minutes per probe")
     accept_parser.add_argument("--maintenance-timeout", type=int, default=60,
                                help="minutes for the exhaustive maintenance probe")

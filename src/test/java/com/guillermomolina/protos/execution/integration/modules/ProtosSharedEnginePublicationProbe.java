@@ -62,13 +62,20 @@ public final class ProtosSharedEnginePublicationProbe {
         var retained = org.graalvm.polyglot.Source.newBuilder(ProtosLanguage.ID, "40 + 2\n",
                 "prepublication.protos").mimeType(ProtosLanguage.MIME_TYPE).buildLiteral();
         try (Engine engine = Engine.create(); Context context = context(engine)) {
+            assertFalse(
+                    ProtosObjectValue.rootObject().isFrozen(),
+                    "a fresh Context has not published Object");
+
             var executable = context.parse(retained);
             ProtosLanguageContext owner;
             context.enter();
             try {
                 owner = ProtosLanguageContext.current();
                 assertNull(owner.embeddedProcessOrNull(), "host parse must not create the application Process");
-                assertFalse(ProtosObjectValue.rootObject().isFrozen());
+                assertTrue(
+                        ProtosObjectValue.rootObject().isFrozen(),
+                        "the private compiler publishes Object before application recognition");
+                assertNull(owner.embeddedProcessOrNull());
             } finally {
                 context.leave();
             }
@@ -80,8 +87,8 @@ public final class ProtosSharedEnginePublicationProbe {
                         ProtosBytecodeRootNode executing = assertInstanceOf(ProtosBytecodeRootNode.class,
                                 com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame ->
                                         ((RootCallTarget) frame.getCallTarget()).getRootNode()));
-                        assertFalse(executing.loweredAfterStandardPublication(),
-                                "the retained host parse executes a root lowered before publication");
+                        assertTrue(executing.loweredAfterStandardPublication(),
+                                "application lowering follows private compiler bootstrap");
                         observed.compareAndSet(null, executing);
                         assertSame(observed.get(), executing, "the retained executable keeps its physical root");
                         entries.incrementAndGet();
@@ -93,7 +100,9 @@ public final class ProtosSharedEnginePublicationProbe {
             }
             assertTrue(ProtosObjectValue.rootObject().isFrozen());
             assertNotNull(owner.embeddedProcessOrNull());
-            assertFalse(observed.get().loweredAfterStandardPublication(), "recorded lowering phase is immutable");
+            assertTrue(
+                    observed.get().loweredAfterStandardPublication(),
+                    "recorded lowering phase is immutable");
             context.enter();
             try {
                 assertTrue(root(owner.parsePublic(Source.newBuilder(ProtosLanguage.ID,

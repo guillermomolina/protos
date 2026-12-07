@@ -44,7 +44,7 @@ public final class ProtosStandardTcpConnectionProtocol {
                     "standard TcpConnection protocol prototype must be fresh and open");
         }
         if (!(slots.get("abort") instanceof ProtosClosureValue abort)
-                || abort.definition() == null
+                || !abort.hasSourceDefinitionForRuntime()
                 || abort.executionPlan().isEmpty()
                 || abort.nativeBody().isPresent()) {
             throw new IllegalStateException("standard TcpConnection.abort must be source-backed");

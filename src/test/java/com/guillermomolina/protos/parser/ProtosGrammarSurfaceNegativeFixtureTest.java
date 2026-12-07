@@ -17,9 +17,10 @@
 
 package com.guillermomolina.protos.parser;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
+import com.guillermomolina.protos.lexer.LexicalError;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,8 +53,8 @@ final class ProtosGrammarSurfaceNegativeFixtureTest {
                             FIXTURE_ROOT.resolve(fixture),
                             StandardCharsets.UTF_8);
             assertThrows(
-                    ProtosLexer.LexicalError.class,
-                    () -> new ProtosLexer(source).tokenize(),
+                    LexicalError.class,
+                    () -> ProtosTestFrontend.tokens(source),
                     fixture);
         }
     }
@@ -71,7 +72,7 @@ final class ProtosGrammarSurfaceNegativeFixtureTest {
                             StandardCharsets.UTF_8);
             assertThrows(
                     ParseError.class,
-                    () -> new ProtosParser(source).parseProgram(),
+                    () -> ProtosTestFrontend.parse(source),
                     fixture);
         }
     }

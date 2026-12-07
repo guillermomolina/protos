@@ -176,7 +176,7 @@ public final class ProtosStandardComplexProtocol {
             ProtosObjectValue prototype, String selector, String owner) {
         Object value = prototype.readLocalSlot(selector).orElse(null);
         if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
+                || !closure.hasSourceDefinitionForRuntime()
                 || closure.executionPlan().isEmpty()
                 || closure.nativeBody().isPresent()) {
             throw new IllegalStateException(

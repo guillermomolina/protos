@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -27,7 +28,7 @@ import com.guillermomolina.protos.source.SourceSpan;
 import org.junit.jupiter.api.Test;
 
 class ProtosStaticAnalysisCoreTest {
-    private final ProtosStaticAnalysisCore core = new ProtosStaticAnalysisCore();
+    private final ProtosStaticAnalysisCore core = ProtosTestFrontend.analysis();
 
     @Test
     void parsesUnexecutedSnapshotThroughTheRealParserAuthority() {

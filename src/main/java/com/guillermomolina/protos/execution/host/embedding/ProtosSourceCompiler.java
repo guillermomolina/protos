@@ -17,7 +17,6 @@
 
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -25,7 +24,6 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.source.Source;
 import java.util.Objects;
-import java.util.function.Function;
 
 public final class ProtosSourceCompiler {
     private final Canonicalizer canonicalizer;
@@ -35,29 +33,12 @@ public final class ProtosSourceCompiler {
     }
 
     /**
-     * Compiles {@code source} through the single proof-optimized Bytecode DSL lowering
-     * (PLAT067-B). The result does not depend on whether the host enables a debugger: source,
-     * tag and instrumentation information is materialized on demand by Truffle.
-     */
-    @TruffleBoundary
-    RootCallTarget compileBytecode(Source source, ProtosLanguage language) {
-        Objects.requireNonNull(source, "source");
-        Objects.requireNonNull(language, "language");
-        SurfaceSequence surface =
-                new ProtosParser(source.getCharacters().toString()).parseProgram();
-        return compileSurface(source, language, surface);
-    }
-
-    /**
      * The single compile-from-Surface tail: canonicalization, binding analysis and Bytecode DSL
      * lowering of an already recognized written tree of {@code source}.
      *
-     * <p>I190-A: the production parser above and the experimental recognizers (generated seed
-     * factories and the projected Protos parser tree) all reach this same tail; none of them is a
-     * second canonicalizer or lowering. Upstream counterpart: GraalPy
-     * {@code BuiltinFunctions.CompileNode.generic()}, whose AST branch converts the guest tree
-     * ({@code AstModuleBuiltins.obj2sst()}) and then calls {@code language.compileModule()}
-     * without parsing serialized source.
+     * <p>Trees recognized by the Protos compiler frontend, and at build time the trees of the
+     * prepared bootstrap sources, reach this same tail; neither is a second canonicalizer or
+     * lowering. The source is compiled through the single proof-optimized Bytecode DSL lowering.
      */
     @TruffleBoundary
     RootCallTarget compileSurface(Source source, ProtosLanguage language, SurfaceSequence surface) {
@@ -75,20 +56,22 @@ public final class ProtosSourceCompiler {
     }
 
     /**
-     * Compiles {@code source} for the entered language Context {@code context}. Without an
-     * installed I190-A recognizer this is exactly {@link #compileBytecode}; with one, the
-     * recognized tree reaches the same single {@link #compileSurface} tail.
+     * Compiles {@code source} for the entered language Context {@code context}. A private
+     * compiler Context first selects the admitted prepared code of a trusted bootstrap source,
+     * rebuilt for that Context; otherwise the Context's Protos compiler frontend recognizes the
+     * written tree, which reaches the single {@link #compileSurface} tail.
      */
     @TruffleBoundary
     RootCallTarget compileFor(ProtosLanguageContext context, Source source) {
         Objects.requireNonNull(context, "context");
-        Function<Source, SurfaceSequence> recognizer = context.sourceRecognizerOrNullForRuntime();
-        if (recognizer == null) {
-            return compileBytecode(source, context.languageForRuntime());
+        Objects.requireNonNull(source, "source");
+        RootCallTarget prepared = context.preparedCodeForCompilation(source);
+        if (prepared != null) {
+            return prepared;
         }
         return compileSurface(
                 source,
                 context.languageForRuntime(),
-                Objects.requireNonNull(recognizer.apply(source), "recognized Surface"));
+                Objects.requireNonNull(context.recognizeForCompilation(source), "recognized Surface"));
     }
 }

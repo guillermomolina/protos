@@ -28,6 +28,7 @@ create: (source) => {
     scalarPosition: 0
 
     // Byte offset `count` scalars after byte offset `from`, or -1 past the end.
+    // An ASCII lead byte is stepped over without consulting its width.
     skipFrom: (from, count) => {
         position: from
         remaining: count
@@ -74,7 +75,9 @@ create: (source) => {
             }
             result
         }
-        // Current lead byte, or -1 at EOF; ASCII leads are their own scalar values.
+        // Lead byte of the current scalar, or -1 at the end of the source. It
+        // is the scalar itself exactly when it is below 128; it is never
+        // decoded.
         leadByte: () => {
             result: -1
             if(bytePosition < byteLimit) {
@@ -82,8 +85,10 @@ create: (source) => {
             }
             result
         }
-        // Raw byte lookahead, or -1 at EOF. It is scalar lookahead only when
-        // every preceding inspected byte is ASCII.
+        // Byte `distance` bytes ahead of the cursor, or -1 past the end. While
+        // every byte before it is ASCII it is also the lead byte of the scalar
+        // `distance` scalars ahead, and so equals that scalar exactly when the
+        // scalar is ASCII: a multi-byte scalar never has an ASCII byte.
         byteAhead: (distance) => {
             position: bytePosition + distance
             result: -1
@@ -177,6 +182,34 @@ create: (source) => {
             scalarPosition = scalarPosition + scalars
             bytePosition = position
             closed
+        }
+        // Consumes the longest run of ordinary String content: every scalar
+        // before the next `quote` byte, backslash, the end of the source, or,
+        // when `multiline` is false, CR or LF. The stopping byte is never
+        // consumed. These delimiters are ASCII and never occur inside a
+        // multi-byte scalar, so the bytes are examined directly and scalars
+        // are counted by their lead bytes; both offsets are updated once.
+        skipStringRun: (quote, multiline) => {
+            position: bytePosition
+            scalars: 0
+            running: true
+            while(running && (position < byteLimit)) {
+                value: sourceBytes[position]
+                if((value == quote) || (value == 92) ||
+                    (!multiline && ((value == 10) || (value == 13)))) {
+                    running = false
+                } else {
+                    // Over valid UTF-8 every scalar has exactly one lead byte, and
+                    // continuation bytes (128 to 191) are not counted.
+                    if((value < 128) || (value >= 192)) {
+                        scalars = scalars + 1
+                    }
+                    position = position + 1
+                }
+            }
+            scalarPosition = scalarPosition + scalars
+            bytePosition = position
+            null
         }
         // Advances over `count` single-byte (ASCII) scalars already inspected.
         advanceAscii: (count) => {

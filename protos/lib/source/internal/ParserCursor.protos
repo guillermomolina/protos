@@ -65,24 +65,30 @@ isMemberName: (kind) => {
     memberNameKinds.containsKey(kind)
 }
 
-create: (pieces) => {
-    collected: ArrayBuilder.create()
-    for(piece in pieces) {
-        isTrivia(piece.kind).ifFalse(() => {
-            collected.add(piece)
-        })
+// `significantOnly: true` states that `pieces` already holds only the
+// significant tokens, as answered by significant-token scanning; that Array
+// is then used directly instead of being filtered into another one.
+create: (pieces, significantOnly: false) => {
+    tokens: pieces
+    if(!significantOnly) {
+        collected: ArrayBuilder.create()
+        for(piece in pieces) {
+            isTrivia(piece.kind).ifFalse(() => {
+                collected.add(piece)
+            })
+        }
+        tokens = collected.toArray()
     }
-    tokens: collected.toArray()
     count: tokens.size()
     last: count - 1
 
-    // partners[i] is the matching delimiter of token i, or -1.
-    partners: ArrayBuilder.sized(count)
-    pending: ArrayBuilder.sized(count)
+    // partners[i] is the matching delimiter of token i, or -1. Both index
+    // Arrays are homogeneous Integer Arrays from the start.
+    partners: ArrayBuilder.sized(count, -1)
+    pending: ArrayBuilder.sized(count, 0)
     depth: 0
     scan: 0
     while(scan < count) {
-        partners[scan] = -1
         kind: tokens[scan].kind
         if(closers.containsKey(kind)) {
             pending[depth] = scan
@@ -183,8 +189,11 @@ create: (pieces) => {
                 offset = offset + 1
             }
             kind: kindOf(offset)
-            namePosition: skipFrom(offset + 1)
-            if((kind == Kinds.DOT) && isMemberName(kindOf(namePosition))) {
+            namePosition: -1
+            if(kind == Kinds.DOT) {
+                namePosition = skipFrom(offset + 1)
+            }
+            if((namePosition >= 0) && isMemberName(kindOf(namePosition))) {
                 offset = namePosition + 1
             } else {
                 if(closers.containsKey(kind)) {
@@ -242,14 +251,17 @@ create: (pieces) => {
         // `( ... ) =>`: a parenthesized Closure parameter list.
         closureParametersAhead: () => {
             partner: partnerAt(index)
-            (kindOf(index) == Kinds.LPAREN) && (partner >= 0) &&
+            (currentKind == Kinds.LPAREN) && (partner >= 0) &&
                 (kindOf(partner + 1) == Kinds.FAT_ARROW)
         }
 
-        // `(a, b, ...) :`: a multiple slot-creation target list.
+        // `(a, b, ...) :`: a multiple slot-creation target list. The names
+        // are scanned only once the matched group is followed by `:`; a
+        // target list holds no nested group, so its `)` is that partner.
         multipleTargetsAhead: () => {
             result: false
-            if(kindOf(index) == Kinds.LPAREN) {
+            close: partnerAt(index)
+            if((currentKind == Kinds.LPAREN) && (close >= 0) && (kindOf(close + 1) == Kinds.COLON)) {
                 offset: skipFrom(index + 1)
                 if(kindOf(offset) == Kinds.IDENTIFIER) {
                     targets: 1
@@ -283,7 +295,7 @@ create: (pieces) => {
         genericForAhead: () => {
             close: partnerAt(index)
             result: false
-            if((kindOf(index) == Kinds.LPAREN) && (close >= 0) &&
+            if((currentKind == Kinds.LPAREN) && (close >= 0) &&
                     (kindOf(close + 1) == Kinds.LBRACE)) {
                 binder: skipFrom(index + 1)
                 if((kindOf(binder) == Kinds.IDENTIFIER) && isWordAt(binder + 1, "in")) {
@@ -298,7 +310,7 @@ create: (pieces) => {
         numericForAhead: () => {
             close: partnerAt(index)
             result: false
-            if((kindOf(index) == Kinds.LPAREN) && (close >= 0) &&
+            if((currentKind == Kinds.LPAREN) && (close >= 0) &&
                     (kindOf(close + 1) == Kinds.LBRACE)) {
                 binder: skipFrom(index + 1)
                 if((kindOf(binder) == Kinds.IDENTIFIER) && (kindOf(binder + 1) == Kinds.COMMA)) {
@@ -327,16 +339,17 @@ create: (pieces) => {
         // `{ ... } until(condition)`.
         untilAhead: () => {
             close: partnerAt(index)
-            (kindOf(index) == Kinds.LBRACE) && (close >= 0) && isWordAt(close + 1, "until") &&
+            (currentKind == Kinds.LBRACE) && (close >= 0) && isWordAt(close + 1, "until") &&
                 (kindOf(close + 2) == Kinds.LPAREN) && singleElement(close + 2)
         }
 
         // A bare `return` that begins a contextual non-local return.
+        // The operand is read only after the current token is `return`.
         returnAhead: () => {
-            operand: index + 1
-            kind: kindOf(operand)
             result: false
-            if(isWordAt(index, "return")) {
+            if((currentKind == Kinds.IDENTIFIER) && (currentToken.lexeme == "return")) {
+                operand: index + 1
+                kind: kindOf(operand)
                 if(directReturnOperands.containsKey(kind)) {
                     result = true
                 } else {

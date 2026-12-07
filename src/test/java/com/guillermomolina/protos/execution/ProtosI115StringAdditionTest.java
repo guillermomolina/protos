@@ -826,7 +826,6 @@ final class ProtosI115StringAdditionTest {
     /* The same compiled Closure, owning no Prelude: it inherits its caller's. */
     private static ProtosClosureValue withoutPrelude(ProtosClosureValue closure) {
         return ProtosClosureValue.experimentalNonCapturing(
-                closure.definition(),
                 closure.executionPlan().orElseThrow(),
                 closure.definingModuleKeyOrNullForRuntime(),
                 null);
@@ -836,7 +835,6 @@ final class ProtosI115StringAdditionTest {
     private static ProtosClosureValue capturing(
             ProtosClosureValue closure, ProtosPrelude prelude) {
         return ProtosClosureValue.experimentalNonCapturing(
-                closure.definition(),
                 closure.executionPlan().orElseThrow(),
                 closure.definingModuleKeyOrNullForRuntime(),
                 prelude);

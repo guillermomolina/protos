@@ -71,7 +71,7 @@ public final class ProtosStandardIpAddressProtocol {
         for (String selector : java.util.List.of("construct", equalsName, "hash")) {
             Object value = prototype.readLocalSlot(selector).orElseThrow();
             if (!(value instanceof ProtosClosureValue closure)
-                    || closure.definition() == null
+                    || !closure.hasSourceDefinitionForRuntime()
                     || closure.executionPlan().isEmpty()
                     || closure.nativeBody().isPresent()) {
                 throw new IllegalStateException(

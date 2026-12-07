@@ -110,6 +110,51 @@ tests: [
         })
         require(!reachedParse)
     }),
+    Test("limits are identical with and without retained source", () => {
+        trivia: "a /* c */ + b // d\r\n" + Support.repeat("  // more\r\n", 5)
+        // Ten pieces on the first line, three on each comment line, and EOF.
+        piecesNeeded: 26
+        for(retained in [false, true]) {
+            fits: Parser.parse(trivia, retainSource: retained, maxPieces: piecesNeeded)
+            require(fits.root.expressions.size() == 1)
+            pieces: Assertions.signals(Lexer.LexerLimitError, () => {
+                Parser.parse(trivia, retainSource: retained, maxPieces: piecesNeeded - 1)
+            })
+            require((pieces.limit == "maxPieces") && (pieces.maximum == (piecesNeeded - 1)))
+            scalars: Assertions.signals(Lexer.LexerLimitError, () => {
+                Parser.parse(trivia, retainSource: retained, maxScalars: trivia.size() - 1)
+            })
+            require((scalars.limit == "maxScalars") && (scalars.maximum == (trivia.size() - 1)))
+
+            for(shape in [["x: 1 + 2", 6, 4], [nested("(", "x", ")", 40), 42, 42],
+                    ["x" + Support.repeat(" + x", 99), 200, 101]]) {
+                source: shape[0]
+                records: shape[1]
+                depth: shape[2]
+                root: Parser.parse(source, retainSource: retained, maxRecords: records, maxDepth: depth).root
+                measured: Support.measure(root)
+                require((measured.records == records) && (measured.depth == depth))
+                byRecords: Assertions.signals(Parser.ParserLimitError, () => {
+                    Parser.parse(source, retainSource: retained, maxRecords: records - 1, maxDepth: depth)
+                })
+                require((byRecords.limit == "maxRecords") && (byRecords.maximum == (records - 1)))
+                byDepth: Assertions.signals(Parser.ParserLimitError, () => {
+                    Parser.parse(source, retainSource: retained, maxRecords: records, maxDepth: depth - 1)
+                })
+                require((byDepth.limit == "maxDepth") && (byDepth.maximum == (depth - 1)))
+            }
+        }
+        null
+    }),
+    Test("lexical failures precede the piece limit in both retention modes", () => {
+        for(retained in [false, true]) {
+            failure: Assertions.signals(Lexer.LexicalError, () => {
+                Parser.parse("@ a  /* x */ b", retainSource: retained, maxPieces: 1)
+            })
+            require((failure.code == "INVALID_SYMBOLIC_OPERATOR") && (failure.start == 0) && (failure.end == 1))
+        }
+        null
+    }),
     Test("empty Program and single Name exact capacity", () => {
         require(Support.fits("", 1, 1).expressions.size() == 0)
         require(Support.fits("\n\n", 1, 1).expressions.size() == 0)

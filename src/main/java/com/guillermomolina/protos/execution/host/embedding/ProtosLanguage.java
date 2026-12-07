@@ -17,7 +17,7 @@
 
 package com.guillermomolina.protos.execution;
 
-import com.guillermomolina.protos.lexer.ProtosLexer;
+import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.CallTarget;
@@ -32,7 +32,9 @@ import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.source.Source;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Function;
@@ -63,8 +65,7 @@ import org.graalvm.options.OptionValues;
         name = "Protos",
         defaultMimeType = ProtosLanguage.MIME_TYPE,
         characterMimeTypes = ProtosLanguage.MIME_TYPE,
-        contextPolicy = TruffleLanguage.ContextPolicy.SHARED,
-        internalResources = ProtosCoreResource.class)
+        contextPolicy = TruffleLanguage.ContextPolicy.SHARED)
 @Option.Group(ProtosLanguage.ID)
 public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext> {
     public static final String ID = "protos";
@@ -161,6 +162,22 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
      */
     private final ConcurrentHashMap<ExecutionPlanKey, ProtosClosureExecutionPlan>
             sharedBytecodeExecutionPlans = new ConcurrentHashMap<>();
+
+    /*
+     * I190 prepared bootstrap admission. Equivalent admitted payloads of
+     * compatible Contexts retain one inert code identity in this language.
+     * Admission and authority checks happen before accessing this map.
+     */
+    private final ConcurrentHashMap<PreparedAdmissionKey, ProtosPreparedCode>
+            admittedPreparedCode = new ConcurrentHashMap<>();
+
+    /*
+     * Physical Bytecode DSL groups, including foreign inert templates
+     * projected into this language. No Context or frontend is retained.
+     */
+    private final ConcurrentHashMap<
+                    ProtosPreparedCode, ProtosPreparedCode.LocalGroups>
+            preparedCodeGroups = new ConcurrentHashMap<>();
 
     /** Builtin wrapper targets, keyed only by their executable kind. */
     private final AtomicReferenceArray<RootCallTarget> builtinCallTargets =
@@ -305,12 +322,45 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         return importSourceTargets.size();
     }
 
+    /*
+     * The publication phase is encoded in the verified prepared payload.
+     * Source visibility, URI and exact content remain part of admission.
+     */
+    private record PreparedAdmissionKey(
+            SourceTargetKey source,
+            String characters,
+            String payloadDigest,
+            Map<Integer, String> projectionDigests) {}
+
+    @TruffleBoundary
+    ProtosPreparedCode admitPreparedCode(
+            Source source,
+            String payloadDigest,
+            Map<Integer, String> projectionDigests,
+            Supplier<ProtosPreparedCode> read) {
+        PreparedAdmissionKey key = new PreparedAdmissionKey(
+                sourceTargetKey(source, false),
+                source.getCharacters().toString(),
+                Objects.requireNonNull(payloadDigest, "payloadDigest"),
+                Map.copyOf(projectionDigests));
+        return admittedPreparedCode.computeIfAbsent(
+                key, ignored -> Objects.requireNonNull(read.get(), "prepared code"));
+    }
+
+    @TruffleBoundary
+    ProtosPreparedCode.LocalGroups preparedCodeGroups(ProtosPreparedCode code) {
+        Objects.requireNonNull(code, "code");
+        return preparedCodeGroups.computeIfAbsent(
+                code, admitted -> admitted.newLocalGroups(this));
+    }
+
     private record ExecutionPlanKey(
             ProtosClosureExecutionPlan.Template template, boolean afterStandardPublication) {}
 
     /**
      * The effective executable of {@code template} in this language for the current standard
-     * Object publication phase, lowered on a miss through the single existing lowerer.
+     * Object publication phase. A miss lowers an ordinary template or restores
+     * its admitted prepared Bytecode DSL group, never both.
      */
     ProtosClosureExecutionPlan executionPlanForTemplate(
             ProtosClosureExecutionPlan.Template template) {
@@ -337,8 +387,29 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
         if (existing != null) {
             return existing;
         }
-        ProtosClosureExecutionPlan lowered =
-                ProtosClosureExecutionPlan.lowerForLanguage(key.template(), this);
+        ProtosPreparedCode.Member member = key.template().preparedMember();
+        ProtosClosureExecutionPlan lowered;
+        if (member == null) {
+            lowered = ProtosClosureExecutionPlan.lowerForLanguage(
+                    key.template(), this);
+        } else {
+            ProtosPreparedCode projection =
+                    key.afterStandardPublication()
+                            ? member.code().objectProjectionOrNull(member)
+                            : null;
+
+            lowered = projection != null
+                    ? preparedCodeGroups(projection).entryPlan()
+                    : preparedCodeGroups(member.code()).plan(member);
+
+            if (lowered == null
+                    || lowered.languageForRuntime() != this
+                    || lowered.loweredAfterStandardPublication()
+                            != key.afterStandardPublication()) {
+                throw new IllegalStateException(
+                        "prepared executable has no admissible projection");
+            }
+        }
         // The phase actually captured by the lowering is the plan's key; if publication happened
         // between the request and the lowering, the plan is recorded under its real phase. A plan
         // already published under that key wins and is never overwritten.
@@ -506,20 +577,24 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
 
     /**
      * Context close: terminates the embedded Process, if one was created, while the Context can
-     * still be entered (PROCESS_IO.md §28 Process-Control Boundary).
+     * still be entered (PROCESS_IO.md §28 Process-Control Boundary), then closes the private
+     * compiler Context of this Context's frontend, if one was created.
      */
     @Override
     protected void finalizeContext(ProtosLanguageContext context) {
         context.finalizeEmbeddedProcess();
+        context.finalizeCompilerFrontend();
     }
 
     /**
      * Last close step, reached also when a cancelled or exiting close skips finalization: the
-     * embedded Process admits nothing more and its carriers are stopped without waiting.
+     * embedded Process admits nothing more and its carriers are stopped without waiting, and the
+     * compiler frontend releases its references.
      */
     @Override
     protected void disposeContext(ProtosLanguageContext context) {
         context.disposeEmbeddedProcess();
+        context.disposeCompilerFrontend();
     }
 
     String languageHomeForRuntime() {
@@ -543,9 +618,8 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             throw new IllegalArgumentException(
                     "Protos top-level parsing does not accept host argument names");
         }
-        // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context
-        // selects recognition: the production parser unless an I190-A experiment installed an
-        // owner-local recognizer on that Context.
+        // PLAT067-B: every Context uses the one proof-optimized lowering. The entered Context's
+        // own Protos compiler frontend recognizes the source.
         Source source = request.getSource();
         ProtosLanguageContext context = ProtosLanguageContext.current();
         boolean internal = context.hostExecutionContextOrNullForRuntime() != null
@@ -559,9 +633,10 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             }
             throw new ProtosEmbeddingException(
                     error.getMessage(),
-                    source.createSection(error.span().startOffset(), error.span().length()),
+                    source.createSection(
+                            error.span().startOffset(), error.span().length()),
                     error.isUnexpectedEndOfSource());
-        } catch (ProtosLexer.LexicalError error) {
+        } catch (LexicalError error) {
             if (internal) {
                 throw error;
             }

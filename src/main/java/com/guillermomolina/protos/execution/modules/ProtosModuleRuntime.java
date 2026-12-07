@@ -28,6 +28,7 @@ import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosTask;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.RootCallTarget;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -242,9 +243,10 @@ public final class ProtosModuleRuntime {
                         .requireKey(key);
         ProtosLanguageContext languageContext = ProtosLanguageContext.current();
         /*
-         * The single admitted-source entry: the module body target may be shared by compatible
-         * Contexts, while its activation, module instance and Actor-local record stay fresh.
-         * An installed I190-A recognizer still selects recognition for this Context.
+         * The single admitted-source entry: compatible
+         * Contexts may share the module body executable.
+         * The entered Context retains its own frontend,
+         * activation, module and Actor-local state.
          */
         return (RootCallTarget)
                 languageContext.compileAdmittedSource(
@@ -575,9 +577,8 @@ public final class ProtosModuleRuntime {
                         .orElse(null);
         if (process == null) {
             /*
-             * I190-A: an explicitly authorized private compiler Context is already entered and
-             * hosts no Process; its confined modules execute in it rather than in a temporary
-             * host Context opened per import.
+             * A private compiler Context is already entered and hosts no Process; its confined
+             * modules execute in it rather than in a temporary host Context opened per import.
              */
             ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
             if (entered != null && entered.isCompilerContextForRuntime()) {

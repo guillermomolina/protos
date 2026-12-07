@@ -661,6 +661,95 @@ tests: [
         require((table.entries[1].key.value === false) && (table.entries[1].value.value === null))
         require((table.entries[2].key.value === null) && (table.entries[2].value.value === true))
     }),
+    Test("empty, singleton and long lists", () => {
+        parses("f()", "Call(Name(f) [])")
+        parses("f(a)", "Call(Name(f) [Name(a)])")
+        parses("[]", "Array[]")
+        parses("[a]", "Array[Name(a)]")
+        parses("%{}", "Map(%{})")
+        parses("() => a", "Closure(PARENTHESIZED [] Name(a))")
+        elements: Support.repeat("a, ", 149) + "a"
+        names: Support.repeat("Name(a), ", 149) + "Name(a)"
+        parses("f(" + elements + ")", "Call(Name(f) [" + names + "])")
+        parses("[" + elements + "]", "Array[" + names + "]")
+        parses("{ " + Support.repeat("a; ", 99) + "a }", "Object({" + Support.repeat("Name(a), ", 99) + "Name(a)})")
+        parses("%{ " + Support.repeat("a: b; ", 79) + "a: b }",
+            "Map(%{" + Support.repeat("Name(a): Name(b), ", 79) + "Name(a): Name(b)})")
+    }),
+    Test("positional, named and spread calls", () => {
+        parses("f(a, b: 1, ...c)", "Call(Name(f) [Name(a), b: Literal(NUMBER 1), ...Name(c)])")
+        parses("f(a: 1, b: 2, c: 3)", "Call(Name(f) [a: Literal(NUMBER 1), b: Literal(NUMBER 2), c: Literal(NUMBER 3)])")
+        parses("f(...a, ...b)", "Call(Name(f) [...Name(a), ...Name(b)])")
+        parses("f(\n  a,\n  b: 2\n)", "Call(Name(f) [Name(a), b: Literal(NUMBER 2)])")
+        parses("[a: 1, b: 2]", "Array[a: Literal(NUMBER 1), b: Literal(NUMBER 2)]")
+        parses("f(a: g(a: 1), a2: 2)", "Call(Name(f) [a: Call(Name(g) [a: Literal(NUMBER 1)]), a2: Literal(NUMBER 2)])")
+    }),
+    Test("duplicate named arguments keep their position and precedence", () => {
+        rejects("f(x, a: 1, ...b, a: 2)", "DUPLICATE_ARGUMENT_LABEL", 17, 18)
+        rejects("f(a: g(b: 1, b: 2), a: 3)", "DUPLICATE_ARGUMENT_LABEL", 13, 14)
+        rejects("f(a: 1, a: 2, a: 3)", "DUPLICATE_ARGUMENT_LABEL", 8, 9)
+        // A syntax failure before the closing delimiter is reported first.
+        rejects("f(a: 1, a: 2", "UNEXPECTED_EOF", 12, 12)
+        rejects("f(a: 1, a: 2,)", "UNEXPECTED_TOKEN", 13, 14)
+        parses("f(a: 1) + g(a: 2)", "Binary(+ Call(Name(f) [a: Literal(NUMBER 1)]) Call(Name(g) [a: Literal(NUMBER 2)]))")
+    }),
+    Test("default and rest parameters", () => {
+        parses("(a, b: 1, ...c) => c", "Closure(PARENTHESIZED [a, b: Literal(NUMBER 1), ...c] Name(c))")
+        parses("(a: f(x), b: [1]) => a",
+            "Closure(PARENTHESIZED [a: Call(Name(f) [Name(x)]), b: Array[Literal(NUMBER 1)]] Name(a))")
+        parses("(...r) => r", "Closure(PARENTHESIZED [...r] Name(r))")
+        rejects("(a, a: 1) => a", "DUPLICATE_PARAMETER", 4, 5)
+    }),
+    Test("long chains keep precedence and left associativity", () => {
+        parses("a" + Support.repeat(" + a", 60),
+            Support.repeat("Binary(+ ", 60) + "Name(a)" + Support.repeat(" Name(a))", 60))
+        parses("a" + Support.repeat(" + a * a", 20),
+            Support.repeat("Binary(+ ", 20) + "Name(a)" + Support.repeat(" Binary(* Name(a) Name(a)))", 20))
+        parses("a + b * c - d / e", "Binary(- Binary(+ Name(a) Binary(* Name(b) Name(c))) Binary(/ Name(d) Name(e)))")
+        parses("a || b && c || d", "Binary(|| Binary(|| Name(a) Binary(&& Name(b) Name(c))) Name(d))")
+        parses("a = b: c + d", "Assign(Name(a) Create(Name(b) Binary(+ Name(c) Name(d))))")
+    }),
+    Test("postfix accesses across line breaks", () => {
+        parses("a\n  .b\n  .c(x)\n  .d", "Member(Call(Member(Member(Name(a) .b) .c) [Name(x)]) .d)")
+        parses("a\r\n  .b[0]\r\n  .c", "Member(Index(Member(Name(a) .b) Literal(NUMBER 0)) .c)")
+        parses("f(x)\n.g(y) { z }", "Call(Member(Call(Name(f) [Name(x)]) .g) [Name(y)] {Name(z)})")
+        parses("a\n[0]", "Name(a); Array[Literal(NUMBER 0)]")
+    }),
+    Test("contextual return versus an ordinary receiver", () => {
+        parses("return x.y", "Return(return Member(Name(x) .y))")
+        parses("return (a).b", "Return(return Member(Group(Name(a)) .b))")
+        parses("return.x = 1", "Assign(Member(Name(return) .x) Literal(NUMBER 1))")
+        parses("return[0][1] = x", "Assign(Index(Index(Name(return) Literal(NUMBER 0)) Literal(NUMBER 1)) Name(x))")
+        parses("return[0][1]", "Return(return Index(Array[Literal(NUMBER 0)] Literal(NUMBER 1)))")
+        parses("returns\nx", "Name(returns); Name(x)")
+    }),
+    Test("mismatched delimiters are rejected", () => {
+        for(source in ["f(a]", "[a)", "{ a )", "(a, b]: v", "if(a] { b }", "f(g(a)]", "[(a])", "%{ a: b )"]) {
+            rejected(source)
+        }
+        null
+    }),
+    Test("multiple slot creations in sequence", () => {
+        parses("(a, b): v\n(c, d, e): w",
+            "MultiCreate([Name(a), Name(b)] Name(v)); MultiCreate([Name(c), Name(d), Name(e)] Name(w))")
+        parses("(a,\n b) => a", "Closure(PARENTHESIZED [a, b] Name(a))")
+        parses("f((a: 1), b)", "Call(Name(f) [Group(Create(Name(a) Literal(NUMBER 1))), Name(b)])")
+    }),
+    Test("contextual headers with nested groups", () => {
+        parses("if((a)) { b }", "If(Group(Name(a)) {Name(b)})")
+        parses("while(f(a, b)) { c }", "While(Call(Name(f) [Name(a), Name(b)]) {Name(c)})")
+        parses("for(x in [a, b]) { x }", "ForIn(x Array[Name(a), Name(b)] {Name(x)})")
+        parses("for(i, f(a), (b)) { i }", "ForRange(i Call(Name(f) [Name(a)]) Group(Name(b)) _ {Name(i)})")
+        parses("match(f(a)) { 1: b }", "Match(Call(Name(f) [Name(a)]) %{Literal(NUMBER 1): Name(b)})")
+        parses("if(a) { b } else { if(c) { d } }", "If(Name(a) {Name(b)} else {If(Name(c) {Name(d)})})")
+    }),
+    Test("nested groups and operators", () => {
+        parses("((a + b) * (c - (d)))",
+            "Group(Binary(* Group(Binary(+ Name(a) Name(b))) Group(Binary(- Name(c) Group(Name(d))))))")
+        parses(Support.repeat("(", 60) + "a" + Support.repeat(")", 60),
+            Support.repeat("Group(", 60) + "Name(a)" + Support.repeat(")", 60))
+        parses("-(a + -(b * c))", "Unary(- Group(Binary(+ Name(a) Unary(- Group(Binary(* Name(b) Name(c)))))))")
+    }),
     Test("contextual words remain ordinary identifiers elsewhere", () => {
         parses("if: 1; while: 2; for: 3",
             "Create(Name(if) Literal(NUMBER 1)); Create(Name(while) Literal(NUMBER 2)); Create(Name(for) Literal(NUMBER 3))")

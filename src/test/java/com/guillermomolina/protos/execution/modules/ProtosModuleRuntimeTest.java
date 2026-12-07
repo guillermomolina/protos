@@ -53,7 +53,11 @@ class ProtosModuleRuntimeTest {
                         ProtosClosureValue.class,
                         facility.readLocalSlot("call").orElseThrow());
         assertTrue(call.nativeBody().isEmpty(), "public import.call must not be native");
-        assertNotNull(call.definition(), "public import.call must be source-defined");
+        assertTrue(
+                call.hasSourceExecutableDefinitionForRuntime(),
+                "public import.call must be source-defined");
+        assertNotNull(call.definitionMetadataForRuntime());
+        assertNotNull(call.executionTemplateOrNullForRuntime());
         assertTrue(call.executionPlan().isPresent());
         assertSame(
                 ProtosStandardImportProtocol.runtimeForPrelude(prelude),
@@ -80,7 +84,6 @@ class ProtosModuleRuntimeTest {
             ProtosClosureValue closure = (ProtosClosureValue)
                     original.readLocalSlot(selector).orElseThrow();
             assertTrue(closure.nativeBody().isEmpty());
-            assertNotNull(closure.definition());
             assertTrue(closure.executionPlan().isPresent());
             for (boolean missing : java.util.List.of(true, false)) {
                 ProtosObjectValue invalid = new ProtosObjectValue(ProtosObjectValue.rootObject());

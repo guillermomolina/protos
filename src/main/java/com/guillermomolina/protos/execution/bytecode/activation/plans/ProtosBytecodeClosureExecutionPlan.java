@@ -171,7 +171,9 @@ final class ProtosBytecodeClosureExecutionPlan {
                 Objects.requireNonNull(language, "language");
         CanonicalClosure definition = template.definition();
 
-        for (int index = 0; index < definition.parameters().size(); index++) {
+        for (int index = 0;
+                definition != null && index < definition.parameters().size();
+                index++) {
             CanonicalParameter parameter = definition.parameters().get(index);
             if (parameter.rest() && index != definition.parameters().size() - 1) {
                 throw new IllegalArgumentException("rest parameter must be trailing");
@@ -224,12 +226,35 @@ final class ProtosBytecodeClosureExecutionPlan {
             ProtosClosureExecutionPlan.Template template, ProtosLanguage language) {
         Objects.requireNonNull(template, "template");
         Objects.requireNonNull(language, "language");
+        if (template.preparedMember() != null) {
+            throw new IllegalStateException(
+                    "prepared executable cannot be lowered");
+        }
         ProtosBytecodeRootNode root =
                 new CanonicalToBytecodeLowerer(
                                 language, template.source(), template.bindingAnalysis())
                         .lowerClosureActivationRoot(template.definition());
         return new ProtosBytecodeClosureExecutionPlan(
                 template, language, root, root.loweredAfterStandardPublication());
+    }
+
+    /**
+     * Wraps an existing prepared root without canonicalization,
+     * binding analysis or lowering.
+     */
+    static ProtosBytecodeClosureExecutionPlan prepared(
+            ProtosClosureExecutionPlan.Template template,
+            ProtosLanguage language,
+            ProtosBytecodeRootNode root) {
+        if (template.preparedMember() == null) {
+            throw new IllegalArgumentException(
+                    "prepared executable requires a prepared member");
+        }
+        return new ProtosBytecodeClosureExecutionPlan(
+                template,
+                language,
+                root,
+                root.loweredAfterStandardPublication());
     }
 
     ProtosClosureExecutionPlan.Template template() {
@@ -273,18 +298,18 @@ final class ProtosBytecodeClosureExecutionPlan {
     }
 
     void bind(ProtosActivation activation) {
-        bindParameters(template.definition(), activation);
+        bindParameters(template.definitionMetadata().parameters(), activation);
     }
 
-    static void bindParameters(
-            CanonicalClosure definition,
+    private static void bindParameters(
+            java.util.List<ProtosClosureExecutionPlan.DefinitionMetadata.Parameter> parameters,
             ProtosActivation activation) {
-        Objects.requireNonNull(definition, "definition");
+        Objects.requireNonNull(parameters, "parameters");
         Objects.requireNonNull(activation, "activation");
-        java.util.List<CanonicalParameter> parameters = definition.parameters();
         for (int parameterIndex = 0; parameterIndex < parameters.size(); parameterIndex++) {
-            CanonicalParameter parameter = parameters.get(parameterIndex);
-            if (parameter.defaultValue().isPresent()) {
+            ProtosClosureExecutionPlan.DefinitionMetadata.Parameter parameter =
+                    parameters.get(parameterIndex);
+            if (parameter.hasDefault()) {
                 throw new UnsupportedOperationException(
                         "PERF006-B2C3B2 direct Java bind helper does not execute default expressions");
             }
@@ -300,7 +325,8 @@ final class ProtosBytecodeClosureExecutionPlan {
 
         int suppliedIndex = 0;
         for (int parameterIndex = 0; parameterIndex < parameters.size(); parameterIndex++) {
-            CanonicalParameter parameter = parameters.get(parameterIndex);
+            ProtosClosureExecutionPlan.DefinitionMetadata.Parameter parameter =
+                    parameters.get(parameterIndex);
             if (parameter.rest()) {
                 ProtosArrayValue rest =
                         prelude.newFrozenArray(
@@ -324,6 +350,15 @@ final class ProtosBytecodeClosureExecutionPlan {
                             : ProtosNullValue.INSTANCE);
             suppliedIndex++;
         }
+    }
+
+    static void bindParameters(
+            CanonicalClosure definition,
+            ProtosActivation activation) {
+        bindParameters(
+                ProtosClosureExecutionPlan.DefinitionMetadata
+                        .fromCanonical(definition).parameters(),
+                activation);
     }
 
     private static void createParameterSlot(

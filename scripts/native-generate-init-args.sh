@@ -29,10 +29,13 @@ main() {
 
     # Implementation packages initialized at image build time. Each entry is a
     # package prefix: the interpreter, generated nodes, dispatchers and runtime
-    # objects. CLI, tooling, LSP and third-party packages are not listed.
+    # objects, and immutable lexical projection metadata retained by the
+    # source frontend bridge. CLI, tooling, LSP and third-party packages
+    # are not listed.
     build_time_packages=(
         'com.guillermomolina.protos.execution'
         'com.guillermomolina.protos.runtime'
+        'com.guillermomolina.protos.lexer'
     )
 
     for package in "${build_time_packages[@]}"; do

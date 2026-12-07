@@ -1162,6 +1162,21 @@ validIdentity: (identity) => {
     valid
 }
 
+/// The canonical inventory bytes of `identities`: each identity, in the given
+/// order, as UTF-8 followed by exactly one LF. The generator digests exactly
+/// these bytes into `MANIFEST_SHA256`, and they equal an accepted inventory
+/// file byte for byte.
+manifestBytes: (identities) => {
+    bytes: Encoding.UTF8.encode("")
+    for(identity in identities) {
+        for(octet in Encoding.UTF8.encode(identity)) {
+            bytes.add(octet)
+        }
+        bytes.add(10)
+    }
+    bytes
+}
+
 /// Answers the complete deterministic Java seed source for the bootstrap
 /// sources `texts`, identified by the repository-relative, slash-separated
 /// `identities` in the same (manifest) order. Fails explicitly on an empty,
@@ -1176,6 +1191,7 @@ emit: (identities, texts) => {
         require(!seen.containsKey(identity), "duplicate source identity " + identity)
         seen[identity] = true
     }
+    manifestDigest: digestHex(manifestBytes(identities))
     digests: ArrayBuilder.create()
     for(text in texts) {
         require(String.recognizes(text), "source contents must be Strings")
@@ -1214,6 +1230,8 @@ emit: (identities, texts) => {
     writeString(out, GENERATOR)
     out.text(";\n    public static final String CONTRACT = ")
     writeString(out, CONTRACT)
+    out.text(";\n    public static final String MANIFEST_SHA256 = ")
+    writeString(out, manifestDigest)
     out.text(";\n\n")
     out.text("    /** One trusted bootstrap source and the factory of its written Surface tree. */\n")
     out.text("    public record Entry(\n            String identity, String sha256, String contract,")

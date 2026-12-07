@@ -382,6 +382,13 @@ final class CanonicalToBytecodeLowerer {
                     .addInstrumentation(ProtosBytecodeRootNode.InstrumentCallReturn.class)
                     .build();
 
+    /** The parse configuration of every lowered or prepared source group. */
+    static BytecodeConfig parseConfig() {
+        return ProtosExperimentalTraceHooks.ENABLED
+                ? EXPERIMENTAL_TRACE_CONFIG
+                : BytecodeConfig.DEFAULT;
+    }
+
     /*
      * I096-B1 (PLAT057-B) per-root lowering state, recomputed from the
      * canonical AST on every parse of the root (including Bytecode reparses)
@@ -920,9 +927,7 @@ final class CanonicalToBytecodeLowerer {
             BytecodeRootNodes<ProtosBytecodeRootNode> roots =
                     ProtosBytecodeRootNodeGen.create(
                             language,
-                            ProtosExperimentalTraceHooks.ENABLED
-                                    ? EXPERIMENTAL_TRACE_CONFIG
-                                    : BytecodeConfig.DEFAULT,
+                            parseConfig(),
                             builder -> {
                                 java.util.Set<CanonicalClosure> savedLoweredThisParse =
                                         closureRootsLoweredThisParse;
@@ -3329,7 +3334,7 @@ final class CanonicalToBytecodeLowerer {
             builder.emitEnsureCurrentClosureLexicalView();
         }
         java.util.List<CanonicalBindingIdentity> cells = beginClosureCapture(builder, closure);
-        builder.emitLoadConstant(closure);
+        // The prepared plan cell is the only definition operand.
         builder.emitLoadConstant(plan);
         endClosureCapture(builder, cells);
         if (bindsFrame) {

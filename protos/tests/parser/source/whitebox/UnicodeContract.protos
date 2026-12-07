@@ -396,6 +396,102 @@ tests: [
             require(table[0] == original)
         }
     }),
+    Test("builder: homogeneous sized Arrays", () => {
+        for(count in [0, 1, 2, 3, 63, 64, 65, 128, 129, 300, 517]) {
+            for(value in [0, -1, 7, true, false, null]) {
+                first: Builder.sized(count, value)
+                second: Builder.sized(count, value)
+                require(first.size() == count)
+                require((count == 0) || (first !== second))
+                index: 0
+                while(index < count) {
+                    require(first[index] === value)
+                    index = index + 1
+                }
+                if(count > 0) {
+                    first[count - 1] = "changed"
+                    require(second[count - 1] === value)
+                    if(count > 1) {
+                        require(first[0] === value)
+                    }
+                }
+            }
+            defaulted: Builder.sized(count)
+            require(defaulted.size() == count)
+            for(element in defaulted) {
+                require(element === null)
+            }
+        }
+        require(Builder.sized(0, 5) !== Builder.sized(0, 5))
+    }),
+    Test("builder: null first element and singleton promotion", () => {
+        builder: Builder.create()
+        builder.add(null)
+        require(builder.size() == 1)
+        require(builder.get(0) === null)
+        require(builder.last() === null)
+        single: builder.toArray()
+        require((single.size() == 1) && (single[0] === null))
+        builder.put(0, "replaced")
+        require(single[0] === null)
+        require(builder.get(0) == "replaced")
+        builder.add(null)
+        require(builder.size() == 2)
+        require(builder.get(0) == "replaced")
+        require(builder.get(1) === null)
+        require(builder.last() === null)
+        pair: builder.toArray()
+        require((pair.size() == 2) && (pair[0] == "replaced") && (pair[1] === null))
+        require(single.size() == 1)
+        builder.put(1, 9)
+        require(pair[1] === null)
+        require(builder.last() == 9)
+    }),
+    Test("builder: writes and last across chunk boundaries", () => {
+        builder: Builder.create()
+        index: 0
+        while(index < 200) {
+            builder.add(index)
+            require(builder.last() == index)
+            if((index == 63) || (index == 64) || (index == 127) || (index == 128)) {
+                builder.put(index, "edge")
+                require(builder.last() == "edge")
+                builder.put(index, index)
+            }
+            index = index + 1
+        }
+        builder.put(63, "a")
+        builder.put(64, "b")
+        builder.put(199, "c")
+        snapshot: builder.toArray()
+        require((snapshot[63] == "a") && (snapshot[64] == "b") && (snapshot[199] == "c"))
+        builder.put(63, "after")
+        builder.add("tail")
+        require(snapshot[63] == "a")
+        require(snapshot.size() == 200)
+        reused: builder.toArray()
+        require((reused.size() == 201) && (reused[63] == "after") && (reused[200] == "tail"))
+        require(reused !== snapshot)
+        Assertions.signals(Error, () => { builder.get(201) })
+        Assertions.signals(Error, () => { builder.put(-1, 0) })
+    }),
+    Test("canonical ordering of combining runs", () => {
+        ordered: (values) => {
+            sequence: Builder.create()
+            for(value in values) {
+                sequence.add(value)
+            }
+            Unicode.canonicalOrder(sequence)
+            sequence.toArray()
+        }
+        sameScalars(ordered([120, 769, 790, 803, 769]), [120, 790, 803, 769, 769])
+        sameScalars(ordered([769, 790, 97, 769, 803]), [790, 769, 97, 803, 769])
+        sameScalars(ordered([120, 790, 803, 769, 769]), [120, 790, 803, 769, 769])
+        sameScalars(ordered([97, 98]), [97, 98])
+        require(Unicode.isNfc([120, 790, 803, 769, 769]))
+        require(!Unicode.isNfc([120, 769, 790, 803, 769]))
+        require(!Unicode.isNfc([120, 803, 769, 790]))
+    }),
     Test("validation never modifies its input", () => {
         input: [101, 769]
         require(!Unicode.isNfc(input))

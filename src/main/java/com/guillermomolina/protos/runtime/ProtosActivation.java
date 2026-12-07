@@ -319,7 +319,7 @@ public final class ProtosActivation {
             ProtosClosureValue closure, boolean methodInvocation) {
         if ((!methodInvocation && closure.returnHome().isPresent())
                 || closure.hasNativeBody()
-                || closure.definition() == null) {
+                || !closure.hasSourceDefinitionForRuntime()) {
             return closure.invocationReturnHomeUnderTemplateProofForRuntime(
                     false, methodInvocation);
         }

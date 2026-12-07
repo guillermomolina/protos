@@ -28,7 +28,6 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.ProtosTask;
-import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -968,7 +967,7 @@ final class ProtosFrameArguments {
      * ReturnHome, Prelude and module key. No second owner is reconstructed.
      *
      * <p>PLAT066-C: when {@code capturesCreatorContext} is false the
-     * lowering classified {@code definition} as not capturing its creator's
+     * lowering classified the cell's definition as not capturing its creator's
      * execution context, and the new Closure receives the creator's own
      * captured environment (the invoked Closure's, B5 argument 0) unchanged:
      * no deferred owner of this invocation is created, so nothing retains the
@@ -986,22 +985,20 @@ final class ProtosFrameArguments {
      */
     static ProtosClosureValue materializeCompactClosure(
             Object[] arguments,
-            CanonicalClosure definition,
             ProtosClosureExecutionPlanCell executionPlanCell,
             boolean capturesCreatorContext,
             boolean requiresInheritedLexicalEnvironment,
             boolean mayObserveReturnHome) {
         if (!capturesCreatorContext && !requiresInheritedLexicalEnvironment && !mayObserveReturnHome) {
             return ProtosClosureValue.experimentalNonCapturing(
-                    definition,
                     executionPlanCell.plan(),
                     definingModuleKeyForClosureCreation(arguments),
                     creatorPreludeForClosureCreation(arguments));
         }
         if (hasPublishedActivation(arguments)) {
             ProtosActivation owner = publishedActivation(arguments);
-            return new ProtosClosureValue(
-                    definition,
+            return ProtosClosureValue.fromPreparedPlan(
+                    executionPlanCell.plan(),
                     capturesCreatorContext
                             ? owner.lexicalEnvironmentForClosureCapture()
                             : owner.capturedLexicalEnvironmentForRuntime(),
@@ -1009,7 +1006,6 @@ final class ProtosFrameArguments {
                     owner.methodHomeOrNullForRuntime(),
                     owner.returnHomeOrNullForRuntime(),
                     owner.preludeOrNullForRuntime(),
-                    executionPlanCell.plan(),
                     owner.currentModuleKey().orElse(null));
         }
         ProtosClosureValue currentClosure = compactClosure(arguments);
@@ -1025,14 +1021,13 @@ final class ProtosFrameArguments {
                         arguments,
                         COMPACT_CAPTURE_OWNER)
                 : currentClosure.capturedLexicalEnvironmentForRuntime();
-        return new ProtosClosureValue(
-                definition,
+        return ProtosClosureValue.fromPreparedPlan(
+                executionPlanCell.plan(),
                 environment,
                 receiver,
                 methodHome,
                 compactReturnHome(arguments),
                 preludeOrNull(arguments),
-                executionPlanCell.plan(),
                 currentClosure.definingModuleKeyOrNullForRuntime());
     }
 

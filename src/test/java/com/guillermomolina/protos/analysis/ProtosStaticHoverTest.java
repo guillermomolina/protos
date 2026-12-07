@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.analysis;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,7 +31,7 @@ import org.junit.jupiter.api.Test;
 
 class ProtosStaticHoverTest {
 
-    private final ProtosStaticAnalysisCore core = new ProtosStaticAnalysisCore();
+    private final ProtosStaticAnalysisCore core = ProtosTestFrontend.analysis();
 
     @Test
     void provenClosureParameterReferenceIsLabeledProvenBinding() {
@@ -303,7 +304,7 @@ class ProtosStaticHoverTest {
 
     @Test
     void sessionResultRetainsExactSnapshotFreshness() {
-        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession();
+        ProtosStaticAnalysisSession session = new ProtosStaticAnalysisSession(ProtosTestFrontend.analysis());
         session.openWorkspace("workspace");
         String source = "x: 1";
         session.putDocument("workspace", new ProtosDocumentSnapshot("doc", 1L, source));

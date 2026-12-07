@@ -16,11 +16,11 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.guillermomolina.protos.execution.ProtosTestFrontend;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
@@ -141,7 +141,7 @@ final class ProtosPerf006B2C3B3CallSendDefaultBindingTest {
     }
 
     private static CanonicalSequence canonicalize(String chars) {
-        return (CanonicalSequence) new Canonicalizer().canonicalize(new ProtosParser(chars).parseProgram());
+        return (CanonicalSequence) new Canonicalizer().canonicalize(ProtosTestFrontend.parse(chars));
     }
 
     private static ProtosActivation moduleActivation() {

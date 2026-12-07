@@ -72,10 +72,10 @@ final class ProtosPerf006B6BFinalConformanceArchitectureTest {
         assertTrue(language.replaceAll("\\s+", " ").contains(
                 "new ProtosHostEvalRootNode(this, sourceCompiler.compileFor(context, source))"));
         String compiler = readMain("execution/host/embedding/ProtosSourceCompiler.java");
-        assertTrue(compiler.contains(
-                "return compileBytecode(source, context.languageForRuntime());"));
-        assertTrue(compiler.contains(
-                "return compileSurface(source, language, surface);"));
+        assertTrue(compiler.replaceAll("\\s+", " ").contains(
+                "return compileSurface( source, context.languageForRuntime(),"
+                        + " Objects.requireNonNull(context.recognizeForCompilation(source), \"recognized Surface\"));"));
+        assertFalse(compiler.contains("compileBytecode"));
         assertTrue(compiler.contains("new CanonicalToBytecodeLowerer("));
         assertTrue(languageContext.contains("return hostEntry.bytecodeTarget();"));
         assertTrue(
