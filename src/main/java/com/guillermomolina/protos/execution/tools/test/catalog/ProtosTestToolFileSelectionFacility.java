@@ -150,8 +150,8 @@ public final class ProtosTestToolFileSelectionFacility {
      * spelling, regular-source and symlink-alias checks of {@link #resolveAuthorizedSource} and
      * additionally requires the prepared package resolver's exact root-package SOURCE entry, so a
      * path crossing an owned package boundary is rejected even when it lies physically beneath the
-     * project root. The pinned project backend is the custody every fixture subtree is selected
-     * from.
+     * project root. The pinned project backend serves source selection and captured-tree
+     * verification only; fixture authority is authorized separately.
      */
     public static final class ProjectSources {
         private final Path projectRoot;
@@ -176,10 +176,6 @@ public final class ProtosTestToolFileSelectionFacility {
 
         public Path projectRoot() {
             return projectRoot;
-        }
-
-        public ProtosNioReadOnlyTreeFilesystemBackend projectBackend() {
-            return projectBackend;
         }
 
         public synchronized String corpusId() {
@@ -283,20 +279,23 @@ public final class ProtosTestToolFileSelectionFacility {
     }
 
     /**
-     * Resolves one fixture directory locator against the selected project root into validated
-     * relative components. The directory must be at or beneath the project root, reached without
-     * symlink or reparse aliases, and selectable through the pinned project backend; the
-     * components, not the physical path, are the retained authority. Each Case later selects its
-     * own subtree from that same pinned custody.
+     * Resolves one fixture directory locator against the selected project root into an explicit
+     * ordinary controlled-namespace read-only authorization.
+     *
+     * <p>A relative locator is resolved against the project root and an absolute one must name a
+     * directory at or beneath it; the lexical confinement check is unchanged. The project root is
+     * the trusted anchor and every component below it, including the final fixture root, must be
+     * an ordinary directory observed without following links: a final or intermediate link,
+     * junction or reparse indirection is rejected, and the corpus-root alias exception of the
+     * source directory selection deliberately does not apply. This is a separately authorized ordinary
+     * route, never a fallback from the secure project custody, which remains reserved for source
+     * selection and captured-tree verification. The selection retains the selected base and
+     * provider; each Case provisions its own independent custody from it.
      */
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    public static List<String> resolveFixtureDirectory(
-            Path projectRoot,
-            ProtosNioReadOnlyTreeFilesystemBackend projectBackend,
-            String locator)
-            throws IOException {
+    public static ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection
+            resolveFixtureDirectory(Path projectRoot, String locator) throws IOException {
         Objects.requireNonNull(projectRoot, "projectRoot");
-        Objects.requireNonNull(projectBackend, "projectBackend");
         Objects.requireNonNull(locator, "locator");
         Path root = projectRoot.toAbsolutePath().normalize();
         final Path candidate;
@@ -313,19 +312,13 @@ public final class ProtosTestToolFileSelectionFacility {
             throw new IOException("fixture directory escapes the selected project");
         }
         Path relative = root.relativize(candidate);
-        if (!isExactDirectory(root, relative, candidate)) {
-            throw new IOException("fixture directory is not an exact confined directory");
-        }
         ArrayList<String> components = new ArrayList<>();
         for (Path component : relative) {
             if (!component.toString().isEmpty()) {
                 components.add(component.toString());
             }
         }
-        try (ProtosNioReadOnlyTreeFilesystemBackend ignored =
-                projectBackend.openSubtree(components)) {
-            return List.copyOf(components);
-        }
+        return ProtosNioReadOnlyTreeFilesystemBackend.authorizeOrdinaryReadOnly(root, components);
     }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
