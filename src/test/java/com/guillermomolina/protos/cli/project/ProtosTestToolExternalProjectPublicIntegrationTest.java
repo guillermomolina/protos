@@ -423,12 +423,22 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         Files.createSymbolicLink(fixtureAlias, project.resolve("fixtures"));
         Path projectAlias = project.getParent().resolve("project-alias");
         Files.createSymbolicLink(projectAlias, project);
+        Files.createDirectories(project.resolve("real/fixtures"));
+        Files.createSymbolicLink(project.resolve("route"), project.resolve("real"));
         for (Result result :
                 List.of(
                         run("--project", project.toString(), "--fixtures", "fixture-alias",
                                 "--show-output"),
                         run("--project", projectAlias.toString(), "--fixtures", ".",
-                                "--show-output"))) {
+                                "--show-output"),
+                        // I193: intermediate link indirection is rejected like a final one.
+                        run("--project", project.toString(), "--fixtures", "route/fixtures",
+                                "--show-output"),
+                        // I193: a linked project anchor is rejected for descendant fixtures.
+                        run("--project", projectAlias.toString(), "--fixtures", "fixtures",
+                                "--show-output"),
+                        run("--project", projectAlias.toString(), "--fixtures",
+                                projectAlias.resolve("fixtures").toString(), "--show-output"))) {
             requireRejected(result);
             assertFalse(result.stdout().contains("strict-body-executed"), result.diagnostics());
             assertFalse(result.stderr().contains("strict-body-executed"), result.diagnostics());

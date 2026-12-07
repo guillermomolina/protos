@@ -312,11 +312,23 @@ Path syntax or backend name-resolution behavior cannot enlarge that authority. I
 
 A relative path is resolved from the Filesystem's configured base, but successful resolution may move only within that same authorized namespace. If resolving a path would cross the Filesystem authority boundary, the operation fails. Protos does not silently reinterpret an escaping path as ambient host access, does not fall back to a Process-global current directory, and does not obtain broader authority merely because the host API used internally would permit it.
 
-Confinement applies to the complete resolution operation, not only to lexical preprocessing of `.` or `..`. An implementation must remain confined in the presence of backend indirections and concurrent namespace changes. If it cannot establish that the requested resolution stays within authority because of a race or backend limitation, the operation fails rather than proceeding with uncertain authority.
+Confinement applies to the complete resolution operation, not only to lexical preprocessing of `.` or `..`. An implementation must remain confined in the presence of backend indirections and concurrent namespace changes. If it cannot establish that the requested resolution stays within authority because of a race or backend limitation, the operation fails rather than proceeding with uncertain authority. Under an ordinary controlled-namespace authorization (below), the concurrent changes excluded by its host preconditions are outside what the implementation must detect; every other requirement of this section still applies.
 
 This rule does not require host ancestry to define the namespace. A virtual, mounted, remote, or otherwise mediated Filesystem may deliberately include resources that are not descendants of one host directory. The invariant is capability authority: every resource reached by resolution must belong to the namespace that the `Filesystem` is authorized to expose.
 
 Path normalization, component/equality rules, and host-native path conversion remain separate questions; none of them may weaken this authority boundary.
+
+**Ordinary controlled-namespace authorization.** A host may explicitly authorize an ordinary physical namespace: one selected root directory of a host provider together with the descendants reachable from it through exact components. This is an explicit capability grant; it creates no ambient Filesystem access, and every operation still maps each semantic Path component to exactly one native name, selects the resource it acts on through the authorized provider, and obeys the existing atomicity and commitment requirements. No operation bypasses that provider. Such an authorization is valid only under host preconditions that hold for the lifetime of the grant:
+
+- the selected root and its external ancestor bindings remain stable;
+- authorized mount bindings remain stable;
+- no actor, whether guest code, the host, an overlapping grant or an external process, introduces or rebinds a traversed symbolic link, junction, device, pseudo-resource or other incompatible resource during a dependent operation;
+- no traversed directory is moved across the authority boundary while a dependent operation resolves or commits;
+- where classifying a final name as a regular file and acquiring it are separate provider operations, that name may change among absence and ordinary regular resources in the interval but is not substituted by a nonregular resource;
+- analogous type-stability conditions hold for directory selection where a directory is classified and then used by a separate provider operation; and
+- the host excludes unwanted mounts, aliases and pseudo filesystems from the authorized namespace.
+
+These are environmental preconditions that the host guarantees, not facts the runtime proves; the authorization is not an assertion of protection against hostile concurrent namespace manipulation, and the runtime adds no machinery to enforce them. Within them, ordinary concurrent changes to regular-file contents, replacement of a regular file by another regular file and other operations that preserve these conditions remain supported, and an already open File keeps the resource it selected. Authorized stable mounts and hardlink aliases reached through exact components belong to the selected namespace. The runtime still rejects unsafe static entries, such as link or reparse indirection on the route to the selected root, and invalid names, and never knowingly crosses its authority boundary. This authorization never downgrades a stronger grant: a provider that already guarantees confinement under concurrent namespace changes keeps that guarantee and its restrictions, and the embedding authority of `PROCESS_IO.md` is unchanged.
 
 ### 20.2 Portable Path value semantics
 
@@ -795,24 +807,28 @@ effect and no default Encoding exists.
 
 **Provider guarantees.** Beyond the Core surface, these operations require
 the capability's own provider to guarantee: metadata of the exact entry
-selected by confined no-follow resolution, distinguishing proven absence from
-failure; strict regular-file reads that never follow or substitute a final
-link; exclusive creation of one directory or one regular file; and confined
-removal of one exact entry. Observation operations (`metadata`, the
-predicates, `walk`, `glob`, the source side of `copy` and `copyTree`) require
-the first two; mutating operations additionally require the others. When the
-provider of an otherwise admitted capability cannot guarantee a required
-contract, the operation fails with a fresh `IOError` before any effect; no
-weaker lexical, pathname or host-path fallback is used. A provider's ability
-is a property of its implementation and is never inferred from an incidental
-host flag. The kernel-confined read-write grant (§20.1) continues to provide
-every guarantee, and host-provisioned captured Filesystems (§20.4) continue
-to provide their observation guarantees. A host-provisioned live read-only
-Filesystem may provide observation guarantees only when its implementation
-proves the same strict confined no-follow metadata and regular-file selection
-contracts, including concurrent namespace changes and exclusion of descendant
-mount crossings. Other providers gain no additional guarantees. A live
-read-only Filesystem gains no mutation authority.
+selected by no-follow resolution within its authority, distinguishing proven
+absence from failure; strict regular-file reads that never follow or
+substitute a final link; exclusive creation of one directory or one regular
+file; and confined removal of one exact entry. Observation operations
+(`metadata`, the predicates, `walk`, `glob`, the source side of `copy` and
+`copyTree`) require the first two; mutating operations additionally require
+the others. A provider supplies these guarantees only through operations it
+actually implements under its authority model: a provider that is confined
+under concurrent namespace changes supplies them unconditionally, and a
+genuine ordinary controlled-namespace provider (§20.1) supplies them only
+under that authorization's host preconditions, and classifies an entry it
+cannot establish as a known kind as uncertain, which fails. When the provider of an otherwise
+admitted capability cannot guarantee a required contract, the operation fails
+with a fresh `IOError` before any effect; no weaker lexical, pathname or
+host-path fallback is used. A provider's ability is a property of its
+implementation and is never inferred from an incidental host flag. The
+kernel-confined read-write grant (§20.1) continues to provide every
+guarantee, host-provisioned captured Filesystems (§20.4) continue to provide
+the observation guarantees, and a host-provisioned live read-only Filesystem
+over an ordinary controlled namespace may provide the observation guarantees.
+Other providers gain no additional guarantees. A live read-only Filesystem
+gains no mutation authority.
 
 **Metadata.** `metadata(fs, path)` answers `null` only when the entry is proven
 absent, including proven absence of a necessary ancestor. Otherwise it answers
@@ -823,12 +839,13 @@ following it, and a dangling final symbolic link is a link, not an absent
 entry. `size` is the nonnegative byte size of a regular file and `null` for
 every other kind. Each timestamp is the exact Integer `seconds * 1000000000 + nanoseconds`
 of the provider's native timestamp, which may be negative or exceed the range
-of a 64-bit integer, or `null` when the provider has none. An intermediate
-symbolic link or an existing non-directory intermediate component is an
-operational failure. Invalid paths, denied access, confinement refusal, mount
-crossing, revocation, unsupported observations and uncertain resolution fail
-the Future with `IOError`. None of these failures may be reinterpreted as
-absence or answer `null`. An observation describes the entry selected at that
+of a 64-bit integer, or `null` when the provider has none; both parts of a
+timestamp describe the same observation. An intermediate symbolic link or an
+existing non-directory intermediate component is an operational failure.
+Invalid names, denied access, confinement refusal, crossing outside the
+authorized namespace, revocation, unsupported providers or observations and
+uncertain or ambiguous classification fail the Future with `IOError`. None of
+these failures may be reinterpreted as absence or answer `null`. An observation describes the entry selected at that
 moment; a later rename does not change what was observed, and no later
 operation may assume it selects the same entry.
 
@@ -990,8 +1007,12 @@ reads only.
 
 **Lexical subtree versus authority.** A Path selected below `root` is a
 lexical subtree of one capability; the authority boundary is the capability
-itself (§20.1). These operations never widen it: they never follow links,
-cross mounts or reach entries outside the capability.
+itself (§20.1). These operations never widen it: they never follow links and
+never reach entries outside the capability. They descend into a mounted
+directory only when it belongs to the capability's authorized namespace, as
+an authorized stable mount of an ordinary controlled-namespace authorization
+(§20.1) does; a provider whose own contract excludes mount crossings keeps
+that restriction.
 
 ---
 ## 21. URL and Path

@@ -61,8 +61,9 @@ import java.util.Objects;
  * selected Test is invoked with one ordinary environment object. The environment is composed in
  * ordinary Protos from authentic capability values published only after successful selection:
  * independent captured {@code stdout}/{@code stderr} stream views and, when explicitly granted,
- * the Process-owned {@code timing} capability and a fresh read-only {@code filesystem} over the
- * authorized fixture directory.
+ * the Process-owned {@code timing} capability and a fresh read-only {@code filesystem} whose
+ * custody is provisioned for this Case alone from the explicit ordinary fixture authorization and
+ * revoked, with every File it still holds, at this attempt's cleanup boundary.
  *
  * <p>This bridge owns no CaseId encoding, scheduling, retry, tags, result policy or resource
  * policy.
@@ -81,8 +82,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
             Path projectTreeCasesRoot,
             String projectTreeFixtureIdentity,
             ProtosModuleKey projectEntry,
-            ProtosNioReadOnlyTreeFilesystemBackend projectFixtureAuthority,
-            List<String> projectFixtureComponents,
+            ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection projectFixture,
             boolean projectTiming) {
 
         Request {
@@ -124,15 +124,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 }
             }
 
-            if ((projectFixtureAuthority == null) != (projectFixtureComponents == null)) {
-                throw new IllegalArgumentException(
-                        "fixture authority and fixture components must be supplied together");
-            }
-            if (projectFixtureComponents != null) {
-                projectFixtureComponents = List.copyOf(projectFixtureComponents);
-            }
             if (projectEntry == null) {
-                if (projectFixtureAuthority != null || projectTiming) {
+                if (projectFixture != null || projectTiming) {
                     throw new IllegalArgumentException(
                             "Case environment grants require an external project entry");
                 }
@@ -163,23 +156,21 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     projectTreeFixtureIdentity,
                     null,
                     null,
-                    null,
                     false);
         }
 
         /**
          * External project Case: {@code projectEntry} is the exact root-package SOURCE identity
          * selected by the prepared package resolver; the grants are fixed by the host invocation.
-         * A fixture grant is the pinned project backend plus validated relative components; the
-         * Case-private subtree is selected from that custody only after successful selection.
+         * A fixture grant is the explicit ordinary read-only authorization; the Case-private
+         * custody is provisioned from it only after successful selection.
          */
         static Request project(
                 Path sourcePath,
                 List<String> expectedSignature,
                 String selector,
                 ProtosModuleKey projectEntry,
-                ProtosNioReadOnlyTreeFilesystemBackend projectFixtureAuthority,
-                List<String> projectFixtureComponents,
+                ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection projectFixture,
                 boolean projectTiming) {
             return new Request(
                     sourcePath,
@@ -188,8 +179,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     null,
                     null,
                     Objects.requireNonNull(projectEntry, "projectEntry"),
-                    projectFixtureAuthority,
-                    projectFixtureComponents,
+                    projectFixture,
                     projectTiming);
         }
     }
@@ -463,10 +453,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 if (timing != null) {
                     selectionContext.createLocalSlot("caseTiming", timing);
                 }
-                if (request.projectFixtureComponents() != null) {
-                    fixtureBackend =
-                            request.projectFixtureAuthority()
-                                    .openSubtree(request.projectFixtureComponents());
+                if (request.projectFixture() != null) {
+                    fixtureBackend = request.projectFixture().provision();
                     selectionContext.createLocalSlot(
                             "caseFilesystem",
                             readOnlyFilesystem(prelude, selectionActivation, fixtureBackend));
@@ -508,7 +496,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
     private static ProtosFilesystemValue readOnlyFilesystem(
             ProtosPrelude prelude,
             ProtosActivation owner,
-            ProtosNioReadOnlyTreeFilesystemBackend backend) {
+            ProtosStandardFilesystemProtocol.Backend backend) {
         ProtosObjectValue rawFilesystem =
                 ProtosStandardFilesystemProtocol.createCapability(
                         prelude.bytesPrototypeForRuntime(),
