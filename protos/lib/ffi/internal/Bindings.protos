@@ -15,7 +15,7 @@
 
 //! Private FFI bindings operations. Dependencies remain initializer-owned.
 
-create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, isReturnDeclaration, make, metadata, nativeType, operation, owners, pointerType, providerContext, register, requireArity, requireString, voidDescriptor, getNativeContext) => {
+create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, isReturnDeclaration, isVariadicParameterDeclaration, make, metadata, nativeType, operation, owners, pointerType, providerContext, register, requireArity, requireString, voidDescriptor, getNativeContext) => {
     opaque: null
     nullable: null
     owned: null
@@ -24,6 +24,8 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
     declareBinding: null
     bind: null
     bindPreserving: null
+    bindVariadic: null
+    bindVariadicPreserving: null
     releaseOwned: null
     release: null
     addressOf: null
@@ -87,19 +89,33 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
             value
         }
 
-        // Shared by bind and bindPreserving: one declaration path, one Closure shape.
-        declareBinding: (library, symbol, returnDescriptor, argumentDescriptors, preserving) => {
+        // Shared by bind, bindPreserving, bindVariadic and bindVariadicPreserving: one
+        // declaration path, one Closure shape. A fixed declaration supplies an empty
+        // variadic part and `variadic` false; a variadic one marks its boundary even
+        // when the variadic part is empty.
+        declareBinding: (library, symbol, returnDescriptor, fixedDescriptors, variadicDescriptors,
+                variadic, preserving) => {
             requireString(symbol)
-            Array.recognizes(argumentDescriptors).ifFalse(() => fail())
-            parameters: Array(...argumentDescriptors)
+            Array.recognizes(fixedDescriptors).ifFalse(() => fail())
+            Array.recognizes(variadicDescriptors).ifFalse(() => fail())
+            parameters: Array(...fixedDescriptors)
+            tail: Array(...variadicDescriptors)
+            // A variadic C function has at least one fixed C position.
+            if(variadic) {
+                (parameters.size() > 0).ifFalse(() => fail())
+            }
             isReturnDeclaration(metadata(returnDescriptor)).ifFalse(() => fail())
             // Validate the entire public declaration before composing provider values.
-            // The result positions are the native return followed by every out.
+            // The result positions are the native return followed by every out; an
+            // out is a fixed C position that consumes no Closure argument.
             positions: 1
             for(parameter in parameters) {
                 record: metadata(parameter)
                 isParameterDeclaration(record).ifFalse(() => fail())
                 if(record.kind == "out") { positions = positions + 1 }
+            }
+            for(parameter in tail) {
+                isVariadicParameterDeclaration(metadata(parameter)).ifFalse(() => fail())
             }
             signature: operation(library, "signature", nativeType(library, returnDescriptor))
             // Filled in place, then cut to the exact length: linear in the parameters.
@@ -113,11 +129,18 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
                     position = position + 1
                 }
             }
+            if(variadic) {
+                signature = operation(library, "variadic", signature)
+            }
+            for(parameter in tail) {
+                signature = operation(library, "param", signature, nativeType(library, parameter))
+            }
             outputs: Arrays.take(staged, positions)
             if(preserving) {
                 signature = operation(library, "preserving", signature)
             }
             parameters.freeze()
+            tail.freeze()
             outputs.freeze()
             binding: operation(library, "bind", symbol, signature)
             (...arguments) => {
@@ -142,13 +165,29 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
 
         bind: (library, symbol, returnDescriptor, argumentDescriptors, ...extra) => {
             requireArity(extra)
-            declareBinding(library, symbol, returnDescriptor, argumentDescriptors, false)
+            declareBinding(library, symbol, returnDescriptor, argumentDescriptors, Array(), false,
+                false)
         }
 
         bindPreserving: (library: fail(), symbol: fail(), returnDescriptor: fail(),
                 argumentDescriptors: fail(), ...extra) => {
             requireArity(extra)
-            declareBinding(library, symbol, returnDescriptor, argumentDescriptors, true)
+            declareBinding(library, symbol, returnDescriptor, argumentDescriptors, Array(), false,
+                true)
+        }
+
+        bindVariadic: (library: fail(), symbol: fail(), returnDescriptor: fail(),
+                fixedDescriptors: fail(), variadicDescriptors: fail(), ...extra) => {
+            requireArity(extra)
+            declareBinding(library, symbol, returnDescriptor, fixedDescriptors, variadicDescriptors,
+                true, false)
+        }
+
+        bindVariadicPreserving: (library: fail(), symbol: fail(), returnDescriptor: fail(),
+                fixedDescriptors: fail(), variadicDescriptors: fail(), ...extra) => {
+            requireArity(extra)
+            declareBinding(library, symbol, returnDescriptor, fixedDescriptors, variadicDescriptors,
+                true, true)
         }
 
         // Shared by release and the temporary roots of writeFields: one custody path.
@@ -192,6 +231,8 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
     declareBinding = methods.declareBinding
     bind = methods.bind
     bindPreserving = methods.bindPreserving
+    bindVariadic = methods.bindVariadic
+    bindVariadicPreserving = methods.bindVariadicPreserving
     releaseOwned = methods.releaseOwned
     release = methods.release
     addressOf = methods.addressOf
@@ -205,6 +246,8 @@ create: (Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, is
         declareBinding: declareBinding
         bind: bind
         bindPreserving: bindPreserving
+        bindVariadic: bindVariadic
+        bindVariadicPreserving: bindVariadicPreserving
         releaseOwned: releaseOwned
         release: release
         addressOf: addressOf

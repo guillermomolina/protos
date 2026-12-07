@@ -55,8 +55,11 @@ final class FfmBinding {
      * complete physical structure: {@code struct(...)}, {@code union(...)}, {@code
      * sequence(count,element)} and {@code padding(bytes)}, so member order, member carriers,
      * sequence counts and padding all distinguish shapes; field names and layout identities never
-     * appear. The image metadata registers exactly these shapes; a declaration of any other shape
-     * is refused before symbol lookup or linking there. A JVM links every declaration its linker
+     * appear. A variadic shape spells its promoted carriers and ends with {@code @} and its
+     * number of fixed C positions; it is registered with exactly that {@code firstVariadicArg}
+     * and is never admitted through a fixed shape or another boundary with the same carriers.
+     * The image metadata registers exactly these shapes; a declaration of any other shape is
+     * refused before symbol lookup or linking there. A JVM links every declaration its linker
      * supports.
      */
     static final Set<String> NATIVE_SHAPES =
@@ -77,10 +80,16 @@ final class FfmBinding {
                             + "(struct(B,padding(7),struct(I,padding(4),D),sequence(3,S),"
                             + "padding(2),P))",
                     "struct(union(L,D),sequence(2,F))(struct(union(L,D),sequence(2,F)))",
-                    "struct(I,padding(4),D)(struct(I,padding(4),D),I,P,P)");
+                    "struct(I,padding(4),D)(struct(I,padding(4),D),I,P,P)",
+                    // Variadic signatures of the fixture inventory, one entry per exercised
+                    // signature; I(I,L,P)@2 is also the LP64 physical shape of ioctl.
+                    "I(I)@1", "I(I,I)@1", "D(I,D)@1", "I(I,I,L,L,L)@1",
+                    "I(I,L,D,L,D,L,D,L,D,L,D,L,D,P,D,P,D,D)@1", "I(P,I,I)@2", "I(I,P)@1",
+                    "I(I,L,P)@2", "struct(L,L,L)(struct(I,padding(4),D),I,I)@2");
 
     /**
-     * Immutable declared signature: return descriptor, ordered parameters, borrow policy.
+     * Immutable declared signature: return descriptor, ordered parameters, borrow policy and
+     * variadic boundary.
      *
      * <p>{@code preserving} is a trusted ABI declaration that the C function leaves earlier
      * borrowed regions alive (for example {@code sqlite3_column_bytes}). It is not a physical
@@ -88,30 +97,72 @@ final class FfmBinding {
      * signature. Every non-preserving call advances the session's borrow epoch, which revokes
      * every borrowed region obtained before it.
      */
-    record Signature(FfmTypes.Type returns, List<FfmTypes.Type> parameters, boolean preserving) {
+    record Signature(
+            FfmTypes.Type returns,
+            List<FfmTypes.Type> parameters,
+            boolean preserving,
+            int firstVariadicArg) {
+        /** The variadic boundary of a fixed signature. */
+        static final int NOT_VARIADIC = -1;
+
+        /**
+         * {@code firstVariadicArg} is the structural index of the first variadic C position, out
+         * positions included, or {@link #NOT_VARIADIC}. A variadic signature has at least one
+         * fixed position and may have an empty variadic tail. {@code parameters} always holds
+         * the original logical descriptors; only {@link #descriptor()} applies the promotions.
+         */
         Signature {
             if (!FfmTypes.isReturnType(returns)) {
                 throw new IllegalArgumentException("unsupported return descriptor");
             }
             parameters = List.copyOf(parameters);
+            if (firstVariadicArg != NOT_VARIADIC
+                    && (firstVariadicArg < 1 || firstVariadicArg > parameters.size())) {
+                throw new IllegalArgumentException("invalid variadic boundary");
+            }
             for (int index = 0; index < parameters.size(); index++) {
-                if (!admitsAt(parameters.subList(0, index), parameters.get(index))) {
+                if (!admitsAt(
+                        parameters.subList(0, index),
+                        parameters.get(index),
+                        variadicAt(firstVariadicArg, index))) {
                     throw new IllegalArgumentException("unsupported parameter descriptor");
                 }
             }
         }
 
+        /** A fixed signature. */
+        Signature(FfmTypes.Type returns, List<FfmTypes.Type> parameters, boolean preserving) {
+            this(returns, parameters, preserving, NOT_VARIADIC);
+        }
+
         /** Whether {@code parameter} may follow this signature's parameters. */
         boolean canAppend(FfmTypes.Type parameter) {
-            return admitsAt(parameters, parameter);
+            return admitsAt(parameters, parameter, isVariadic());
+        }
+
+        boolean isVariadic() {
+            return firstVariadicArg != NOT_VARIADIC;
+        }
+
+        /** Whether C position {@code index} belongs to the variadic tail. */
+        boolean isVariadicAt(int index) {
+            return variadicAt(firstVariadicArg, index);
+        }
+
+        private static boolean variadicAt(int firstVariadicArg, int index) {
+            return firstVariadicArg != NOT_VARIADIC && index >= firstVariadicArg;
         }
 
         /**
          * Positional rules of the private provider-supplied parameters: an input length or copy
          * destructor needs a preceding input region, and a remainder output needs a preceding
-         * text input.
+         * text input. A variadic position admits only the variadic descriptor subset.
          */
-        private static boolean admitsAt(List<FfmTypes.Type> before, FfmTypes.Type parameter) {
+        private static boolean admitsAt(
+                List<FfmTypes.Type> before, FfmTypes.Type parameter, boolean variadic) {
+            if (variadic) {
+                return FfmTypes.isVariadicParameterType(parameter);
+            }
             if (!FfmTypes.isParameterType(parameter)) {
                 return false;
             }
@@ -130,11 +181,22 @@ final class FfmBinding {
         Signature withParameter(FfmTypes.Type parameter) {
             List<FfmTypes.Type> extended = new ArrayList<>(parameters);
             extended.add(parameter);
-            return new Signature(returns, extended, preserving);
+            return new Signature(returns, extended, preserving, firstVariadicArg);
         }
 
         Signature asPreserving() {
-            return new Signature(returns, parameters, true);
+            return new Signature(returns, parameters, true, firstVariadicArg);
+        }
+
+        /**
+         * This signature with the variadic boundary after its current positions: every later
+         * parameter is variadic. Marked exactly once, after at least one fixed position.
+         */
+        Signature asVariadic() {
+            if (isVariadic() || parameters.isEmpty()) {
+                throw new IllegalArgumentException("invalid variadic boundary");
+            }
+            return new Signature(returns, parameters, preserving, parameters.size());
         }
 
         /** Number of Protos arguments: every non-{@code out} parameter consumes exactly one. */
@@ -160,7 +222,10 @@ final class FfmBinding {
         FunctionDescriptor descriptor() {
             MemoryLayout[] layouts = new MemoryLayout[parameters.size()];
             for (int index = 0; index < layouts.length; index++) {
-                layouts[index] = FfmTypes.layout(parameters.get(index));
+                layouts[index] =
+                        isVariadicAt(index)
+                                ? promotedLayout(parameters.get(index))
+                                : FfmTypes.layout(parameters.get(index));
             }
             return returns == FfmTypes.Scalar.VOID
                     ? FunctionDescriptor.ofVoid(layouts)
@@ -168,8 +233,37 @@ final class FfmBinding {
         }
 
         /**
+         * The C default argument promotion of one variadic position: an 8- or 16-bit integer
+         * travels in an int carrier and a binary32 value in a double carrier. The logical
+         * descriptor, and with it the admitted range, is unchanged.
+         */
+        private static MemoryLayout promotedLayout(FfmTypes.Type parameter) {
+            if (parameter instanceof FfmTypes.Scalar scalar) {
+                switch (scalar) {
+                    case I8, U8, I16, U16 -> {
+                        return ValueLayout.JAVA_INT;
+                    }
+                    case F32 -> {
+                        return ValueLayout.JAVA_DOUBLE;
+                    }
+                    default -> {}
+                }
+            }
+            return FfmTypes.layout(parameter);
+        }
+
+        /** The linker options of this signature: the variadic boundary, if any. */
+        private Linker.Option[] linkerOptions() {
+            return isVariadic()
+                    ? new Linker.Option[] {Linker.Option.firstVariadicArg(firstVariadicArg)}
+                    : new Linker.Option[0];
+        }
+
+        /**
          * The physical carrier shape of {@link #descriptor()}, for example {@code I(P,I)} or
-         * {@code struct(I,padding(4),D)(struct(I,padding(4),D))}.
+         * {@code struct(I,padding(4),D)(struct(I,padding(4),D))}. A variadic signature appends
+         * {@code @} and its number of fixed C positions, so {@code I(I,I)}, {@code I(I,I)@1} and
+         * {@code I(I,I)@2} are three distinct shapes.
          */
         String physicalShape() {
             FunctionDescriptor descriptor = descriptor();
@@ -182,7 +276,11 @@ final class FfmBinding {
                 }
                 shape.append(carrier(arguments.get(index)));
             }
-            return shape.append(')').toString();
+            shape.append(')');
+            if (isVariadic()) {
+                shape.append('@').append(firstVariadicArg);
+            }
+            return shape.toString();
         }
 
         /** The recursive physical spelling of one layout, without whitespace. */
@@ -245,20 +343,21 @@ final class FfmBinding {
 
         /**
          * Whether this executable can link the signature, decided before any symbol lookup. A
-         * Native Image admits only an exactly registered physical shape. A JVM admits every
-         * scalar shape and, for a by-value group, whatever the standard linker accepts: the
-         * unbound downcall construction validates the descriptor without resolving or calling
-         * a symbol, and runs only at binding admission, never per invocation.
+         * Native Image admits only an exactly registered physical shape, variadic boundary
+         * included. A JVM admits every fixed scalar shape and, for a by-value group or a variadic
+         * signature, whatever the standard linker accepts: the unbound downcall construction
+         * validates the descriptor and options without resolving or calling a symbol, and runs
+         * only at binding admission, never per invocation.
          */
         boolean isLinkable() {
             try {
                 if (ImageInfo.inImageRuntimeCode()) {
                     return NATIVE_SHAPES.contains(physicalShape());
                 }
-                if (!hasDirectGroup()) {
+                if (!isVariadic() && !hasDirectGroup()) {
                     return true;
                 }
-                Linker.nativeLinker().downcallHandle(descriptor());
+                Linker.nativeLinker().downcallHandle(descriptor(), linkerOptions());
                 return true;
             } catch (IllegalArgumentException unsupported) {
                 return false;
@@ -302,7 +401,9 @@ final class FfmBinding {
         this.library = Objects.requireNonNull(library, "library");
         this.symbol = FfmTypes.requireIdentifier(symbol);
         this.signature = Objects.requireNonNull(signature, "signature");
-        MethodHandle downcall = linker.downcallHandle(address, signature.descriptor());
+        MethodHandle downcall =
+                linker.downcallHandle(
+                        address, signature.descriptor(), signature.linkerOptions());
         // A by-value group return adds the linker's leading SegmentAllocator parameter, which is
         // neither a Protos argument nor a C parameter; every other shape keeps its C arity.
         int count = downcall.type().parameterCount();
@@ -447,6 +548,9 @@ final class FfmBinding {
                         } else {
                             Object value = arguments.get(next++).value();
                             carriers[index] = carrier(parameter, value, call);
+                            if (signature.isVariadicAt(index)) {
+                                carriers[index] = promoted(parameter, carriers[index]);
+                            }
                             if (FfmTypes.isTextInput(parameter)
                                     || parameter instanceof FfmTypes.InputType) {
                                 regionLengths[index] =
@@ -635,6 +739,26 @@ final class FfmBinding {
                 yield copy;
             }
             default -> throw new IllegalStateException("not an argument position");
+        };
+    }
+
+    /**
+     * The promoted carrier of one variadic argument, from the carrier {@link #carrier} produced
+     * for its logical descriptor after the logical range was admitted: signed 8- and 16-bit
+     * values are sign-extended, unsigned ones zero-extended, and the already rounded binary32
+     * value is widened exactly to binary64. Every other carrier is unchanged.
+     */
+    private static Object promoted(FfmTypes.Type parameter, Object carrier) {
+        if (!(parameter instanceof FfmTypes.Scalar scalar)) {
+            return carrier;
+        }
+        return switch (scalar) {
+            case I8 -> Integer.valueOf((Byte) carrier);
+            case U8 -> Integer.valueOf((Byte) carrier & 0xFF);
+            case I16 -> Integer.valueOf((Short) carrier);
+            case U16 -> Integer.valueOf((Short) carrier & 0xFFFF);
+            case F32 -> Double.valueOf((Float) carrier);
+            default -> carrier;
         };
     }
 

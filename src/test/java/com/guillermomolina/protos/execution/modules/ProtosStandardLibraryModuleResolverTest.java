@@ -315,12 +315,14 @@ class ProtosStandardLibraryModuleResolverTest {
         ProtosActivation actor = prelude.newModuleActivation();
         ProtosObjectValue module = (ProtosObjectValue)
                 ProtosTestExecutionSupport.evaluate("import(\"std:ffi\")", actor);
-        // The exact D261-R2 public surface remains source-backed and needs no provider.
+        // The exact D261-R2 public surface, extended by D281-C with bindVariadic and
+        // bindVariadicPreserving, remains source-backed and needs no provider.
         assertEquals(
                 Set.of(
                         "void", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64",
                         "f32", "f64", "sizeT", "utf8z",
                         "opaque", "nullable", "owned", "out", "bind", "bindPreserving",
+                        "bindVariadic", "bindVariadicPreserving",
                         "release", "field", "struct", "union", "array", "pointer",
                         "borrowedPointer", "addressOf", "sizeOf", "alignOf", "offsetOf",
                         "prototype", "layoutOf", "cType", "allocate", "slice", "view",

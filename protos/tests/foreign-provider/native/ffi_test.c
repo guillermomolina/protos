@@ -22,6 +22,7 @@
  * none imitates SQLite.
  */
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -721,6 +722,252 @@ int64_t ffi_test_group_layout(int64_t query) {
     case 60: return (int64_t)sizeof(ffi_test_group_reversed);
     case 61: return (int64_t)_Alignof(ffi_test_group_reversed);
     case 62: return (int64_t)offsetof(ffi_test_group_reversed, a);
+    default: return -1;
+    }
+}
+
+/*
+ * ---- explicit variadic downcalls
+ *
+ * Genuinely variadic entry points read their tail with va_arg in the C
+ * default-promoted types. Every one counts its entries in
+ * ffi_test_variadic_calls, so a call rejected before native entry leaves the
+ * counter unchanged; the queries below never count. The registered Native
+ * shapes are I(I)@1, I(I,I)@1, D(I,D)@1, I(I,I,L,L,L)@1,
+ * I(I,L,D,L,D,L,D,L,D,L,D,L,D,P,D,P,D,D)@1, I(P,I,I)@2, I(I,P)@1,
+ * I(I,L,P)@2 and struct(L,L,L)(struct(I,padding(4),D),I,I)@2;
+ * ffi_test_variadic_unregistered is valid only as the unregistered I(I,I)@2.
+ */
+
+static int32_t ffi_test_variadic_calls;
+
+int32_t ffi_test_variadic_calls_count(void) { return ffi_test_variadic_calls; }
+
+/* Selector 0 consumes no tail value and answers 77; selector 1 answers one promoted int. */
+int32_t ffi_test_variadic_i32(int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    int32_t result = 77;
+    if (selector == 1) {
+        va_list tail;
+        va_start(tail, selector);
+        result = va_arg(tail, int);
+        va_end(tail);
+    }
+    return result;
+}
+
+/* Selector 0 consumes no tail value and answers -1.0; selector 1 answers one promoted double. */
+double ffi_test_variadic_f64(int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    double result = -1.0;
+    if (selector == 1) {
+        va_list tail;
+        va_start(tail, selector);
+        result = va_arg(tail, double);
+        va_end(tail);
+    }
+    return result;
+}
+
+static uint32_t ffi_test_variadic_u32;
+static int64_t ffi_test_variadic_i64;
+static uint64_t ffi_test_variadic_u64;
+static size_t ffi_test_variadic_size;
+
+/*
+ * Selector 1 consumes a uint32_t, an int64_t, a uint64_t and a size_t, keeps
+ * them for the queries below and answers 4; any other selector consumes
+ * nothing and answers 0.
+ */
+int32_t ffi_test_variadic_wide(int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    if (selector != 1) {
+        return 0;
+    }
+    va_list tail;
+    va_start(tail, selector);
+    ffi_test_variadic_u32 = va_arg(tail, uint32_t);
+    ffi_test_variadic_i64 = va_arg(tail, int64_t);
+    ffi_test_variadic_u64 = va_arg(tail, uint64_t);
+    ffi_test_variadic_size = va_arg(tail, size_t);
+    va_end(tail);
+    return 4;
+}
+
+/* The int64_t kept by ffi_test_variadic_wide. */
+int64_t ffi_test_variadic_wide_signed(void) { return ffi_test_variadic_i64; }
+
+/* A kept unsigned value: 0 the uint32_t, 1 the uint64_t, 2 the size_t. */
+uint64_t ffi_test_variadic_wide_unsigned(int64_t which) {
+    switch (which) {
+    case 0: return ffi_test_variadic_u32;
+    case 1: return ffi_test_variadic_u64;
+    case 2: return ffi_test_variadic_size;
+    default: return 0;
+    }
+}
+
+/*
+ * Selector 1 consumes six int64_t and nine double tail values interleaved
+ * with a typed pointer to octets and a NUL-terminated string, more values
+ * than the integer and floating-point argument registers, so the last ones
+ * travel on the stack. Tail position 2k+1 holds (k+1) * 2^40, negated for
+ * odd k, and position 2k+2 holds k + 1.5 (k = 0..5); then the pointer
+ * (first octet 42), 7.5, the UTF-8 string "variadic " plus U+00E9, 8.5
+ * and 9.5. Answers 0 when every value matches, else the 1-based tail
+ * position of the first mismatch; any other selector consumes nothing and
+ * answers -1.
+ */
+int32_t ffi_test_variadic_mixed(int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    if (selector != 1) {
+        return -1;
+    }
+    va_list tail;
+    va_start(tail, selector);
+    int32_t mismatch = 0;
+    int32_t position = 0;
+    for (int64_t index = 0; index < 6; index++) {
+        int64_t expected = (index + 1) * INT64_C(1099511627776) * (index % 2 == 0 ? 1 : -1);
+        int64_t integer = va_arg(tail, int64_t);
+        double real = va_arg(tail, double);
+        position++;
+        if (mismatch == 0 && integer != expected) {
+            mismatch = position;
+        }
+        position++;
+        if (mismatch == 0 && real != (double)index + 1.5) {
+            mismatch = position;
+        }
+    }
+    const uint8_t *octets = va_arg(tail, const uint8_t *);
+    position++;
+    if (mismatch == 0 && (octets == NULL || octets[0] != 42)) {
+        mismatch = position;
+    }
+    double seventh = va_arg(tail, double);
+    position++;
+    if (mismatch == 0 && seventh != 7.5) {
+        mismatch = position;
+    }
+    const char *text = va_arg(tail, const char *);
+    position++;
+    if (mismatch == 0 && (text == NULL || strcmp(text, "variadic \xc3\xa9") != 0)) {
+        mismatch = position;
+    }
+    double eighth = va_arg(tail, double);
+    position++;
+    if (mismatch == 0 && eighth != 8.5) {
+        mismatch = position;
+    }
+    double ninth = va_arg(tail, double);
+    position++;
+    if (mismatch == 0 && ninth != 9.5) {
+        mismatch = position;
+    }
+    va_end(tail);
+    return mismatch;
+}
+
+/*
+ * A fixed out before the boundary: consumes one promoted int, writes it plus
+ * 1000 into output and answers selector + 1.
+ */
+int32_t ffi_test_variadic_out(int32_t *output, int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    va_list tail;
+    va_start(tail, selector);
+    int32_t value = va_arg(tail, int);
+    va_end(tail);
+    *output = value + 1000;
+    return selector + 1;
+}
+
+/*
+ * One pointer tail value read according to selector: 0 a typed pointer to
+ * octets (its first octet), 1 an ffi_test_counter (its value), 2 a
+ * NUL-terminated string (its octet length); -1 for NULL, which is never
+ * dereferenced, and -2 for an unknown selector.
+ */
+int32_t ffi_test_variadic_pointer(int32_t selector, ...) {
+    ffi_test_variadic_calls++;
+    va_list tail;
+    va_start(tail, selector);
+    int32_t result = -2;
+    if (selector == 0) {
+        const uint8_t *octets = va_arg(tail, const uint8_t *);
+        result = octets == NULL ? -1 : octets[0];
+    } else if (selector == 1) {
+        const ffi_test_counter *counter = va_arg(tail, const ffi_test_counter *);
+        result = counter == NULL ? -1 : (int32_t)counter->value;
+    } else if (selector == 2) {
+        const char *text = va_arg(tail, const char *);
+        result = text == NULL ? -1 : (int32_t)strlen(text);
+    }
+    va_end(tail);
+    return result;
+}
+
+/* Four 16-bit members: the layout of a terminal window-size record. */
+typedef struct ffi_test_variadic_quad {
+    uint16_t rows;
+    uint16_t columns;
+    uint16_t width;
+    uint16_t height;
+} ffi_test_variadic_quad;
+
+_Static_assert(sizeof(ffi_test_variadic_quad) == 8, "quad size");
+_Static_assert(_Alignof(ffi_test_variadic_quad) == 2, "quad alignment");
+_Static_assert(sizeof(unsigned long) == 8, "LP64 unsigned long");
+
+/*
+ * The LP64 physical shape of ioctl, I(I,L,P)@2: one pointer tail value
+ * addressing a quad, filled with values derived from fd and request. Answers
+ * 0, or -1 for NULL, which is never dereferenced. Only the ABI is exercised.
+ */
+int32_t ffi_test_variadic_request(int32_t fd, unsigned long request, ...) {
+    ffi_test_variadic_calls++;
+    va_list tail;
+    va_start(tail, request);
+    ffi_test_variadic_quad *quad = va_arg(tail, ffi_test_variadic_quad *);
+    va_end(tail);
+    if (quad == NULL) {
+        return -1;
+    }
+    quad->rows = (uint16_t)(fd + 1);
+    quad->columns = (uint16_t)(request & 0xFFFF);
+    quad->width = 640;
+    quad->height = 65535;
+    return 0;
+}
+
+/*
+ * A fixed by-value group and a fixed int before the boundary, one promoted
+ * int tail value and a by-value group result: {a + delta, b * 2, tail}.
+ */
+ffi_test_group_large ffi_test_variadic_group(ffi_test_memory_inner value, int32_t delta, ...) {
+    ffi_test_variadic_calls++;
+    va_list tail;
+    va_start(tail, delta);
+    int32_t extra = va_arg(tail, int);
+    va_end(tail);
+    ffi_test_group_large result = {(int64_t)value.a + delta, (int64_t)(value.b * 2.0), extra};
+    return result;
+}
+
+/* Valid only as I(I,I)@2, deliberately unregistered: answers first + second, reads no tail. */
+int32_t ffi_test_variadic_unregistered(int32_t first, int32_t second, ...) {
+    ffi_test_variadic_calls++;
+    return first + second;
+}
+
+/* One numbered C fact per query about the variadic fixtures; -1 when unknown. */
+int64_t ffi_test_variadic_layout(int64_t query) {
+    switch (query) {
+    case 0: return (int64_t)sizeof(ffi_test_variadic_quad);
+    case 1: return (int64_t)_Alignof(ffi_test_variadic_quad);
+    case 2: return (int64_t)offsetof(ffi_test_variadic_quad, columns);
+    case 3: return (int64_t)offsetof(ffi_test_variadic_quad, height);
     default: return -1;
     }
 }

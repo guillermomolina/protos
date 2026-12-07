@@ -29,7 +29,12 @@ create: (descriptors, fail) => {
     isGroup: null
     isReturnDeclaration: null
     isParameterDeclaration: null
+    isVariadicParameterDeclaration: null
     isOutTarget: null
+    // The explicit scalar kinds of a variadic C position; never void.
+    variadicScalarKinds: Array("i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "sizeT",
+        "f32", "f64", "utf8z")
+    variadicScalarKinds.freeze()
 
     methods: {
         metadata: (descriptor) => {
@@ -126,6 +131,23 @@ create: (descriptors, fail) => {
             result
         }
 
+        // The explicit variadic subset: the listed scalars, typed pointers (plain or
+        // nullable) and opaque references (plain or nullable). Never void, out,
+        // owned, borrowedPointer, a by-value group, an array, a field or a private
+        // descriptor, whatever isParameterDeclaration admits for a fixed position.
+        isVariadicParameterDeclaration: (record) => {
+            result: isTypedPointer(record)
+            if(record.layoutKind == "scalar") {
+                for(kind in variadicScalarKinds) {
+                    if(record.kind == kind) { result = true }
+                }
+            }
+            if(record.layoutKind === null) {
+                result = (record.kind == "opaque") || (record.kind == "nullable")
+            }
+            result
+        }
+
         isOutTarget: (record) => {
             result: true
             if((isPointerResult(record) || isGroup(record)) == false) {
@@ -152,6 +174,7 @@ create: (descriptors, fail) => {
     isGroup = methods.isGroup
     isReturnDeclaration = methods.isReturnDeclaration
     isParameterDeclaration = methods.isParameterDeclaration
+    isVariadicParameterDeclaration = methods.isVariadicParameterDeclaration
     isOutTarget = methods.isOutTarget
 
     {
@@ -168,6 +191,7 @@ create: (descriptors, fail) => {
         isGroup: isGroup
         isReturnDeclaration: isReturnDeclaration
         isParameterDeclaration: isParameterDeclaration
+        isVariadicParameterDeclaration: isVariadicParameterDeclaration
         isOutTarget: isOutTarget
     }
 }

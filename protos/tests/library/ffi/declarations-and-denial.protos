@@ -62,7 +62,7 @@ tests: [
             "i32", "u32", "i64", "u64",
             "f32", "f64", "sizeT", "utf8z",
             "opaque", "nullable", "owned", "out",
-            "bind", "bindPreserving", "release",
+            "bind", "bindPreserving", "bindVariadic", "bindVariadicPreserving", "release",
             "field", "struct", "union", "array", "pointer",
             "borrowedPointer", "addressOf",
             "sizeOf", "alignOf", "offsetOf",
@@ -106,6 +106,42 @@ tests: [
         }
         Assertions.signals(Error, () => FFI.bind(null, 1, FFI.i32, Array()))
         Assertions.signals(Error, () => FFI.bind(null, "f", {}, Array()))
+    }),
+    Test("variadic declarations are validated without a library", () => {
+        for(bindVariadic in Array(FFI.bindVariadic, FFI.bindVariadicPreserving)) {
+            // Exactly five arguments.
+            Assertions.signals(Error, () => bindVariadic(null, "f", FFI.i32, Array(FFI.i32)))
+            Assertions.signals(Error,
+                () => bindVariadic(null, "f", FFI.i32, Array(FFI.i32), Array(), Array()))
+            Assertions.signals(Error, () => bindVariadic())
+            // Two ordinary Arrays.
+            for(parameters in Array(null, false, {}, "i32", FFI.i32)) {
+                Assertions.signals(Error,
+                    () => bindVariadic(null, "f", FFI.i32, parameters, Array()))
+                Assertions.signals(Error,
+                    () => bindVariadic(null, "f", FFI.i32, Array(FFI.i32), parameters))
+            }
+            // At least one fixed C position.
+            Assertions.signals(Error, () => bindVariadic(null, "f", FFI.i32, Array(), Array()))
+            Assertions.signals(Error,
+                () => bindVariadic(null, "f", FFI.i32, Array(), Array(FFI.i32)))
+            Assertions.signals(Error, () => bindVariadic(null, 1, FFI.i32, Array(FFI.i32), Array()))
+            Assertions.signals(Error, () => bindVariadic(null, "f", {}, Array(FFI.i32), Array()))
+            // Descriptors outside the variadic subset.
+            pointer: FFI.pointer(FFI.u8)
+            inner: FFI.struct(Array(FFI.field("a", FFI.i32)))
+            for(descriptor in Array(null, {}, FFI.void, FFI.out(FFI.i32), FFI.borrowedPointer(pointer),
+                    inner, FFI.array(FFI.u8, 4), FFI.field("a", FFI.i32))) {
+                Assertions.signals(Error,
+                    () => bindVariadic(null, "f", FFI.i32, Array(FFI.i32), Array(descriptor)))
+            }
+        }
+        // The private composition helpers are never exported.
+        for(name in Array("declareBinding", "isVariadicParameterDeclaration", "variadic",
+                "isParameterDeclaration", "publish")) {
+            Assertions.require(FFI.hasSlot(name) === false)
+        }
+        null
     }),
     Test("borrowed pointer declarations are authority free", () => {
         pointer: FFI.pointer(FFI.u8)

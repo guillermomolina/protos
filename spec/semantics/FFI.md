@@ -1,9 +1,9 @@
-# Standard Library FFI (D238-B1-SQL-R1, D261-R2)
+# Standard Library FFI (D238-B1-SQL-R1, D261-R2, D281-C)
 
 ## Scope and authority
 
 This document owns the public `std:ffi` contract, incorporating the historical
-R1 contract and its implemented D261-R2 extensions. It is a Standard Library
+R1 contract and its implemented D261-R2 and D281-C extensions. It is a Standard Library
 MODULE implemented with ordinary Protos objects and Closures over the existing
 foreign-value boundary (D188, `VALUES_AND_COLLECTIONS.md`, Foreign Values).
 It introduces no Core value family, syntax, privileged prototype, or second
@@ -116,8 +116,9 @@ Protos API.
 
 The MODULE exports exactly thirteen scalar descriptors (`void`, `i8`, `u8`,
 `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `f64`, `sizeT`, `utf8z`)
-and twenty-nine ordinary Closures (`opaque`, `nullable`, `owned`, `out`,
-`bind`, `bindPreserving`, `release`, `field`, `struct`, `union`, `array`,
+and thirty-one ordinary Closures (`opaque`, `nullable`, `owned`, `out`,
+`bind`, `bindPreserving`, `bindVariadic`, `bindVariadicPreserving`,
+`release`, `field`, `struct`, `union`, `array`,
 `pointer`, `borrowedPointer`, `addressOf`, `sizeOf`, `alignOf`, `offsetOf`,
 `prototype`, `layoutOf`, `cType`, `allocate`, `slice`, `view`,
 `assumeExtent`, `unionArm`, `readFields`, `writeFields`, `readAs`,
@@ -374,6 +375,82 @@ and additionally declares the trusted ABI assertion that the C function leaves
 earlier borrowed native regions valid (see Borrowed memory and isolation).
 Each of `bind` and `bindPreserving` answers a fresh ordinary Closure on every
 successful declaration.
+
+### Explicit variadic declarations (D281-C)
+
+`FFI.bindVariadic(library, symbol, returnDescriptor, fixedDescriptors,
+variadicDescriptors)` and `FFI.bindVariadicPreserving(library, symbol,
+returnDescriptor, fixedDescriptors, variadicDescriptors)` declare a call to a
+variadic C function with one explicit, fixed C signature. Each accepts exactly
+five arguments; a missing or additional argument is an ordinary Error. Both
+descriptor sequences must be ordinary Arrays and are shallowly copied before
+any signature or Closure is retained, so later mutations of either Array do
+not change the binding. The fixed part must contain at least one C position;
+the variadic part may be empty, and a declaration with an empty variadic part
+is still a variadic declaration. Each successful declaration answers a fresh
+ordinary Closure, exactly as `bind` does, with the same invocation, result
+publication, custody and failure semantics. The variadic types of a call are
+those declared: they are never inferred from the values supplied at
+invocation, and one Closure always performs the same C call shape. `bind` and
+`bindPreserving` keep their contract unchanged: they declare only fixed C
+signatures.
+
+The return and the fixed part admit exactly what `bind` admits, including
+by-value struct and union positions and `out` positions. The variadic part
+admits only `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `sizeT`,
+`f32`, `f64`, `utf8z`, typed pointers, nullable typed pointers, opaque
+descriptors and nullable opaque descriptors. It excludes `void`, `out`
+positions, owned and borrowed typed pointer declarations, struct, union and
+fixed array layouts, fields, objects that are not registered descriptors, and
+every private provider descriptor. The complete public declaration, both parts
+included, is validated before any provider signature is composed.
+
+The variadic boundary is a C position: it is the number of fixed C positions,
+and every fixed `out` position counts toward it. Closure arity is independent
+of the boundary: as for `bind`, every non-`out` position, fixed or variadic,
+consumes exactly one Closure argument in order, and an `out` position consumes
+none. The leading result allocator a native backend may add for a by-value
+group return is not a C position and never moves the boundary.
+
+Every argument is admitted against its original declared descriptor before any
+promotion: exact Integer ranges, Float-only floating-point positions, no
+Integer/Float coercion in either direction, strict UTF-8 without interior NUL,
+nullability, pointee identity, resource type, library, session, generation and
+liveness. An admitted variadic argument then undergoes the C default argument
+promotion: `i8` and `i16` are sign-extended to a C `int`, `u8` and `u16` are
+zero-extended to a C `int` (so `u16` 65535 reaches C as 65535, never -1), and
+`f32` is rounded once to IEEE binary32 exactly as a fixed `f32` position
+rounds it (round to nearest even, signed zero, subnormals, overflow to
+infinity, infinities and NaN preserved) and then widened exactly to binary64.
+Every other admitted descriptor keeps its carrier. Promotion never changes the
+declared descriptor or its admitted range, and fixed positions are never
+promoted.
+
+A declaration's logical identity comprises its authorized library and session,
+symbol, return, fixed and variadic descriptors, boundary and borrow policy; its physical identity is the
+promoted carrier shape together with the boundary. Distinct logical
+descriptors with one promoted carrier share a physical shape and keep their own
+admission. A fixed signature and a variadic signature with identical carriers,
+or two variadic signatures with different boundaries, are distinct physical
+shapes; none is admitted through another.
+
+`FFI.bindVariadicPreserving` additionally carries the trusted preserving
+assertion of `bindPreserving`: its validated calls leave earlier borrowed
+native regions and borrowed pointer capabilities valid. Validated calls of a
+`FFI.bindVariadic` binding advance the borrow epoch before native entry like
+any other non-preserving call. A call rejected before native entry, including
+by a variadic admission rule, enters no C code, changes no native region and
+does not advance the borrow epoch. Declaration and invocation refusals are
+ordinary Errors before native entry; failures of an entered foreign operation
+remain `ForeignError` values, exactly as for `bind`.
+
+Declaring the C signature correctly, including the fixed parameters, the
+boundary and the type the C function reads for each variadic position,
+remains the responsibility of trusted code: a wrong variadic declaration can
+corrupt memory or terminate the process like any other wrong ABI declaration.
+A pointer passed in a variadic position has exactly the guarantees of a fixed
+pointer position; Protos does not infer which memory a C function reads or
+writes through it.
 
 The result is a new ordinary Closure capturing the native binding and private
 adaptation metadata. Repeated declarations may reuse a provider's cached native
@@ -720,13 +797,17 @@ owned C resources, and nothing reopens the session.
 
 In a Native Image executable, a declaration is admitted only when the exact
 physical carrier shape of its signature (return and parameter carriers,
-including address carriers for outputs and the complete recursive physical
-structure of every by-value struct or union) belongs to the finite set
-registered for that image. A valid declaration of any other shape is refused
+including address carriers for outputs, the complete recursive physical
+structure of every by-value struct or union and, for a variadic declaration,
+its promoted variadic carriers and exact variadic boundary) belongs to the
+finite set registered for that image. A variadic shape is registered with its
+boundary; it is never admitted because the fixed shape, or a variadic shape
+with another boundary, of identical carriers is registered. A valid declaration of any other shape is refused
 with an ordinary Error before symbol lookup, before linking and before native
 entry; no fallback shape, coercion or alternative calling route is attempted.
-A JVM admits every valid scalar declaration and every by-value group
-declaration that its native linker supports; a group signature the linker
+A JVM admits every valid fixed scalar declaration and every by-value group or
+variadic declaration that its native linker supports, validated with the
+exact descriptor and boundary before symbol lookup; a signature the linker
 rejects is refused the same way. Signed and unsigned descriptors of one width
 share a registered shape, as do separately declared layouts of identical
 physical structure. A registered shape grants no library authorization: host
@@ -1000,6 +1081,7 @@ independent of subsequent native mutations.
 A binding declared by `FFI.bindPreserving` carries this preserving assertion:
 its validated calls do not advance the borrow epoch, so they leave earlier
 borrowed regions valid; a binding declared by `FFI.bind` does advance it.
+`FFI.bindVariadicPreserving` and `FFI.bindVariadic` follow the same rule.
 The public API defines no `FFI.borrowed`, `FFI.preserving`, `FFI.copy`, or
 equivalent memory-reading method. Consequently neither `bind` nor
 `bindPreserving` accepts the private borrowed-memory descriptor, and neither
@@ -1043,7 +1125,11 @@ not make an otherwise forbidden transfer valid.
 
 The current API excludes Integer-to-pointer conversion, arbitrary pointer
 arithmetic (bounded byte slices excepted), direct C array-by-value invocation,
-packed layouts, bitfields, flexible array members, variadic ABI, `long double`,
+packed layouts, bitfields, flexible array members, `long double`,
+variadic calls outside the explicit D281-C subset (by-value struct, union or
+array variadic arguments, `out` or owned variadic positions, `va_list` as a
+public API, and variadic types inferred from invocation values), variadic
+ABIs other than the supported Linux x86-64 LP64 profile,
 native callbacks and upcalls (including retained callbacks and function-pointer
 upcalls), ingress from C threads, C++ class ABI, and a mandatory binding generator.
 It excludes library paths supplied by Protos programs; absolute targets explicitly

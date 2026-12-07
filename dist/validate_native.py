@@ -534,6 +534,11 @@ FFM_GROUPS_MARKER = "FFM-GROUPS-PASS"
 # A valid by-value group shape that is not registered: refused with the
 # ordinary Error before symbol lookup, linking or C entry.
 FFM_UNREGISTERED_GROUP_MARKER = "FFM-UNREGISTERED-GROUP-NATIVE-PASS"
+# Explicit variadic calls whose boundaries and physical shapes are all registered.
+FFM_VARIADIC_MARKER = "FFM-VARIADIC-PASS"
+# A valid variadic boundary that is not registered: refused with the ordinary
+# Error before symbol lookup, linking or C entry.
+FFM_UNREGISTERED_VARIADIC_MARKER = "FFM-UNREGISTERED-VARIADIC-NATIVE-PASS"
 # f32(f32, f32), physical shape F(F,F): a valid C signature that is not
 # registered for the image. It must be refused before linking with exactly an
 # ordinary Error (parent Error, the convention of ffm-public-api.protos), never
@@ -865,6 +870,30 @@ def validate_native_ffm(
         cwd=cwd,
         env=env,
         expected_stdout=FFM_UNREGISTERED_GROUP_MARKER,
+        exact_stdout=True,
+    )
+    # Explicit variadic calls: promotions, registers and stack, fixed outs and
+    # groups, pointers and the borrow epoch; every boundary is registered.
+    run_ffm_case(
+        "FFM_VARIADIC",
+        [str(launcher), *fixture_grants, str(FFM_CASES / "ffm-variadic.protos")],
+        cwd=cwd,
+        env=env,
+        expected_stdout=FFM_VARIADIC_MARKER,
+        exact_stdout=True,
+    )
+    # The unregistered I(I,I)@2 boundary: an ordinary refusal, never a
+    # ForeignError or a C entry.
+    run_ffm_case(
+        "FFM_UNREGISTERED_VARIADIC_BOUNDARY",
+        [
+            str(launcher),
+            *fixture_grants,
+            str(FFM_CASES / "ffm-variadic-unregistered-native.protos"),
+        ],
+        cwd=cwd,
+        env=env,
+        expected_stdout=FFM_UNREGISTERED_VARIADIC_MARKER,
         exact_stdout=True,
     )
     run_ffm_case(

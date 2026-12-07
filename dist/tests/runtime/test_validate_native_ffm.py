@@ -387,6 +387,49 @@ class UnregisteredGroupSignatureTest(unittest.TestCase):
         self.assertIn("calls() == before", text)
 
 
+class VariadicProgramTest(unittest.TestCase):
+    MARKER = validate_native.FFM_VARIADIC_MARKER
+    REFUSAL = validate_native.FFM_UNREGISTERED_VARIADIC_MARKER
+
+    def verdict(self, marker: str, returncode: int, stdout: str, stderr: str) -> str:
+        return classify_ffm_case(returncode, stdout, stderr, expected_status=0,
+                                 expected_stdout=marker, exact_stdout=True)[0]
+
+    def test_native_programs_exist_and_emit_one_unique_marker(self) -> None:
+        markers = {
+            "ffm-variadic.protos": self.MARKER,
+            "ffm-variadic-unregistered-native.protos": self.REFUSAL,
+        }
+        self.assertNotEqual(*markers.values())
+        for name, marker in markers.items():
+            text = (validate_native.FFM_CASES / name).read_text(encoding="utf-8")
+            self.assertEqual(1, text.count('print("' + marker + '")'), name)
+            self.assertEqual(1, text.count("print("), name)
+            self.assertIn('import("ffi:first")', text, name)
+
+    def test_success_needs_its_own_exact_marker(self) -> None:
+        for marker, other in ((self.MARKER, self.REFUSAL), (self.REFUSAL, self.MARKER)):
+            with self.subTest(marker=marker):
+                self.assertEqual("PASS", self.verdict(marker, 0, marker + "\n", ""))
+                self.assertEqual("FAIL", self.verdict(marker, 0, "", ""))
+                self.assertEqual("FAIL", self.verdict(marker, 0, other + "\n", ""))
+                self.assertEqual("FAIL", self.verdict(marker, 1, marker + "\n", ""))
+                self.assertEqual(
+                    "FAIL", self.verdict(marker, 0, marker + "\n" + marker + "\n", ""))
+                self.assertEqual(
+                    "FAIL",
+                    self.verdict(marker, 0, marker + "\n",
+                                 "MissingForeignRegistrationError: I(I,I)@2"))
+
+    def test_refusal_requires_an_exact_ordinary_error_before_lookup(self) -> None:
+        text = (validate_native.FFM_CASES / "ffm-variadic-unregistered-native.protos").read_text(
+            encoding="utf-8")
+        self.assertIn("error.parent() === Error", text)
+        self.assertIn("(error.parent() === ForeignError) == false", text)
+        self.assertIn("ffi_test_variadic_no_such_symbol", text)
+        self.assertIn("calls() == before", text)
+
+
 class IntegratedMarkersTest(unittest.TestCase):
     def test_new_markers_require_clean_exact_success(self) -> None:
         for marker in (validate_native.FFM_NATIVE_MEMORY_NO_LIBRARY_MARKER,
