@@ -78,7 +78,8 @@ abstract class ProtosCallTernaryMethodNode extends Node {
                     "isSingleContext()",
                     "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)",
                     "callable == cachedCallable",
-                    "cachedTarget != null"
+                    "cachedTarget != null",
+                    "phaseAdmissible(cachedCallee)"
             },
             assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
             excludeForUncached = true,
@@ -250,6 +251,11 @@ abstract class ProtosCallTernaryMethodNode extends Node {
     }
 
     // Admission-time guard, independent of the generated cache node.
+    @NonIdempotent
+    static boolean phaseAdmissible(ProtosBytecodeRootNode callee) {
+        return ProtosFunctionCallDispatchers.phaseAdmissible(callee);
+    }
+
     @Idempotent
     static boolean isSingleContext() {
         return ProtosFunctionCallDispatchers.isSingleContext();

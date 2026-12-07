@@ -363,6 +363,8 @@ final class ProtosI115UnaryPICConvergenceTest {
     @Test
     void shapeAdmittedCallSiteStaysDirectThenFollowsLocalCallChanges() throws Exception {
         withCore(module -> {
+            assertTrue(ProtosFunctionCallDispatchers.isSingleContext(),
+                    "the identity tier fixture uses an implicit single-Context Engine");
             evaluate("""
                     make: () => { (value) => { value } }
                     callOne: (f, value) => { f(value) }
@@ -377,6 +379,10 @@ final class ProtosI115UnaryPICConvergenceTest {
             }
             assertSame(target, closure("target\n", module), "the warmed Closure keeps its identity");
             assertUnaryInstruction(rootOf("callOne\n", module), "c.CallUnaryMethod$CallCachedClosure");
+            assertTrue(ProtosI115BDeferredCallerTest.siteTargets(rootOf("callOne\n", module))
+                    .stream().anyMatch(call -> call == ProtosClosureCallPreparation.functionCallTarget(
+                            target, ProtosLanguageContext.current())),
+                    "the cached identity site contains a direct call to the actual Closure target");
 
             for (int round = 0; round < 2; round++) {
                 evaluate("target.call: (value) => { 100 + value }\n", "shape-admission-install.protos", module);
@@ -911,7 +917,7 @@ final class ProtosI115UnaryPICConvergenceTest {
 
             // A Closure that starts requiring a Context-local projection
             // invalidates its entry instead of running the old target.
-            closure("projected\n", module).requireContextLocalExecutionProjectionForRuntime();
+            closure("projected\n", module).detachExecutionPlanForGlobalPublicationForRuntime();
             for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
                 assertInteger(7, evaluate("callOne(projected, 7)\n", "i115-pic-projected.protos", module));
             }
@@ -947,19 +953,19 @@ final class ProtosI115UnaryPICConvergenceTest {
     /**
      * A Closure created in one Polyglot Context is invoked through the unary
      * call site of another, both with separate Engines and with a shared
-     * Engine. The receiving Context runs its own projection: the template's
-     * CallTarget of the originating Context is never reused.
+     * Engine. Separate Engines require a destination-language projection; compatible Contexts
+     * of one Engine reuse their language-owned executable.
      */
     @Test
     void foreignContextClosureIsCalledThroughTheEnteredContextProjection() throws Exception {
         try (Harness origin = new Harness(null);
                 Harness receiver = new Harness(null)) {
-            assertForeignUnaryCall(origin, receiver);
+            assertForeignUnaryCall(origin, receiver, false);
         }
         try (Engine engine = Engine.create();
                 Harness origin = new Harness(engine);
                 Harness receiver = new Harness(engine)) {
-            assertForeignUnaryCall(origin, receiver);
+            assertForeignUnaryCall(origin, receiver, true);
         }
     }
 
@@ -1324,6 +1330,201 @@ final class ProtosI115UnaryPICConvergenceTest {
         });
     }
 
+    /** The shared-target, published-template and saturated paths use one physical unary site.
+     * Instruction inspection identifies the cached operation, but cannot distinguish every
+     * generated FunctionCachedCallNode specialization; results alone do not claim a tier hit. */
+    @Test
+    void compatibleContextsKeepCurrentInvocationAcrossTargetTemplateAndMegamorphicDispatch()
+            throws Exception {
+        Source source = Source.newBuilder(ProtosLanguage.ID, """
+                makeOffset: (seed) => { (value) => { targetProbe(); value + seed } }
+                target: makeOffset(captured)
+                plain: () => { armProbe(); 7 }
+                callWith: (f, g) => { f(g()) }
+                published: subject.match
+                owned: () => { callWith(target, plain) }
+                home: (seed) => {
+                    returning: (value) => {
+                        homeProbe()
+                        [value].each((x) => { ^(x + seed) })
+                        0
+                    }
+                    callWith(returning, plain)
+                    0
+                }
+                0
+                """, "compatible-unary-transitions.protos").build();
+        try (Engine engine = Engine.create(); Harness first = new Harness(engine); Harness second = new Harness(engine)) {
+            Harness[] contexts = {first, second};
+            ProtosClosureValue[] targets = new ProtosClosureValue[2];
+            ProtosClosureValue[] published = new ProtosClosureValue[2];
+            ProtosBytecodeRootNode[] sites = new ProtosBytecodeRootNode[2];
+            ProtosClosureExecutionPlan[] projections = new ProtosClosureExecutionPlan[2];
+            int[] arguments = new int[2];
+            int[] observations = new int[2];
+            ProtosTask[] expectedTask = new ProtosTask[2];
+            Object[] returnHomes = new Object[2];
+            for (int installation = 0; installation < 2; installation++) {
+                int index = installation;
+                contexts[index].run(() -> {
+                    ProtosActivation module = contexts[index].module();
+                    module.context().createLocalSlot("captured", 100L * (index + 1));
+                    module.context().createLocalSlot("armProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        assertSame(expectedTask[index], activation.task().orElse(null));
+                        arguments[index]++;
+                        return ProtosNullValue.INSTANCE;
+                    }));
+                    module.context().createLocalSlot("targetProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        Boolean seen = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
+                            if (frame.getCallTarget() == targets[index].executionPlan().orElseThrow()
+                                    .bytecodeActivationTargetForComposition()) {
+                                var current = ProtosFrameArguments.activation(frame.getFrame(
+                                        com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY));
+                                assertSame(targets[index], current.invokedClosureOrNullForRuntime());
+                                assertSame(targets[index].capturedReceiver(), current.receiver());
+                                assertSame(expectedTask[index], current.task().orElse(null));
+                                return Boolean.TRUE;
+                            }
+                            return null;
+                        });
+                        assertEquals(Boolean.TRUE, seen, "the actual current source invocation is observed");
+                        return ProtosNullValue.INSTANCE;
+                    }));
+                    module.context().createLocalSlot("homeProbe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        var home = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
+                            if (((RootCallTarget) frame.getCallTarget()).getRootNode() instanceof ProtosBytecodeRootNode root
+                                    && root.isSemanticActivationRoot()) {
+                                var current = ProtosFrameArguments.activation(frame.getFrame(
+                                        com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY));
+                                var invoked = current.invokedClosureOrNullForRuntime();
+                                assertNotNull(invoked);
+                                assertSame(invoked.capturedReturnHomeOrNullForRuntime(), current.returnHome().orElseThrow());
+                                return current.returnHome().orElseThrow();
+                            }
+                            return null;
+                        });
+                        assertNotNull(home);
+                        returnHomes[index] = home;
+                        return ProtosNullValue.INSTANCE;
+                    }));
+                    var prototype = new com.guillermomolina.protos.runtime.ProtosObjectValue(
+                            com.guillermomolina.protos.runtime.ProtosObjectValue.rootObject());
+                    var subject = new com.guillermomolina.protos.runtime.ProtosObjectValue(prototype);
+                    prototype.createLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        assertSame(subject, activation.receiver());
+                        assertSame(prototype, activation.methodHome().orElseThrow());
+                        assertEquals(List.of(7L), supplied);
+                        var owner = ProtosLanguageContext.current();
+                        int before = owner.projectedBytecodeExecutionPlanCountForTesting();
+                        projections[index] = owner.languageForTesting().executionPlanForTemplate(
+                                published[index].executionTemplateOrNullForRuntime());
+                        assertEquals(before, owner.projectedBytecodeExecutionPlanCountForTesting(),
+                                "the source invocation already resolved Object.match before equality ran");
+                        // Inspect the actual published Object.match invocation, independently
+                        // of the equality method's own receiver and home.
+                        Boolean seen = com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(frame -> {
+                            if (projections[index] != null && frame.getCallTarget() ==
+                                    projections[index].bytecodeActivationTargetForComposition()) {
+                                var caller = ProtosFrameArguments.activation(frame.getFrame(
+                                        com.oracle.truffle.api.frame.FrameInstance.FrameAccess.READ_ONLY));
+                                assertSame(subject, caller.receiver());
+                                assertSame(com.guillermomolina.protos.runtime.ProtosObjectValue.rootObject(),
+                                        caller.methodHome().orElseThrow());
+                                return Boolean.TRUE;
+                            }
+                            return null;
+                        });
+                        assertEquals(Boolean.TRUE, seen);
+                        observations[index]++;
+                        return 900L + index;
+                    }));
+                    module.context().createLocalSlot("subject", subject);
+                    var owner = ProtosLanguageContext.current();
+                    owner.compileAdmittedSource(source).call(module);
+                    targets[index] = closure("target\n", module);
+                    published[index] = closure("published\n", module);
+                    assertEquals(null, published[index].preparedExecutionPlanOrNullForRuntime());
+                    assertTrue(published[index].isPublishedWithoutPhysicalPlanForRuntime());
+                    sites[index] = rootOf("callWith\n", module);
+                    sites[index].getBytecodeNode().setUncachedThreshold(0);
+                });
+            }
+            assertNotSame(targets[0], targets[1]);
+            assertNotSame(targets[0].capturedReceiver(), targets[1].capturedReceiver());
+            assertNotSame(targets[0].capturedCellsForRuntime()[0], targets[1].capturedCellsForRuntime()[0]);
+            assertSame(targets[0].executionPlan().orElseThrow().bytecodeActivationTargetForComposition(),
+                    targets[1].executionPlan().orElseThrow().bytecodeActivationTargetForComposition());
+            assertSame(sites[0], sites[1]);
+            for (int round = 0; round < 4; round++) {
+                for (int installation = 0; installation < 2; installation++) {
+                    int index = installation;
+                    contexts[index].run(() -> {
+                        ProtosActivation module = contexts[index].module();
+                        int before = arguments[index];
+                        assertInteger(107L + 100L * index, evaluate("callWith(target, plain)", "shared-target.protos", module));
+                        assertInteger(900L + index, evaluate("callWith(published, plain)", "shared-template.protos", module));
+                        assertEquals(before + 2, arguments[index]);
+                        var owner = ProtosLanguageContext.current();
+                        int count = owner.projectedBytecodeExecutionPlanCountForTesting();
+                        assertSame(projections[index], owner.languageForTesting().executionPlanForTemplate(
+                                published[index].executionTemplateOrNullForRuntime()));
+                        assertEquals(count, owner.projectedBytecodeExecutionPlanCountForTesting());
+                        assertEquals(null, published[index].preparedExecutionPlanOrNullForRuntime());
+                    });
+                }
+            }
+            java.util.Set<CallTarget> distinct = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            assertNotNull(projections[0]);
+            assertSame(projections[0], projections[1]);
+            assertEquals(com.oracle.truffle.api.bytecode.BytecodeTier.CACHED, sites[0].getBytecodeNode().getTier());
+            // This site has seen both prepared Closures and published inert templates.
+            assertUnaryInstruction(sites[0],
+                    "c.CallUnaryMethod$CallCachedClosure#CallPreparedTarget#CallSourceMegamorphic#Call");
+            first.run(() -> {
+                ProtosActivation module = first.module();
+                for (int i = 0; i < PAST_CACHE_LIMITS; i++) {
+                    ProtosClosureValue closure = closure("(value) => { value + " + (300 + i) + " }", module);
+                    distinct.add(closure.executionPlan().orElseThrow().bytecodeActivationTargetForComposition());
+                    module.context().createLocalSlot("distinct" + i, closure);
+                    int before = arguments[0];
+                    assertInteger(307L + i, evaluate("callWith(distinct" + i + ", plain)", "distinct-target.protos", module));
+                    assertEquals(before + 1, arguments[0]);
+                }
+            });
+            assertEquals(PAST_CACHE_LIMITS, distinct.size(), "different executable targets exceed the PIC limit");
+            for (int installation = 0; installation < 2; installation++) {
+                int index = installation;
+                contexts[index].run(() -> {
+                    ProtosActivation module = contexts[index].module();
+                    int before = arguments[index];
+                    assertInteger(107L + 100L * index, evaluate("callWith(target, plain)", "shared-after-saturation.protos", module));
+                    assertInteger(37L + index, evaluate("home(" + (30 + index) + ")", "shared-return-home.protos", module));
+                    assertEquals(before + 2, arguments[index]);
+                    ProtosClosureValue owned = closure("owned", module);
+                    ProtosTask task = module.executionDomain().createTask(null, current ->
+                            ProtosBytecodeTaskExecution.executeRequest(current,
+                                    ProtosCallRequest.taskEntry(owned, current, new Object[0], module)));
+                    expectedTask[index] = task;
+                    assertTrue(module.executionDomain().dispatchOne());
+                    assertEquals(ProtosTask.State.COMPLETED, task.state());
+                    assertInteger(107L + 100L * index, task.result().orElseThrow());
+                    expectedTask[index] = null;
+                    assertEquals(before + 3, arguments[index]);
+                    targets[index].createLocalSlot("call", closure("(value) => { value + 1000 }", module));
+                    assertInteger(1007L, evaluate("callWith(target, plain)", "shared-dynamic-call.protos", module));
+                    targets[index].removeLocalSlot("call");
+                    assertInteger(107L + 100L * index, evaluate("callWith(target, plain)", "shared-restored-call.protos", module));
+                    assertEquals(before + 5, arguments[index]);
+                    assertSame(targets[index], closure("target", module));
+                });
+            }
+            assertEquals(4, observations[0]);
+            assertEquals(4, observations[1]);
+            assertNotNull(returnHomes[0]);
+            assertNotSame(returnHomes[0], returnHomes[1]);
+        }
+    }
+
     /**
      * I115: recursive Fibonacci returns the same result before and after a
      * call site sees distinct Closures sharing one definition and target.
@@ -1437,7 +1638,7 @@ final class ProtosI115UnaryPICConvergenceTest {
         return root;
     }
 
-    private static void assertForeignUnaryCall(Harness origin, Harness receiver)
+    private static void assertForeignUnaryCall(Harness origin, Harness receiver, boolean sharesLanguage)
             throws Exception {
         ProtosClosureValue foreign = origin.call(() -> closure(
                 "(value) => { value + 1 }\n", origin.module()));
@@ -1465,14 +1666,24 @@ final class ProtosI115UnaryPICConvergenceTest {
             ProtosClosureExecutionPlan projected =
                     context.bytecodeExecutionPlanForDefinition(foreign.definition(), template);
             assertNotNull(projected);
-            assertNotSame(template, projected);
+            assertEquals(sharesLanguage, template.languageForRuntime() == context.languageForRuntime());
+            if (sharesLanguage) {
+                assertSame(template, projected);
+                assertSame(foreignTarget, projected.bytecodeActivationTargetForComposition());
+            } else {
+                assertNotSame(template, projected);
+                assertNotSame(foreignTarget, projected.bytecodeActivationTargetForComposition());
+            }
             assertSame(context.languageForRuntime(), projected.language().orElseThrow());
-            assertNotSame(foreignTarget, projected.bytecodeActivationTargetForComposition());
             ProtosBytecodeRootNode callOne = rootOf("callOne\n", module);
             assertSharedUnaryCallRoot(callOne, 1);
             ProtosBytecodeRootNode projectedRoot = projected.bytecodeActivationRootForTesting();
-            assertNotSame(foreignTarget.getRootNode(), projectedRoot,
-                    "the projection owns its own root in the entered Context");
+            if (sharesLanguage) {
+                assertSame(foreignTarget.getRootNode(), projectedRoot);
+            } else {
+                assertNotSame(foreignTarget.getRootNode(), projectedRoot,
+                        "the projection owns its root in the destination language");
+            }
             assertTrue(projectedRoot.getBytecodeNode().getInstructionsAsList().stream()
                             .map(Instruction::getName)
                             .anyMatch(name -> isInstruction(name, "c.NumberAdd")),

@@ -627,6 +627,11 @@ final class ProtosFunctionCallDispatchers {
     @GenerateUncached
     abstract static class FunctionCachedCallNode extends Node {
 
+        @NonIdempotent
+        static boolean phaseAdmissible(ProtosBytecodeRootNode callee) {
+            return ProtosFunctionCallDispatchers.phaseAdmissible(callee);
+        }
+
         abstract Object execute(
                 VirtualFrame frame,
                 Node inliningTarget,
@@ -637,16 +642,21 @@ final class ProtosFunctionCallDispatchers {
                 ProtosBytecodeRootNode root,
                 ProtosLanguageContext enteredContext);
 
+        /*
+         * Closure identity is a valid key only in single-context mode: a multi-context root is
+         * shared by compatible Contexts, whose Closures and captures must never be retained by
+         * it. The weak Closure reference and the code-stability assumption remain.
+         */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure == cachedClosure",
                     "methodInvocation == cachedMethodInvocation",
-                    "enteredContext == cachedContext",
-                    "cachedTarget != null"
+                    "cachedTarget != null",
+                    "phaseAdmissible(cachedCallee)"
                 },
                 assumptions = {
                     "cachedClosure.codeStableAssumptionForRuntime()",
-                    "cachedClosure.contextProjectionStabilityForRuntime()",
                     "cachedCallee.callerNeedsStability()"
                 },
                 limit = "3")
@@ -663,8 +673,6 @@ final class ProtosFunctionCallDispatchers {
                 @Cached(value = "closure", weak = true)
                         ProtosClosureValue cachedClosure,
                 @Cached("methodInvocation") boolean cachedMethodInvocation,
-                @Cached(value = "enteredContext", weak = true)
-                        ProtosLanguageContext cachedContext,
                 @Cached("functionCallTarget(cachedClosure, enteredContext)")
                         RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
@@ -698,26 +706,25 @@ final class ProtosFunctionCallDispatchers {
         }
 
         /*
-         * Once the closure-identity PIC saturates, different Closure values
-         * may still share a prepared executable target. Cache that target,
-         * never the Closure (and therefore never its lexical captures).
+         * Once the closure-identity PIC saturates (and always in multi-context mode), different
+         * Closure values and compatible Contexts may share one effective executable target.
+         * Cache that target, never the Closure, its captures or the Context.
          *
-         * A deferred plan or Context-local projection must go through the
-         * general resolver; a plan from another language/Context must not be
-         * entered by this direct node. No rematerialization runs in a guard.
+         * The effective target belongs to the current language: only a same-language prepared
+         * plan of an admissible phase is read here, directly from the actual plan. A foreign or
+         * published-template plan takes the template-keyed tier, so a foreign target never enters
+         * this direct node. A deferred plan takes the general resolver; no rematerialization
+         * runs in a guard.
          *
-         * Closures sharing this target may capture different homes and
-         * arrive in either invocation role, so no ReturnHome mode is cached
-         * here; the general invocation selects the home per call.
+         * Closures sharing this target may capture different homes and arrive in either
+         * invocation role, so no ReturnHome mode is cached here; the general invocation selects
+         * the home per call from the actual Closure and B5 arguments.
          */
         @Specialization(
                 guards = {
-                    "currentPlan != null",
-                    "enteredContext == cachedContext",
-                    "!closure.requiresContextLocalExecutionProjectionForRuntime()",
-                    "samePreparedPlanLanguage(currentPlan, enteredContext)",
-                    "cachedTarget != null",
-                    "currentPlan.bytecodeActivationTargetForComposition() == cachedTarget"
+                    "effectiveTarget != null",
+                    "effectiveTarget == cachedTarget",
+                    "phaseAdmissible(cachedCallee)"
                 },
                 assumptions = "cachedCallee.callerNeedsStability()",
                 limit = "3",
@@ -731,12 +738,9 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosBytecodeRootNode root,
                 ProtosLanguageContext enteredContext,
-                @Bind("closure.preparedExecutionPlanOrNullForRuntime()")
-                        ProtosClosureExecutionPlan currentPlan,
-                @Cached(value = "enteredContext", weak = true)
-                        ProtosLanguageContext cachedContext,
-                @Cached("currentPlan.bytecodeActivationTargetForComposition()")
-                        RootCallTarget cachedTarget,
+                @Bind("effectiveTargetForAdmissionOrNull(closure, enteredContext)")
+                        RootCallTarget effectiveTarget,
+                @Cached("effectiveTarget") RootCallTarget cachedTarget,
                 @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
                 @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
                         ProtosBytecodeRootNode cachedCallee,
@@ -748,8 +752,62 @@ final class ProtosFunctionCallDispatchers {
                     cachedCallee, closure, arguments, callerReference);
         }
 
-        /* Last resort: different effective targets beyond the secondary PIC. */
-        @Specialization(replaces = {"callFunctionCached", "callFunctionCachedCt"})
+        /*
+         * A published template or a foreign/inadmissible prepared plan: keyed by the immutable
+         * template identity and the owning language, so a hit enters the cached projection with
+         * no language-cache lookup. Initialization resolves it through the language cache. The
+         * Closure, its captures, a foreign plan and the Context are never cached.
+         */
+        @Specialization(
+                guards = {
+                    "template != null",
+                    "template == cachedTemplate",
+                    "enteredContext.languageForRuntime() == cachedLanguage",
+                    "cachedTarget != null",
+                    "phaseAdmissible(cachedCallee)"
+                },
+                assumptions = "cachedCallee.callerNeedsStability()",
+                limit = "3",
+                replaces = "callFunctionCached")
+        static Object callFunctionCachedTemplate(
+                VirtualFrame frame,
+                Node inliningTarget,
+                boolean terminal,
+                ProtosClosureValue closure,
+                Object[] arguments,
+                Object callerReference,
+                ProtosBytecodeRootNode root,
+                ProtosLanguageContext enteredContext,
+                @Bind("projectionTemplateOrNull(closure, enteredContext)")
+                        ProtosClosureExecutionPlan.Template template,
+                @Cached("template") ProtosClosureExecutionPlan.Template cachedTemplate,
+                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
+                @Cached("templateTarget(cachedTemplate, cachedLanguage)") RootCallTarget cachedTarget,
+                @Cached("createDirectCallNodeOrNull(cachedTarget)") DirectCallNode callNode,
+                @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)
+                        ProtosBytecodeRootNode cachedCallee,
+                @Exclusive @Cached FunctionDirectInvokeNode invoke,
+                @Exclusive @Cached PrepareInvocationTaskNode prepareTask,
+                @Exclusive @Cached InlinedConditionProfile suspensionPresence) {
+            return invokeSharedTarget(
+                    frame, inliningTarget, prepareTask, suspensionPresence, invoke, callNode,
+                    cachedCallee, closure, arguments, callerReference);
+        }
+
+        static ProtosClosureExecutionPlan.Template projectionTemplateOrNull(
+                ProtosClosureValue closure, ProtosLanguageContext enteredContext) {
+            return ProtosClosureCallPreparation.projectionTemplateOrNull(
+                    closure, enteredContext.languageForRuntime());
+        }
+
+        static RootCallTarget templateTarget(
+                ProtosClosureExecutionPlan.Template template, ProtosLanguage language) {
+            return ProtosClosureCallPreparation.templateTarget(template, language);
+        }
+
+        /* Last resort: different effective targets beyond the secondary PICs. */
+        @Specialization(
+                replaces = {"callFunctionCached", "callFunctionCachedCt", "callFunctionCachedTemplate"})
         @Megamorphic
         @InliningCutoff
         static Object callFunctionMegamorphic(
@@ -774,13 +832,16 @@ final class ProtosFunctionCallDispatchers {
                     closure, arguments, callerReference);
         }
 
-        static boolean samePreparedPlanLanguage(
-                ProtosClosureExecutionPlan plan,
-                ProtosLanguageContext context) {
-            return plan != null
-                    && context != null
-                    && plan.language().orElse(null)
-                            == context.languageForRuntime();
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static RootCallTarget effectiveTargetForAdmissionOrNull(
+                ProtosClosureValue closure,
+                ProtosLanguageContext enteredContext) {
+            return ProtosClosureCallPreparation.effectiveTargetForAdmissionOrNull(
+                    closure, enteredContext.languageForRuntime());
         }
 
         static RootCallTarget functionCallTarget(
@@ -822,10 +883,14 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosLanguageContext enteredContext);
 
+        /*
+         * Keyed by the shared wrapper kind, never by a native body or Context: the wrapper reads
+         * the actual body of the invocation's current Closure on every call.
+         */
         @Specialization(
                 guards = {
-                    "nativeBody(closure) == cachedBody",
-                    "enteredContext == cachedContext"
+                    "builtinKind(closure) == cachedKind",
+                    "enteredContext.languageForRuntime() == cachedLanguage"
                 },
                 limit = "3")
         static Object callBuiltinCached(
@@ -836,9 +901,10 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached("nativeBody(closure)") ProtosNativeClosureBody cachedBody,
-                @Cached("enteredContext") ProtosLanguageContext cachedContext,
-                @Cached("create(builtinCallTarget(cachedBody, enteredContext))")
+                @Cached("builtinKind(closure)") ProtosBuiltinCallRootNode.Kind cachedKind,
+                // The wrapper's owning language, never a Context: no foreign wrapper is entered.
+                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
+                @Cached("create(builtinCallTarget(cachedKind, enteredContext))")
                         DirectCallNode callNode,
                 @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
@@ -868,9 +934,18 @@ final class ProtosFunctionCallDispatchers {
             return ProtosFunctionCallDispatchers.nativeBody(closure);
         }
 
+        static ProtosBuiltinCallRootNode.Kind builtinKind(ProtosClosureValue closure) {
+            return ProtosBuiltinCallRootNode.kindOf(nativeBody(closure));
+        }
+
         static RootCallTarget builtinCallTarget(
                 ProtosNativeClosureBody body, ProtosLanguageContext enteredContext) {
             return ProtosFunctionCallDispatchers.builtinCallTarget(body, enteredContext);
+        }
+
+        static RootCallTarget builtinCallTarget(
+                ProtosBuiltinCallRootNode.Kind kind, ProtosLanguageContext enteredContext) {
+            return enteredContext.languageForRuntime().builtinCallTarget(kind);
         }
     }
 
@@ -893,10 +968,14 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosLanguageContext enteredContext);
 
+        /*
+         * Keyed by the shared wrapper kind, never by a native body or Context: the wrapper reads
+         * the actual body of the invocation's current Closure on every call.
+         */
         @Specialization(
                 guards = {
-                    "nativeBody(closure) == cachedBody",
-                    "enteredContext == cachedContext"
+                    "builtinKind(closure) == cachedKind",
+                    "enteredContext.languageForRuntime() == cachedLanguage"
                 },
                 limit = "3")
         static Object callBuiltinMethodCached(
@@ -907,9 +986,10 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached("nativeBody(closure)") ProtosNativeClosureBody cachedBody,
-                @Cached("enteredContext") ProtosLanguageContext cachedContext,
-                @Cached("create(builtinCallTarget(cachedBody, enteredContext))")
+                @Cached("builtinKind(closure)") ProtosBuiltinCallRootNode.Kind cachedKind,
+                // The wrapper's owning language, never a Context: no foreign wrapper is entered.
+                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
+                @Cached("create(builtinCallTarget(cachedKind, enteredContext))")
                         DirectCallNode callNode,
                 @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
@@ -939,9 +1019,18 @@ final class ProtosFunctionCallDispatchers {
             return ProtosFunctionCallDispatchers.nativeBody(closure);
         }
 
+        static ProtosBuiltinCallRootNode.Kind builtinKind(ProtosClosureValue closure) {
+            return ProtosBuiltinCallRootNode.kindOf(nativeBody(closure));
+        }
+
         static RootCallTarget builtinCallTarget(
                 ProtosNativeClosureBody body, ProtosLanguageContext enteredContext) {
             return ProtosFunctionCallDispatchers.builtinCallTarget(body, enteredContext);
+        }
+
+        static RootCallTarget builtinCallTarget(
+                ProtosBuiltinCallRootNode.Kind kind, ProtosLanguageContext enteredContext) {
+            return enteredContext.languageForRuntime().builtinCallTarget(kind);
         }
     }
 
@@ -1117,6 +1206,15 @@ final class ProtosFunctionCallDispatchers {
      * Admission guard of the single-context direct-call caches. It reads the
      * language's single-context state once, when a cache entry is created.
      */
+    /*
+     * The single phase rule on a cached callee root: a cached entry never keeps entering a root
+     * whose lowering phase no longer matches the standard Object publication state.
+     */
+    @NonIdempotent
+    static boolean phaseAdmissible(ProtosBytecodeRootNode callee) {
+        return callee == null || callee.admissibleForCurrentStandardPublication();
+    }
+
     @Idempotent
     static boolean isSingleContext() {
         CompilerAsserts.neverPartOfCompilation();
@@ -1127,8 +1225,8 @@ final class ProtosFunctionCallDispatchers {
 
     /**
      * Only a prepared plan belonging to the caller root's language can enter
-     * a single-context direct cache. A deferred, foreign or projection-required
-     * plan takes the context-aware dispatcher.
+     * a single-context direct cache. A deferred, foreign or published-template
+     * plan takes the language-aware dispatcher.
      */
     static RootCallTarget singleContextTargetOrNull(
             ProtosClosureValue callable,
@@ -1137,9 +1235,8 @@ final class ProtosFunctionCallDispatchers {
                 callable.preparedExecutionPlanOrNullForRuntime();
 
         if (plan == null
-                || callable.requiresContextLocalExecutionProjectionForRuntime()
-                || plan.language().orElse(null)
-                        != callerRoot.getLanguage(ProtosLanguage.class)) {
+                || plan.languageForRuntime() != callerRoot.getLanguage(ProtosLanguage.class)
+                || !plan.admissibleForCurrentStandardPublication()) {
             return null;
         }
 
@@ -1603,10 +1700,10 @@ final class ProtosFunctionCallDispatchers {
     static Object callUncached(Object callable, Object[] arguments, ProtosActivation caller) {
         ProtosClosureValue closure = callable instanceof ProtosClosureValue source
                 ? source : callable instanceof ProtosBoundMethod method ? method.callable() : null;
-        if (closure != null && closure.requiresContextLocalExecutionProjectionForRuntime()
+        if (closure != null && closure.isPublishedWithoutPhysicalPlanForRuntime()
                 && ProtosLanguageContext.currentIfEnteredForRuntime() == null) {
             throw new UnsupportedOperationException(
-                    "Context-local Closure projection requires an entered Protos Context");
+                    "a published source Closure requires an entered Protos Context");
         }
         // This host-side entry is an observable guest-value boundary, unlike
         // an admitted direct/indirect guest call whose caller may accept carriers.

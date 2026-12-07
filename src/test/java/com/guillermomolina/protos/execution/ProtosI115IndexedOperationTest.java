@@ -43,6 +43,59 @@ final class ProtosI115IndexedOperationTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
     private static final Path OUTPUT = Path.of("target", "i115-indexed-operations");
 
+    /** One adopted selection node is entered with the actual activation of either Context. */
+    @Test
+    void sharedSelectionAdmitsEachContextsArrayAndBytesAfterAnOverride() {
+        try (Engine engine = Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                        .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                        .option("protos.CoreRoot", CORE.toAbsolutePath().toString()).build()) {
+            java.util.Map<String, IndexedAdmissionRoot> sites = new java.util.HashMap<>();
+            for (Context context : List.of(first, second, first, second)) {
+                context.eval(ProtosLanguage.ID, "0");
+                context.enter();
+                try {
+                    var owner = ProtosLanguageContext.current();
+                    var prelude = owner.numericFactoryPreludeForRuntime();
+                    var activation = prelude.newModuleActivation();
+                    var array = prelude.newArray(List.of(11L, 22L));
+                    var bytes = new com.guillermomolina.protos.runtime.ProtosBytesValue(
+                            prelude.bytesPrototypeForRuntime());
+                    bytes.indexedAdd(65L);
+                    for (String selector : List.of("at", "atPut", "size")) {
+                        IndexedAdmissionRoot site = sites.computeIfAbsent(selector, ignored ->
+                                new IndexedAdmissionRoot(owner.languageForTesting()));
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, array));
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, bytes));
+                        var overridden = prelude.newArray(List.of(33L));
+                        overridden.createLocalSlot(selector,
+                                ProtosClosureValue.nativeClosure((current, supplied) -> 901L));
+                        assertEquals(Boolean.FALSE, site.getCallTarget().call(activation, selector, overridden));
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, array));
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(activation, selector, bytes));
+                    }
+                } finally {
+                    context.leave();
+                }
+            }
+        }
+    }
+
+    private static final class IndexedAdmissionRoot extends com.oracle.truffle.api.nodes.RootNode {
+        @Child private ProtosBytecodeRootNode.StandardIndexedSelectionNode selection =
+                ProtosBytecodeRootNodeFactory.StandardIndexedSelectionNodeGen.create();
+
+        IndexedAdmissionRoot(ProtosLanguage language) {
+            super(language);
+        }
+
+        @Override
+        public Object execute(com.oracle.truffle.api.frame.VirtualFrame frame) {
+            return selection.execute(frame, (String) frame.getArguments()[1], frame.getArguments()[2]);
+        }
+    }
+
     @Test
     void cellLocalSubscriptAlternatesExactIndicesAndRetainsCompiledStoragePaths() {
         // Actual Graal compilation is an explicit audit, like the existing graph tests.

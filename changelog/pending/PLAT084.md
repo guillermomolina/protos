@@ -1,0 +1,6 @@
+- **PLAT084-C.** Adopt compatible Truffle Context sharing with language-owned executable roots, CallTargets, source caches, Closure projections, native wrappers and structured execution plans.
+- Preserve independent Context, Process and Actor state, lexical captures, module instances, capabilities, cancellation and resource ownership.
+- Extend internal Bytecode DSL specializations to compatible shared Contexts, preserving primitive arithmetic, indexed access, collection iteration, range construction, matching, hashing and dynamic method selection.
+- Reconcile executable ownership with the approved platform architecture while preserving distinct Engine and incompatible-option boundaries.
+- Add regression coverage for concurrent publication, executable identity, live storage, dispatch, ReturnHome, debugger observation, inspection authorization and independent structured execution.
+- No new measured performance result is established by these changes.

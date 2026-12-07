@@ -24,8 +24,88 @@ import com.oracle.truffle.api.source.Source;
 import java.util.Objects;
 import java.util.Optional;
 
+/**
+ * The physical executable of one source Closure definition for one {@link ProtosLanguage}
+ * instance.
+ *
+ * <p>PLAT084-C separates the inert {@link Template} (canonical definition, source, binding
+ * analysis, ReturnHome fact and lexical tooling metadata) from the physical plan (language,
+ * activation root and CallTarget). A template never retains a language, root, CallTarget,
+ * Context, activation or guest value, so it may be referenced by globally published Closures and
+ * used as a language executable-cache key without retaining a foreign Engine. Rebuilding a
+ * physical plan for another language keeps the same template identity.
+ */
 public final class ProtosClosureExecutionPlan {
     private final ProtosBytecodeClosureExecutionPlan bytecodePlan;
+
+    /**
+     * Language-independent definition information of one emitted source Closure. Identity is the
+     * definition identity: independently emitted definitions are never merged, even when their
+     * syntax, span or text are equal.
+     */
+    public static final class Template {
+        private final CanonicalClosure definition;
+        private final Source source;
+        private final CanonicalBindingAnalysis bindingAnalysis;
+        private final boolean mayObserveReturnHome;
+
+        Template(
+                CanonicalClosure definition,
+                Source source,
+                CanonicalBindingAnalysis bindingAnalysis,
+                boolean mayObserveReturnHome) {
+            this.definition = Objects.requireNonNull(definition, "definition");
+            this.source = Objects.requireNonNull(source, "source");
+            this.bindingAnalysis = Objects.requireNonNull(bindingAnalysis, "bindingAnalysis");
+            this.mayObserveReturnHome = mayObserveReturnHome;
+        }
+
+        CanonicalClosure definition() {
+            return definition;
+        }
+
+        Source source() {
+            return source;
+        }
+
+        CanonicalBindingAnalysis bindingAnalysis() {
+            return bindingAnalysis;
+        }
+
+        boolean mayObserveReturnHome() {
+            return mayObserveReturnHome;
+        }
+
+        /** PERF025 definition-level proof; never prepares executable code. */
+        public boolean returnHomeProvenUnobservableForRuntime() {
+            return !mayObserveReturnHome;
+        }
+
+        /** Names in the same order as the Closure's shared captured-cell array. */
+        java.util.List<String> capturedCellNamesForTooling() {
+            return bindingAnalysis.scopeOf(definition)
+                    .map(scope -> scope.freeCells().stream()
+                            .map(CanonicalBindingIdentity::name).toList())
+                    .orElse(java.util.List.of());
+        }
+
+        /** Cell positions whose canonical owner is the immediate lexical creator. */
+        java.util.List<Integer> creatorCellIndicesForTooling() {
+            var scope = bindingAnalysis.scopeOf(definition).orElse(null);
+            if (scope == null || scope.lexicalParent() == null) {
+                return java.util.List.of();
+            }
+            java.util.ArrayList<Integer> indices = new java.util.ArrayList<>();
+            int index = 0;
+            for (var binding : scope.freeCells()) {
+                if (binding.owner() == scope.lexicalParent()) {
+                    indices.add(index);
+                }
+                index++;
+            }
+            return java.util.List.copyOf(indices);
+        }
+    }
 
     private ProtosClosureExecutionPlan(
             ProtosBytecodeClosureExecutionPlan bytecodePlan) {
@@ -117,11 +197,55 @@ public final class ProtosClosureExecutionPlan {
     }
 
     java.util.List<String> capturedCellNamesForTooling() {
-        return bytecodePlan.capturedCellNamesForTooling();
+        return bytecodePlan.template().capturedCellNamesForTooling();
     }
 
     java.util.List<Integer> creatorCellIndicesForTooling() {
-        return bytecodePlan.creatorCellIndicesForTooling();
+        return bytecodePlan.template().creatorCellIndicesForTooling();
+    }
+
+    /** The inert definition information of this plan; identical across language rebuilds. */
+    public Template templateForRuntime() {
+        return bytecodePlan.template();
+    }
+
+    /**
+     * Whether this plan was lowered after the standard Object root was published. Postpublication
+     * lowering may rely on the frozen standard selections; prepublication code never does.
+     */
+    boolean loweredAfterStandardPublication() {
+        return bytecodePlan.loweredAfterStandardPublication();
+    }
+
+    /**
+     * Whether this already-built plan may execute now; the single phase rule of {@link
+     * ProtosBytecodeRootNode#admissibleForCurrentStandardPublication}, applied to its root.
+     */
+    boolean admissibleForCurrentStandardPublication() {
+        return bytecodePlan.activationRootForTesting().admissibleForCurrentStandardPublication();
+    }
+
+    /**
+     * Lowers {@code template} for {@code language} through the single existing lowerer, with the
+     * exact stored binding analysis. Used by the language executable cache on a projection miss.
+     */
+    static ProtosClosureExecutionPlan lowerForLanguage(Template template, ProtosLanguage language) {
+        return new ProtosClosureExecutionPlan(
+                ProtosBytecodeClosureExecutionPlan.lowerForLanguage(template, language));
+    }
+
+    /**
+     * The effective executable of a Closure published with only its inert {@code template}, in
+     * the currently entered language. It is never installed back into the published Closure.
+     */
+    public static ProtosClosureExecutionPlan projectionForEnteredLanguage(Template template) {
+        Objects.requireNonNull(template, "template");
+        ProtosLanguageContext context = ProtosLanguageContext.currentIfEnteredForRuntime();
+        if (context == null) {
+            throw new IllegalStateException(
+                    "a published source Closure requires an entered Protos Context to execute");
+        }
+        return context.languageForRuntime().executionPlanForTemplate(template);
     }
 
     Object executeBytecodeActivationForTesting(
@@ -152,13 +276,13 @@ public final class ProtosClosureExecutionPlan {
      * invocation establishes, so that home need not be materialized.
      */
     public boolean returnHomeProvenUnobservableForRuntime() {
-        return !bytecodePlan.mayObserveReturnHome();
+        return !bytecodePlan.template().mayObserveReturnHome();
     }
 
     /**
-     * Context-local executable projection of this plan's semantic definition for the destination
-     * Context's {@code language}. PLAT067-B: the projection uses the same single lowering as the
-     * template; only the language instance (and thus the owning Context) differs.
+     * Executable projection of this plan's semantic definition for {@code language}. PLAT067-B:
+     * the projection uses the same single lowering; only the language instance differs. The same
+     * definition keeps the same inert template identity.
      */
     ProtosClosureExecutionPlan rebuildBytecodeForLanguage(
             CanonicalClosure definition,
@@ -174,15 +298,20 @@ public final class ProtosClosureExecutionPlan {
      * from. A stored fact; nothing is recomputed or reanalyzed.
      */
     CanonicalClosure definitionForRuntime() {
-        return bytecodePlan.definition();
+        return bytecodePlan.template().definition();
     }
 
     Optional<ProtosLanguage> language() {
         return Optional.of(bytecodePlan.language());
     }
 
+    /** Allocation-free owning language of this physical plan. */
+    ProtosLanguage languageForRuntime() {
+        return bytecodePlan.language();
+    }
+
     Optional<Source> source() {
-        return Optional.of(bytecodePlan.source());
+        return Optional.of(bytecodePlan.template().source());
     }
 
     public void bind(ProtosActivation activation) {

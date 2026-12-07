@@ -951,6 +951,8 @@ final class CanonicalToBytecodeLowerer {
             // Immediate cached-tier admission.
             // Specialize source-root locals from the first invocation.
             for (ProtosBytecodeRootNode root : roots.getNodes()) {
+                // Every root of this group carries the phase this lowering actually used.
+                root.recordLoweredAfterStandardPublication(standardObjectPublished);
                 if (root.isSemanticActivationRoot()) {
                     root.getBytecodeNode().setUncachedThreshold(0);
                 }
@@ -4439,6 +4441,18 @@ final class CanonicalToBytecodeLowerer {
         builder.endCaseLongEquals();
         builder.endStructuredAcceptChildOutcome();
 
+        // Any admission re-stages a rejected matcher and clears the unused outcome on success.
+        // Both locals already belong to this recognition; no case action has been committed yet.
+        builder.beginIfThenElse();
+        builder.beginAdmitsStandardCaseAny(matcher, outcome);
+        builder.emitLoadLocal(matcher);
+        builder.endAdmitsStandardCaseAny();
+
+        builder.beginStructuredAcceptChildOutcome(ProtosStructuredPhase.CHILD);
+        builder.emitLoadLocal(state);
+        builder.emitLoadConstant(Boolean.TRUE);
+        builder.endStructuredAcceptChildOutcome();
+
         builder.beginBlock();
         builder.beginStoreLocal(outcome);
         emitComposedDirectUnaryValue(builder,
@@ -4452,6 +4466,7 @@ final class CanonicalToBytecodeLowerer {
         builder.emitLoadAndClearTempLocal(outcome);
         builder.endStructuredAcceptChildOutcome();
         builder.endBlock();
+        builder.endIfThenElse();
         builder.endIfThenElse();
         builder.endTag(StandardTags.CallTag.class);
     }

@@ -40,7 +40,13 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     private volatile ProtosClosureExecutionPlan executionPlan;
     private final java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer;
     private final ProtosNativeClosureBody nativeBody;
-    private volatile boolean contextLocalExecutionProjectionRequired;
+    /*
+     * PLAT084-C: the inert definition information of a source Closure whose physical plan was
+     * detached when it became globally published (the standard Object root graph). Such a
+     * Closure obtains its executable from the entered language on each invocation and never
+     * installs a resolved physical plan back into its own state. Null for every other Closure.
+     */
+    private volatile ProtosClosureExecutionPlan.Template publishedTemplate;
 
     /*
      * I115 (Closure cells): the outer cell bindings this
@@ -53,15 +59,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     private ProtosLexicalCell[] capturedCells = NO_CAPTURED_CELLS;
 
     /*
-     * Demand-driven stability of this instance's Context projection
-     * requirement. Allocated only if a direct-call PIC requests it.
-     */
-    private Assumption contextProjectionStability;
-
-    /*
      * I115-H4-B EXPERIMENTAL (code stability assumption):
-     * stability of this instance's executable target, independent of
-     * contextProjectionStability. Allocated only if a direct-call cache
+     * stability of this instance's executable target. Allocated only if a direct-call cache
      * requests it; invalidated when a plan that changes the executable
      * target is installed. Object.call, ReturnHome and Prelude changes do
      * not invalidate it.
@@ -398,10 +397,10 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         if (returnHome != null) {
             return returnHome;
         }
-        ProtosClosureExecutionPlan plan = executionPlan;
+        ProtosClosureExecutionPlan.Template template = executionTemplateOrNullForRuntime();
         if (nativeBody == null
-                && plan != null
-                && plan.returnHomeProvenUnobservableForRuntime()) {
+                && template != null
+                && template.returnHomeProvenUnobservableForRuntime()) {
             return ProtosReturnHome.unobservable();
         }
         return new ProtosReturnHome();
@@ -470,8 +469,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         if (nativeBody != null) {
             return false;
         }
-        ProtosClosureExecutionPlan plan = executionPlan;
-        return plan != null && plan.returnHomeProvenUnobservableForRuntime();
+        ProtosClosureExecutionPlan.Template template = executionTemplateOrNullForRuntime();
+        return template != null && template.returnHomeProvenUnobservableForRuntime();
     }
 
 
@@ -530,24 +529,52 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         return java.util.Optional.ofNullable(executionPlanRematerializer);
     }
 
-    /** Implementation-only marker for semantic Closures shared across Truffle Contexts. */
-    public boolean requiresContextLocalExecutionProjectionForRuntime() {
-        return contextLocalExecutionProjectionRequired;
+    /**
+     * PLAT084-C: the inert definition information of this source Closure without preparing,
+     * projecting or rematerializing executable code: the prepared plan's template, or the template
+     * retained by a globally published Closure; {@code null} for a native Closure or a deferred
+     * plan that was not prepared yet.
+     */
+    public ProtosClosureExecutionPlan.Template executionTemplateOrNullForRuntime() {
+        ProtosClosureExecutionPlan plan = executionPlan;
+        return plan != null ? plan.templateForRuntime() : publishedTemplate;
     }
 
-        /**
-     * Lazily certifies this Closure's current projection requirement.
-     * Registration and transition use the same monitor.
+    /**
+     * Whether this Closure is source-backed with an executable definition: a prepared plan, a
+     * published inert template or a deferred plan. Observation never prepares anything.
      */
-    @TruffleBoundary
-    public synchronized Assumption contextProjectionStabilityForRuntime() {
-        Assumption stability = contextProjectionStability;
-        if (stability == null || !stability.isValid()) {
-            stability = Truffle.getRuntime().createAssumption(
-                    "Protos Closure Context projection stable");
-            contextProjectionStability = stability;
+    public boolean hasSourceExecutableDefinitionForRuntime() {
+        return definition != null
+                && nativeBody == null
+                && (executionPlan != null
+                        || publishedTemplate != null
+                        || executionPlanRematerializer != null);
+    }
+
+    /** Whether this Closure retains only an inert template because it was globally published. */
+    public boolean isPublishedWithoutPhysicalPlanForRuntime() {
+        return publishedTemplate != null;
+    }
+
+    /**
+     * PLAT084-C: detaches the physical executable plan of a prepared source Closure before the
+     * Closure becomes globally visible through the published standard Object graph. Its inert
+     * template is kept, so semantic identity and definition metadata are unchanged; every
+     * invocation obtains the executable projection of the entered language instead.
+     */
+    public synchronized void detachExecutionPlanForGlobalPublicationForRuntime() {
+        ProtosClosureExecutionPlan plan = executionPlan;
+        if (definition == null || nativeBody != null || plan == null) {
+            throw new IllegalStateException(
+                    "global publication detaches only a prepared source-backed Closure plan");
         }
-        return stability;
+        publishedTemplate = plan.templateForRuntime();
+        executionPlan = null;
+        Assumption stability = codeStableAssumption;
+        if (stability != null) {
+            stability.invalidate();
+        }
     }
 
     /**
@@ -566,32 +593,18 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         return stability;
     }
 
-/**
-     * Requires entered Polyglot execution to use a Context-owned executable projection.
-     * The semantic Closure and its template plan remain unchanged.
+    /**
+     * The plan an invocation runs: the prepared plan, the entered language's projection of a
+     * published template (never installed back into this Closure), or the deferred plan, which is
+     * prepared once here.
      */
-    public void requireContextLocalExecutionProjectionForRuntime() {
-        if (definition == null || nativeBody != null || executionPlan == null) {
-            throw new IllegalStateException(
-                    "context-local execution projection requires a prepared source-backed Closure");
-        }
-
-        if (!contextLocalExecutionProjectionRequired) {
-            synchronized (this) {
-                if (!contextLocalExecutionProjectionRequired) {
-                    Assumption stability = contextProjectionStability;
-                    if (stability != null) {
-                        stability.invalidate();
-                    }
-                    contextLocalExecutionProjectionRequired = true;
-                }
-            }
-        }
-    }
-
     public ProtosClosureExecutionPlan executionPlanForRuntimeInvocation() {
         ProtosClosureExecutionPlan plan = executionPlan;
         if (plan != null) return plan;
+        ProtosClosureExecutionPlan.Template published = publishedTemplate;
+        if (published != null) {
+            return projectPublishedTemplate(published);
+        }
         java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer =
                 executionPlanRematerializer;
         if (rematerializer == null) {
@@ -612,6 +625,12 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         }
     }
 
+
+    @TruffleBoundary
+    private static ProtosClosureExecutionPlan projectPublishedTemplate(
+            ProtosClosureExecutionPlan.Template template) {
+        return ProtosClosureExecutionPlan.projectionForEnteredLanguage(template);
+    }
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     private static ProtosClosureExecutionPlan invokeExecutionPlanRematerializer(
@@ -697,9 +716,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 Objects.requireNonNull(home, "home"), returnHome, prelude, executionPlan, nativeBody,
                 executionPlanRematerializer, definingModuleKey);
         bound.capturedCells = capturedCells;
-        if (contextLocalExecutionProjectionRequired) {
-            bound.requireContextLocalExecutionProjectionForRuntime();
-        }
+        bound.publishedTemplate = publishedTemplate;
         if (hasLocalBindingsForRuntime()) {
             java.util.ArrayList<String> localNames =
                     new java.util.ArrayList<>();

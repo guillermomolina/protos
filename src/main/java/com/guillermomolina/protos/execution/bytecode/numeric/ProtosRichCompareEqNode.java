@@ -40,7 +40,7 @@ import com.oracle.truffle.api.nodes.Node;
 /**
  * The ordinary equality send {@code ==}. Primitive specializations execute
  * only while standard Number equality or the canonical Object equality for a
- * String is selected under the caller's Prelude. They store the canonical
+ * String or Boolean is selected under the caller's Prelude. They store the canonical
  * Boolean of the numeric or exact text equality law directly. The generic
  * specialization re-checks the selection and answers false for arguments
  * outside the admitted receiver's domain; any other selection invokes the selected
@@ -63,6 +63,14 @@ abstract class ProtosRichCompareEqNode extends Node {
 
     @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
     static boolean doLL(VirtualFrame frame, LocalAccessor outcome, long left, long right,
+            @Shared("selection") @Cached ProtosNumericSelectionNode selection,
+            @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
+        outcome.setBoolean(bytecode, frame, left == right);
+        return false;
+    }
+
+    @Specialization(guards = "selection.execute(frame, SELECTOR, left)")
+    static boolean doBB(VirtualFrame frame, LocalAccessor outcome, boolean left, boolean right,
             @Shared("selection") @Cached ProtosNumericSelectionNode selection,
             @Bind("bytecodeOf($node)") BytecodeNode bytecode) {
         outcome.setBoolean(bytecode, frame, left == right);
@@ -112,11 +120,11 @@ abstract class ProtosRichCompareEqNode extends Node {
     }
 
     /*
-     * Non-node counterpart of admitted equality: exact String identity or the
+     * Non-node counterpart of admitted equality: exact String/Boolean identity or the
      * numeric law, including mixed numeric representations and domain rejection.
      */
     static boolean standardEquals(Object left, Object right) {
-        if (left instanceof ProtosStringValue) {
+        if (left instanceof ProtosStringValue || left instanceof Boolean) {
             return ProtosIdentity.identical(left, right);
         }
         Object receiver = ProtosNumericValueSupport.guestValue(left);

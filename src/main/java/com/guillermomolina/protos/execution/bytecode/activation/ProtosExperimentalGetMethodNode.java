@@ -36,6 +36,7 @@ import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
 import com.oracle.truffle.api.bytecode.OperationProxy;
+import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -169,6 +170,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "selector == cachedSelector",
                 "isOrdinaryObject(receiver)",
                 "receiver.usesObjectStorageForRuntime()",
@@ -223,6 +225,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "selector == cachedSelector",
                 "receiver.usesObjectStorageForRuntime()",
                 "receiverShape.check(receiver)",
@@ -256,6 +259,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "isLong(receiver)",
                 "selector == cachedSelector",
                 "prelude == cachedPrelude",
@@ -287,6 +291,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "isDouble(receiver)",
                 "selector == cachedSelector",
                 "prelude == cachedPrelude",
@@ -321,6 +326,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "selector == cachedSelector",
                 "prelude == cachedPrelude",
                 "cachedPrelude != null",
@@ -354,6 +360,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "selector == cachedSelector",
                 "prelude == cachedPrelude",
                 "cachedPrelude != null",
@@ -387,6 +394,7 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "isRootDelegated(receiver)",
                 "selector == cachedSelector",
                 "selection != null",
@@ -407,6 +415,193 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
         return bindSelected(
                 frame, cachedSelector, receiver, root, selection,
                 frozen ? frozenSelected : selection.read());
+    }
+
+    /*
+     * PLAT084-C shared entries. The cached entries above retain observed owners, Preludes and
+     * frozen selected values, so they are confined to single-context mode. These entries cache
+     * only the selector, the observed Shapes and the selected property access: every execution
+     * starts at the actual receiver's parent, current Prelude prototype or root Object, validates
+     * each actual examined owner, reads the selected slot of the actual owner and binds it as the
+     * methodHome. A mismatch takes the complete ordinary selection.
+     */
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "isOrdinaryObject(receiver)",
+                "receiver.usesObjectStorageForRuntime()",
+                "receiverShape.check(receiver)",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    @ForceQuickening
+    static Object doInheritedShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosObjectValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("receiver.getShape()") Shape receiverShape,
+            @Cached("withoutOwners(selectInherited(receiver, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("liveInheritedHomeOrNull(shared, receiver)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "receiver.usesObjectStorageForRuntime()",
+                "receiverShape.check(receiver)",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    @ForceQuickening
+    static Object doBytesInheritedShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosBytesValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("receiver.getShape()") Shape receiverShape,
+            @Cached("withoutOwners(selectInherited(receiver, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("liveInheritedHomeOrNull(shared, receiver)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "isLong(receiver)",
+                "selector == cachedSelector",
+                "prelude != null",
+                "binding != null",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    static Object doLongShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            Object receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Bind("preludeOf(frame, root)") ProtosPrelude prelude,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("withoutOwners(selectBinding(prelude, SMALL_INTEGER_BINDING))")
+                    StructuralSelection binding,
+            @Cached("withoutOwners(selectFromBinding(prelude, SMALL_INTEGER_BINDING, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("livePreludeHomeOrNull(prelude, binding, shared)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "isDouble(receiver)",
+                "selector == cachedSelector",
+                "prelude != null",
+                "binding != null",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    static Object doDoubleShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            Object receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Bind("preludeOf(frame, root)") ProtosPrelude prelude,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("withoutOwners(selectBinding(prelude, FLOAT_BINDING))")
+                    StructuralSelection binding,
+            @Cached("withoutOwners(selectFromBinding(prelude, FLOAT_BINDING, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("livePreludeHomeOrNull(prelude, binding, shared)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "prelude != null",
+                "binding != null",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    static Object doFloatValueShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosFloatValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Bind("preludeOf(frame, root)") ProtosPrelude prelude,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("withoutOwners(selectBinding(prelude, FLOAT_BINDING))")
+                    StructuralSelection binding,
+            @Cached("withoutOwners(selectFromBinding(prelude, FLOAT_BINDING, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("livePreludeHomeOrNull(prelude, binding, shared)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "selector == cachedSelector",
+                "prelude != null",
+                "binding != null",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    static Object doStringShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            ProtosStringValue receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Bind("preludeOf(frame, root)") ProtosPrelude prelude,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("withoutOwners(selectBinding(prelude, STRING_BINDING))")
+                    StructuralSelection binding,
+            @Cached("withoutOwners(selectFromBinding(prelude, STRING_BINDING, cachedSelector))")
+                    StructuralSelection shared,
+            @Bind("livePreludeHomeOrNull(prelude, binding, shared)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
+    }
+
+    @Specialization(
+            excludeForUncached = true,
+            guards = {
+                "isRootDelegated(receiver)",
+                "selector == cachedSelector",
+                "shared != null",
+                "home != null"
+            },
+            limit = "3")
+    static Object doRootDelegatedShared(
+            VirtualFrame frame,
+            TruffleString selector,
+            boolean direct,
+            Object receiver,
+            @Bind("rootOf($node)") ProtosBytecodeRootNode root,
+            @Cached("selector") TruffleString cachedSelector,
+            @Cached("withoutOwners(selectFromRoot(cachedSelector))") StructuralSelection shared,
+            @Bind("liveRootHomeOrNull(shared)") ProtosObjectValue home) {
+        return bindLive(frame, cachedSelector, receiver, root, shared, home);
     }
 
     /*
@@ -535,6 +730,67 @@ abstract class ProtosExperimentalGetMethodNode extends Node {
             return new ProtosBoundMethod(closure, receiver, selection.home());
         }
         return selectComplete(frame, selector, receiver, root);
+    }
+
+    /*
+     * Shared binding: the selected slot of the actual live owner (proven non-null by the guard),
+     * bound to the actual receiver with that owner as methodHome. A non-Closure value is a
+     * semantic rejection and takes the complete selection, which raises the ordinary Error.
+     */
+    private static Object bindLive(
+            VirtualFrame frame,
+            TruffleString selector,
+            Object receiver,
+            ProtosBytecodeRootNode root,
+            StructuralSelection shared,
+            ProtosObjectValue home) {
+        if (shared.readFrom(home) instanceof ProtosClosureValue closure) {
+            return new ProtosBoundMethod(closure, receiver, home);
+        }
+        return selectComplete(frame, selector, receiver, root);
+    }
+
+    /*
+     * The actual live owner selected from the current Prelude: its bindings object holds the
+     * binding with the observed Shape, the binding's current value is an ordinary prototype,
+     * and the method chain from that prototype is validated live. No prototype is cached.
+     */
+    static ProtosObjectValue liveInheritedHomeOrNull(
+            StructuralSelection shared, ProtosObjectValue receiver) {
+        return shared == null ? null : shared.liveInheritedHomeOrNull(receiver);
+    }
+
+    @NonIdempotent
+    static ProtosObjectValue liveRootHomeOrNull(StructuralSelection shared) {
+        return shared == null ? null : shared.liveHomeOrNull(ProtosObjectValue.rootObject());
+    }
+
+    static ProtosObjectValue livePreludeHomeOrNull(
+            ProtosPrelude prelude, StructuralSelection binding, StructuralSelection shared) {
+        if (prelude == null || binding == null || shared == null) {
+            return null;
+        }
+        ProtosObjectValue bindings = binding.liveHomeOrNull(prelude.bindings());
+        if (bindings == null || !(binding.readFrom(bindings) instanceof ProtosObjectValue prototype)) {
+            return null;
+        }
+        return shared.liveHomeOrNull(prototype);
+    }
+
+    @Idempotent
+    static boolean isSingleContext() {
+        return ProtosFunctionCallDispatchers.isSingleContext();
+    }
+
+    /* Specialization time only. */
+    static StructuralSelection withoutOwners(StructuralSelection selection) {
+        return selection == null ? null : selection.withoutOwners();
+    }
+
+    /* Specialization time only: the Prelude's own binding selection, or null. */
+    @TruffleBoundary
+    static StructuralSelection selectBinding(ProtosPrelude prelude, String binding) {
+        return ProtosNumericSelectionNode.selectBinding(prelude, binding);
     }
 
     /* The complete ordinary selection with the actual caller arguments. */

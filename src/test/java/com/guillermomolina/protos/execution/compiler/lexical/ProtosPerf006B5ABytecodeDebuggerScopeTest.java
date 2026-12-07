@@ -19,11 +19,14 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.oracle.truffle.api.Truffle;
@@ -40,6 +43,77 @@ import org.junit.jupiter.api.Test;
 
 final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
     private final InteropLibrary interop = InteropLibrary.getUncached();
+
+    @Test
+    void compatibleDebuggerScopesReadDeferredMetadataAndLiveCaptureCellsWithoutPreparation()
+            throws Exception {
+        var source = org.graalvm.polyglot.Source.newBuilder(ProtosLanguage.ID, """
+                make: (value) => { () => { value } }
+                deferredSource: make(17)
+                0
+                """, "deferred-debugger-capture.protos").buildLiteral();
+        try (var engine = org.graalvm.polyglot.Engine.create();
+                var first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                        .option("protos.CoreRoot", Path.of("protos", "lib", "core").toAbsolutePath().toString()).build();
+                var second = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID).engine(engine)
+                        .option("protos.CoreRoot", Path.of("protos", "lib", "core").toAbsolutePath().toString()).build()) {
+            Object previousCell = null;
+            for (var context : List.of(first, second)) {
+                context.eval(source);
+                context.enter();
+                try {
+                    var owner = ProtosLanguageContext.current();
+                    var original = (ProtosClosureValue) owner.embeddedProcessOrNull()
+                            .selectedModuleContext().orElseThrow().readLocalSlot("deferredSource").orElseThrow();
+                    var attempts = new java.util.concurrent.atomic.AtomicInteger();
+                    /* Test-only construction combines the existing deferred supplier with a valid
+                     * template. Detachment discards its physical plan before observation. */
+                    var constructor = ProtosClosureValue.class.getDeclaredConstructor(
+                            original.definition().getClass(), List.class, Object.class,
+                            ProtosObjectValue.class,
+                            com.guillermomolina.protos.runtime.control.ProtosReturnHome.class,
+                            com.guillermomolina.protos.runtime.ProtosPrelude.class,
+                            ProtosClosureExecutionPlan.class,
+                            com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody.class,
+                            java.util.function.Supplier.class);
+                    constructor.setAccessible(true);
+                    java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer = () -> {
+                        attempts.incrementAndGet();
+                        throw new AssertionError("debugger observation prepared executable code");
+                    };
+                    ProtosClosureValue deferred = constructor.newInstance(
+                            original.definition(), List.of(), original.capturedReceiver(), null, null,
+                            owner.numericFactoryPreludeForRuntime(), original.executionPlan().orElseThrow(),
+                            null, rematerializer);
+                    deferred.installCapturedCellsForRuntime(original.capturedCellsForRuntime());
+                    deferred.detachExecutionPlanForGlobalPublicationForRuntime();
+                    var template = deferred.executionTemplateOrNullForRuntime();
+                    assertEquals(List.of("value"), template.capturedCellNamesForTooling());
+                    var activation = ProtosActivation.forClosureInvocation(deferred, List.of());
+                    var cell = activation.capturedCellsForRuntime()[0];
+                    assertSame(original.capturedCellsForRuntime()[0], cell);
+                    if (previousCell != null) {
+                        assertNotSame(previousCell, cell);
+                    }
+                    previousCell = cell;
+                    activation.context().createLocalSlot("deferred", deferred);
+                    Object scope = ProtosBytecodeTagTreeNodeExports.getScope(null, frame(activation), true);
+                    assertSame(deferred, interop.readMember(scope, "deferred"));
+                    assertTrue(memberNames(scope).contains("value"));
+                    assertEquals(17L, interop.readMember(scope, "value"));
+                    ProtosStringValue changed = new ProtosStringValue(context == first ? "first" : "second");
+                    cell.setForRuntime(changed);
+                    assertSame(changed, interop.readMember(scope, "value"));
+                    assertNull(ProtosBytecodeTagTreeNodeExports.lexicalCreatorForTooling(activation));
+                    assertSame(template, deferred.executionTemplateOrNullForRuntime());
+                    assertEquals(0, attempts.get());
+                    assertNull(deferred.preparedExecutionPlanOrNullForRuntime());
+                } finally {
+                    context.leave();
+                }
+            }
+        }
+    }
 
     @Test
     void bytecodeTagTreeScopeUsesExactActivationLookupAuthority() throws Exception {

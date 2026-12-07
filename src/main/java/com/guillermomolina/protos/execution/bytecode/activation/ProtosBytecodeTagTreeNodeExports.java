@@ -102,11 +102,11 @@ final class ProtosBytecodeTagTreeNodeExports {
             return null;
         }
         // Observation must never prepare or rematerialize executable code.
-        var plan = closure.preparedExecutionPlanOrNullForRuntime();
-        if (plan == null) {
+        var template = closure.executionTemplateOrNullForRuntime();
+        if (template == null) {
             return null;
         }
-        var indices = plan.creatorCellIndicesForTooling();
+        var indices = template.creatorCellIndicesForTooling();
         if (indices.isEmpty()) {
             return null;
         }

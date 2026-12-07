@@ -94,13 +94,88 @@ public final class ProtosValueLookup {
             return finalAssumption;
         }
 
+        /**
+         * PLAT084-C: the structural facts of this selection without its observed owners, for
+         * executable roots shared by compatible Contexts. It retains only the bounded traversal
+         * length, the observed Shapes and the selected property access; it has no origin, home
+         * or final-value assumption, so no owner-specific value or classification is reused for
+         * another object merely because its Shape matches. Use {@link #liveHomeOrNull} and
+         * {@link #readFrom}; the owner-based accessors are not available on it.
+         */
+        public StructuralSelection withoutOwners() {
+            return new StructuralSelection(null, shapes, getter, Assumption.NEVER_VALID);
+        }
+
+        /**
+         * Shared validation over the actual live chain starting at {@code origin}: every examined
+         * object, reached through its actual delegation parent, must still have the observed
+         * Shape. Returns the actual live slot owner, or {@code null} when any examined object
+         * differs, in which case the caller takes its ordinary semantic lookup.
+         */
+        @NonIdempotent
+        @ExplodeLoop
+        public ProtosObjectValue liveHomeOrNull(Object origin) {
+            Object current = origin;
+            for (int index = 0; index < shapes.length; index++) {
+                if (!(current instanceof ProtosObjectValue object)
+                        || !object.usesObjectStorageForRuntime()
+                        || ProtosNumericValueSupport.isCurrentNumber(object)
+                        || !shapes[index].check(object)) {
+                    return null;
+                }
+                if (index == shapes.length - 1) {
+                    return object;
+                }
+                current = object.directParentForGuardedLookup();
+            }
+            return null;
+        }
+
+        /*
+         * Owner-free selections never answer chain-based questions: their facts hold only for the
+         * actual live owners validated by liveHomeOrNull.
+         */
+        private void requireOwners() {
+            if (chain == null) {
+                throw CompilerDirectives.shouldNotReachHere(
+                        "owner-free structural selection has no retained chain");
+            }
+        }
+
+        /** Whether every observed Shape is FROZEN, so a live Shape match proves a frozen owner. */
+        public boolean allShapesFrozen() {
+            for (Shape shape : shapes) {
+                if (!ProtosObjectValue.isFrozenShape(shape)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Whether this selection retains no guest object (shared executable form). */
+        public boolean isOwnerFree() {
+            return chain == null;
+        }
+
+        /** As {@link #liveHomeOrNull}, starting at the actual direct parent of {@code receiver}. */
+        public ProtosObjectValue liveInheritedHomeOrNull(ProtosObjectValue receiver) {
+            return liveHomeOrNull(receiver.directParentForGuardedLookup());
+        }
+
+        /** The current value of the selected property of the actual live owner {@code home}. */
+        public Object readFrom(ProtosObjectValue home) {
+            return getter.get(home);
+        }
+
         /** The object the lookup started at. */
         public ProtosObjectValue origin() {
+            requireOwners();
             return chain[0];
         }
 
         /** The real owner of the selected slot. */
         public ProtosObjectValue home() {
+            requireOwners();
             return chain[chain.length - 1];
         }
 
@@ -113,6 +188,7 @@ public final class ProtosValueLookup {
         @NonIdempotent
         @ExplodeLoop
         public boolean isValid() {
+            requireOwners();
             for (int index = 0; index < chain.length; index++) {
                 if (!shapes[index].check(chain[index])) {
                     return false;
@@ -123,6 +199,7 @@ public final class ProtosValueLookup {
 
         /** The current value of the selected property. Requires {@link #isValid()}. */
         public Object read() {
+            requireOwners();
             return getter.get(home());
         }
 
@@ -137,6 +214,7 @@ public final class ProtosValueLookup {
          */
         @ExplodeLoop
         public boolean allOwnersFrozen() {
+            requireOwners();
             for (int index = 0; index < chain.length; index++) {
                 if (!ProtosObjectValue.isFrozenShape(shapes[index])
                         || !shapes[index].check(chain[index])) {

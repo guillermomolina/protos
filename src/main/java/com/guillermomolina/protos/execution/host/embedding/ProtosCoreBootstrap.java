@@ -787,7 +787,8 @@ public final class ProtosCoreBootstrap {
                 || method.nativeBody().isPresent()) {
             throw new IllegalStateException("Core Filesystem open method is not source-backed");
         }
-        method.requireContextLocalExecutionProjectionForRuntime();
+        // PLAT084-C: the method keeps its language-owned plan; its captured bootstrap context and
+        // private bridge stay local to this Core installation and are never globally published.
         bootstrapContext.removeLocalSlot(methodSlot);
         method.freeze();
         return method;
@@ -1007,12 +1008,13 @@ public final class ProtosCoreBootstrap {
             ProtosParallelRuntime.installObjectParallel();
 
             validateRootSurface(object);
-            requireContextLocalRootExecutionProjection(object, "init");
-            requireContextLocalRootExecutionProjection(object, "==");
-            requireContextLocalRootExecutionProjection(object, "match");
-            requireContextLocalRootExecutionProjection(object, "createSlot");
-            requireContextLocalRootExecutionProjection(object, "updateSlot");
-            freezeSharedStandardGraph(object);
+            /*
+             * PLAT084-C: the unique Object root is visible to every Engine of this host. Before
+             * that publication, every source-backed Closure reachable through its graph keeps
+             * only its inert definition template; each language obtains its own executable
+             * projection on actual invocation, so no Engine's physical code is globally retained.
+             */
+            publishSharedStandardGraph(object);
             validatePublishedRoot(object);
         }
     }
@@ -1059,33 +1061,21 @@ public final class ProtosCoreBootstrap {
         validateExistingSourceBackedClosure(object, "updateSlot");
     }
 
-    private static void requireContextLocalRootExecutionProjection(
-            ProtosObjectValue object, String selector) {
-        Object value =
-                object.readLocalSlot(selector)
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "standard Object." + selector + " is missing"));
-        if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
-                || closure.executionPlan().isEmpty()
-                || closure.nativeBody().isPresent()) {
-            throw new IllegalStateException(
-                    "standard Object." + selector + " is not source-backed");
-        }
-        closure.requireContextLocalExecutionProjectionForRuntime();
-    }
+    /** The source-backed standard Object behaviors, all detached at publication. */
+    private static final List<String> SOURCE_BACKED_ROOT_SELECTORS =
+            List.of("init", "==", "match", "ifNull", "ifNotNull", "createSlot", "updateSlot");
 
-    private static void validateContextLocalRootExecutionProjection(
+    private static void validatePublishedSourceBackedClosure(
             ProtosObjectValue object, String selector) {
         Object value = object.readLocalSlot(selector).orElse(null);
         if (!(value instanceof ProtosClosureValue closure)
-                || !closure.requiresContextLocalExecutionProjectionForRuntime()) {
+                || !closure.hasSourceExecutableDefinitionForRuntime()
+                || !closure.isPublishedWithoutPhysicalPlanForRuntime()
+                || closure.preparedExecutionPlanOrNullForRuntime() != null) {
             throw new IllegalStateException(
                     "standard Object."
                             + selector
-                            + " is missing Context-local executable projection metadata");
+                            + " must be published with only its source definition template");
         }
     }
 
@@ -1094,11 +1084,9 @@ public final class ProtosCoreBootstrap {
         if (!object.isFrozen()) {
             throw new IllegalStateException("standard Object root was not published frozen");
         }
-        validateContextLocalRootExecutionProjection(object, "init");
-        validateContextLocalRootExecutionProjection(object, "==");
-        validateContextLocalRootExecutionProjection(object, "match");
-        validateContextLocalRootExecutionProjection(object, "createSlot");
-        validateContextLocalRootExecutionProjection(object, "updateSlot");
+        for (String selector : SOURCE_BACKED_ROOT_SELECTORS) {
+            validatePublishedSourceBackedClosure(object, selector);
+        }
         /*
          * A lowered Boolean control site whose receiver is canonical true or
          * false runs the standard behavior internally; it relies on these
@@ -1205,6 +1193,18 @@ public final class ProtosCoreBootstrap {
     }
 
     private static void freezeSharedStandardGraph(Object... roots) {
+        freezeStandardGraph(false, roots);
+    }
+
+    /**
+     * Freezes the global standard Object graph and detaches the physical executable plan of every
+     * prepared source-backed Closure reachable through it (see {@link #publishStandardRoot}).
+     */
+    private static void publishSharedStandardGraph(ProtosObjectValue root) {
+        freezeStandardGraph(true, root);
+    }
+
+    private static void freezeStandardGraph(boolean detachExecutables, Object... roots) {
         Set<ProtosObjectValue> visited =
                 Collections.newSetFromMap(new IdentityHashMap<>());
         ArrayDeque<ProtosObjectValue> pending = new ArrayDeque<>();
@@ -1217,10 +1217,11 @@ public final class ProtosCoreBootstrap {
             enqueueStandardObjects(
                     pending, object.localSlotsSnapshot().values().toArray());
             if (object instanceof ProtosClosureValue closure) {
-                if (closure.definition() != null
-                        && closure.executionPlan().isPresent()
-                        && closure.nativeBody().isEmpty()) {
-                    closure.requireContextLocalExecutionProjectionForRuntime();
+                if (detachExecutables
+                        && closure.definition() != null
+                        && closure.preparedExecutionPlanOrNullForRuntime() != null
+                        && !closure.hasNativeBody()) {
+                    closure.detachExecutionPlanForGlobalPublicationForRuntime();
                 }
                 enqueueStandardObjects(
                         pending, closure.capturedLexicalContexts().toArray());
@@ -1385,9 +1386,7 @@ public final class ProtosCoreBootstrap {
                                                 "Core object source did not define "
                                                         + name));
         if (!(value instanceof ProtosClosureValue closure)
-                || closure.definition() == null
-                || closure.executionPlan().isEmpty()
-                || closure.nativeBody().isPresent()) {
+                || !closure.hasSourceExecutableDefinitionForRuntime()) {
             throw new IllegalStateException(
                     "Core " + name + " must be a source-backed Closure");
         }
@@ -1401,9 +1400,7 @@ public final class ProtosCoreBootstrap {
             return;
         }
         if (!(existing instanceof ProtosClosureValue closure)
-                || closure.definition() == null
-                || closure.executionPlan().isEmpty()
-                || closure.nativeBody().isPresent()) {
+                || !closure.hasSourceExecutableDefinitionForRuntime()) {
             throw new IllegalStateException(
                     "Core Object."
                             + selector

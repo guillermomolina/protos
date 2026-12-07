@@ -87,7 +87,8 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "isSourceFunction(callable)",
                     "isSingleContext()",
                     "callable == cachedCallable",
-                    "callNode != null"
+                    "callNode != null",
+                    "phaseAdmissible(cachedCallee)"
             },
             assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
             excludeForUncached = true,
@@ -158,7 +159,8 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
                     "isSingleContext()",
                     "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)",
                     "callable == cachedCallable",
-                    "callNode != null"
+                    "callNode != null",
+                    "phaseAdmissible(cachedCallee)"
             },
             assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
             excludeForUncached = true,
@@ -463,6 +465,11 @@ abstract class ProtosExperimentalCallBinaryMethodNode extends Node {
      * Local DSL expression entry points shared with the unary source PIC.
      * They retain its admission and target-selection contract.
      */
+    @NonIdempotent
+    static boolean phaseAdmissible(ProtosBytecodeRootNode callee) {
+        return ProtosFunctionCallDispatchers.phaseAdmissible(callee);
+    }
+
     @Idempotent
     static boolean isSingleContext() {
         return ProtosFunctionCallDispatchers.isSingleContext();

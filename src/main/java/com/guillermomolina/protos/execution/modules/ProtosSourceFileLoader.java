@@ -43,6 +43,6 @@ public final class ProtosSourceFileLoader {
 
         Source source =
                 context.materializeFileSource(path, characters);
-        return context.parsePublic(source);
+        return context.compileAdmittedSource(source);
     }
 }

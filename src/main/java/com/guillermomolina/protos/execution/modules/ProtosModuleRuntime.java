@@ -37,15 +37,9 @@ import java.util.Objects;
 /** Core module semantics layered over the host-defined resolver boundary. */
 public final class ProtosModuleRuntime {
     private final ProtosModuleResolver resolver;
-    private final ProtosSourceCompiler compiler;
 
     public ProtosModuleRuntime(ProtosModuleResolver resolver) {
-        this(resolver, new ProtosSourceCompiler());
-    }
-
-    ProtosModuleRuntime(ProtosModuleResolver resolver, ProtosSourceCompiler compiler) {
         this.resolver = Objects.requireNonNull(resolver, "resolver");
-        this.compiler = Objects.requireNonNull(compiler, "compiler");
     }
 
     /**
@@ -247,10 +241,14 @@ public final class ProtosModuleRuntime {
                 Objects.requireNonNull(resolver.loadSource(key), "module source")
                         .requireKey(key);
         ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-        // Exactly compileBytecode unless an I190-A experiment installed a recognizer on this
-        // Context; either way the one compile-from-Surface tail lowers the body.
-        return compiler.compileFor(
-                languageContext, languageContext.materializeModuleSource(source));
+        /*
+         * The single admitted-source entry: the module body target may be shared by compatible
+         * Contexts, while its activation, module instance and Actor-local record stay fresh.
+         * An installed I190-A recognizer still selects recognition for this Context.
+         */
+        return (RootCallTarget)
+                languageContext.compileAdmittedSource(
+                        languageContext.materializeModuleSource(source));
     }
 
     private PreparedModuleInitialization prepareBytecodeCanonicalModule(
@@ -542,7 +540,8 @@ public final class ProtosModuleRuntime {
              */
             ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
             if (entered != null && entered.isCompilerContextForRuntime()) {
-                return entered.parsePublic(entered.materializeModuleSource(source))
+                return entered.compileAdmittedSource(
+                                entered.materializeModuleSource(source))
                         .call(activation);
             }
         }
@@ -557,7 +556,7 @@ public final class ProtosModuleRuntime {
                             ProtosLanguageContext languageContext =
                                     ProtosLanguageContext.current();
                             return languageContext
-                                    .parsePublic(
+                                    .compileAdmittedSource(
                                             languageContext.materializeModuleSource(source))
                                     .call(activation);
                         });
@@ -567,7 +566,8 @@ public final class ProtosModuleRuntime {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     return languageContext
-                            .parsePublic(languageContext.materializeModuleSource(source))
+                            .compileAdmittedSource(
+                                    languageContext.materializeModuleSource(source))
                             .call(activation);
                 });
     }

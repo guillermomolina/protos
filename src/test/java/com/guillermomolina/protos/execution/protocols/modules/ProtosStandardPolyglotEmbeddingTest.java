@@ -170,7 +170,12 @@ final class ProtosStandardPolyglotEmbeddingTest {
                     source -> { throw new ProtosLexer.LexicalError("unknown lexical position"); },
                     false);
             PolyglotException failure =
-                    assertThrows(PolyglotException.class, () -> context.eval(ProtosLanguage.ID, "x"));
+                    assertThrows(
+                            PolyglotException.class,
+                            // A recognizer never consumes a production-parser cached target.
+                            () -> context.eval(Source.newBuilder(ProtosLanguage.ID, "x", "x.protos")
+                                    .cached(false)
+                                    .buildLiteral()));
             assertTrue(failure.isSyntaxError());
             assertFalse(failure.isIncompleteSource());
             assertFalse(failure.isInternalError());
@@ -197,6 +202,7 @@ final class ProtosStandardPolyglotEmbeddingTest {
                             original.getClass(),
                             () -> language.parsePublic(com.oracle.truffle.api.source.Source
                                     .newBuilder(ProtosLanguage.ID, "x", "compiler-error.protos")
+                                    .cached(false)
                                     .build()));
                     assertSame(original, failure);
                 } finally {

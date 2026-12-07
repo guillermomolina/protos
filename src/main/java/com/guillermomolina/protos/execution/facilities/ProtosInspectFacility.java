@@ -338,6 +338,13 @@ public final class ProtosInspectFacility {
                         .append(source == null ? "unavailable" : source.getName())
                         .append('\n');
                 rendering.append("plan: prepared\n");
+            } else if (closure.isPublishedWithoutPhysicalPlanForRuntime()) {
+                rendering
+                        .append("source: ")
+                        .append(closure.executionTemplateOrNullForRuntime().source().getName())
+                        .append('\n');
+                rendering.append(
+                        "plan: published definition; each language resolves its own executable\n");
             } else if (closure.executionPlanRematerializerForParallelRuntime().isPresent()) {
                 rendering.append("source: not observed (plan not prepared)\n");
                 rendering.append(
@@ -349,7 +356,7 @@ public final class ProtosInspectFacility {
             }
             rendering.append(
                     "physical root: not resolved by callableInfo; bytecode/truffleTree resolve the"
-                            + " entered Context's own projection\n");
+                            + " entered language's effective executable\n");
             return text(rendering);
         } catch (ProtosSignalException signal) {
             throw signal;
@@ -358,12 +365,13 @@ public final class ProtosInspectFacility {
         }
     }
 
-    // ---- Context-local physical root ----
+    // ---- Effective physical root of the entered language ----
 
     /**
-     * Resolves the physical Bytecode activation root of {@code closure} in the entered Context.
-     * Only the existing Context-local projection is used; the root of the template plan, which may
-     * belong to another Context, is never used directly. The root stays internal to this class.
+     * Resolves the physical Bytecode activation root of {@code closure} in the entered language.
+     * Authorization is checked first; only then may the explicit request prepare a deferred plan
+     * or resolve a foreign or published-template plan through the language's executable cache.
+     * No call is performed, and the root stays internal to this class.
      */
     private static ProtosBytecodeRootNode contextLocalRoot(
             ProtosClosureValue closure, ProtosActivation activation) {
@@ -371,21 +379,14 @@ public final class ProtosInspectFacility {
             throw invalid(activation);
         }
         CanonicalClosure definition = closure.definition();
-        if (definition == null) {
-            throw invalid(activation);
-        }
-        ProtosClosureExecutionPlan template =
-                closure.executionPlan()
-                        .orElseGet(
-                                // Explicit, authorized rematerialization; no call is performed.
-                                closure::executionPlanForRuntimeInvocation);
-        if (template.source().isEmpty()) {
+        if (definition == null || !closure.hasSourceExecutableDefinitionForRuntime()) {
             throw invalid(activation);
         }
         ProtosLanguageContext context = requireAuthorizedContext(activation);
         ProtosClosureExecutionPlan projected =
-                context.bytecodeExecutionPlanForEnteredClosure(closure, template);
-        if (projected.language().orElse(null) != context.languageForRuntime()) {
+                ProtosClosureCallPreparation.effectiveExecutionPlan(
+                        closure, context.languageForRuntime());
+        if (projected.languageForRuntime() != context.languageForRuntime()) {
             throw invalid(activation);
         }
         ProtosBytecodeRootNode root = projected.bytecodeActivationRootForInspection();

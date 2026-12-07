@@ -1402,7 +1402,7 @@ final class ProtosPerf038ITerminalMethodSendTest {
         withCore(module -> {
             ProtosClosureValue match = assertInstanceOf(ProtosClosureValue.class,
                     ProtosObjectValue.rootObject().readLocalSlot("match").orElseThrow());
-            assertTrue(match.requiresContextLocalExecutionProjectionForRuntime(),
+            assertTrue(match.isPublishedWithoutPhysicalPlanForRuntime(),
                     "Object.match is a Context-local projection fixture");
             ProtosObjectValue nativeMatcher = new ProtosObjectValue(ProtosObjectValue.rootObject());
             nativeMatcher.createLocalSlot("match", nativeClosure((activation, supplied) -> Boolean.TRUE));
@@ -1424,11 +1424,11 @@ final class ProtosPerf038ITerminalMethodSendTest {
             assertBoundSourceInstalled("probe", module);
             ProtosLanguageContext languageContext = ProtosLanguageContext.current();
             int projected = languageContext.projectedBytecodeExecutionPlanCountForTesting();
-            assertTrue(projected >= 1, "a Context-local projection exists");
-            assertNotSame(match.executionPlan().orElseThrow(),
-                    languageContext.bytecodeExecutionPlanForDefinition(
-                            match.definition(), match.executionPlan().orElseThrow()),
-                    "this Context executes its own projection of Object.match");
+            assertTrue(projected >= 1, "a language-owned projection exists");
+            assertTrue(match.executionPlan().isEmpty(),
+                    "the published Object.match retains no physical plan");
+            languageContext.languageForRuntime()
+                    .executionPlanForTemplate(match.executionTemplateOrNullForRuntime());
             assertEquals(projected, languageContext.projectedBytecodeExecutionPlanCountForTesting(),
                     "the projection was created by the selected sends themselves");
         });

@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.Instrument;
 import org.junit.jupiter.api.Test;
 
@@ -101,6 +102,151 @@ final class ProtosPerf026D3EnvironmentEachInlineCallbackTest {
 
     private static final List<ProtosEnvironmentValue.NativeEntry> ONE =
             List.of(new ProtosEnvironmentValue.NativeEntry("A", "one"));
+
+    @Test
+    void compatibleContextsShareTheLocalLoopWithInvocationLocalEnvironments() throws Exception {
+        Source source = Source.newBuilder(ProtosLanguage.ID, """
+                run: () => {
+                    environment.each((name, value) => {
+                        probe(name, value)
+                        value
+                    })
+                }
+                run()
+                """, "shared-environment-each.protos").build();
+        try (Engine engine = Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            ProtosBytecodeRootNode shared = null;
+            ProtosBytecodeRootNode sharedRun = null;
+            ProtosActivation previousModule = null;
+            ProtosEnvironmentValue previousEnvironment = null;
+            int installation = 0;
+            for (Context context : List.of(first, second, first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    ProtosPrelude prelude = core();
+                    boolean useFirst = installation++ % 2 == 0;
+                    ProtosEnvironmentValue environment = standardEnvironment(prelude, useFirst ? UNSORTED : TWO);
+                    Probe probe = new Probe();
+                    ProtosActivation module = probe.module(prelude, environment);
+                    assertTrue(ProtosBytecodeRootNode.GetAssociationEachSnapshot.selectsStandard(environment, prelude));
+                    var snapshot = ProtosBytecodeRootNode.GetAssociationEachSnapshot.snapshot(
+                            environment, new Object[] {module});
+                    List<List<String>> expectedArguments = new ArrayList<>();
+                    while (snapshot.hasNext()) {
+                        expectedArguments.add(List.of(
+                                assertInstanceOf(ProtosStringValue.class, snapshot.key()).value(),
+                                assertInstanceOf(ProtosStringValue.class, snapshot.value()).value()));
+                        snapshot.advance();
+                    }
+                    ProtosBytecodeRootNode root = (ProtosBytecodeRootNode)
+                            ((RootCallTarget) ProtosLanguageContext.current().compileAdmittedSource(source)).getRootNode();
+                    if (shared != null) {
+                        assertSame(shared, root);
+                        assertNotSame(previousModule, module);
+                        assertNotSame(previousEnvironment, environment);
+                    }
+                    shared = root;
+                    previousModule = module;
+                    previousEnvironment = environment;
+                    assertSame(environment, root.getCallTarget().call(module));
+                    assertEquals(expectedArguments, probe.stringArguments());
+                    assertEquals(useFirst
+                            ? List.of(List.of("A", "prefix"), List.of("AB", "prefixed"),
+                                    List.of("B", "upper"), List.of("b", "lower"))
+                            : List.of(List.of("A", "one"), List.of("B", "two")), probe.stringArguments());
+                    assertInlineTopology(root, probe, useFirst ? 4 : 2);
+                    ProtosBytecodeRootNode run = (ProtosBytecodeRootNode) probe.stacks.get(0).get(0);
+                    if (sharedRun != null) {
+                        assertSame(sharedRun, run);
+                    }
+                    sharedRun = run;
+                    assertTrue(run.getBytecodeNode().getInstructionsAsList().stream()
+                            .map(ProtosInstructionNames::of)
+                            .anyMatch(name -> name.startsWith("c.GetAssociationEachSnapshot")));
+                } finally {
+                    context.leave();
+                }
+            }
+        }
+    }
+
+    @Test
+    void compatibleEnvironmentLoopsResumeTheirOwnCallbackArgumentsWithoutReplay() throws Exception {
+        Source source = Source.newBuilder(ProtosLanguage.ID, """
+                run: () => {
+                    environment.each((name, value) => {
+                        probe(name, value)
+                        gate.value()
+                    })
+                }
+                run()
+                """, "shared-environment-suspension.protos").build();
+        try (Engine engine = Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            ProtosActivation[] modules = new ProtosActivation[2];
+            ProtosEnvironmentValue[] environments = new ProtosEnvironmentValue[2];
+            ProtosFutureValue[] gates = new ProtosFutureValue[2];
+            ProtosTask[] tasks = new ProtosTask[2];
+            ProtosBytecodeRootNode[] roots = new ProtosBytecodeRootNode[2];
+            Probe[] probes = {new Probe(), new Probe()};
+            int installation = 0;
+            for (Context context : List.of(first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    int index = installation++;
+                    ProtosPrelude prelude = core();
+                    ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                    ProtosActivation module = prelude.newModuleActivation(new ProtosActorModuleState(),
+                            null, prelude.newExecutionContext(), domain);
+                    modules[index] = module;
+                    environments[index] = standardEnvironment(prelude, index == 0 ? UNSORTED : TWO);
+                    probes[index].install(module, environments[index]);
+                    gates[index] = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                    module.context().createLocalSlot("gate", gates[index]);
+                    roots[index] = (ProtosBytecodeRootNode) ((RootCallTarget)
+                            ProtosLanguageContext.current().compileAdmittedSource(source)).getRootNode();
+                    tasks[index] = domain.createTask(null, task -> ProtosBytecodeTaskExecution.execute(
+                            task, roots[index].getCallTarget(), module));
+                    assertTrue(domain.dispatchOne());
+                    assertEquals(ProtosTask.State.SUSPENDED, tasks[index].state());
+                    assertEquals(1, probes[index].calls.get());
+                    assertSame(roots[index], probes[index].stacks.get(0).get(1));
+                } finally {
+                    context.leave();
+                }
+            }
+            assertSame(roots[0], roots[1]);
+            assertSame(probes[0].stacks.get(0).get(0), probes[1].stacks.get(0).get(0));
+            assertNotSame(environments[0], environments[1]);
+            assertNotSame(modules[0], modules[1]);
+            int index = 1;
+            for (Context context : List.of(second, first)) {
+                context.enter();
+                try {
+                    assertTrue(gates[index].resolve(ProtosNullValue.INSTANCE, modules[index]));
+                    assertTrue(modules[index].executionDomain().dispatchOne());
+                    assertEquals(ProtosTask.State.COMPLETED, tasks[index].state());
+                    assertSame(environments[index], tasks[index].result().orElseThrow());
+                    assertFalse(modules[index].executionDomain().dispatchOne());
+                    if (index == 1) {
+                        assertEquals(ProtosTask.State.SUSPENDED, tasks[0].state());
+                        assertEquals(List.of(List.of("A", "prefix")), probes[0].stringArguments());
+                    }
+                } finally {
+                    context.leave();
+                }
+                index--;
+            }
+            assertEquals(List.of(List.of("A", "prefix"), List.of("AB", "prefixed"),
+                    List.of("B", "upper"), List.of("b", "lower")), probes[0].stringArguments());
+            assertEquals(List.of(List.of("A", "one"), List.of("B", "two")), probes[1].stringArguments());
+        }
+    }
 
     @Test
     void eligibleEnvironmentEachRunsAsLocalLoopInCanonicalOrder() throws Exception {
