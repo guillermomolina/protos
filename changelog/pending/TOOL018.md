@@ -1,0 +1,1 @@
+- Report external project Test Tool progress in package-qualified, per-source groups with independent retained Case totals and outcomes (TOOL018). Preserve canonical project-relative source paths, selection, sharding, CaseRefs, listing output and official repository progress behavior.

@@ -156,6 +156,105 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         return refs;
     }
 
+    private static final Pattern PROGRESS_LINE =
+            Pattern.compile("^\\[([^\\]]+)\\] [0-9]+/[0-9]+(?: .*)?$");
+    private static final Pattern INITIAL_PROGRESS_LINE =
+            Pattern.compile("^\\[([^\\]]+)\\] 0/[0-9]+$");
+
+    /** The registered default SOURCEs of the fixture with their declaration counts. */
+    private static final Map<String, Integer> DEFAULT_SOURCE_CASES = defaultSourceCases();
+
+    private static Map<String, Integer> defaultSourceCases() {
+        Map<String, Integer> sources = new java.util.LinkedHashMap<>();
+        sources.put("tests/MathTest.protos", 4);
+        sources.put("tests/EnvironmentTest.protos", 3);
+        sources.put("tests/ImportBoundaryTest.protos", 3);
+        sources.put("tests/OutputTest.protos", 2);
+        sources.put("tests/IsolationTest.protos", 3);
+        sources.put("tests/render/RenderTest.protos", 2);
+        return sources;
+    }
+
+    private static List<String> lines(String text) {
+        return List.of(text.split("\n", -1));
+    }
+
+    private static void requireLineOnce(Result result, String line) {
+        long count = lines(result.stderr()).stream().filter(line::equals).count();
+        assertEquals(1, count, "expected exactly one line <" + line + ">\n" + result.diagnostics());
+    }
+
+    /** Progress group names of every initial {@code [group] 0/N} record, in emission order. */
+    private static List<String> initialProgressGroups(Result result) {
+        ArrayList<String> groups = new ArrayList<>();
+        for (String line : lines(result.stderr())) {
+            Matcher matcher = INITIAL_PROGRESS_LINE.matcher(line);
+            if (matcher.matches()) {
+                groups.add(matcher.group(1));
+            }
+        }
+        return groups;
+    }
+
+    private static void requireNoProgressGroups(Result result) {
+        for (String line : lines(result.stdout())) {
+            assertFalse(PROGRESS_LINE.matcher(line).matches(), result.diagnostics());
+        }
+        for (String line : lines(result.stderr())) {
+            assertFalse(PROGRESS_LINE.matcher(line).matches(), result.diagnostics());
+        }
+    }
+
+    /**
+     * Requires exactly the given progress groups, in initial emission order, each with one
+     * initial record and one passing terminal record carrying its own total.
+     */
+    private static void requirePassedGroups(Result result, Map<String, Integer> totals) {
+        assertEquals(new ArrayList<>(totals.keySet()), initialProgressGroups(result), result.diagnostics());
+        for (Map.Entry<String, Integer> entry : totals.entrySet()) {
+            String group = entry.getKey();
+            int total = entry.getValue();
+            requireLineOnce(result, "[" + group + "] 0/" + total);
+            requireLineOnce(result, "[" + group + "] " + total + "/" + total + " passed");
+            for (String line : lines(result.stderr())) {
+                assertFalse(line.startsWith("[" + group + "] FAIL "), result.diagnostics());
+            }
+        }
+        assertFalse(lines(result.stderr()).stream().anyMatch(line -> line.startsWith("[default]")),
+                result.diagnostics());
+    }
+
+    /** Qualifies fixture SOURCE totals with the {@code root/default/} presentation prefix. */
+    private static Map<String, Integer> rootDefaultGroups(Map<String, Integer> sources) {
+        Map<String, Integer> groups = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : sources.entrySet()) {
+            groups.put("root/default/" + entry.getKey(), entry.getValue());
+        }
+        return groups;
+    }
+
+    /** Retained Case counts per SOURCE path, derived from listing displays in listing order. */
+    private static Map<String, Integer> sourceCounts(Result listing) {
+        Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+        for (String display : refsByDisplay(listing).keySet()) {
+            String path = display.substring(display.indexOf(':') + 1, display.indexOf("::"));
+            counts.merge(path, 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /** Orders SOURCE counts by fixture registration order. */
+    private static Map<String, Integer> inRegistrationOrder(Map<String, Integer> counts) {
+        Map<String, Integer> ordered = new java.util.LinkedHashMap<>();
+        for (String source : DEFAULT_SOURCE_CASES.keySet()) {
+            if (counts.containsKey(source)) {
+                ordered.put(source, counts.get(source));
+            }
+        }
+        assertEquals(counts.keySet(), ordered.keySet());
+        return ordered;
+    }
+
     private static String qstring(String text) {
         return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
@@ -238,6 +337,9 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         assertFalse(stdout.contains("[output]"), stdout);
         assertFalse(stdout.contains("Protos test tool bootstrap"), stdout);
         assertFalse(listing.stderr().contains("passed"), listing.diagnostics());
+        requireNoProgressGroups(listing);
+        assertFalse(listing.stdout().contains("[root/default/"), listing.diagnostics());
+        assertFalse(listing.stderr().contains("[root/default/"), listing.diagnostics());
     }
 
     @Test
@@ -245,10 +347,21 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
             throws Exception {
         Path project = materializeProject("default");
 
-        requirePassed(run("--project", project.toString()), DEFAULT_CASES);
-        requirePassed(
-                run("--project", invocationRelative(project), "--group", "default", "--jobs", "4"),
-                DEFAULT_CASES);
+        assertEquals(
+                DEFAULT_CASES,
+                DEFAULT_SOURCE_CASES.values().stream().mapToInt(Integer::intValue).sum());
+        Map<String, Integer> groups = rootDefaultGroups(DEFAULT_SOURCE_CASES);
+
+        Result sequential = run("--project", project.toString());
+        requirePassed(sequential, DEFAULT_CASES);
+        requireLineOnce(sequential, DEFAULT_CASES + " passed, 0 failed");
+        requirePassedGroups(sequential, groups);
+
+        Result parallel =
+                run("--project", invocationRelative(project), "--group", "default", "--jobs", "4");
+        requirePassed(parallel, DEFAULT_CASES);
+        requireLineOnce(parallel, DEFAULT_CASES + " passed, 0 failed");
+        requirePassedGroups(parallel, groups);
     }
 
     @Test
@@ -309,6 +422,28 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                         "--file", project.resolve("tests/MathTest.protos").toString(),
                         "--case", selected);
         requirePassed(exact, 1);
+        requirePassedGroups(exact, Map.of("root/default/tests/MathTest.protos", 1));
+
+        Result fileRun =
+                run("--project", root, "--file", project.resolve("tests/MathTest.protos").toString());
+        requirePassed(fileRun, 4);
+        requirePassedGroups(fileRun, Map.of("root/default/tests/MathTest.protos", 4));
+
+        Result directoryRun =
+                run("--project", root, "--directory", project.resolve("tests/render").toString());
+        requirePassed(directoryRun, 2);
+        requirePassedGroups(directoryRun, Map.of("root/default/tests/render/RenderTest.protos", 2));
+
+        Result unionRun =
+                run(
+                        "--project", root,
+                        "--file", project.resolve("tests/MathTest.protos").toString(),
+                        "--directory", project.resolve("tests/render").toString());
+        requirePassed(unionRun, 6);
+        Map<String, Integer> unionGroups = new java.util.LinkedHashMap<>();
+        unionGroups.put("root/default/tests/MathTest.protos", 4);
+        unionGroups.put("root/default/tests/render/RenderTest.protos", 2);
+        requirePassedGroups(unionRun, unionGroups);
 
         Result outsideSelectors =
                 run(
@@ -350,6 +485,20 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
             assertEquals(listing.stdout(), again.stdout());
             union.addAll(listing.refs());
             total += listing.refs().size();
+
+            if (!listing.refs().isEmpty()) {
+                Map<String, Integer> counts = inRegistrationOrder(sourceCounts(listing));
+                assertEquals(
+                        listing.refs().size(),
+                        counts.values().stream().mapToInt(Integer::intValue).sum());
+                Result executed =
+                        run(
+                                "--project", root, "--shard-count", "3",
+                                "--shard-run", Integer.toString(shard));
+                requirePassed(executed, listing.refs().size());
+                requireLineOnce(executed, listing.refs().size() + " passed, 0 failed");
+                requirePassedGroups(executed, rootDefaultGroups(counts));
+            }
         }
         assertEquals(DEFAULT_CASES, total);
         assertEquals(DEFAULT_CASES, union.size());
@@ -360,6 +509,8 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                         project.resolve("tests/render/RenderTest.protos").toString(),
                         "--shard-count", "64", "--shard-run", "64");
         assertEquals(0, empty.code(), empty.diagnostics());
+        assertTrue(empty.stderr().contains("0 passed, 0 failed"), empty.diagnostics());
+        requireNoProgressGroups(empty);
     }
 
     @Test
@@ -376,6 +527,12 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         int pass = failing.stdout().indexOf("tool017-pass-output\\n");
         int fail = failing.stdout().indexOf("tool017-fail-output\\n");
         assertTrue(pass >= 0 && fail > pass, failing.diagnostics());
+        assertEquals(
+                List.of("root/failing/tests/failing/FailingTest.protos"),
+                initialProgressGroups(failing),
+                failing.diagnostics());
+        requireLineOnce(failing, "[root/failing/tests/failing/FailingTest.protos] 0/2");
+        requireLineOnce(failing, "[root/failing/tests/failing/FailingTest.protos] 2/2 failed=1");
 
         Result quiet = run("--project", project.toString(), "--group", "failing");
         assertEquals(1, quiet.code(), quiet.diagnostics());
@@ -640,7 +797,95 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         assertTrue(
                 listing.stdout().contains(encoded + ":tests/IdentityTest.protos::alpha"),
                 listing.diagnostics());
-        requirePassed(run("--project", project.toString()), 2);
+        Result executed = run("--project", project.toString());
+        requirePassed(executed, 2);
+        requirePassedGroups(
+                executed, Map.of("Org%20Example%2fSite/default/tests/IdentityTest.protos", 2));
+    }
+
+    @Test
+    void progressIsPresentedPerSourceWithoutBecomingAnExecutionAuthority() throws Exception {
+        Path project = rootOnlyProject("per-source", "progress-site", "1.0.0", IDENTITY_TESTS);
+        Files.delete(project.resolve("tests/IdentityTest.protos"));
+        Files.writeString(
+                project.resolve("tests.toml"),
+                "test-manifest-version = 1\n\n[groups]\n"
+                        + "default = [\"tests/a/SameTest.protos\", \"tests/b/SameTest.protos\", "
+                        + "\"tests/OtherTest.protos\"]\n");
+        Files.createDirectories(project.resolve("tests/a"));
+        Files.createDirectories(project.resolve("tests/b"));
+        Files.writeString(
+                project.resolve("tests/a/SameTest.protos"),
+                """
+                Test: import("std:test/test")
+
+                tests: Array(
+                    Test("first", () => null),
+                    Test("second", () => {
+                        Error().signal()
+                    })
+                )
+                tests.freeze()
+                """);
+        Files.writeString(
+                project.resolve("tests/b/SameTest.protos"),
+                """
+                Test: import("std:test/test")
+
+                tests: Array(
+                    Test("first", () => null),
+                    Test("second", () => null)
+                )
+                tests.freeze()
+                """);
+        Files.writeString(
+                project.resolve("tests/OtherTest.protos"),
+                """
+                Test: import("std:test/test")
+
+                tests: Array(
+                    Test("only", () => null)
+                )
+                tests.freeze()
+                """);
+
+        Result listing = run("--project", project.toString(), "--list-cases");
+        assertEquals(0, listing.code(), listing.diagnostics());
+        String failingDisplay = null;
+        for (String display : refsByDisplay(listing).keySet()) {
+            if (display.endsWith(":tests/a/SameTest.protos::second")) {
+                failingDisplay = display;
+            }
+        }
+        assertTrue(failingDisplay != null, listing.diagnostics());
+
+        Result result = run("--project", project.toString(), "--jobs", "3");
+
+        assertEquals(1, result.code(), result.diagnostics());
+        requireLineOnce(result, "4 passed, 1 failed");
+        String a = "[progress-site/default/tests/a/SameTest.protos]";
+        String b = "[progress-site/default/tests/b/SameTest.protos]";
+        String other = "[progress-site/default/tests/OtherTest.protos]";
+        assertEquals(
+                List.of(
+                        "progress-site/default/tests/a/SameTest.protos",
+                        "progress-site/default/tests/b/SameTest.protos",
+                        "progress-site/default/tests/OtherTest.protos"),
+                initialProgressGroups(result),
+                result.diagnostics());
+        requireLineOnce(result, a + " 0/2");
+        requireLineOnce(result, b + " 0/2");
+        requireLineOnce(result, other + " 0/1");
+        requireLineOnce(result, a + " 2/2 failed=1");
+        requireLineOnce(result, b + " 2/2 passed");
+        requireLineOnce(result, other + " 1/1 passed");
+        requireLineOnce(result, a + " FAIL " + failingDisplay);
+        for (String line : lines(result.stderr())) {
+            assertFalse(line.startsWith(b + " FAIL"), result.diagnostics());
+            assertFalse(line.startsWith(b + " INFRA"), result.diagnostics());
+            assertFalse(line.startsWith(other + " FAIL"), result.diagnostics());
+            assertFalse(line.startsWith(other + " INFRA"), result.diagnostics());
+        }
     }
 
     @Test
@@ -699,6 +944,21 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                                 "protos/corpus/conformance:library/test/test-invocation.protos"
                                         + "::Test invocation returns exact result"),
                 listing.diagnostics());
+
+        int selected = listing.refs().size();
+        Result executed =
+                run("--file", "protos/tests/conformance/library/test/test-invocation.protos");
+        requirePassed(executed, selected);
+        requireLineOnce(executed, "[conformance/standard-library/test] 0/" + selected);
+        requireLineOnce(
+                executed,
+                "[conformance/standard-library/test] " + selected + "/" + selected + " passed");
+        for (String line : lines(executed.stderr())) {
+            if (PROGRESS_LINE.matcher(line).matches()) {
+                assertFalse(line.contains("/default/"), executed.diagnostics());
+                assertFalse(line.startsWith("[protos/"), executed.diagnostics());
+            }
+        }
     }
 
     @Test
@@ -730,6 +990,7 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                         "--shard-count", "8", "--shard-run", emptyRun);
         assertEquals(0, emptyShard.code(), emptyShard.diagnostics());
         assertTrue(emptyShard.stderr().contains("0 passed, 0 failed"), emptyShard.diagnostics());
+        requireNoProgressGroups(emptyShard);
     }
 
     @Test

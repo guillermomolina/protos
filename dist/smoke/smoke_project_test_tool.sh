@@ -141,10 +141,17 @@ fi
 # Default group from outside the project with an absolute root.
 run "$outside" 0 --project "$project" --jobs 4
 require_stderr '17 passed, 0 failed'
+# Progress is presented per registered SOURCE, qualified by package and group.
+require_stderr '[root/default/tests/MathTest.protos] 0/4'
+require_stderr '[root/default/tests/render/RenderTest.protos] 0/2'
+require_stderr '[root/default/tests/MathTest.protos] 4/4 passed'
+require_stderr '[root/default/tests/render/RenderTest.protos] 2/2 passed'
 
 # Invocation-relative focal selector.
 run "$project" 0 --project . --file tests/MathTest.protos
 require_stderr '4 passed, 0 failed'
+require_stderr '[root/default/tests/MathTest.protos] 0/4'
+require_stderr '[root/default/tests/MathTest.protos] 4/4 passed'
 
 # Deterministic shards: the listed references of every shard form a complete
 # disjoint partition of the unsharded listing, and repeated listings agree.
