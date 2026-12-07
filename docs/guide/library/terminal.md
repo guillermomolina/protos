@@ -1,0 +1,143 @@
+# Terminal screens: `std:terminal/screen`
+
+Use `std:terminal/screen` to draw text at row/column positions of the
+terminal your program runs in, read keys, and react to window resizes.
+
+The normative authority is [TERMINAL.md](../../../spec/io/TERMINAL.md).
+This guide explains the Standard Library contract; it adds no Core terminal
+type and no Prelude binding.
+
+```protos
+Screen: import("std:terminal/screen")
+screen: Screen.openControlling()
+(() => {
+    screen.put(0, 0, "Hello", "green")
+    screen.put(1, 0, "Press Escape to exit")
+    screen.present()
+    done: false
+    while(!done) {
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { done = true }
+        }
+    }
+}).ensure(() => screen.close().value())
+```
+
+The complete interactive demonstration is
+[`protos/examples/terminal/screen.protos`](../../../protos/examples/terminal/screen.protos).
+
+## Acquiring the terminal
+
+Importing the module does nothing: it loads no native library and changes no
+terminal state. `Screen.openControlling()` explicitly acquires the controlling
+terminal of the operating-system process (the device behind `/dev/tty`). Your
+program's standard input and output are not used and do not need to be a
+terminal; there is no fallback that writes escape sequences to standard
+output. Without a controlling terminal, acquisition signals `ScreenError`
+with kind `"noTerminal"`.
+
+The initial backend is Linux x86-64 with the system wide-character curses
+library. Neither library is bundled; the host authorizes both explicitly:
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 \
+       --allow-library libc=libc.so.6 program.protos
+```
+
+Without these grants, `openControlling()` fails with the ordinary foreign
+authorization errors; they are not converted into `ScreenError`.
+
+## One Screen, owned by the RootActor
+
+Only the Process's RootActor can acquire a Screen; from any other Actor
+`openControlling()` signals an ordinary `Error`. At most one Screen is active
+per Process: a second `openControlling()` signals `ScreenError` with kind
+`"busy"` until restoration and retirement of the controlling-terminal
+resources are confirmed. A Screen cannot
+be sent to another Actor (`NonTransferableValue`), but the geometry and event
+objects it answers are ordinary frozen data that can.
+
+## Coordinates and geometry
+
+Rows and columns are zero-based. `screen.size()` answers a fresh frozen
+object `{ rows, columns }` describing the Screen's current logical geometry;
+both are always positive. The geometry is the terminal's physical size: the
+`LINES` and `COLUMNS` environment variables are ignored.
+
+## Drawing is pending until `present()`
+
+`put(row, column, text, foreground)` and `clear()` change only a pending
+logical image; nothing appears until `present()`. Reading events never
+presents either. `row` and `column` must be exact Integers inside the current
+geometry; every argument is validated before anything changes, and invalid
+arguments signal an ordinary `Error`.
+
+Text never wraps or scrolls. It is clipped at the right edge, and a
+two-column character that does not fit is left out entirely. Writing over
+either half of a wide character clears all of it.
+
+`foreground` is one of `"default"`, `"black"`, `"red"`, `"green"`,
+`"yellow"`, `"blue"`, `"magenta"`, `"cyan"` or `"white"`, always over the
+terminal's default background. A monochrome terminal shows every color with
+the default appearance; a color terminal that cannot set up these colors is
+reported as `"unsupported"` when the Screen is opened.
+
+If presentation fails, `present()` signals `ScreenError` with kind
+`"render"`; afterwards drawing is unavailable, but `close()` still restores
+the terminal.
+
+## Unicode text
+
+Text is split into user-perceived characters (Unicode 17 grapheme clusters).
+Each one must fit a terminal cell: ASCII and most scripts take one column,
+wide East Asian characters take two, and a base character may carry
+combining marks (`"e\u{301}"` is one cell). Controls, tabs, newlines, lone
+combining marks, emoji sequences joined with ZWJ or modifiers, flags and
+similar clusters are rejected with an ordinary `Error`, and the whole call
+then changes nothing. Text is never normalized or replaced.
+
+## Reading events
+
+`nextEvent(timeoutMs)` waits synchronously for at most `timeoutMs`
+milliseconds (an Integer from 0 to 2147483647; 0 only polls and never
+waits, not even to tell a lone Escape from an escape sequence) and answers
+`null` when nothing recognized arrives. A lost or failed terminal signals
+`ScreenError` with kind `"input"`. Otherwise it answers one frozen event:
+
+- `{ kind: "text", text }`: one Unicode scalar typed by the user;
+- `{ kind: "key", key }`: `up`, `down`, `left`, `right`, `enter`, `escape`,
+  `backspace` or `tab`;
+- `{ kind: "resize", rows, columns }`: the terminal changed size.
+
+Other keys are skipped. The call blocks the current Actor for its duration; it
+does not suspend.
+
+## Resizing
+
+A resize event updates `size()` and discards the pending image. Recompose
+everything for the new geometry and call `present()` again.
+
+Resize events depend on the backend receiving the operating system's
+window-size signal (`SIGWINCH`). When Protos is embedded in a host that
+installs its own handler for that signal, the handler is left in place and
+resize events may not be delivered; resizing is not guaranteed in every
+embedding configuration. The `protos` launchers themselves install no such
+handler.
+
+## Closing
+
+`close()` restores the terminal and releases every resource once. Like other
+closable resources, it answers a fresh Future on every call; wait for it with
+`close().value()`. A failed close fails with `ScreenError` kind `"restore"`
+(or the original foreign error), and every later `close()` observes that same
+Error. After close, whether it succeeded or not, operations signal
+`IOLifecycleError`. Closing never closes your standard input or output.
+
+If the terminal itself was restored and released but some auxiliary
+resource failed to release, the close fails yet a new Screen can still be
+opened. If restoring or releasing the terminal itself failed, later
+`openControlling()` calls may answer `"busy"`: nothing is retried.
+
+Always close in `ensure`: garbage collection and abrupt process termination
+do not restore the terminal.

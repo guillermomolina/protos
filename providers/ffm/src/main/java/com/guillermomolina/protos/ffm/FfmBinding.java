@@ -66,6 +66,10 @@ final class FfmBinding {
                     "I(P,P,I,P,P)", "I(P,I,P,I,P)", "L()", "L(L)", "L(P)", "L(P,I)", "D(P,I)",
                     "D(D,D)", "P(I)", "P(L)", "P(P,I)", "V()", "V(L)", "V(P)",
                     "B(B)", "S(S)", "I(P,P,P)", "F(F)", "I(P,P,P,P)",
+                    // std:terminal/screen libc and ncursesw declarations.
+                    "P(P)", "P(P,P)", "P(I,P,P)", "P(P,P,P)", "P(I,I)", "P(I,I,I,I)",
+                    "I(I,P)", "I(P,B)", "I(P,I,I)", "I(P,P,I)", "I(S,S,S)", "I(P,P,I,S,P)",
+                    "I(P,L,I)", "B()", "V(B)", "V(P,I)",
                     // By-value groups of the fixture inventory, one entry per exercised signature.
                     "struct(I,padding(4),D)()",
                     "struct(I,padding(4),D)(struct(I,padding(4),D))",

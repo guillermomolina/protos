@@ -113,7 +113,8 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                     packageTool("resolution-root", "project-tree"),
                     packageTool("execution-plan", "project-tree"),
                     packageTool("project-projection", "project-tree"),
-                    library("ffi"));
+                    library("ffi"),
+                    library("terminal"));
 
     /** Trees whose sources declaring the suite-native surface are production-owned. */
     private static final List<String> PRODUCTION_TREES =

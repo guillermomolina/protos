@@ -188,6 +188,11 @@ root: SuiteGraph.suite(
             "protos/library/ffi",
             "protos/corpus/library/ffi",
             "protos/test/ordinary"
+        ),
+        SuiteGraph.leaf(
+            "protos/library/terminal",
+            "protos/corpus/library/terminal",
+            "protos/test/ordinary"
         )
     )
 )

@@ -1,0 +1,71 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Interactive terminal Screen over the operating-system controlling terminal.
+//! Importing this module loads no native library, acquires no terminal and
+//! grants no authority. openControlling() requires the RootActor and the
+//! host-authorized ncursesw and libc libraries. Drawing changes only a pending
+//! logical image; present() publishes it. nextEvent() polls synchronously.
+//! close() restores the terminal once and answers a fresh Future per call.
+Resources: import("./internal/Resources.protos")
+UnicodeSource: import("./internal/Unicode.protos")
+terminal: _terminalFutureFacility
+unicodeData: _terminalUnicodeFacility
+context.removeSlot("_terminalFutureFacility")
+context.removeSlot("_terminalUnicodeFacility")
+
+/// Ordinary library error with safe String slots operation and kind; kind is
+/// noTerminal, unsupported, busy, render, input or restore.
+this.ScreenError: Error {}
+ScreenError: this.ScreenError
+
+// The active Screen of this Actor-local module state, which only the
+// RootActor can ever set; or the stranded marker after a failed acquisition
+// whose controlling-terminal cleanup remained uncertain. Cleared only once a
+// close confirmed terminal restoration and native terminal retirement.
+active: null
+strandedMarker: { stranded: true }.freeze()
+// Unicode property ranges are loaded at most once per module instance.
+unicode: null
+
+/// Acquires the controlling terminal and answers a fresh Screen. Signals
+/// ScreenError "busy" while another Screen of this Process is active.
+this.openControlling: () => {
+    if(active !== null) {
+        busy: ScreenError {
+            operation: "openControlling"
+            kind: "busy"
+        }
+        busy.signal()
+    }
+    // Native admission (RootActor, host authorization) happens here, after
+    // the exclusivity check and before any native operation is entered.
+    ABI: import("./internal/Abi.protos")
+    if(unicode === null) { unicode = UnicodeSource.create(unicodeData) }
+    acquired: null
+    ownership: {
+        released: () => {
+            if(active === acquired) { active = null }
+            null
+        }
+        stranded: () => {
+            active = strandedMarker
+            null
+        }
+    }
+    acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership)
+    active = acquired
+    acquired
+}

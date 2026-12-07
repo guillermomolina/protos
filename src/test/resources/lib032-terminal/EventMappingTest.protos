@@ -1,0 +1,229 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Synchronous input of std:terminal/screen through the production Resources
+// source over the scripted ABI double: nonblocking reads of the backend queue,
+// exact native status handling, key and text mapping, skipping without
+// invented events, one absolute deadline across descriptor polls, Escape
+// disambiguation capped by the remaining budget, the bounded zero-budget
+// drain, descriptor failure classification and resize invalidation.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+OK: 0
+KEY_CODE_YES: 256
+ERR: -1
+
+// A fresh Screen whose input answers the scripted statuses in order.
+scripted: (...inputs) => {
+    double: Support.abi()
+    (screen, ignored, counts): Support.open(double)
+    double.state.inputs = inputs
+    Support.reset(double)
+    Array(screen, double)
+}
+
+frozen: (event) => {
+    Assertions.signals(Error, () => { event.extra: 1 })
+    null
+}
+
+key: (event, name) => {
+    require((event.kind == "key") && (event.key == name))
+    require(event.slotNames().size() == 2)
+    frozen(event)
+}
+
+text: (event, value) => {
+    require((event.kind == "text") && (event.text == value) && (event.text.size() == 1))
+    require(event.slotNames().size() == 2)
+    frozen(event)
+}
+
+last: (entry) => entry[entry.size() - 1]
+values: (double, name) => Arrays.map(Support.entries(double, name), last)
+
+inputFailure: (screen, timeout) => {
+    error: Assertions.signals(Error, () => screen.nextEvent(timeout))
+    require(error.parent() === Support.TestScreenError)
+    require((error.operation == "nextEvent") && (error.kind == "input"))
+}
+
+tests: [
+    Test("OK characters map to text and approved keys", () => {
+        (screen, double): scripted(Array(OK, 65), Array(OK, 10), Array(OK, 13), Array(OK, 27),
+            Array(OK, 8), Array(OK, 127), Array(OK, 9), Array(OK, 128512), Array(OK, 65279),
+            Array(OK, 233))
+        text(screen.nextEvent(0), "A")
+        key(screen.nextEvent(0), "enter")
+        key(screen.nextEvent(0), "enter")
+        key(screen.nextEvent(0), "escape")
+        key(screen.nextEvent(0), "backspace")
+        key(screen.nextEvent(0), "backspace")
+        key(screen.nextEvent(0), "tab")
+        text(screen.nextEvent(0), "\u{1F600}")
+        text(screen.nextEvent(0), "\u{FEFF}")
+        text(screen.nextEvent(0), "\u{E9}")
+        require(screen.nextEvent(0) === null)
+        // Every read is nonblocking and uses the independent input pad.
+        for(entry in Support.entries(double, "getWideChar")) { require(entry[1] == "pad") }
+        for(entry in Support.entries(double, "timeout")) { require(Support.same(entry, Array("timeout", "pad", 0))) }
+        require(double.state.localeDepth == 0)
+    }),
+    Test("native key codes map to approved keys", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 259), Array(KEY_CODE_YES, 258),
+            Array(KEY_CODE_YES, 260), Array(KEY_CODE_YES, 261), Array(KEY_CODE_YES, 343),
+            Array(KEY_CODE_YES, 263))
+        for(name in Array("up", "down", "left", "right", "enter", "backspace")) {
+            key(screen.nextEvent(0), name)
+        }
+    }),
+    Test("events are fresh", () => {
+        (screen, double): scripted(Array(OK, 65), Array(OK, 65))
+        first: screen.nextEvent(0)
+        second: screen.nextEvent(0)
+        require((first !== second) && (first.text == second.text))
+    }),
+    Test("unrecognized input is skipped without inventing events", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 265), Array(OK, 1), Array(OK, 133),
+            Array(OK, 55296), Array(OK, 1114112), Array(KEY_CODE_YES, 999), Array(OK, 66))
+        text(screen.nextEvent(0), "B")
+        require(Support.entries(double, "getWideChar").size() == 7)
+        (other, otherDouble): scripted(Array(OK, 1), Array(KEY_CODE_YES, 265))
+        require(other.nextEvent(0) === null)
+        require(Support.entries(otherDouble, "getWideChar").size() == 3)
+    }),
+    Test("a zero budget never drains unrecognized input without bound", () => {
+        endless: Array()
+        index: 0
+        while(index < 200) {
+            endless = Arrays.append(endless, Array(OK, 1))
+            index = index + 1
+        }
+        (screen, double): scripted(...endless)
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "getWideChar").size() == 64)
+        require(Support.entries(double, "poll").size() == 0)
+    }),
+    Test("zero polls once without an escape wait and restores the delay", () => {
+        (screen, double): scripted()
+        require(screen.nextEvent(0) === null)
+        require(Support.same(values(double, "escdelay"), Array(0, 1000)))
+        require(Support.entries(double, "getWideChar").size() == 1)
+        require(Support.entries(double, "poll").size() == 0)
+    }),
+    Test("a positive timeout spends one absolute deadline across polls", () => {
+        (screen, double): scripted()
+        require(screen.nextEvent(100) === null)
+        require(Support.same(values(double, "poll"), Array(50, 50)))
+        require(Support.same(values(double, "escdelay"), Array(100, 50, 0, 1000)))
+        require(double.state.now == 100)
+        // Time spent elsewhere (here, in reads) also consumes the same budget.
+        (slow, slowDouble): scripted()
+        slowDouble.state.tick = 30
+        require(slow.nextEvent(100) === null)
+        require(Support.same(values(slowDouble, "poll"), Array(50)))
+        require(slowDouble.state.now <= 130)
+        // A short remainder bounds the poll slice.
+        (short, shortDouble): scripted()
+        require(short.nextEvent(7) === null)
+        require(Support.same(values(shortDouble, "poll"), Array(7)))
+    }),
+    Test("an event inside the budget answers at once", () => {
+        (screen, double): scripted(Array(ERR, 0), Array(OK, 120))
+        double.state.polls = Array(Array(1, 1))
+        text(screen.nextEvent(500), "x")
+        require(Support.same(values(double, "poll"), Array(50)))
+    }),
+    Test("Escape near the deadline waits no longer than the remaining budget", () => {
+        (screen, double): scripted(Array(ERR, 0), Array(OK, 27))
+        double.state.tick = 25
+        double.state.polls = Array(Array(1, 1))
+        key(screen.nextEvent(40), "escape")
+        // 40 ms at first; after 25 ms of reading only 15 ms remain for the
+        // poll and for Escape disambiguation; the original delay is restored.
+        require(Support.same(values(double, "poll"), Array(15)))
+        require(Support.same(values(double, "escdelay"), Array(40, 15, 1000)))
+    }),
+    Test("timeout admission precedes every native operation", () => {
+        (screen, double): scripted()
+        for(value in Array(-1, 2147483648, 1.0, "1", null, true, Array())) {
+            error: Assertions.signals(Error, () => screen.nextEvent(value))
+            require(error.parent() === Error)
+        }
+        Assertions.signals(Error, () => screen.nextEvent())
+        require(double.state.log.size() == 0)
+    }),
+    Test("descriptor errors are input failures; buffered data is read first", () => {
+        for(revents in Array(8, 16, 32, 24)) {
+            (screen, double): scripted()
+            double.state.polls = Array(Array(1, revents))
+            inputFailure(screen, 100)
+            require(Support.same(values(double, "escdelay"), Array(100, 1000)))
+            require(double.state.localeDepth == 0)
+        }
+        // A hangup beside readable data still delivers the queued event.
+        (screen, double): scripted(Array(ERR, 0), Array(OK, 65))
+        double.state.polls = Array(Array(1, 17))
+        text(screen.nextEvent(100), "A")
+    }),
+    Test("an interrupted poll retries within the same deadline", () => {
+        (screen, double): scripted(Array(ERR, 0), Array(OK, 66))
+        double.state.polls = Array(Array(-1, 0))
+        text(screen.nextEvent(100), "B")
+        require(Support.entries(double, "isTerminal").size() == 1)
+        // Interruption on a terminal that is no longer one is a failure.
+        (lost, lostDouble): scripted()
+        lostDouble.state.polls = Array(Array(-1, 0))
+        lostDouble.state.terminal = false
+        inputFailure(lost, 100)
+        // A failed escape-delay adjustment is an input failure too.
+        (other, otherDouble): scripted()
+        otherDouble.state.statuses["escdelay"] = -1
+        inputFailure(other, 0)
+    }),
+    Test("resize answers the new geometry and discards the pending image", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 410))
+        screen.put(0, 0, "AB")
+        double.state.rows = 5
+        double.state.columns = 6
+        event: screen.nextEvent(0)
+        require((event.kind == "resize") && (event.rows == 5) && (event.columns == 6))
+        require(event.slotNames().size() == 3)
+        frozen(event)
+        size: screen.size()
+        require((size.rows == 5) && (size.columns == 6))
+        require(Support.entries(double, "refresh").size() == 0)
+        Support.reset(double)
+        screen.present()
+        require(Support.same(Support.writes(double), Array()))
+        screen.put(4, 5, "Z")
+        Support.reset(double)
+        screen.present()
+        require(Support.same(Support.writes(double), Array(Array("Z", 0))))
+        // A resize to an empty geometry is unsupported.
+        (empty, emptyDouble): scripted(Array(KEY_CODE_YES, 410))
+        emptyDouble.state.rows = 0
+        error: Assertions.signals(Error, () => empty.nextEvent(0))
+        require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+    })
+]

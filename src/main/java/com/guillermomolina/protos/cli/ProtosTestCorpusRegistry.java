@@ -174,6 +174,12 @@ final class ProtosTestCorpusRegistry {
         addBinding(
                 registry,
                 activation,
+                "protos/corpus/library/terminal",
+                "repository-explicit",
+                "libraryFilesystem");
+        addBinding(
+                registry,
+                activation,
                 "protos/corpus/package-tool/version",
                 "case-outcomes",
                 "packageToolVersionFilesystem",

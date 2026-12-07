@@ -464,6 +464,7 @@ standard prototype listed above.
 | `ParserLimitError` | `Error` | `std:source/parser` / `SOURCE_ANALYSIS.md` |
 | `HtmlLimitError` | `Error` | `std:html` / `HTML.md` |
 | `XmlError` | `Error` | `std:xml/xml` / `XML.md` |
+| `ScreenError` | `Error` | `std:terminal/screen` / `../io/TERMINAL.md` |
 | `ResolutionError` | `Error` | `std:network/resolvers` / `../io/NETWORK.md` §14.7 |
 
 [XML.md](XML.md) owns the XML-specific `XmlError` kind, offset and limit

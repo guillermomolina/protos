@@ -96,7 +96,7 @@ LIBRARY_OWNERS = (
     "crypto/sha256", "csv", "datetime", "ffi", "html", "http", "inspect", "io/commands", "io/files", "io/paths", "json",
     "logging", "markdown", "math/integer", "math/linear-algebra",
     "network/ip-addresses", "network/ip-endpoints", "network/resolvers",
-    "regex", "runtime", "semver", "source", "test", "text", "text/base64url", "tls", "toml", "uri",
+    "regex", "runtime", "semver", "source", "terminal", "test", "text", "text/base64url", "tls", "toml", "uri",
 )
 # Conservative reverse dependencies. Shared foundational libraries have unknown
 # closure and require all libraries; no import parser is used here.
@@ -112,6 +112,7 @@ LIBRARY_DEPENDENTS = {
     "json": ("toml", "logging", "auth/jwt"),
     "datetime": ("toml", "logging", "auth/jwt", "http"),
     "io/paths": ("io/files",),
+    "ffi": ("terminal",),
 }
 SHARED_LIBRARIES = frozenset(("collections", "text", "test", "runtime", "inspect"))
 CORE_PREFIXES = tuple("src/main/java/com/guillermomolina/protos/" + part + "/"

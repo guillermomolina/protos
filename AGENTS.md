@@ -220,6 +220,10 @@ Domain owners:
 - spec/io/COMMANDS.md — ordinary std:io/commands Standard Library
   external command descriptions and ordered byte pipelines over an
   explicitly supplied execution capability.
+- spec/io/TERMINAL.md — ordinary std:terminal/screen Standard Library
+  interactive Screen: explicit controlling-terminal acquisition, RootActor
+  ownership and exclusivity, logical cells, Unicode admission, explicit
+  presentation, synchronous input events and Closable close (D260-B1).
 - spec/io/TIMING.md — independently granted monotonic Timing capability,
   one-shot timers, Future deadline observation, lifecycle and delegation.
 - spec/io/NETWORK.md — network I/O semantics.

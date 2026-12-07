@@ -40,6 +40,7 @@ import time
 import zipfile
 
 from native_elf import NativeElfError, inspect_native_elf
+import terminal_screen_pty
 from test_external_foreign_providers import SECOND_MARKER_TEXT, prepare_r1_public_api
 
 
@@ -925,6 +926,51 @@ def validate_native_ffm(
         expected_stdout="ffm-unsupported-refused",
     )
     print("NATIVE_DIST_FFM=PASS")
+
+
+def validate_native_terminal(
+    launcher: Path,
+    dist: Path,
+    dt_needed: str,
+    cwd: Path,
+    env: dict[str, str],
+) -> None:
+    """LIB032: std:terminal/screen over the OS ncursesw through the integrated FFM provider.
+
+    ncursesw is neither bundled nor a DT_NEEDED dependency; it is loaded only
+    under the explicit host grant. The shared PTY harness drives the same real
+    program as the JVM runner. A missing system ncursesw is a failure here.
+    """
+    bundled = bundled_shared_objects(dist, "libncurses")
+    if bundled:
+        fail("the Native distribution bundles ncurses: " + ", ".join(map(str, bundled)))
+    print("NATIVE_DIST_TERMINAL_NO_BUNDLED_NCURSES_CHECK: PASS")
+    if "ncurses" in dt_needed.lower() or "tinfo" in dt_needed.lower():
+        fail("the Native executable has a DT_NEEDED ncurses dependency: " + dt_needed)
+    print("NATIVE_DIST_TERMINAL_NO_NCURSES_DT_NEEDED_CHECK: PASS")
+    run_ffm_case(
+        "TERMINAL_SCREEN_DENIED",
+        [str(launcher), str(FFM_CASES / "terminal-screen-denied.protos")],
+        cwd=cwd,
+        env=env,
+        expected_stdout="TERMINAL-SCREEN-DENIED-PASS",
+        exact_stdout=True,
+    )
+    if terminal_screen_pty.system_ncursesw() is None:
+        fail("the validation host provides no OS libncursesw.so.6 in "
+             + ", ".join(terminal_screen_pty.NCURSESW_CANDIDATES))
+    no_tty = terminal_screen_pty.run_without_terminal(
+        [str(launcher)], FFM_CASES / "terminal-screen-no-tty.protos",
+        "TERMINAL-SCREEN-NO-TTY-PASS", cwd, env)
+    if not no_tty.ok:
+        fail("TERMINAL_SCREEN_NO_TTY failed:\n" + no_tty.diagnostics())
+    print("NATIVE_DIST_TERMINAL_SCREEN_NO_TTY_CHECK: PASS")
+    screen = terminal_screen_pty.run_screen(
+        [str(launcher)], FFM_CASES / "terminal-screen.protos", FFM_CASES, env)
+    if not screen.ok:
+        fail("TERMINAL_SCREEN_PTY failed:\n" + screen.diagnostics())
+    print("NATIVE_DIST_TERMINAL_SCREEN_PTY_CHECK: PASS")
+    print("NATIVE_DIST_TERMINAL=PASS")
 
 
 def normalized_terminal_text(data: bytes) -> str:
@@ -2479,6 +2525,13 @@ def validate(archive: Path) -> None:
             unrelated_cwd,
             env,
             ldconfig,
+        )
+        validate_native_terminal(
+            launcher,
+            dist,
+            elf_observation["dt_needed"],
+            unrelated_cwd,
+            env,
         )
 
         workspace_fixture = (

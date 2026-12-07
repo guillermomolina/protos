@@ -50,6 +50,7 @@ canonicalOwners: Array(
     "http",
     "tls",
     "ffi",
+    "terminal",
     "markdown",
     "html",
     "source",

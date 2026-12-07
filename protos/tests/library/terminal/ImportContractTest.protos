@@ -1,0 +1,61 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Public module contract of std:terminal/screen without native authority:
+// inert, cached import, the exact exported surface, ScreenError's parent and
+// the absence of private facilities. The suite host authorizes no native
+// library, so acquisition fails through the existing foreign admission and
+// never leaves an active Screen behind.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+
+tests: [
+    Test("import is inert, cached and exports exactly the approved surface", () => {
+        Screen: import("std:terminal/screen")
+        Assertions.require(Screen === import("std:terminal/screen"))
+        names: Screen.slotNames()
+        Assertions.require(names.size() == 2)
+        Assertions.require(Arrays.contains(names, "openControlling"))
+        Assertions.require(Arrays.contains(names, "ScreenError"))
+        for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility", "terminal",
+                "unicodeData", "unicode", "active", "Resources", "UnicodeSource", "ABI")) {
+            Assertions.require(Screen.hasSlot(name) === false)
+        }
+        // Importing granted no native authority.
+        Assertions.signals(Error, () => import("ffi:ncursesw"))
+        Assertions.signals(Error, () => import("ffi:libc"))
+    }),
+    Test("ScreenError is an ordinary Error prototype carrying safe slots", () => {
+        Screen: import("std:terminal/screen")
+        Assertions.require(Screen.ScreenError.parent() === Error)
+        error: Screen.ScreenError {
+            operation: "present"
+            kind: "render"
+        }
+        caught: Assertions.signals(Screen.ScreenError, () => error.signal())
+        Assertions.require(caught === error)
+        Assertions.require((caught.operation == "present") && (caught.kind == "render"))
+    }),
+    Test("unauthorized acquisition keeps foreign errors and leaves no active Screen", () => {
+        Screen: import("std:terminal/screen")
+        first: Assertions.signals(Error, () => Screen.openControlling())
+        Assertions.require(first.parent() !== Screen.ScreenError)
+        // A failed acquisition never makes a later one "busy".
+        second: Assertions.signals(Error, () => Screen.openControlling())
+        Assertions.require(second.parent() !== Screen.ScreenError)
+    })
+]

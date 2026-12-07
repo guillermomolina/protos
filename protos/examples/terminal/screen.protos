@@ -1,0 +1,75 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Interactive std:terminal/screen demonstration. Run it in a real terminal
+// with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/terminal/screen.protos
+//
+// Type to see each key, resize the window to recompose, press Escape to exit.
+// The terminal is always restored by ensure.
+
+Screen: import("std:terminal/screen")
+
+compose: (screen, last) => {
+    size: screen.size()
+    // Coordinates must lie inside the current geometry; text clips on the right.
+    show: (row, column, text, color) => {
+        if((row >= 0) && (row < size.rows) && (column < size.columns)) {
+            screen.put(row, column, text, color)
+        }
+    }
+    screen.clear()
+    show(0, 0, "std:terminal/screen demo", "cyan")
+    show(2, 2, "Colors:", "default")
+    column: 10
+    for(color in Array("red", "green", "yellow", "blue", "magenta", "white")) {
+        show(2, column, color, color)
+        column = column + color.size() + 1
+    }
+    // A decomposed combining sequence and wide CJK cells.
+    show(4, 2, "Combining: e\u{301}  Wide: \u{4E2D}\u{6587}  Fullwidth: \u{FF21}\u{FF22}", "default")
+    // Typed text may not be drawable on its own (a lone combining mark, say).
+    Error.handle(() => show(6, 2, "Last event: " + last, "yellow"),
+        (error) => show(6, 2, "Last event: (not drawable)", "yellow"))
+    show(size.rows - 1, 0, "Escape exits; resize to recompose", "green")
+    screen.present()
+}
+
+describe: (event) => {
+    answer: "resize"
+    if(event.kind == "text") { answer = "text " + event.text }
+    if(event.kind == "key") { answer = "key " + event.key }
+    answer
+}
+
+screen: Screen.openControlling()
+(() => {
+    last: "none"
+    running: true
+    compose(screen, last)
+    while(running) {
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) {
+                running = false
+            } else {
+                last = describe(event)
+                compose(screen, last)
+            }
+        }
+    }
+}).ensure(() => screen.close().value())

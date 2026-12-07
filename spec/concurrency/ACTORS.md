@@ -1814,6 +1814,7 @@ This rule applies to, among other non-transferable values:
 - native resource handles;
 - foreign objects without an explicit Actor-transfer contract;
 - resource wrappers whose semantics depend on Actor-/Process-local ownership;
+- a terminal Screen of `std:terminal/screen` (`../io/TERMINAL.md`);
 - any capability that another normative rule declares non-transferable.
 
 A proxy or routed capability may still be a valid design, but it is a **distinct

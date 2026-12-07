@@ -36,6 +36,12 @@ pipelines over an explicitly supplied execution capability) is normatively
 owned by [`io/COMMANDS.md`](io/COMMANDS.md); it introduces neither a Core type
 nor a Prelude binding nor execution authority.
 
+The independently importable ordinary Standard Library MODULE
+`std:terminal/screen` (explicit controlling-terminal acquisition, pending
+logical cells, explicit presentation and synchronous input events) is
+normatively owned by [`io/TERMINAL.md`](io/TERMINAL.md); it introduces neither
+a Core type nor a Prelude binding nor ambient terminal authority.
+
 Normative concurrency-domain semantics are defined by the modular specifications
 under `concurrency/`. Non-normative unresolved concurrency design notes live in
 `../docs/design/CONCURRENCY_DESIGN.md` and are not a source of observable behavior.

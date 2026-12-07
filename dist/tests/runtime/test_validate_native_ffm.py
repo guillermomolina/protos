@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -553,6 +554,126 @@ class DistributionContentTest(unittest.TestCase):
 
     def test_missing_os_sqlite_is_never_reported_as_pass(self) -> None:
         self.assertFalse(validate_native.os_library_available("libsqlite3.so.0", None))
+
+
+class TerminalScreenValidationTest(unittest.TestCase):
+    def test_programs_and_markers_exist(self) -> None:
+        cases = validate_native.FFM_CASES
+        for program, marker in (
+                ("terminal-screen.protos", validate_native.terminal_screen_pty.PASS_MARKER),
+                ("terminal-screen-denied.protos", "TERMINAL-SCREEN-DENIED-PASS"),
+                ("terminal-screen-no-tty.protos", "TERMINAL-SCREEN-NO-TTY-PASS")):
+            text = (cases / program).read_text(encoding="utf-8")
+            self.assertIn('print("' + marker + '")', text)
+        self.assertTrue((cases / "terminal-screen-worker.protos").is_file())
+        harness = validate_native.terminal_screen_pty
+        program = (cases / "terminal-screen.protos").read_text(encoding="utf-8")
+        for stage in harness.EXPECTED_STAGES:
+            edge, _, name = stage.partition(" ")
+            if edge in ("before", "after"):
+                self.assertIn('presentation(screen, "' + name + '"', program)
+            else:
+                self.assertIn('stage("' + stage + '")', program)
+        for name in (*harness.PRESENTATION_ORDER, "resized"):
+            self.assertIn("before " + name, harness.EXPECTED_STAGES)
+            self.assertLess(harness.EXPECTED_STAGES.index("before " + name),
+                            harness.EXPECTED_STAGES.index("after " + name))
+
+    def test_grants_are_exactly_the_authorized_aliases(self) -> None:
+        self.assertEqual(
+            ["--allow-library", "ncursesw=libncursesw.so.6", "--allow-library", "libc=libc.so.6"],
+            validate_native.terminal_screen_pty.grant_options())
+
+    def test_bundled_or_linked_ncurses_is_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            dist = Path(raw)
+            (dist / "lib").mkdir()
+            (dist / "lib" / "libncursesw.so.6").write_bytes(b"")
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    validate_native.validate_native_terminal(
+                        dist / "bin" / "protos", dist, "libc.so.6", dist, {})
+        with tempfile.TemporaryDirectory() as raw:
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    validate_native.validate_native_terminal(
+                        Path(raw) / "protos", Path(raw), "libncursesw.so.6 libc.so.6",
+                        Path(raw), {})
+
+    def test_missing_system_ncursesw_is_a_failure_not_a_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, \
+                mock.patch.object(validate_native.terminal_screen_pty, "system_ncursesw",
+                                  return_value=None), \
+                mock.patch.object(validate_native, "run_ffm_case", return_value=None):
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    validate_native.validate_native_terminal(
+                        Path(raw) / "protos", Path(raw), "libc.so.6", Path(raw), {})
+
+
+class TerminalScreenHarnessTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def test_output_buffered_before_the_after_stage_is_attributed(self) -> None:
+        observations = self.harness.Observations()
+        screen = b"\x1b[Hinit"
+        observations.begin("pending", len(screen))
+        # The presentation output arrives before the diagnostic "after" line.
+        screen += b"\x1b[1;1HPENDING-MARK-7Q"
+        self.assertEqual([], observations.missing("pending", screen))
+
+    def test_output_before_the_grant_does_not_count(self) -> None:
+        observations = self.harness.Observations()
+        screen = b"ABCDEFGH" + "e\u0301".encode()
+        observations.begin("corner-combining", len(screen))
+        self.assertEqual(list(self.harness.PRESENTATIONS["corner-combining"]),
+                         observations.missing("corner-combining", screen))
+        with self.assertRaises(ValueError):
+            observations.missing("corner-wide", screen)
+        with self.assertRaises(ValueError):
+            observations.begin("unknown", 0)
+
+    def test_expected_sequences_are_not_control_final_bytes(self) -> None:
+        for sequences in self.harness.PRESENTATIONS.values():
+            for sequence in sequences:
+                self.assertGreater(len(sequence), 1)
+
+    def test_final_restoration_compares_complete_attributes(self) -> None:
+        before = [1, 2, 3, 4, [b"a", b"b"]]
+        self.assertTrue(self.harness.restored(before, [1, 2, 3, 4, [b"a", b"b"]]))
+        self.assertFalse(self.harness.restored(before, [1, 2, 3, 5, [b"a", b"b"]]))
+        self.assertFalse(self.harness.restored(before, [1, 2, 3, 4, [b"a", b"c"]]))
+
+    def test_child_bootstrap_acquires_the_terminal_then_execs(self) -> None:
+        command = self.harness.child_command(7, ["/opt/protos/bin/protos", "x.protos"])
+        self.assertEqual(sys.executable, command[0])
+        self.assertEqual(["-I", "-c", self.harness.BOOTSTRAP, "7"], command[1:5])
+        self.assertEqual(["/opt/protos/bin/protos", "x.protos"], command[5:])
+        self.assertIn("TIOCSCTTY", self.harness.BOOTSTRAP)
+        self.assertIn("os.execvpe(", self.harness.BOOTSTRAP)
+
+    def test_timeout_kills_the_child_and_releases_descriptors(self) -> None:
+        sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+        with tempfile.TemporaryDirectory() as raw:
+            before = len(os.listdir("/proc/self/fd"))
+            result = self.harness.run_screen(sleeper, Path(raw) / "unused.protos", Path(raw),
+                                             dict(os.environ), timeout=1)
+            self.assertIn("timed out", result.problems)
+            self.assertIsNotNone(result.returncode)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+
+    def test_launch_failure_is_reported_and_cleaned_up(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            before = len(os.listdir("/proc/self/fd"))
+            result = self.harness.run_screen([str(Path(raw) / "missing-launcher")],
+                                             Path(raw) / "unused.protos", Path(raw),
+                                             dict(os.environ), timeout=10)
+            self.assertFalse(result.ok)
+            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
 
 
 if __name__ == "__main__":

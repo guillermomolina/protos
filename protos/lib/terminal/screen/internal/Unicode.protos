@@ -1,0 +1,440 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private Unicode processing of std:terminal/screen: strict scalar
+//! conversion, Unicode 17 default extended grapheme-cluster segmentation and
+//! terminal cell representability. Not a public Unicode API.
+//!
+//! Property data comes from an injected facility whose ranges(property, value)
+//! answers a flat frozen Array of inclusive scalar bounds
+//! [low0, high0, low1, high1, ...], or null for an unknown property. Ranges
+//! are loaded lazily, once per created instance, and searched by bisection.
+//! Scalar index, UTF-8 byte offset, grapheme boundary and display column are
+//! distinct quantities and are never mixed.
+Arrays: import("std:collections/array")
+
+// Grapheme_Cluster_Break classes.
+OTHER: 0
+CR: 1
+LF: 2
+CONTROL: 3
+EXTEND: 4
+ZWJ: 5
+REGIONAL: 6
+PREPEND: 7
+SPACING: 8
+L: 9
+V: 10
+T: 11
+LV: 12
+LVT: 13
+
+// Indic_Conjunct_Break classes.
+INCB_NONE: 0
+INCB_CONSONANT: 1
+INCB_LINKER: 2
+INCB_EXTEND: 3
+
+// East Asian width classes relevant to cells.
+EAW_NARROW: 0
+EAW_WIDE: 1
+EAW_AMBIGUOUS: 2
+
+// The most scalars one ncurses wide-character cell holds (CCHARW_MAX).
+CELL_SCALARS: 5
+
+/// A fresh open Array of count copies of value, built by doubling.
+filled: (count, value) => {
+    result: Array()
+    chunk: Array(value)
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = Arrays.concat(result, chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = Arrays.concat(chunk, chunk) }
+    }
+    result
+}
+
+/// Whether scalar lies in one of the flat inclusive ranges (bisection).
+contains: (ranges, scalar) => {
+    found: false
+    low: 0
+    high: ranges.size().div(2) - 1
+    while((low <= high) && !found) {
+        middle: (low + high).div(2)
+        if(scalar < ranges[middle * 2]) {
+            high = middle - 1
+        } else {
+            if(scalar > ranges[(middle * 2) + 1]) {
+                low = middle + 1
+            } else {
+                found = true
+            }
+        }
+    }
+    found
+}
+
+/// The scalars of a String as a fresh Array of Integers, by strict UTF-8.
+/// A non-String or a String that is not valid Unicode is an ordinary Error.
+scalars: (text) => {
+    String.recognizes(text).ifFalse(() => Error().signal())
+    octets: null
+    Error.handle(() => { octets = Encoding.UTF8.encode(text) }, (error) => null)
+    if(octets === null) { Error().signal() }
+    result: filled(text.size(), 0)
+    offset: 0
+    index: 0
+    while(offset < octets.size()) {
+        lead: octets[offset]
+        value: lead
+        length: 1
+        if(lead >= 240) {
+            value = ((lead - 240) * 262144) + ((octets[offset + 1] - 128) * 4096) +
+                ((octets[offset + 2] - 128) * 64) + (octets[offset + 3] - 128)
+            length = 4
+        } else {
+            if(lead >= 224) {
+                value = ((lead - 224) * 4096) + ((octets[offset + 1] - 128) * 64) +
+                    (octets[offset + 2] - 128)
+                length = 3
+            } else {
+                if(lead >= 192) {
+                    value = ((lead - 192) * 64) + (octets[offset + 1] - 128)
+                    length = 2
+                }
+            }
+        }
+        result[index] = value
+        index = index + 1
+        offset = offset + length
+    }
+    if(index != result.size()) { Error().signal() }
+    result
+}
+
+/// The one-scalar String of a Unicode scalar value, or null when value is not
+/// a Unicode scalar. Decoding is behind one synthetic byte order mark, which
+/// the standard decoder consumes, so U+FEFF itself is preserved.
+scalarString: (value) => {
+    answer: null
+    if(Integer.recognizes(value)) {
+        if((value >= 0) && (value <= 1114111) && ((value < 55296) || (value > 57343))) {
+            octets: Encoding.UTF8.encode("\u{FEFF}")
+            if(value < 128) {
+                octets.add(value)
+            } else {
+                if(value < 2048) {
+                    octets.add(192 + value.div(64))
+                    octets.add(128 + (value % 64))
+                } else {
+                    if(value < 65536) {
+                        octets.add(224 + value.div(4096))
+                        octets.add(128 + (value.div(64) % 64))
+                        octets.add(128 + (value % 64))
+                    } else {
+                        octets.add(240 + value.div(262144))
+                        octets.add(128 + (value.div(4096) % 64))
+                        octets.add(128 + (value.div(64) % 64))
+                        octets.add(128 + (value % 64))
+                    }
+                }
+            }
+            answer = Encoding.UTF8.decode(octets)
+        }
+    }
+    answer
+}
+
+/// A segmentation and classification instance over one property facility.
+create: (facility) => {
+    tables: null
+    // Scalar -> frozen property record, filled on first observation.
+    known: Map()
+
+    load: () => {
+        if(tables === null) {
+            range: (property, value) => {
+                answer: facility.ranges(property, value)
+                if(answer === null) { Error().signal() }
+                answer
+            }
+            gcb: (value) => range("Grapheme_Cluster_Break", value)
+            incb: (value) => range("Indic_Conjunct_Break", value)
+            tables = {
+                cr: gcb("CR")
+                lf: gcb("LF")
+                control: gcb("Control")
+                extend: gcb("Extend")
+                zwj: gcb("ZWJ")
+                regional: gcb("Regional_Indicator")
+                prepend: gcb("Prepend")
+                spacing: gcb("SpacingMark")
+                l: gcb("L")
+                v: gcb("V")
+                t: gcb("T")
+                lv: gcb("LV")
+                lvt: gcb("LVT")
+                consonant: incb("Consonant")
+                linker: incb("Linker")
+                incbExtend: incb("Extend")
+                pictographic: range("Extended_Pictographic", "Yes")
+                wide: range("East_Asian_Width", "Wide")
+                fullwidth: range("East_Asian_Width", "Fullwidth")
+                ambiguous: range("East_Asian_Width", "Ambiguous")
+                nonspacing: range("General_Category", "Nonspacing_Mark")
+                enclosing: range("General_Category", "Enclosing_Mark")
+                variation: range("Variation_Selector", "Yes")
+            }.freeze()
+        }
+        tables
+    }
+
+    breakClass: (data, scalar) => {
+        answer: OTHER
+        if(contains(data.control, scalar)) { answer = CONTROL }
+        if(contains(data.cr, scalar)) { answer = CR }
+        if(contains(data.lf, scalar)) { answer = LF }
+        if(contains(data.extend, scalar)) { answer = EXTEND }
+        if(contains(data.zwj, scalar)) { answer = ZWJ }
+        if(contains(data.regional, scalar)) { answer = REGIONAL }
+        if(contains(data.prepend, scalar)) { answer = PREPEND }
+        if(contains(data.spacing, scalar)) { answer = SPACING }
+        if(contains(data.l, scalar)) { answer = L }
+        if(contains(data.v, scalar)) { answer = V }
+        if(contains(data.t, scalar)) { answer = T }
+        if(contains(data.lv, scalar)) { answer = LV }
+        if(contains(data.lvt, scalar)) { answer = LVT }
+        answer
+    }
+
+    // Frozen record of every property the algorithms consult for one scalar.
+    properties: (scalar) => {
+        if(!known.containsKey(scalar)) {
+            data: load()
+            conjunct: INCB_NONE
+            if(contains(data.incbExtend, scalar)) { conjunct = INCB_EXTEND }
+            if(contains(data.linker, scalar)) { conjunct = INCB_LINKER }
+            if(contains(data.consonant, scalar)) { conjunct = INCB_CONSONANT }
+            width: EAW_NARROW
+            if(contains(data.ambiguous, scalar)) { width = EAW_AMBIGUOUS }
+            if(contains(data.wide, scalar) || contains(data.fullwidth, scalar)) { width = EAW_WIDE }
+            known[scalar] = {
+                gcb: breakClass(data, scalar)
+                incb: conjunct
+                pictographic: contains(data.pictographic, scalar)
+                eastAsian: width
+                mark: contains(data.nonspacing, scalar) || contains(data.enclosing, scalar)
+                variation: contains(data.variation, scalar)
+            }.freeze()
+        }
+        known[scalar]
+    }
+
+    // Unicode 17 default extended grapheme-cluster boundaries (UAX #29).
+    // Answers a fresh Array of [start, end) scalar-index pairs, one per cluster.
+    segment: (values) => {
+        count: values.size()
+        boundary: filled(count + 1, false)
+        clusters: 0
+        if(count > 0) {
+            boundary[0] = true
+            boundary[count] = true
+            clusters = 1
+            // State over the scalars before the candidate boundary:
+            // consecutive regional indicators, the GB11 emoji state (1: after
+            // ExtPict Extend*, 2: after ExtPict Extend* ZWJ) and the GB9c
+            // conjunct state (1: after Consonant [Extend|Linker]*, 2: with a Linker).
+            regionalRun: 0
+            emoji: 0
+            conjunct: 0
+            before: properties(values[0])
+            index: 1
+            while(index < count) {
+                previous: before
+                if(previous.gcb == REGIONAL) { regionalRun = regionalRun + 1 } else { regionalRun = 0 }
+                if(previous.pictographic) {
+                    emoji = 1
+                } else {
+                    if((previous.gcb == EXTEND) && (emoji == 1)) {
+                        emoji = 1
+                    } else {
+                        if((previous.gcb == ZWJ) && (emoji == 1)) { emoji = 2 } else { emoji = 0 }
+                    }
+                }
+                if(previous.incb == INCB_CONSONANT) {
+                    conjunct = 1
+                } else {
+                    if((previous.incb == INCB_LINKER) && (conjunct >= 1)) {
+                        conjunct = 2
+                    } else {
+                        // An InCB Extend keeps the current conjunct state.
+                        if((previous.incb != INCB_EXTEND) || (conjunct == 0)) { conjunct = 0 }
+                    }
+                }
+                after: properties(values[index])
+                left: previous.gcb
+                right: after.gcb
+                decided: false
+                split: true
+                // GB3
+                if((left == CR) && (right == LF)) {
+                    split = false
+                    decided = true
+                }
+                // GB4, GB5
+                if(!decided && ((left == CR) || (left == LF) || (left == CONTROL))) { decided = true }
+                if(!decided && ((right == CR) || (right == LF) || (right == CONTROL))) { decided = true }
+                // GB6, GB7, GB8
+                if(!decided && (left == L) &&
+                        ((right == L) || (right == V) || (right == LV) || (right == LVT))) {
+                    split = false
+                    decided = true
+                }
+                if(!decided && ((left == LV) || (left == V)) && ((right == V) || (right == T))) {
+                    split = false
+                    decided = true
+                }
+                if(!decided && ((left == LVT) || (left == T)) && (right == T)) {
+                    split = false
+                    decided = true
+                }
+                // GB9, GB9a, GB9b
+                if(!decided && ((right == EXTEND) || (right == ZWJ) || (right == SPACING))) {
+                    split = false
+                    decided = true
+                }
+                if(!decided && (left == PREPEND)) {
+                    split = false
+                    decided = true
+                }
+                // GB9c
+                if(!decided && (conjunct == 2) && (after.incb == INCB_CONSONANT)) {
+                    split = false
+                    decided = true
+                }
+                // GB11
+                if(!decided && (emoji == 2) && after.pictographic) {
+                    split = false
+                    decided = true
+                }
+                // GB12, GB13
+                if(!decided && (left == REGIONAL) && (right == REGIONAL) && ((regionalRun % 2) == 1)) {
+                    split = false
+                    decided = true
+                }
+                // GB999
+                if(split) {
+                    boundary[index] = true
+                    clusters = clusters + 1
+                }
+                before = after
+                index = index + 1
+            }
+        }
+        result: filled(clusters, null)
+        start: 0
+        position: 0
+        index: 1
+        while(index <= count) {
+            if(boundary[index]) {
+                result[position] = Array(start, index)
+                position = position + 1
+                start = index
+            }
+            index = index + 1
+        }
+        result
+    }
+
+    // The exact cell width of one segmented cluster, or null when the cluster
+    // cannot be safely represented by one wide-character terminal cell.
+    // width(scalar) is the backend column width under the rendering locale.
+    cellWidth: (values, start, end, width) => {
+        answer: null
+        size: end - start
+        base: values[start]
+        record: properties(base)
+        admissible: (size >= 1) && (size <= CELL_SCALARS)
+        // Controls (C0, C1, CR, LF and ESC included) are never drawing text.
+        if((base < 32) || ((base >= 127) && (base < 160))) { admissible = false }
+        gcb: record.gcb
+        if((gcb == CR) || (gcb == LF) || (gcb == CONTROL) || (gcb == EXTEND) || (gcb == ZWJ) ||
+                (gcb == REGIONAL) || (gcb == PREPEND) || (gcb == SPACING)) {
+            admissible = false
+        }
+        // An emoji sequence (modifier, variation or ZWJ) is not one cell occupant.
+        if(record.pictographic && (size > 1)) { admissible = false }
+        index: start + 1
+        while(admissible && (index < end)) {
+            mark: properties(values[index])
+            if((mark.gcb != EXTEND) || !mark.mark || mark.variation) { admissible = false }
+            index = index + 1
+        }
+        if(admissible) {
+            native: width(base)
+            if(record.eastAsian == EAW_WIDE) {
+                if(native == 2) { answer = 2 }
+            } else {
+                if(record.eastAsian == EAW_AMBIGUOUS) {
+                    if((native == 1) || (native == 2)) { answer = native }
+                } else {
+                    if(native == 1) { answer = 1 }
+                }
+            }
+            index = start + 1
+            while((answer !== null) && (index < end)) {
+                if(width(values[index]) != 0) { answer = null }
+                index = index + 1
+            }
+        }
+        answer
+    }
+
+    {
+        /// Segment boundaries of an Array of scalars, as [start, end) pairs.
+        segment: segment
+        /// Frozen cluster records of the complete text: scalars, text and the
+        /// exact cell width. Any unrepresentable cluster rejects the whole text
+        /// with an ordinary Error; nothing is normalized, replaced or truncated.
+        clusters: (text, width) => {
+            values: scalars(text)
+            bounds: segment(values)
+            result: filled(bounds.size(), null)
+            position: 0
+            for(bound in bounds) {
+                cells: cellWidth(values, bound[0], bound[1], width)
+                if(cells === null) { Error().signal() }
+                source: ""
+                members: filled(bound[1] - bound[0], 0)
+                index: bound[0]
+                while(index < bound[1]) {
+                    members[index - bound[0]] = values[index]
+                    source = source + text[index]
+                    index = index + 1
+                }
+                members.freeze()
+                result[position] = {
+                    scalars: members
+                    text: source
+                    width: cells
+                }.freeze()
+                position = position + 1
+            }
+            result
+        }
+    }
+}

@@ -6,7 +6,7 @@ Last updated: 2026-09-04
 
 This document is the primary normative owner of cross-cutting I/O capability, asynchronous-operation, commitment, lifecycle, wrapper-ownership, concrete-capability-shape, and pay-as-you-grow rules.
 
-The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, and `EXTERNAL_PROCESS.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
+The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, `EXTERNAL_PROCESS.md`, and `TERMINAL.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
 
 ## 1. Scope
 
@@ -43,7 +43,7 @@ The following are intentionally outside this I/O model:
 - process identifiers and host-process inspection;
 - portable or POSIX signal APIs;
 - process groups and sessions;
-- terminal/curses-style control protocols;
+- raw terminal control protocols and general-purpose curses-style APIs; the ordinary Standard Library interactive Screen `std:terminal/screen` is owned by `TERMINAL.md`, whose synchronous operations follow that document and whose `close()` follows the Closable contract of §8;
 - exact standard-library namespace/import spellings beyond standard-prelude bindings explicitly required by sibling I/O modules;
 - filesystem operations beyond those explicitly defined here;
 - DNS/name resolution and resolver authority beyond the numeric-IP TCP model in `NETWORK.md`;

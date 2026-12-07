@@ -105,6 +105,8 @@ JAVA_LIBRARY_TEST_CLASSES := \
 	ProtosLoggingFacilityTest \
 	ProtosRegexSemanticTransferTest \
 	ProtosRegexUnicodeFacilityTest \
+	ProtosTerminalPrivateSourcesTest \
+	ProtosTerminalUnicodeConformanceTest \
 	ProtosRuntimeMetadataEmbeddingTest \
 	ProtosRuntimeMetadataFacilityTest \
 	ProtosInspectEmbeddingTest \
