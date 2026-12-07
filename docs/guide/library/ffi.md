@@ -84,7 +84,8 @@ JAR grants nothing. Each run must explicitly load it with
 Both profiles use the same Protos module and generic provider on Linux x86-64
 LP64. The portable JVM admits valid signatures supported by its native linker.
 Native Image admits only exactly registered physical shapes, including aggregate
-structure and padding. This is not a library allowlist built into the executable:
+structure and padding and, for a variadic declaration, its promoted carriers and
+exact variadic boundary. This is not a library allowlist built into the executable:
 each library still requires independent host authorization. See the
 [signature admission contract](../../../spec/semantics/FFI.md#native-image-signature-admission).
 
@@ -179,7 +180,7 @@ The public sample is
 
 ## The public members
 
-The MODULE exports thirteen scalar descriptor values and twenty-seven ordinary
+The MODULE exports thirteen scalar descriptor values and thirty-one ordinary
 Closures. The R1 binding members:
 
 | Member | Signature or value | Meaning and restrictions |
@@ -199,6 +200,8 @@ Closures. The R1 binding members:
 | `FFI.out(descriptor)` | Closure | Declares zero-initialized native output storage and consumes no Protos argument. Targets are the integral scalars, `f32`, `f64`, opaque, nullable opaque, owned opaque, typed pointers, nullable typed pointers and borrowed typed pointers; nested `out`, `void`, `utf8z`, aggregates, fields and non-descriptors are rejected. |
 | `FFI.bind(library, symbol, returnDescriptor, argumentDescriptors)` | Closure | Resolves a supported declaration through the already-authorized library and returns a new ordinary Protos Closure. The final parameter must be an ordinary Array of descriptors. |
 | `FFI.bindPreserving(library, symbol, returnDescriptor, argumentDescriptors)` | Closure | Like `bind`, plus the trusted declaration that the C function leaves earlier borrowed native regions valid. |
+| `FFI.bindVariadic(library, symbol, returnDescriptor, fixedDescriptors, variadicDescriptors)` | Closure | Like `bind`, for a variadic C function with one explicit call shape: at least one fixed position and a possibly empty, explicitly typed variadic part (see [Explicit variadic calls](#explicit-variadic-calls)). |
+| `FFI.bindVariadicPreserving(library, symbol, returnDescriptor, fixedDescriptors, variadicDescriptors)` | Closure | Like `bindVariadic`, plus the preserving declaration of `bindPreserving`. |
 | `FFI.release(ownedHandle)` | Closure | Irreversibly retires a registered owned handle, calls its destructor at most once and returns the exact C result. |
 | `FFI.borrowedPointer(pointer)` | Closure | Declares a borrowed result of a plain typed pointer, for return and `out` positions only. |
 | `FFI.addressOf(value)` | Closure | For a live owned handle acquired through `std:ffi`: a pass-only `void` pointer capability (the handle keeps its destructor and release). For a live native region: a pointer to its layout with its known extent. |
@@ -238,7 +241,7 @@ The aggregate projection members (see
 | `FFI.readAs(prototype, region, arms)` | A fresh ordinary object whose parent is the prototype exactly associated with the region's layout (see [Ordinary object snapshots](#ordinary-object-snapshots)). |
 | `FFI.writeFrom(region, value, arms)` | Writes the local slots of an ordinary object whose parent is exactly associated with the region's layout, all or nothing, and answers the region. |
 
-In total the module publishes thirteen scalar descriptors and twenty-nine
+In total the module publishes thirteen scalar descriptors and thirty-one
 Closures: every member listed in the tables above.
 
 These are the public members, not a public descriptor record layout. Descriptor
@@ -487,6 +490,72 @@ The first element is `null` for a `void` return. Outputs follow C parameter
 order. The provider's private indexed result is not exposed as the public
 result. Nonzero C status codes remain values that Protos code must inspect.
 
+## Explicit variadic calls
+
+A variadic C function such as `int my_log(int level, const char *format, ...)`
+has no single C signature: each call site decides what follows the fixed
+parameters. `FFI.bindVariadic` declares one such call shape explicitly, and the
+answer is an ordinary Closure specialized to it:
+
+```protos
+FFI: import("std:ffi")
+native: import("ffi:mylib")
+
+// int my_log(int level, const char *format, ...), called with an int and a double.
+logPair: FFI.bindVariadic(native, "my_log", FFI.i32,
+    Array(FFI.i32, FFI.utf8z), Array(FFI.i32, FFI.f64))
+logPair(2, "%d items cost %f", 3, 9.5)
+
+// The same function called with no variadic argument: still a variadic call.
+logPlain: FFI.bindVariadic(native, "my_log", FFI.i32, Array(FFI.i32, FFI.utf8z), Array())
+logPlain(1, "ready")
+```
+
+The two Arrays mark the boundary between the fixed and the variadic C
+parameters. Both Arrays are copied when the binding is declared. The fixed part
+needs at least one position and accepts everything `bind` accepts, including
+`out` positions and structs or unions by value; an `out` counts as a fixed C
+position but, as always, consumes no Closure argument. The variadic part may be
+empty, and accepts only `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`,
+`sizeT`, `f32`, `f64`, `utf8z`, typed pointers and opaque descriptors, plain or
+nullable. Each Closure always passes exactly the declared types: nothing is
+inferred from the values of a call, so declare one binding per call shape you
+need.
+
+Descriptors stay logical; the C promotions are physical. Each argument is first
+checked against its declared descriptor, then C's default argument promotions
+apply: `i8` and `i16` are sign-extended and `u8` and `u16` zero-extended to a C
+`int` (a `u16` 65535 arrives as 65535), and an `f32` is rounded once to
+binary32, exactly as for a fixed `f32`, then widened to a C `double`. A `u8`
+binding still rejects 256 and an `f32` binding still rejects an Integer, even
+though both travel in wider carriers; the C function must read promoted types
+(`va_arg(ap, int)`, `va_arg(ap, double)`).
+
+`FFI.bindVariadicPreserving` adds the preserving declaration of
+`bindPreserving`: its calls leave borrowed pointers valid, while an admitted
+`bindVariadic` call revokes them. A rejected call never enters C, changes no
+native region and revokes nothing. Pointers in variadic positions behave exactly
+as in fixed positions: pass explicit native memory, such as
+`FFI.addressOf(region)` for a live region allocated with `FFI.allocate(layout)`,
+when the C function writes through a pointer. Retain the allocation root and
+release it with `FFI.release(region)` when no longer needed. Protos does not
+deduce what memory the function reads or writes.
+
+On the JVM every variadic declaration the native linker supports is admitted.
+The example call shapes above require their own registrations to run in a
+Native Image executable; a JVM-supported signature is not automatically
+registered for Native Image.
+Native Image admits a variadic declaration only when its promoted shape and its
+exact boundary are registered: the fixed shape with the same carriers, or the
+same carriers with another boundary, does not admit it, and an unregistered
+declaration is an ordinary Error before the symbol is looked up.
+
+The declaration is trusted. A variadic function that reads a different type, a
+different count or a different boundary than declared has undefined behavior,
+exactly like a wrong fixed C signature, and can corrupt memory or terminate the
+process. Variadic structs, unions or arrays by value, `out` or owned variadic
+positions, `va_list` parameters and callbacks are not supported.
+
 ## Structs and unions by value
 
 Struct and union layouts can be passed and returned by value, with the real C
@@ -568,7 +637,8 @@ value says nothing about how long that memory lives. Struct and union calls foll
 borrow rules: a call declared with `bind` revokes earlier borrowed pointers,
 while a `bindPreserving` call keeps them; a rejected call changes nothing and
 never enters C. Packed structs, bitfields, flexible array members, passing a C
-array directly, callbacks and variadic functions are not supported.
+array directly and callbacks are not supported; a struct or union is never a
+variadic argument (see [Explicit variadic calls](#explicit-variadic-calls)).
 
 ## Reading and writing aggregate fields
 
@@ -861,7 +931,8 @@ historical borrowed-memory material for backend authors and existing tests;
 that private contract is not an application API.
 
 The current API does not expose a SQLite connection abstraction, TEXT/BLOB
-input binding, native callbacks/upcalls, variadic ABI, C++ class ABI, arbitrary
+input binding, native callbacks/upcalls, variadic calls beyond the explicit
+declarations of `FFI.bindVariadic`, C++ class ABI, arbitrary
 allocators or `SQLITE_TRANSIENT`. It supports verified struct/union by-value
 calls and explicit Map/Array/Object projection; Native Image still requires
 exact physical signature registration. Public `std:ffi` itself has no SQLite Connection or

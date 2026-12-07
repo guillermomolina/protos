@@ -121,6 +121,13 @@ worker: Actor.spawn("./ffm-root-actor-worker.protos", "worker")
     Assertions.signals(NonTransferableValue, () => worker.request("echo", raw))
     // An ordinary Closure capturing live foreign authority is not transferable either.
     Assertions.signals(NonTransferableValue, () => worker.request("echo", identity))
+    // A variadic binding is the same ordinary Closure shape and never crosses either;
+    // the secondary Actor cannot declare one, having no library authority.
+    variadic: FFI.bindVariadic(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32),
+        Array(FFI.u16))
+    Assertions.signals(NonTransferableValue, () => worker.request("echo", variadic))
+    Assertions.require(worker.request("variadicDeclarationRefused").value() == true)
+    Assertions.require(variadic(1, 65535) == 65535)
     // Typed native pointer capabilities are pass-only and never cross either.
     bytes: FFI.pointer(FFI.u8)
     plain: FFI.bind(first, "ffi_test_pointer_octets", bytes, Array(FFI.i32))(1)

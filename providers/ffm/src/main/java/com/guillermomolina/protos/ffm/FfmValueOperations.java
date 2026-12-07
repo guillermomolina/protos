@@ -56,6 +56,7 @@ import java.util.Set;
  * pointerType(voidPointee)}, {@code nullablePointerType(pointer)}, {@code
  * borrowedPointerType(pointer)}, {@code addressOf(owned, voidPointer)}, {@code out(type)}, {@code
  * signature(returnType)}, {@code param(signature, type)}, {@code preserving(signature)}, {@code
+ * variadic(signature)} (every later parameter is a variadic C position), {@code
  * bind(symbol, signature)}, {@code release(owned)}, {@code isLive(reference)}, and {@code
  * copy(borrowed, length)}. Signatures are composed one parameter at a time from handles and
  * scalars, so no Array crosses the SPI. These operations are external support machinery; they are
@@ -107,6 +108,7 @@ final class FfmValueOperations implements ProtosForeignValueOperations {
         SIGNATURE("signature", 1, Scope.LIBRARY),
         PARAM("param", 2, Scope.LIBRARY),
         PRESERVING("preserving", 1, Scope.LIBRARY),
+        VARIADIC("variadic", 1, Scope.LIBRARY),
         BIND("bind", 2, Scope.LIBRARY),
         /** C-owned resources on a library; allocation roots on the context. */
         RELEASE("release", 1, Scope.BOTH),
@@ -311,6 +313,11 @@ final class FfmValueOperations implements ProtosForeignValueOperations {
                             && signature.canAppend(type)
                             && inLibrary(type, library);
             case PRESERVING -> v[0] instanceof FfmBinding.Signature;
+            // The boundary is marked once, after at least one fixed C position.
+            case VARIADIC ->
+                    v[0] instanceof FfmBinding.Signature signature
+                            && !signature.isVariadic()
+                            && !signature.parameters().isEmpty();
             case BIND ->
                     FfmTypes.isIdentifier(v[0])
                             && v[1] instanceof FfmBinding.Signature signature
@@ -676,6 +683,7 @@ final class FfmValueOperations implements ProtosForeignValueOperations {
             case SIGNATURE -> new FfmBinding.Signature((FfmTypes.Type) v[0], List.of(), false);
             case PARAM -> ((FfmBinding.Signature) v[0]).withParameter((FfmTypes.Type) v[1]);
             case PRESERVING -> ((FfmBinding.Signature) v[0]).asPreserving();
+            case VARIADIC -> ((FfmBinding.Signature) v[0]).asVariadic();
             case BIND -> session.bind(module, (String) v[0], (FfmBinding.Signature) v[1]);
             case RELEASE -> session.release((FfmHandles.Resource) v[0]);
             case IS_LIVE ->

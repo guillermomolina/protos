@@ -40,8 +40,9 @@ fixed-width scalar and C-measured layout program
 and calls the same registered scalar shape through each of them, and the
 typed native pointer program (``ffm-pointers.protos``) and the bounded native
 memory program (``ffm-native-memory.protos``) and the by-value group programs
-(``ffm-groups.protos``, ``ffm-groups-unregistered-jvm.protos``) under the same
-grants, and a
+(``ffm-groups.protos``, ``ffm-groups-unregistered-jvm.protos``) and the
+explicit variadic programs (``variadic/ffm-variadic.protos``,
+``variadic/ffm-variadic-unregistered-jvm.protos``) under the same grants, and a
 native allocation program (``ffm-native-memory-no-library.protos``) with the
 provider configured and no library grant. The ``ffi-test`` ABI fixture (``ffm-abi.protos``) is run by
 the Java test host ``ProtosI144FfmFixtureAbiTest``. Missing platform support or
@@ -828,6 +829,13 @@ def plan_i169(runner: Runner, install: Path, provider: Path, plan: list) -> None
     plan.append(lambda: check_ffm_program(runner, "I174_FFM_GROUPS_UNREGISTERED_JVM", install,
                   "ffm-groups-unregistered-jvm.protos", provider,
                   "FFM-UNREGISTERED-GROUP-JVM-PASS", grants))
+    # Explicit variadic calls against genuinely variadic C functions.
+    plan.append(lambda: check_ffm_program(runner, "I195_FFM_VARIADIC", install,
+                  "variadic/ffm-variadic.protos", provider, "FFM-VARIADIC-PASS", grants))
+    # A variadic boundary absent from the Native Image registration is a real JVM downcall.
+    plan.append(lambda: check_ffm_program(runner, "I195_FFM_VARIADIC_UNREGISTERED_JVM", install,
+                  "variadic/ffm-variadic-unregistered-jvm.protos", provider,
+                  "FFM-UNREGISTERED-VARIADIC-JVM-PASS", grants))
 
 
 def plan_i169_cli(runner: Runner, install: Path, plan: list) -> None:

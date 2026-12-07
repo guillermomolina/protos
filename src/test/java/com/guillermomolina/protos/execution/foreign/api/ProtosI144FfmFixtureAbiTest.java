@@ -878,6 +878,49 @@ class ProtosI144FfmFixtureAbiTest {
         }
     }
 
+    /**
+     * D281-C explicit variadic downcalls against genuinely variadic C functions: promotions,
+     * registers and stack, fixed outs and groups, pointers, the borrow epoch and rejection
+     * before entry. Every semantic assertion is in the program.
+     */
+    @Test
+    void variadicProgramRunsAgainstCompiledC() throws Exception {
+        String source = withoutMarker("variadic/ffm-variadic.protos", "FFM-VARIADIC-PASS");
+        try (ProtosExternalForeignProviderTest.Fixture fixture =
+                distributable(
+                        Map.of(
+                                "library.first", library.toAbsolutePath().toString(),
+                                "library.second", secondLibrary.toAbsolutePath().toString()))) {
+            ProtosExecutionOutcome outcome = fixture.run(source);
+            assertEquals(
+                    ProtosExecutionOutcome.State.COMPLETED,
+                    outcome.state(),
+                    () -> "variadic/ffm-variadic.protos failed with " + describe(fixture, outcome.error()));
+        }
+    }
+
+    /**
+     * The variadic boundary I(I,I)@2 is deliberately not registered for Native Image. On the JVM
+     * it is admitted by the standard linker and really enters C: the program checks the entry
+     * counter and the C result, not mere linkability.
+     */
+    @Test
+    void unregisteredVariadicBoundaryIsAnActualJvmDowncall() throws Exception {
+        String source =
+                withoutMarker(
+                        "variadic/ffm-variadic-unregistered-jvm.protos",
+                        "FFM-UNREGISTERED-VARIADIC-JVM-PASS");
+        try (ProtosExternalForeignProviderTest.Fixture fixture =
+                distributable(Map.of("library.first", library.toAbsolutePath().toString()))) {
+            ProtosExecutionOutcome outcome = fixture.run(source);
+            assertEquals(
+                    ProtosExecutionOutcome.State.COMPLETED,
+                    outcome.state(),
+                    () -> "variadic/ffm-variadic-unregistered-jvm.protos failed with "
+                            + describe(fixture, outcome.error()));
+        }
+    }
+
     /** Struct, union and array layouts and their admitted outs are declarative: no session. */
     @Test
     void groupDeclarationsDoNotOpenAProviderSession() throws Exception {
@@ -1611,7 +1654,8 @@ class ProtosI144FfmFixtureAbiTest {
                             "u64", "f32", "f64", "sizeT", "utf8z");
             java.util.Set<String> operations =
                     java.util.Set.of("opaque", "nullable", "owned", "out", "bind",
-                            "bindPreserving", "release", "field", "struct", "union", "array",
+                            "bindPreserving", "bindVariadic", "bindVariadicPreserving",
+                            "release", "field", "struct", "union", "array",
                             "pointer", "borrowedPointer", "addressOf", "sizeOf", "alignOf",
                             "offsetOf", "prototype", "layoutOf", "cType", "allocate", "slice",
                             "view", "assumeExtent", "unionArm", "readFields", "writeFields",
@@ -1619,8 +1663,8 @@ class ProtosI144FfmFixtureAbiTest {
             java.util.Set<String> inventory = new java.util.HashSet<>(descriptors);
             inventory.addAll(operations);
             assertEquals(13, descriptors.size());
-            assertEquals(29, operations.size());
-            assertEquals(42, inventory.size());
+            assertEquals(31, operations.size());
+            assertEquals(44, inventory.size());
             assertEquals(inventory, new java.util.HashSet<>(surface));
             for (String name : operations) {
                 assertTrue(
@@ -2125,9 +2169,14 @@ class ProtosI144FfmFixtureAbiTest {
                 + " ffi.param(ffi.signature(ffi.i32), ffi.i32))(" + value + ")";
     }
 
-    /** Shapes owned by the confined Filesystem downcalls, not by the generic FFM provider. */
+    /**
+     * Shapes owned by the confined Filesystem downcalls, not by the generic FFM provider,
+     * including its variadic syscall, which also captures the call state.
+     */
     private static final java.util.Set<String> FILESYSTEM_SHAPES =
-            java.util.Set.of("P(P,P,P,P,P)", "L(P,I,P,L)", "L(P,P,L)");
+            java.util.Set.of(
+                    "P(P,P,P,P,P)", "L(P,I,P,L)", "L(P,P,L)",
+                    "L(L,L,L,L,L,L,L)@1+captureCallState");
 
     private static final Path METADATA =
             Path.of("src", "main", "resources", "META-INF", "native-image", "com.guillermomolina",
@@ -2170,15 +2219,24 @@ class ProtosI144FfmFixtureAbiTest {
         return converted.toString();
     }
 
-    /** Non-variadic downcall shapes of the image metadata, in the provider's notation. */
+    /**
+     * Every downcall shape of the image metadata, in the provider's notation: a fixed entry as
+     * is, a variadic entry with the {@code @firstVariadicArg} suffix of the provider's physical
+     * shape, and every further linker option as an explicit {@code +option} suffix, so an entry
+     * with options the provider never uses cannot match a provider shape. No entry is skipped.
+     */
     private static java.util.Set<String> metadataShapes() throws Exception {
         java.util.Set<String> shapes = new java.util.TreeSet<>();
+        String metadata = Files.readString(METADATA);
         java.util.regex.Matcher entry =
                 java.util.regex.Pattern.compile(
                                 "\\{\\s*\"returnType\":\\s*\"([^\"]+)\",\\s*"
-                                        + "\"parameterTypes\":\\s*\\[([^\\]]*)\\]\\s*\\}")
-                        .matcher(Files.readString(METADATA));
+                                        + "\"parameterTypes\":\\s*\\[([^\\]]*)\\]"
+                                        + "(?:,\\s*\"options\":\\s*\\{([^}]*)\\})?\\s*\\}")
+                        .matcher(metadata);
+        int entries = 0;
         while (entry.find()) {
+            entries++;
             StringBuilder shape = new StringBuilder(metadataLayout(entry.group(1))).append('(');
             java.util.regex.Matcher parameter =
                     java.util.regex.Pattern.compile("\"([^\"]+)\"").matcher(entry.group(2));
@@ -2187,14 +2245,53 @@ class ProtosI144FfmFixtureAbiTest {
                 shape.append(first ? "" : ",").append(metadataLayout(parameter.group(1)));
                 first = false;
             }
-            shapes.add(shape.append(')').toString());
+            shape.append(')');
+            if (entry.group(3) != null) {
+                shape.append(metadataOptions(entry.group(3)));
+            }
+            shapes.add(shape.toString());
         }
+        // Every downcall entry was recognized, with or without options.
+        assertEquals(metadata.split("\"returnType\"", -1).length - 1, entries);
         return shapes;
     }
 
     /**
+     * The suffix of one metadata options object: {@code @N} for {@code firstVariadicArg} N,
+     * followed by {@code +captureCallState} when the call state is captured. Any other option,
+     * or options without a variadic boundary, are not recognized and fail the inventory.
+     */
+    private static String metadataOptions(String options) {
+        java.util.regex.Matcher option =
+                java.util.regex.Pattern.compile("\"([A-Za-z]+)\":\\s*([0-9]+|true)")
+                        .matcher(options);
+        String variadic = null;
+        StringBuilder others = new StringBuilder();
+        StringBuilder rest = new StringBuilder();
+        int end = 0;
+        while (option.find()) {
+            rest.append(options, end, option.start());
+            end = option.end();
+            if (option.group(1).equals("firstVariadicArg") && variadic == null) {
+                variadic = "@" + option.group(2);
+            } else if (option.group(1).equals("captureCallState")
+                    && option.group(2).equals("true")) {
+                others.append("+captureCallState");
+            } else {
+                org.junit.jupiter.api.Assertions.fail("unexpected metadata option: " + options);
+            }
+        }
+        rest.append(options.substring(end));
+        assertTrue(rest.toString().matches("[\\s,]*"), () -> "unexpected options: " + options);
+        assertTrue(variadic != null, () -> "options without a variadic boundary: " + options);
+        return variadic + others;
+    }
+
+    /**
      * I170: the provider's registered Native shapes and the image metadata are one inventory.
-     * Variadic downcalls carry options and are not matched by the plain-entry pattern.
+     * D281-C: variadic provider entries carry exactly their firstVariadicArg option; entries
+     * owned by the confined Filesystem, including its call-state-capturing syscall, stay
+     * outside the provider inventory.
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -2213,6 +2310,10 @@ class ProtosI144FfmFixtureAbiTest {
             extra.removeAll(registered);
             extra.removeAll(FILESYSTEM_SHAPES);
             assertTrue(extra.isEmpty(), () -> "missing from the provider inventory: " + extra);
+            assertTrue(metadata.containsAll(FILESYSTEM_SHAPES), () -> "Filesystem: " + metadata);
+            for (String shape : FILESYSTEM_SHAPES) {
+                assertTrue(!registered.contains(shape), shape);
+            }
             // Every physical shape of the current std:sqlite declarations is registered.
             for (String shape :
                     List.of("I()", "I(P)", "I(P,I)", "I(P,P)", "I(P,I,L)", "I(P,I,D)", "L(P,I)",
@@ -2228,8 +2329,11 @@ class ProtosI144FfmFixtureAbiTest {
             // Scalar-only shapes spell no group kind, so they carry no lowercase letter.
             java.util.Set<String> narrow = new java.util.TreeSet<>();
             java.util.Set<String> groups = new java.util.TreeSet<>();
+            java.util.Set<String> variadic = new java.util.TreeSet<>();
             for (String shape : registered) {
-                if (shape.matches(".*[a-z].*")) {
+                if (shape.contains("@")) {
+                    variadic.add(shape);
+                } else if (shape.matches(".*[a-z].*")) {
                     groups.add(shape);
                 } else if (shape.matches(".*[BSF].*")) {
                     narrow.add(shape);
@@ -2260,6 +2364,26 @@ class ProtosI144FfmFixtureAbiTest {
             }
             for (String shape : metadata) {
                 assertTrue(!shape.contains(reversed), shape);
+            }
+            // D281-C: exactly the variadic signatures of the positive fixtures, spelled with
+            // promoted carriers only: no byte, short or float carrier crosses a variadic call.
+            assertEquals(
+                    java.util.Set.of(
+                            "I(I)@1", "I(I,I)@1", "D(I,D)@1", "I(I,I,L,L,L)@1",
+                            "I(I,L,D,L,D,L,D,L,D,L,D,L,D,P,D,P,D,D)@1", "I(P,I,I)@2",
+                            "I(I,P)@1", "I(I,L,P)@2",
+                            "struct(L,L,L)(struct(I,padding(4),D),I,I)@2"),
+                    variadic);
+            for (String shape : variadic) {
+                assertTrue(!shape.matches(".*[BSF].*"), shape);
+            }
+            // A boundary is part of the shape: neither the fixed shape with the same carriers
+            // nor another boundary admits it. The unregistered fixtures stay unregistered.
+            assertTrue(registered.contains("I(I,I)") && registered.contains("I(I,I)@1"));
+            assertTrue(registered.contains("I(P,I)"));
+            for (String shape : List.of("I(I,I)@2", "I(P,I)@1", "D(I)@1", "I(I,I)@0")) {
+                assertTrue(!registered.contains(shape), shape);
+                assertTrue(!metadata.contains(shape), shape);
             }
         }
     }
@@ -2391,6 +2515,122 @@ class ProtosI144FfmFixtureAbiTest {
             assertEquals(shape.invoke(innerSignature), shape.invoke(renamedSignature));
             assertTrue(!inner.equals(renamed));
             assertTrue(!innerSignature.equals(renamedSignature));
+
+            // D281-C: the variadic boundary of one Signature record. Fixed signatures keep -1
+            // through every composition step.
+            java.lang.reflect.Constructor<?> createVariadic =
+                    signature.getDeclaredConstructor(type, List.class, boolean.class, int.class);
+            createVariadic.setAccessible(true);
+            java.lang.reflect.Method boundary = signature.getDeclaredMethod("firstVariadicArg");
+            java.lang.reflect.Method asVariadic = signature.getDeclaredMethod("asVariadic");
+            java.lang.reflect.Method withParameter =
+                    signature.getDeclaredMethod("withParameter", type);
+            java.lang.reflect.Method asPreserving = signature.getDeclaredMethod("asPreserving");
+            java.lang.reflect.Method preserving = signature.getDeclaredMethod("preserving");
+            java.lang.reflect.Method parameters = signature.getDeclaredMethod("parameters");
+            java.lang.reflect.Method arity = signature.getDeclaredMethod("arity");
+            java.lang.reflect.Method canAppend = signature.getDeclaredMethod("canAppend", type);
+            for (java.lang.reflect.Method method :
+                    List.of(boundary, asVariadic, withParameter, asPreserving, preserving,
+                            parameters, arity, canAppend)) {
+                method.setAccessible(true);
+            }
+            Object i32Type = s.apply("I32");
+            Object fixedPair = create.newInstance(i32Type, List.of(i32Type, i32Type), false);
+            assertEquals(-1, boundary.invoke(fixedPair));
+            assertEquals(-1, boundary.invoke(withParameter.invoke(fixedPair, i32Type)));
+            assertEquals(-1, boundary.invoke(asPreserving.invoke(fixedPair)));
+            assertEquals("I(I,I)", shape.invoke(fixedPair));
+            // Marked after the first fixed position; an empty tail is still variadic.
+            Object marked = asVariadic.invoke(create.newInstance(i32Type, List.of(i32Type), false));
+            assertEquals(1, boundary.invoke(marked));
+            assertEquals("I(I)@1", shape.invoke(marked));
+            assertEquals(true, linkable.invoke(marked));
+            Object one = withParameter.invoke(marked, i32Type);
+            assertEquals(1, boundary.invoke(one));
+            assertEquals("I(I,I)@1", shape.invoke(one));
+            Object kept = asPreserving.invoke(one);
+            assertEquals(1, boundary.invoke(kept));
+            assertEquals(true, preserving.invoke(kept));
+            assertEquals("I(I,I)@1", shape.invoke(kept));
+            Object two = createVariadic.newInstance(i32Type, List.of(i32Type, i32Type), false, 2);
+            assertEquals("I(I,I)@2", shape.invoke(two));
+            // Fixed and variadic signatures with equal carriers, and distinct boundaries, are
+            // distinct logical signatures and distinct physical shapes.
+            assertTrue(!fixedPair.equals(one));
+            assertTrue(!one.equals(two));
+            assertTrue(!fixedPair.equals(two));
+            // A valid but unregistered boundary is admitted on the JVM only.
+            java.util.Set<String> nativeShapes;
+            {
+                java.lang.reflect.Field shapes =
+                        providerClass(loader, "FfmBinding").getDeclaredField("NATIVE_SHAPES");
+                shapes.setAccessible(true);
+                nativeShapes = (java.util.Set<String>) shapes.get(null);
+            }
+            assertTrue(nativeShapes.contains("I(I,I)@1"));
+            assertTrue(!nativeShapes.contains("I(I,I)@2"));
+            assertEquals(true, linkable.invoke(two));
+            // Distinct original descriptors share the promoted carrier and keep their identity.
+            java.util.Set<Object> narrowSignatures = new java.util.HashSet<>();
+            for (String name : List.of("I8", "U8", "I16", "U16", "I32")) {
+                Object narrowed =
+                        createVariadic.newInstance(
+                                i32Type, List.of(i32Type, s.apply(name)), false, 1);
+                assertEquals("I(I,I)@1", shape.invoke(narrowed), name);
+                assertEquals(s.apply(name), ((List<?>) parameters.invoke(narrowed)).get(1));
+                assertEquals(true, linkable.invoke(narrowed), name);
+                narrowSignatures.add(narrowed);
+            }
+            assertEquals(5, narrowSignatures.size());
+            // f32 travels as a double carrier in the tail only; a fixed f32 keeps its carrier.
+            Object f32Tail =
+                    createVariadic.newInstance(
+                            s.apply("F64"), List.of(s.apply("F32"), s.apply("F32")), false, 1);
+            assertEquals("D(F,D)@1", shape.invoke(f32Tail));
+            assertEquals(
+                    List.of(s.apply("F32"), s.apply("F32")), parameters.invoke(f32Tail));
+            assertEquals(true, linkable.invoke(f32Tail));
+            // A fixed out is a C position before the boundary and consumes no argument.
+            Object fixedOut =
+                    createVariadic.newInstance(
+                            i32Type, List.of(outI32, i32Type, i32Type), false, 2);
+            assertEquals("I(P,I,I)@2", shape.invoke(fixedOut));
+            assertEquals(2, arity.invoke(fixedOut));
+            // The leading allocator of a group return never moves the boundary.
+            Object large = layouts.group("struct", 24, 8, "x", 0, i64, "y", 8, i64, "z", 16, i64);
+            Object groupVariadic =
+                    createVariadic.newInstance(large, List.of(inner, i32Type, i32Type), false, 2);
+            assertEquals(
+                    "struct(L,L,L)(struct(I,padding(4),D),I,I)@2", shape.invoke(groupVariadic));
+            assertEquals(true, linkable.invoke(groupVariadic));
+            // The variadic subset: no out, group or private descriptor follows the boundary.
+            assertEquals(false, canAppend.invoke(marked, outI32));
+            assertEquals(false, canAppend.invoke(marked, inner));
+            assertEquals(true, canAppend.invoke(marked, s.apply("UTF8Z")));
+            assertEquals(true, canAppend.invoke(marked, handle));
+            assertEquals(true, canAppend.invoke(fixedPair, outI32));
+            for (Object tail : List.of(outI32, inner, s.apply("VOID"))) {
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        java.lang.reflect.InvocationTargetException.class,
+                        () -> createVariadic.newInstance(
+                                i32Type, List.of(i32Type, tail), false, 1));
+            }
+            // The boundary is marked once, after at least one fixed position, and lies
+            // between one and the number of positions.
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    java.lang.reflect.InvocationTargetException.class,
+                    () -> asVariadic.invoke(marked));
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    java.lang.reflect.InvocationTargetException.class,
+                    () -> asVariadic.invoke(create.newInstance(i32Type, List.of(), false)));
+            for (int invalid : new int[] {0, 3, -2}) {
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        java.lang.reflect.InvocationTargetException.class,
+                        () -> createVariadic.newInstance(
+                                i32Type, List.of(i32Type, i32Type), false, invalid));
+            }
+
             // A fixed array is storage only: never a direct parameter or return.
             Object values = layouts.array(i32, 2, 4);
             org.junit.jupiter.api.Assertions.assertThrows(

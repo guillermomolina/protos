@@ -1,0 +1,461 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Explicit generic variadic C downcalls (D281-C): FFI.bindVariadic and
+// FFI.bindVariadicPreserving against genuinely variadic C functions that read
+// their tail with va_arg. The host authorizes exactly:
+//   first=<absolute libffi_test.so>   (../native/ffi_test.c)
+//   second=<absolute libffi_second.so> (../native/ffi_second.c)
+// Every declaration uses a physical shape registered for Native Image. Run by
+// ProtosI144FfmFixtureAbiTest, dist/test_external_foreign_providers.py and
+// dist/validate_native.py.
+
+FFI: import("std:ffi")
+first: import("ffi:first")
+second: import("ffi:second")
+
+// Every check carries a label, so a failure names its location
+// (the Java host reports the `label` slot of the CheckFailure).
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+caught: (prototype, body) => {
+    result: null
+    prototype.handle(body, (error) => {
+        result = error
+        error
+    })
+    result
+}
+
+/// The ordinary pre-entry Error, never a ForeignError.
+ordinary: (label, body) => {
+    error: caught(Error, body)
+    check(label, (error === null) == false)
+    check(label + " is ordinary", (error.parent() === ForeignError) == false)
+    check(label + " is exactly Error", error.parent() === Error)
+}
+
+// The variadic entry counter itself is a fixed preserving call, so querying
+// it never revokes a borrowed capability under test.
+calls: FFI.bindPreserving(first, "ffi_test_variadic_calls_count", FFI.i32, Array())
+
+// Rejected declarations and calls never enter C: the entry counter is unchanged.
+rejected: (label, body) => {
+    before: calls()
+    ordinary(label, body)
+    check(label + " did not enter C", calls() == before)
+}
+
+/// A fresh variadic binding of ffi_test_variadic_i32 with one fixed i32 and one
+/// variadic descriptor: physical shape I(I,I)@1 whatever the descriptor's width.
+narrow: (descriptor) => FFI.bindVariadic(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32),
+    Array(descriptor))
+
+/// A fresh variadic binding of ffi_test_variadic_f64: physical shape D(I,D)@1.
+real: (descriptor) => FFI.bindVariadic(first, "ffi_test_variadic_f64", FFI.f64, Array(FFI.i32),
+    Array(descriptor))
+
+// ---- public declarations: exact arity, two ordinary Arrays, a fixed position
+
+for(declare in Array(FFI.bindVariadic, FFI.bindVariadicPreserving)) {
+    rejected("four arguments",
+        () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32)))
+    rejected("six arguments",
+        () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32), Array(), Array()))
+    rejected("no arguments", () => declare())
+    for(value in Array(null, false, 1, "i32", {}, FFI.i32)) {
+        rejected("fixed part is an Array",
+            () => declare(first, "ffi_test_variadic_i32", FFI.i32, value, Array()))
+        rejected("variadic part is an Array",
+            () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32), value))
+    }
+    rejected("empty fixed part",
+        () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(), Array()))
+    rejected("empty fixed part with a tail",
+        () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(), Array(FFI.i32)))
+    rejected("symbol is a String", () => declare(first, 7, FFI.i32, Array(FFI.i32), Array()))
+    rejected("void parameter is not fixed",
+        () => declare(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.void), Array()))
+    rejected("local library impersonation",
+        () => declare({ signature: (returns) => returns }, "ffi_test_variadic_i32", FFI.i32,
+            Array(FFI.i32), Array()))
+}
+
+// Every descriptor outside the variadic subset is refused in the tail.
+Octets: FFI.pointer(FFI.u8)
+Inner: FFI.struct(Array(FFI.field("a", FFI.i32), FFI.field("b", FFI.f64)))
+Choice: FFI.union(Array(FFI.field("integer", FFI.i64), FFI.field("real", FFI.f64)))
+counterType: FFI.opaque(first, "ffi_test_counter")
+ownedCounter: FFI.owned(counterType, "ffi_test_counter_free", FFI.i32)
+forbidden: Array(FFI.void, FFI.out(FFI.i32), FFI.out(Octets), ownedCounter,
+    FFI.borrowedPointer(Octets), Inner, Choice, FFI.array(FFI.u8, 4), FFI.field("a", FFI.i32),
+    {}, Object, null, 1, "i32", Array(), first.i32, first.text, first.octets,
+    first.inputLength, first.copyDestructor, first.remainder)
+for(descriptor in forbidden) {
+    rejected("forbidden variadic descriptor",
+        () => FFI.bindVariadic(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32),
+            Array(descriptor)))
+    rejected("forbidden preserving variadic descriptor",
+        () => FFI.bindVariadicPreserving(first, "ffi_test_variadic_i32", FFI.i32,
+            Array(FFI.i32), Array(descriptor)))
+}
+// An opaque descriptor of another library is never a descriptor of this one.
+otherType: FFI.opaque(second, "ffi_test_counter")
+rejected("other library opaque",
+    () => FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+        Array(otherType)))
+
+// ---- an empty tail is still a variadic signature: I(I)@1
+
+noTail: FFI.bindVariadic(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32), Array())
+entered: calls()
+check("empty tail", noTail(0) == 77)
+check("empty tail entered once", calls() == entered + 1)
+rejected("empty tail extra argument", () => noTail(0, 1))
+rejected("empty tail missing argument", () => noTail())
+
+// ---- snapshots, fresh Closures and extracted operations
+
+fixedParts: Array(FFI.i32)
+tailParts: Array(FFI.i32)
+snapshot: FFI.bindVariadic(first, "ffi_test_variadic_i32", FFI.i32, fixedParts, tailParts)
+fixedParts[0] = FFI.utf8z
+tailParts[0] = FFI.utf8z
+check("snapshot of both Arrays", snapshot(1, -5) == -5)
+rejected("snapshot keeps the variadic descriptor", () => snapshot(1, "x"))
+rejected("snapshot keeps the fixed descriptor", () => snapshot("x", 1))
+check("the caller's Arrays are not frozen", (fixedParts[0] === FFI.utf8z) &&
+    (tailParts[0] === FFI.utf8z))
+check("fresh Closure per declaration", narrow(FFI.i32) !== narrow(FFI.i32))
+extractedDeclare: FFI.bindVariadic
+extractedPreserving: FFI.bindVariadicPreserving
+extracted: extractedDeclare(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32),
+    Array(FFI.i32))
+check("extracted bindVariadic", extracted(1, 41) == 41)
+extractedKeeping: extractedPreserving(first, "ffi_test_variadic_i32", FFI.i32, Array(FFI.i32),
+    Array(FFI.i32))
+check("extracted bindVariadicPreserving", extractedKeeping(1, 42) == 42)
+
+// ---- exact Closure arity: the fixed and variadic Protos arguments
+
+viaI32: narrow(FFI.i32)
+rejected("closure missing tail argument", () => viaI32(1))
+rejected("closure extra argument", () => viaI32(1, 2, 3))
+rejected("closure no argument", () => viaI32())
+
+// ---- narrow integers: the logical range first, then int promotion
+
+viaI8: narrow(FFI.i8)
+viaU8: narrow(FFI.u8)
+viaI16: narrow(FFI.i16)
+viaU16: narrow(FFI.u16)
+entered = calls()
+check("i8 min", viaI8(1, -128) == -128)
+check("i8 max", viaI8(1, 127) == 127)
+check("i8 minus one sign-extended", viaI8(1, -1) == -1)
+check("u8 max zero-extended", viaU8(1, 255) == 255)
+check("u8 high bit zero-extended", viaU8(1, 128) == 128)
+check("u8 min", viaU8(1, 0) == 0)
+check("i16 min", viaI16(1, -32768) == -32768)
+check("i16 max", viaI16(1, 32767) == 32767)
+check("u16 max zero-extended", viaU16(1, 65535) == 65535)
+check("u16 high bit zero-extended", viaU16(1, 32768) == 32768)
+check("i32 min", viaI32(1, -2147483648) == -2147483648)
+check("i32 max", viaI32(1, 2147483647) == 2147483647)
+check("every admitted call entered once", calls() == entered + 12)
+rejected("i8 below", () => viaI8(1, -129))
+rejected("i8 above", () => viaI8(1, 128))
+rejected("u8 below", () => viaU8(1, -1))
+rejected("u8 above", () => viaU8(1, 256))
+rejected("i16 below", () => viaI16(1, -32769))
+rejected("i16 above", () => viaI16(1, 32768))
+rejected("u16 below", () => viaU16(1, -1))
+rejected("u16 above", () => viaU16(1, 65536))
+rejected("i32 below", () => viaI32(1, -2147483649))
+rejected("i32 above", () => viaI32(1, 2147483648))
+rejected("integer position Float", () => viaI8(1, 1.0))
+rejected("integer position String", () => viaU16(1, "1"))
+rejected("integer position null", () => viaI32(1, null))
+rejected("fixed selector Float", () => viaI32(1.0, 1))
+// One physical shape, distinct logical admission: no contamination.
+check("i8 admits -1 after u8", viaI8(1, -1) == -1)
+rejected("u8 still refuses -1", () => viaU8(1, -1))
+rejected("i8 still refuses 255", () => viaI8(1, 255))
+check("u8 still admits 255", viaU8(1, 255) == 255)
+check("i32 admits 65536", viaI32(1, 65536) == 65536)
+rejected("u16 still refuses 65536", () => viaU16(1, 65536))
+
+// ---- floating point: f32 rounds to binary32 then widens to double
+
+viaF64: real(FFI.f64)
+viaF32: real(FFI.f32)
+power: (exponent) => {
+    value: 1.0
+    factor: 2.0
+    count: exponent
+    if(exponent < 0) {
+        factor = 0.5
+        count = 0 - exponent
+    }
+    while(count > 0) {
+        value = value * factor
+        count = count - 1
+    }
+    value
+}
+infinity: 1.0 / 0.0
+negativeInfinity: 0.0 - infinity
+negativeZero: 0.0 * -1.0
+check("f64 direct", viaF64(1, 0.1) == 0.1)
+check("f32 promoted after rounding", viaF32(1, 0.1) == 0.10000000149011612)
+check("f32 differs from f64", (viaF32(1, 0.1) == viaF64(1, 0.1)) == false)
+check("f32 exact value", viaF32(1, -2.75) == -2.75)
+check("f32 result is a Float", Float.recognizes(viaF32(1, 0.25)))
+check("f32 positive zero", (1.0 / viaF32(1, 0.0)) == infinity)
+check("f32 negative zero", viaF32(1, negativeZero) === negativeZero)
+check("f64 negative zero", viaF64(1, negativeZero) === negativeZero)
+smallestSubnormal: power(-149)
+check("f32 smallest subnormal", viaF32(1, smallestSubnormal) == smallestSubnormal)
+check("f32 subnormal", viaF32(1, smallestSubnormal * 3.0) == smallestSubnormal * 3.0)
+check("f32 subnormal halfway to even zero", viaF32(1, power(-150)) === 0.0)
+check("f32 negative underflow keeps its sign", viaF32(1, 0.0 - power(-150)) === negativeZero)
+check("f64 keeps what f32 rounds away", viaF64(1, power(-150)) == power(-150))
+largest: (2.0 - power(-23)) * power(127)
+check("f32 largest finite", viaF32(1, largest) == largest)
+check("f32 overflow", viaF32(1, largest * 2.0) == infinity)
+check("f32 negative overflow", viaF32(1, 0.0 - (largest * 2.0)) == negativeInfinity)
+check("f64 does not overflow there", viaF64(1, largest * 2.0) == largest * 2.0)
+check("f32 infinity", viaF32(1, infinity) == infinity)
+check("f64 negative infinity", viaF64(1, negativeInfinity) == negativeInfinity)
+nan: viaF32(1, 0.0 / 0.0)
+check("f32 NaN", Float.recognizes(nan) && ((nan == nan) == false))
+directNan: viaF64(1, 0.0 / 0.0)
+check("f64 NaN", (directNan == directNan) == false)
+rejected("f32 Integer", () => viaF32(1, 1))
+rejected("f64 Integer", () => viaF64(1, 1))
+rejected("f32 String", () => viaF32(1, "1.0"))
+rejected("f64 null", () => viaF64(1, null))
+
+// ---- wide integers: uint32_t, int64_t, uint64_t and size_t through va_arg
+
+wide: FFI.bindVariadic(first, "ffi_test_variadic_wide", FFI.i32, Array(FFI.i32),
+    Array(FFI.u32, FFI.i64, FFI.u64, FFI.sizeT))
+wideSigned: FFI.bindPreserving(first, "ffi_test_variadic_wide_signed", FFI.i64, Array())
+wideUnsigned: FFI.bindPreserving(first, "ffi_test_variadic_wide_unsigned", FFI.u64,
+    Array(FFI.i64))
+check("wide maximal values", wide(1, 4294967295, -9223372036854775807, 18446744073709551615,
+    18446744073709551615) == 4)
+check("u32 max", wideUnsigned(0) == 4294967295)
+check("i64 negative", wideSigned() == -9223372036854775807)
+check("u64 max", wideUnsigned(1) == 18446744073709551615)
+check("sizeT max", wideUnsigned(2) == 18446744073709551615)
+check("wide high bits", wide(1, 2147483648, -1, 9223372036854775808, 9223372036854775808) == 4)
+check("u32 high bit", wideUnsigned(0) == 2147483648)
+check("i64 minus one", wideSigned() == -1)
+check("u64 high bit", wideUnsigned(1) == 9223372036854775808)
+check("sizeT high bit", wideUnsigned(2) == 9223372036854775808)
+rejected("u32 below", () => wide(1, -1, 0, 0, 0))
+rejected("u32 above", () => wide(1, 4294967296, 0, 0, 0))
+rejected("i64 above", () => wide(1, 0, 9223372036854775808, 0, 0))
+rejected("u64 below", () => wide(1, 0, 0, -1, 0))
+rejected("u64 above", () => wide(1, 0, 0, 18446744073709551616, 0))
+rejected("sizeT below", () => wide(1, 0, 0, 0, -1))
+rejected("sizeT above", () => wide(1, 0, 0, 0, 18446744073709551616))
+rejected("u64 Float", () => wide(1, 0, 0, 1.0, 0))
+check("rejected wide calls kept the stored values", wideUnsigned(0) == 2147483648)
+
+// ---- registers and stack: six int64_t and nine double values with a pointer
+// ---- and a String interleaved, more than either register class holds
+
+octets: FFI.bind(first, "ffi_test_pointer_octets", Octets, Array(FFI.i32))
+pointer: octets(1)
+mixed: FFI.bindVariadic(first, "ffi_test_variadic_mixed", FFI.i32, Array(FFI.i32),
+    Array(FFI.i64, FFI.f64, FFI.i64, FFI.f64, FFI.i64, FFI.f64, FFI.i64, FFI.f64, FFI.i64,
+        FFI.f64, FFI.i64, FFI.f64, Octets, FFI.f64, FFI.utf8z, FFI.f64, FFI.f64))
+text: "variadic \u{E9}"
+check("every register and stack value", mixed(1, 1099511627776, 1.5, -2199023255552, 2.5,
+    3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766656, 6.5,
+    pointer, 7.5, text, 8.5, 9.5) == 0)
+check("the last stack double is read", mixed(1, 1099511627776, 1.5, -2199023255552, 2.5,
+    3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766656, 6.5,
+    pointer, 7.5, text, 8.5, 9.25) == 17)
+check("the last integer is read", mixed(1, 1099511627776, 1.5, -2199023255552, 2.5,
+    3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766657, 6.5,
+    pointer, 7.5, text, 8.5, 9.5) == 11)
+check("the String is read", mixed(1, 1099511627776, 1.5, -2199023255552, 2.5,
+    3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766656, 6.5,
+    pointer, 7.5, "variadic e", 8.5, 9.5) == 15)
+rejected("mixed missing argument", () => mixed(1, 1099511627776, 1.5, -2199023255552, 2.5,
+    3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766656, 6.5,
+    pointer, 7.5, text, 8.5))
+rejected("mixed pointer position Integer", () => mixed(1, 1099511627776, 1.5, -2199023255552,
+    2.5, 3298534883328, 3.5, -4398046511104, 4.5, 5497558138880, 5.5, -6597069766656, 6.5,
+    140737488355328, 7.5, text, 8.5, 9.5))
+
+// ---- a fixed out counts as a C position, never as a Closure argument: I(P,I,I)@2
+
+withOut: FFI.bindVariadic(first, "ffi_test_variadic_out", FFI.i32,
+    Array(FFI.out(FFI.i32), FFI.i32), Array(FFI.i32))
+written: withOut(4, 23)
+check("out Array", Array.recognizes(written) && (written.size() == 2))
+check("out status", written[0] == 5)
+check("out value", written[1] == 1023)
+check("fresh out Array", withOut(4, 23) !== written)
+withNarrowOut: FFI.bindVariadic(first, "ffi_test_variadic_out", FFI.i32,
+    Array(FFI.out(FFI.i32), FFI.i32), Array(FFI.u16))
+check("out with a promoted u16", withNarrowOut(0, 65535)[1] == 66535)
+rejected("out consumes no argument", () => withOut(4, 23, 0))
+rejected("out arity", () => withOut(4))
+
+// ---- typed pointers, nullable pointers, opaque references and utf8z
+
+viaPointer: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+    Array(Octets))
+viaNullablePointer: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32,
+    Array(FFI.i32), Array(FFI.nullable(Octets)))
+viaVoid: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+    Array(FFI.pointer(FFI.void)))
+viaSigned: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+    Array(FFI.pointer(FFI.i8)))
+viaOpaque: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+    Array(counterType))
+viaNullableOpaque: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32,
+    Array(FFI.i32), Array(FFI.nullable(counterType)))
+viaText: FFI.bindVariadic(first, "ffi_test_variadic_pointer", FFI.i32, Array(FFI.i32),
+    Array(FFI.utf8z))
+check("typed pointer", viaPointer(0, pointer) == 42)
+check("nullable pointer present", viaNullablePointer(0, pointer) == 42)
+check("nullable pointer NULL", viaNullablePointer(0, null) == -1)
+check("data pointer through void", viaVoid(0, pointer) == 42)
+rejected("plain pointer refuses null", () => viaPointer(0, null))
+rejected("Integer is not an address", () => viaPointer(0, 140737488355328))
+rejected("zero is not NULL", () => viaNullablePointer(0, 0))
+rejected("mismatched pointee", () => viaSigned(0, pointer))
+rejected("String is not a pointer", () => viaPointer(0, "x"))
+newCounter: FFI.bind(first, "ffi_test_counter_new", ownedCounter, Array(FFI.i64))
+counter: newCounter(19)
+check("opaque reference", viaOpaque(1, counter) == 19)
+check("nullable opaque present", viaNullableOpaque(1, counter) == 19)
+check("nullable opaque NULL", viaNullableOpaque(1, null) == -1)
+rejected("plain opaque refuses null", () => viaOpaque(1, null))
+rejected("pointer is not an opaque reference", () => viaOpaque(1, pointer))
+rejected("opaque reference is not a pointer", () => viaPointer(0, counter))
+check("counter release", FFI.release(counter) == 0)
+rejected("released opaque reference", () => viaOpaque(1, counter))
+check("utf8z", viaText(2, "h\u{E9}llo") == 6)
+check("utf8z empty", viaText(2, "") == 0)
+check("utf8z supplementary", viaText(2, "\u{1F642}") == 4)
+rejected("utf8z interior NUL", () => viaText(2, "a\u{0}b"))
+rejected("utf8z Integer", () => viaText(2, 1))
+rejected("utf8z null", () => viaText(2, null))
+
+// ---- the borrow epoch: preserving keeps, an admitted ordinary call revokes
+
+borrowedOctets: FFI.bind(first, "ffi_test_pointer_octets", FFI.borrowedPointer(Octets),
+    Array(FFI.i32))
+keeping: FFI.bindVariadicPreserving(first, "ffi_test_variadic_pointer", FFI.i32,
+    Array(FFI.i32), Array(Octets))
+lent: borrowedOctets(1)
+check("borrowed live", first.isLive(lent) == true)
+check("preserving variadic call", keeping(0, lent) == 42)
+check("preserving variadic call keeps it", first.isLive(lent) == true)
+check("preserving again", keeping(0, lent) == 42)
+rejected("rejected ordinary variadic call", () => viaPointer(0, "x"))
+rejected("rejected ordinary narrow call", () => viaU8(1, 256))
+rejected("rejected ordinary float call", () => viaF32(1, 1))
+check("rejections never advance the epoch", first.isLive(lent) == true)
+check("admitted ordinary variadic call", viaPointer(0, lent) == 42)
+check("ordinary variadic call revoked it", first.isLive(lent) == false)
+rejected("expired through preserving", () => keeping(0, lent))
+rejected("expired through ordinary", () => viaPointer(0, lent))
+renewed: borrowedOctets(1)
+check("an unrelated ordinary variadic call", viaI32(1, 3) == 3)
+check("which also revokes", first.isLive(renewed) == false)
+
+// ---- explicit memory through a pointer: the LP64 ioctl shape, I(I,L,P)@2
+
+Quad: FFI.struct(Array(FFI.field("rows", FFI.u16), FFI.field("columns", FFI.u16),
+    FFI.field("width", FFI.u16), FFI.field("height", FFI.u16)))
+variadicLayout: FFI.bindPreserving(first, "ffi_test_variadic_layout", FFI.i64, Array(FFI.i64))
+check("quad size", FFI.sizeOf(Quad) == variadicLayout(0))
+check("quad alignment", FFI.alignOf(Quad) == variadicLayout(1))
+check("quad columns offset", FFI.offsetOf(Quad, Array("columns")) == variadicLayout(2))
+check("quad height offset", FFI.offsetOf(Quad, Array("height")) == variadicLayout(3))
+request: FFI.bindVariadic(first, "ffi_test_variadic_request", FFI.i32,
+    Array(FFI.i32, FFI.u64), Array(FFI.pointer(Quad)))
+quad: FFI.allocate(Quad)
+check("request answers", request(4, 4660, FFI.addressOf(quad)) == 0)
+check("request rows", quad["rows"] == 5)
+check("request columns", quad["columns"] == 4660)
+check("request width", quad["width"] == 640)
+check("request height", quad["height"] == 65535)
+quad["rows"] = 1
+quad["height"] = 2
+rejected("request u64 below", () => request(4, -1, FFI.addressOf(quad)))
+rejected("request Integer address", () => request(4, 4660, 140737488355328))
+wrongRegion: FFI.allocate(Inner)
+rejected("request wrong pointee", () => request(4, 4660, FFI.addressOf(wrongRegion)))
+check("wrong pointee region release", FFI.release(wrongRegion) === null)
+check("rejections leave the region unchanged", (quad["rows"] == 1) && (quad["height"] == 2))
+expired: FFI.addressOf(quad)
+check("quad release", FFI.release(quad) === null)
+rejected("request expired pointer", () => request(4, 4660, expired))
+
+// ---- by-value groups before the boundary and a group result:
+// ---- struct(L,L,L)(struct(I,padding(4),D),I,I)@2
+
+Large: FFI.struct(Array(FFI.field("x", FFI.i64), FFI.field("y", FFI.i64),
+    FFI.field("z", FFI.i64)))
+grouped: FFI.bindVariadic(first, "ffi_test_variadic_group", Large, Array(Inner, FFI.i32),
+    Array(FFI.i32))
+input: FFI.allocate(Inner)
+input["a"] = 10
+input["b"] = 3.25
+result: grouped(input, 5, -9)
+check("group result x", result["x"] == 15)
+check("group result y", result["y"] == 6)
+check("group result z", result["z"] == -9)
+check("independent group result", result !== input)
+check("group input unchanged", (input["a"] == 10) && (input["b"] == 3.25))
+rejected("group tail Float", () => grouped(input, 5, 1.0))
+rejected("group arity", () => grouped(input, 5))
+wrongGroup: FFI.allocate(Large)
+rejected("group wrong layout", () => grouped(wrongGroup, 5, 1))
+check("wrong group region release", FFI.release(wrongGroup) === null)
+check("group result release", FFI.release(result) === null)
+check("group result released once", (caught(Error, () => FFI.release(result)) === null) == false)
+check("group input release", FFI.release(input) === null)
+rejected("released group input", () => grouped(input, 5, 1))
+
+// ---- the fixed declarations keep their exact contract
+
+add: FFI.bind(first, "ffi_test_add_i32", FFI.i32, Array(FFI.i32, FFI.i32))
+check("fixed bind", add(2, 3) == 5)
+keepingAdd: FFI.bindPreserving(first, "ffi_test_add_i32", FFI.i32, Array(FFI.i32, FFI.i32))
+check("fixed bindPreserving", keepingAdd(4, 5) == 9)
+rejected("fixed bind arity", () => FFI.bind(first, "ffi_test_add_i32", FFI.i32,
+    Array(FFI.i32, FFI.i32), Array()))
+rejected("fixed bind refuses a non-Array", () => FFI.bind(first, "ffi_test_add_i32", FFI.i32,
+    FFI.i32))
+
+print("FFM-VARIADIC-PASS")
