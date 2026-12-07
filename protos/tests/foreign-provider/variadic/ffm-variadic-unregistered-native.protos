@@ -18,7 +18,7 @@
 // I(I,I)@2, is not registered for the image, so binding it is refused with the
 // ordinary Error before symbol lookup, linking or entering C. The registered
 // I(I,I)@1 boundary of the same carriers does not admit it. The host
-// authorizes first=<absolute libffi_test.so> (native/ffi_test.c). Run by
+// authorizes first=<absolute libffi_test.so> (../native/ffi_test.c). Run by
 // scripts/native-test.sh and dist/validate_native.py only; on the JVM the
 // declaration is admitted.
 

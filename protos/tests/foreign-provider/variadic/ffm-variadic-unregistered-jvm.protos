@@ -18,7 +18,7 @@
 // absent from the Native Image registration, which registers only the
 // I(I,I)@1 boundary of the same carriers. On the JVM the standard linker
 // supports it, so it is a genuine downcall. The host authorizes
-// first=<absolute libffi_test.so> (native/ffi_test.c). Run by
+// first=<absolute libffi_test.so> (../native/ffi_test.c). Run by
 // ProtosI144FfmFixtureAbiTest and dist/test_external_foreign_providers.py;
 // never under Native Image (see ffm-variadic-unregistered-native.protos).
 

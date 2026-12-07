@@ -876,7 +876,7 @@ def validate_native_ffm(
     # groups, pointers and the borrow epoch; every boundary is registered.
     run_ffm_case(
         "FFM_VARIADIC",
-        [str(launcher), *fixture_grants, str(FFM_CASES / "ffm-variadic.protos")],
+        [str(launcher), *fixture_grants, str(FFM_CASES / "variadic/ffm-variadic.protos")],
         cwd=cwd,
         env=env,
         expected_stdout=FFM_VARIADIC_MARKER,
@@ -889,7 +889,7 @@ def validate_native_ffm(
         [
             str(launcher),
             *fixture_grants,
-            str(FFM_CASES / "ffm-variadic-unregistered-native.protos"),
+            str(FFM_CASES / "variadic/ffm-variadic-unregistered-native.protos"),
         ],
         cwd=cwd,
         env=env,

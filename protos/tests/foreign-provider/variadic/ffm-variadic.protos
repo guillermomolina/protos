@@ -16,8 +16,8 @@
 // Explicit generic variadic C downcalls (D281-C): FFI.bindVariadic and
 // FFI.bindVariadicPreserving against genuinely variadic C functions that read
 // their tail with va_arg. The host authorizes exactly:
-//   first=<absolute libffi_test.so>   (native/ffi_test.c)
-//   second=<absolute libffi_second.so> (native/ffi_second.c)
+//   first=<absolute libffi_test.so>   (../native/ffi_test.c)
+//   second=<absolute libffi_second.so> (../native/ffi_second.c)
 // Every declaration uses a physical shape registered for Native Image. Run by
 // ProtosI144FfmFixtureAbiTest, dist/test_external_foreign_providers.py and
 // dist/validate_native.py.

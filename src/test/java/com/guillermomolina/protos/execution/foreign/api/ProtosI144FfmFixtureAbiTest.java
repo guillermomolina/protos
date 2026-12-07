@@ -885,7 +885,7 @@ class ProtosI144FfmFixtureAbiTest {
      */
     @Test
     void variadicProgramRunsAgainstCompiledC() throws Exception {
-        String source = withoutMarker("ffm-variadic.protos", "FFM-VARIADIC-PASS");
+        String source = withoutMarker("variadic/ffm-variadic.protos", "FFM-VARIADIC-PASS");
         try (ProtosExternalForeignProviderTest.Fixture fixture =
                 distributable(
                         Map.of(
@@ -895,7 +895,7 @@ class ProtosI144FfmFixtureAbiTest {
             assertEquals(
                     ProtosExecutionOutcome.State.COMPLETED,
                     outcome.state(),
-                    () -> "ffm-variadic.protos failed with " + describe(fixture, outcome.error()));
+                    () -> "variadic/ffm-variadic.protos failed with " + describe(fixture, outcome.error()));
         }
     }
 
@@ -908,7 +908,7 @@ class ProtosI144FfmFixtureAbiTest {
     void unregisteredVariadicBoundaryIsAnActualJvmDowncall() throws Exception {
         String source =
                 withoutMarker(
-                        "ffm-variadic-unregistered-jvm.protos",
+                        "variadic/ffm-variadic-unregistered-jvm.protos",
                         "FFM-UNREGISTERED-VARIADIC-JVM-PASS");
         try (ProtosExternalForeignProviderTest.Fixture fixture =
                 distributable(Map.of("library.first", library.toAbsolutePath().toString()))) {
@@ -916,7 +916,7 @@ class ProtosI144FfmFixtureAbiTest {
             assertEquals(
                     ProtosExecutionOutcome.State.COMPLETED,
                     outcome.state(),
-                    () -> "ffm-variadic-unregistered-jvm.protos failed with "
+                    () -> "variadic/ffm-variadic-unregistered-jvm.protos failed with "
                             + describe(fixture, outcome.error()));
         }
     }

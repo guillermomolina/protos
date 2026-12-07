@@ -1142,13 +1142,13 @@ PY_MARKER
     run_ffm_case VARIADIC 0 'FFM-VARIADIC-PASS' \
         --allow-library "first=${tmp_dir}/libffi_test.so" \
         --allow-library "second=${tmp_dir}/libffi_second.so" \
-        "${ffm_cases_dir}/ffm-variadic.protos"
+        "${ffm_cases_dir}/variadic/ffm-variadic.protos"
     # A valid but unregistered variadic boundary is refused before symbol
     # lookup, linking or entering C.
     run_ffm_case VARIADIC_UNREGISTERED 0 'FFM-UNREGISTERED-VARIADIC-NATIVE-PASS' \
         --allow-library "first=${tmp_dir}/libffi_test.so" \
         --allow-library "second=${tmp_dir}/libffi_second.so" \
-        "${ffm_cases_dir}/ffm-variadic-unregistered-native.protos"
+        "${ffm_cases_dir}/variadic/ffm-variadic-unregistered-native.protos"
     run_ffm_case MISSING_SYMBOL 0 'symbol-not-found' \
         --allow-library "first=${tmp_dir}/libffi_test.so" \
         -e 'FFI: import("std:ffi")

@@ -397,8 +397,8 @@ class VariadicProgramTest(unittest.TestCase):
 
     def test_native_programs_exist_and_emit_one_unique_marker(self) -> None:
         markers = {
-            "ffm-variadic.protos": self.MARKER,
-            "ffm-variadic-unregistered-native.protos": self.REFUSAL,
+            "variadic/ffm-variadic.protos": self.MARKER,
+            "variadic/ffm-variadic-unregistered-native.protos": self.REFUSAL,
         }
         self.assertNotEqual(*markers.values())
         for name, marker in markers.items():
@@ -422,7 +422,7 @@ class VariadicProgramTest(unittest.TestCase):
                                  "MissingForeignRegistrationError: I(I,I)@2"))
 
     def test_refusal_requires_an_exact_ordinary_error_before_lookup(self) -> None:
-        text = (validate_native.FFM_CASES / "ffm-variadic-unregistered-native.protos").read_text(
+        text = (validate_native.FFM_CASES / "variadic/ffm-variadic-unregistered-native.protos").read_text(
             encoding="utf-8")
         self.assertIn("error.parent() === Error", text)
         self.assertIn("(error.parent() === ForeignError) == false", text)
