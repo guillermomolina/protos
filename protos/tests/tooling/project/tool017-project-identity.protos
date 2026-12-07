@@ -93,14 +93,122 @@ Assertions.require(Manifest.caseAuthorityDescriptor(specs[0]) === null)
 Assertions.require(Manifest.casePath(specs[1]) == "tests/A.protos")
 Assertions.require(rejects(() => { Manifest.projectSourcePlan(Array("../escape.protos")) }))
 
-// One ordinary progress group named after the selected group.
-keys: Array(Array("tests/B.protos", "first"), Array("tests/A.protos", "second"))
-assignment: ProjectSuite.progressGroupAssignment("performance", keys)
-Assertions.require(assignment.names.size() == 1)
-Assertions.require(assignment.names[0] == "performance")
-Assertions.require(assignment.caseGroupIndexes.size() == 2)
+// Progress is presented per retained SOURCE, qualified by the PackageId and
+// the selected group, in first retained occurrence order.
+keys: Array(
+    Array("tests/B.protos", "first"),
+    Array("tests/B.protos", "second"),
+    Array("tests/A.protos", "first"),
+    Array("tests/nested/B.protos", "first"),
+    Array("tests/B.protos", "third")
+)
+assignment: ProjectSuite.progressGroupAssignment("site", "performance", keys)
+Assertions.require(assignment.names.size() == 3)
+Assertions.require(assignment.names[0] == "site/performance/tests/B.protos")
+Assertions.require(assignment.names[1] == "site/performance/tests/A.protos")
+Assertions.require(assignment.names[2] == "site/performance/tests/nested/B.protos")
+Assertions.require(assignment.caseGroupIndexes.size() == 5)
 Assertions.require(assignment.caseGroupIndexes[0] == 0)
 Assertions.require(assignment.caseGroupIndexes[1] == 0)
+Assertions.require(assignment.caseGroupIndexes[2] == 1)
+Assertions.require(assignment.caseGroupIndexes[3] == 2)
+Assertions.require(assignment.caseGroupIndexes[4] == 0)
+
+// Only sources owning retained Cases are presented, in retained order.
+retained: ProjectSuite.progressGroupAssignment(
+    "site",
+    "performance",
+    Array(
+        Array("tests/nested/B.protos", "first"),
+        Array("tests/A.protos", "first")
+    )
+)
+Assertions.require(retained.names.size() == 2)
+Assertions.require(retained.names[0] == "site/performance/tests/nested/B.protos")
+Assertions.require(retained.names[1] == "site/performance/tests/A.protos")
+for(name in retained.names) {
+    Assertions.require((name == "site/performance/tests/B.protos") == false)
+}
+Assertions.require(retained.caseGroupIndexes.size() == 2)
+Assertions.require(retained.caseGroupIndexes[0] == 0)
+Assertions.require(retained.caseGroupIndexes[1] == 1)
+
+// An empty retained sequence presents no group.
+empty: ProjectSuite.progressGroupAssignment("site", "default", Array())
+Assertions.require(empty.names.size() == 0)
+Assertions.require(empty.caseGroupIndexes.size() == 0)
+
+labelFor: (packageId, groupName, casePath) => {
+    ProjectSuite.progressGroupAssignment(
+        packageId,
+        groupName,
+        Array(Array(casePath, "case"))
+    ).names[0]
+}
+
+// The PackageId stays opaque: its presentation component escapes `/`, `%`,
+// whitespace and non-ASCII octets so the component boundary is unambiguous.
+Assertions.require(
+    labelFor("protos-website", "default", "tests/UtilitiesTest.protos") ==
+        "protos-website/default/tests/UtilitiesTest.protos"
+)
+Assertions.require(
+    labelFor("acme/site", "performance", "tests/render/RenderTest.protos") ==
+        "acme%2fsite/performance/tests/render/RenderTest.protos"
+)
+Assertions.require(
+    labelFor("acme%2fsite", "default", "tests/X.protos") ==
+        "acme%252fsite/default/tests/X.protos"
+)
+Assertions.require(
+    (labelFor("acme/site", "default", "tests/X.protos") ==
+        labelFor("acme%2fsite", "default", "tests/X.protos")) == false
+)
+Assertions.require(
+    labelFor("Org Example/Site", "default", "tests/IdentityTest.protos") ==
+        "Org%20Example%2fSite/default/tests/IdentityTest.protos"
+)
+Assertions.require(
+    labelFor("caf\u{e9}", "default", "tests/X.protos") == "caf%c3%a9/default/tests/X.protos"
+)
+
+// Package, group and source boundaries cannot be confused.
+Assertions.require(labelFor("a/b", "c", "tests/X.protos") == "a%2fb/c/tests/X.protos")
+Assertions.require(labelFor("a", "b", "c/tests/X.protos") == "a/b/c/tests/X.protos")
+Assertions.require(
+    (labelFor("a/b", "c", "tests/X.protos") == labelFor("a", "b", "c/tests/X.protos")) == false
+)
+
+// The selected group changes only the presentation label.
+Assertions.require(
+    (labelFor("site", "default", "tests/MathTest.protos") ==
+        labelFor("site", "performance", "tests/MathTest.protos")) == false
+)
+
+// SOURCE paths keep `/` and escape every other unsafe octet.
+Assertions.require(labelFor("site", "default", "tests/A B.protos") == "site/default/tests/A%20B.protos")
+Assertions.require(labelFor("site", "default", "tests/A%B.protos") == "site/default/tests/A%25B.protos")
+Assertions.require(labelFor("site", "default", "tests/A[B].protos") == "site/default/tests/A%5bB%5d.protos")
+Assertions.require(labelFor("site", "default", "tests/\u{e9}t\u{e9}.protos") == "site/default/tests/%c3%a9t%c3%a9.protos")
+controlLabel: labelFor("site", "default", "tests/A\nB\rC\u{1b}D].protos")
+Assertions.require(controlLabel == "site/default/tests/A%0aB%0dC%1bD%5d.protos")
+for(octet in Encoding.UTF8.encode(controlLabel)) {
+    Assertions.require((octet == 10) == false)
+    Assertions.require((octet == 13) == false)
+    Assertions.require((octet == 27) == false)
+    Assertions.require((octet == 93) == false)
+}
+
+// The assignment, its names and its indexes are frozen.
+Assertions.signals(Error, () => {
+    assignment.names[0] = "changed"
+})
+Assertions.signals(Error, () => {
+    assignment.caseGroupIndexes[0] = 1
+})
+Assertions.signals(Error, () => {
+    assignment.names = Array()
+})
 
 // CaseRef identity: project corpus + canonical source path + local Test name.
 // It has no physical root, project version, group, position, job or shard input,

@@ -19,12 +19,13 @@
 //! its selected tests.toml group. The corpus identity is a Tool-side projection
 //! of the validated, opaque PackageId only; the execution requirement is
 //! host-owned. The group name participates in suite presentation and progress
-//! only, never in logical Case identity.
+//! only, never in logical Case identity. Progress is presented per registered
+//! SOURCE, qualified by the PackageId and the selected group.
 SuiteGraph: import("./SuiteGraph.protos")
 Manifest: import("./Manifest.protos")
 ProjectManifest: import("./ProjectManifest.protos")
 LowercaseHex: import("./LowercaseHex.protos")
-Arrays: import("std:collections/array")
+ArrayAccumulator: import("./ArrayAccumulator.protos")
 
 corpusPrefix: "project/corpus/"
 suitePrefix: "project/suite/"
@@ -88,7 +89,8 @@ corpusId: (packageId) => {
 /// corpusBinding, binding and plan) together with the project-bound selection,
 /// discovery and execution bindings answered by registration.
 plannedSuites: (acquisition, groupName) => {
-    corpus: corpusId(acquisition.packageId)
+    packageId: acquisition.packageId
+    corpus: corpusId(packageId)
     descriptor: ProjectManifest.load(acquisition.filesystem)
 
     // Existence and exact host association of every registered source, across
@@ -143,18 +145,87 @@ plannedSuites: (acquisition, groupName) => {
     selected: {
         invocation: invocation
         suites: suites
+        packageId: packageId
     }
     selected.freeze()
 }
 
-/// Progress assignment in the shape of RepositorySuite.progressGroupAssignment:
-/// one ordinary progress group named after the selected project group, and
-/// every retained Case, in retained order, assigned to it.
-progressGroupAssignment: (groupName, caseKeys) => {
-    names: Array(groupName)
-    names.freeze()
+// Diagnostic rendering of one progress label component: ASCII letters,
+// digits, hyphen, period, underscore and tilde are kept; `/` is kept only when
+// `preserveSlash` is true; every other UTF-8 octet, including `%`, brackets,
+// whitespace, control and non-ASCII octets, becomes `%` followed by two
+// lowercase hexadecimal digits. Labels are therefore unambiguous and never
+// carry raw terminal-control characters.
+escapeProgressComponent: (value, preserveSlash) => {
+    output: Encoding.UTF8.encode("")
 
-    caseGroupIndexes: Arrays.map(caseKeys, (ignored) => 0)
+    for(octet in Encoding.UTF8.encode(value)) {
+        ordinary:
+            ((octet >= 65) && (octet <= 90)) ||
+            ((octet >= 97) && (octet <= 122)) ||
+            ((octet >= 48) && (octet <= 57)) ||
+            (octet == 45) ||
+            (octet == 46) ||
+            (octet == 95) ||
+            (octet == 126)
+        kept: ordinary || (preserveSlash && (octet == 47))
+
+        if(kept) {
+            output.add(octet)
+        }
+
+        if(kept == false) {
+            output.add(37)
+            LowercaseHex.appendOctet(output, octet)
+        }
+    }
+
+    Encoding.UTF8.decode(output)
+}
+
+/// The presentation-only progress label of one registered SOURCE:
+/// `package-id/group/source-relative-path`, with the PackageId and SOURCE
+/// components escaped so the label stays unambiguous and terminal-safe. The
+/// selected group already has a restricted ASCII spelling and is kept as is.
+/// A label is neither a selector nor a CaseRef.
+progressGroupName: (packageId, groupName, casePath) => {
+    escapeProgressComponent(packageId, false) +
+        "/" +
+        groupName +
+        "/" +
+        escapeProgressComponent(casePath, true)
+}
+
+/// Progress assignment in the shape of RepositorySuite.progressGroupAssignment
+/// (frozen `names` and frozen `caseGroupIndexes`, one index per retained Case
+/// in retained order). Every distinct canonical SOURCE path owning at least one
+/// retained Case forms one group, created at its first retained occurrence and
+/// named by progressGroupName; repeated Cases of a SOURCE share its index.
+/// Grouping is presentation only, never an execution or selection authority.
+progressGroupAssignment: (packageId, groupName, caseKeys) => {
+    sourceIndexes: Map()
+    namesAccumulator: ArrayAccumulator.create()
+    indexesAccumulator: ArrayAccumulator.create()
+    nextIndex: 0
+
+    for(key in caseKeys) {
+        (casePath, ignoredSelector): key
+
+        sourceIndexes.containsKey(casePath).ifFalse(() => {
+            sourceIndexes[casePath] = nextIndex
+            ArrayAccumulator.append(
+                namesAccumulator,
+                progressGroupName(packageId, groupName, casePath)
+            )
+            nextIndex = nextIndex + 1
+        })
+
+        ArrayAccumulator.append(indexesAccumulator, sourceIndexes[casePath])
+    }
+
+    names: ArrayAccumulator.finish(namesAccumulator)
+    caseGroupIndexes: ArrayAccumulator.finish(indexesAccumulator)
+    names.freeze()
     caseGroupIndexes.freeze()
 
     assignment: {

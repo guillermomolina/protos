@@ -90,6 +90,7 @@ startProgress: (
 
 invocation: null
 plannedSuites: null
+projectPackageId: null
 
 if(projectMode) {
     // TOOL017: the complete tests.toml descriptor and every registration are
@@ -101,6 +102,7 @@ if(projectMode) {
         )
     invocation = selectedProject.invocation
     plannedSuites = selectedProject.suites
+    projectPackageId = selectedProject.packageId
 }
 
 if(projectMode == false) {
@@ -685,20 +687,26 @@ if(listCases) {
 listCases.ifFalse(() => {
     // TOOL011: progress groups are a presentation projection over the final
     // retained Logical Cases, established only after selection completed and
-    // only outside --list-cases. RepositorySuite owns the grouping policy;
+    // only outside --list-cases. RepositorySuite owns the repository grouping
+    // policy and ProjectSuite owns the external project per-source grouping;
     // executionSuiteIndex in logicalCaseMetadata remains the sole execution
     // authority, and the progress-group index below is presentation only.
     // TOOL012: each suite's group names are derived from its own retained
     // Logical Cases, in plan order.
-    // PERF031-F: one RepositorySuite assignment per suite answers both the
-    // group names and each retained Case's group index.
+    // PERF031-F: one assignment per suite, from RepositorySuite or
+    // ProjectSuite, answers both the group names and each retained Case's
+    // group index.
     suiteGroupAssignments: Array()
     namesSuiteIndex: 0
     for(suite in executionSuites) {
         suiteCaseKeys: logicalSuiteProgressCaseKeys[namesSuiteIndex]
         assignment: null
         if(projectMode) {
-            assignment = ProjectSuite.progressGroupAssignment(projectGroup, suiteCaseKeys)
+            assignment = ProjectSuite.progressGroupAssignment(
+                projectPackageId,
+                projectGroup,
+                suiteCaseKeys
+            )
         }
         if(projectMode == false) {
             assignment = RepositorySuite.progressGroupAssignment(suite.leaf, suiteCaseKeys)

@@ -316,6 +316,14 @@ and diagnostics. When choosing parallelism, keep this rule in mind:
 The current progress policy is implemented in
 [`Progress.protos`](../../../protos/tools/test/Progress.protos).
 
+Which progress groups exist is a presentation policy owned by the selected
+mode. In repository mode it is unchanged: `RepositorySuite` presents the
+repository suite-graph labels. In external project mode `ProjectSuite` presents
+one package-qualified group per registered SOURCE; see
+[Progress in an external project](#progress-in-an-external-project). In both
+modes progress is Test Tool stderr output, separate from every guest captured
+stream.
+
 ## `--file`: exact file-backed focal selection
 
 To run only the tests that the Test Tool already associates with one local
@@ -747,6 +755,37 @@ Test name only, so they are stable across checkout locations, project versions, 
 membership and declaration reordering. `--list-cases` prints the usual
 `protos.test.cases/v1` document and executes nothing. `--case`, sharding and
 `--jobs` behave exactly as in repository mode; a valid empty shard succeeds.
+
+### Progress in an external project
+
+After selection and sharding, every retained Case is presented in the progress
+group of its registered SOURCE. A label has the shape
+`package-id/group/source-relative-path`:
+
+```text
+[example/default/tests/MathTest.protos] 0/4
+[example/default/tests/render/RenderTest.protos] 0/2
+[example/default/tests/MathTest.protos] 4/4 passed
+[example/default/tests/render/RenderTest.protos] 2/2 passed
+6 passed, 0 failed
+```
+
+- The complete project-relative path is kept, so sources with identical
+  basenames in different directories are distinct groups.
+- Only sources owning at least one retained Case are presented, in the order
+  of their first retained Case; an empty shard presents no group.
+- Each group has its own retained Case total, failure records and outcome. The
+  final invocation summary aggregates every retained logical Case.
+- Labels are diagnostic presentation only: they are neither selectors nor
+  CaseRefs, and they never decide scheduling or execution.
+- The package and source components use deterministic lowercase percent
+  escaping where necessary: ASCII letters, digits, `-`, `.`, `_` and `~` are
+  kept, `/` is kept only inside the source path, and every other UTF-8 byte,
+  including `%`, brackets, whitespace and control characters, becomes `%`
+  followed by two lowercase hexadecimal digits. The PackageId `Org Example/Site`
+  is therefore presented as `Org%20Example%2fSite`. Labels stay unambiguous and
+  terminal-safe; the PackageId itself, the CorpusId and the CaseRefs are
+  unchanged.
 
 ### Fresh Process and the Case environment
 
