@@ -595,18 +595,27 @@ final class ProtosI115BDeferredCallerTest {
     // ---- I, L. Two Contexts of one Engine; an attached debugger ----------------------
 
     /**
-     * Each Context of one Engine owns its language instance, so a terminal site projects the
-     * other Context's Closure in both directions. PLAT067-B: no compilation profile is involved.
+     * Compatible Contexts reuse their language's executable; separate Engines project it into
+     * the destination language. Both directions preserve the originating Closure's plan.
      */
     @Test
-    void terminalSiteProjectsAnotherContextsClosureInBothDirections() throws Exception {
+    void terminalSiteReusesSharedExecutablesAndProjectsAcrossEngines() throws Exception {
         try (Engine engine = Engine.create();
                 Harness first = new Harness(false, engine);
                 Harness second = new Harness(false, engine)) {
             ProtosClosureValue fromFirst = first.call(Harness::identityClosure);
             ProtosClosureValue fromSecond = second.call(Harness::identityClosure);
-            assertProjectedTerminalCall(second, fromFirst);
-            assertProjectedTerminalCall(first, fromSecond);
+            // Both directions use one physical call site and accumulate its admitted targets.
+            java.util.Set<RootCallTarget> expected = new java.util.HashSet<>();
+            assertProjectedTerminalCall(second, fromFirst, true, expected);
+            assertProjectedTerminalCall(first, fromSecond, true, expected);
+        }
+        try (Harness first = new Harness(false, null);
+                Harness second = new Harness(false, null)) {
+            ProtosClosureValue fromFirst = first.call(Harness::identityClosure);
+            ProtosClosureValue fromSecond = second.call(Harness::identityClosure);
+            assertProjectedTerminalCall(second, fromFirst, false, new java.util.HashSet<>());
+            assertProjectedTerminalCall(first, fromSecond, false, new java.util.HashSet<>());
         }
     }
 
@@ -633,7 +642,8 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     private static void assertProjectedTerminalCall(
-            Harness destination, ProtosClosureValue foreign) throws Exception {
+            Harness destination, ProtosClosureValue foreign, boolean sharesLanguage,
+            java.util.Set<RootCallTarget> expectedTargets) throws Exception {
         ProtosClosureExecutionPlan template = foreign.preparedExecutionPlanOrNullForRuntime();
         assertNotNull(template);
         RootCallTarget foreignTarget = template.bytecodeActivationTargetForComposition();
@@ -645,14 +655,19 @@ final class ProtosI115BDeferredCallerTest {
                 assertInteger(7, evaluate("callOne(foreign, 7)\n", "i115b-i-run.protos", module));
             }
             ProtosLanguageContext context = ProtosLanguageContext.current();
-            List<RootCallTarget> entries = tierEntries("callOne", module);
-            assertEquals(1, entries.size());
-            RootCallTarget target = entries.get(0);
-            assertSame(template, foreign.preparedExecutionPlanOrNullForRuntime());
-            assertNotSame(foreignTarget, target);
             ProtosClosureExecutionPlan effective =
                     context.bytecodeExecutionPlanForDefinition(foreign.definition(), template);
-            assertSame(effective.bytecodeActivationTargetForComposition(), target);
+            RootCallTarget target = effective.bytecodeActivationTargetForComposition();
+            expectedTargets.add(target);
+            List<RootCallTarget> entries = tierEntries("callOne", module);
+            assertEquals(expectedTargets, new java.util.HashSet<>(entries), entries::toString);
+            assertSame(template, foreign.preparedExecutionPlanOrNullForRuntime());
+            assertEquals(sharesLanguage, template.languageForRuntime() == context.languageForRuntime());
+            if (sharesLanguage) {
+                assertSame(foreignTarget, target);
+            } else {
+                assertNotSame(foreignTarget, target);
+            }
             assertSame(context.languageForRuntime(), effective.language().orElseThrow());
             return null;
         });
@@ -2638,13 +2653,13 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * Native Closures reach one guest function site and one guest method
-     * site with more distinct builtin bodies than the builtin caches admit.
+     * Distinct native Closures share their language's GENERAL wrapper target at one function
+     * site and one method site, without exhausting target-keyed caches.
      * Every invocation keeps its exact result, its argument and its role:
      * only the method invocation observes the holder as its receiver.
      */
     @Test
-    void builtinFunctionAndMethodSitesStayExactPastTheBuiltinCaches() throws Exception {
+    void builtinFunctionAndMethodSitesShareTargetsAndKeepInvocationStateExact() throws Exception {
         withCore(module -> {
             int bodies = 6;
             List<ProtosObjectValue> results = new ArrayList<>();
@@ -2695,12 +2710,17 @@ final class ProtosI115BDeferredCallerTest {
                     }
                 }
             }
-            assertTrue(hasIndirectEntry(
-                            functionRoot("callFunction", module), "CallUnaryMethod"),
-                    "the builtin function site went past its direct cache");
-            assertTrue(hasIndirectEntry(
-                            functionRoot("callMethod", module), "CallBinaryMethod"),
-                    "the builtin method site went past its direct cache");
+            RootCallTarget expected = ProtosLanguageContext.current().languageForRuntime()
+                    .builtinCallTarget(ProtosBuiltinCallRootNode.Kind.GENERAL);
+            for (String function : List.of("callFunction", "callMethod")) {
+                String operation = function.equals("callFunction") ? "CallUnaryMethod" : "CallBinaryMethod";
+                ProtosBytecodeRootNode root = functionRoot(function, module);
+                List<RootCallTarget> direct = siteTargets(root, operation);
+                assertFalse(direct.isEmpty(), function);
+                assertTrue(direct.stream().allMatch(target -> target == expected), direct::toString);
+                assertFalse(hasIndirectEntry(root, operation),
+                        function + ": one shared wrapper target stays within the direct cache");
+            }
         });
     }
 
@@ -3702,12 +3722,16 @@ final class ProtosI115BDeferredCallerTest {
         return siteTargets(functionRoot(function, module));
     }
 
-    private static List<RootCallTarget> siteTargets(ProtosBytecodeRootNode root) throws Exception {
+    static List<RootCallTarget> siteTargets(ProtosBytecodeRootNode root) throws Exception {
+        return siteTargets(root, "CallUnaryMethod");
+    }
+
+    private static List<RootCallTarget> siteTargets(ProtosBytecodeRootNode root, String operation) throws Exception {
         Node[] cachedNodes = (Node[]) field(root.getBytecodeNode(), "cachedNodes_");
         List<RootCallTarget> targets = new ArrayList<>();
         int sites = 0;
         for (Node node : cachedNodes) {
-            if (node == null || !node.getClass().getSimpleName().startsWith("CallUnaryMethod")) {
+            if (node == null || !node.getClass().getSimpleName().startsWith(operation)) {
                 continue;
             }
             sites++;
@@ -3717,7 +3741,7 @@ final class ProtosI115BDeferredCallerTest {
                     java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()),
                     0);
         }
-        assertEquals(1, sites, "expected exactly one CallUnaryMethod site");
+        assertEquals(1, sites, "expected exactly one " + operation + " site");
         return targets;
     }
 

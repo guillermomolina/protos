@@ -57,14 +57,13 @@ import java.util.Objects;
  * argument/default effects are not replayed across Bytecode suspension.</p>
  */
 final class ProtosBytecodeClosureExecutionPlan {
-    private final CanonicalClosure definition;
+    /** Inert definition information; shared by every language rebuild of this definition. */
+    private final ProtosClosureExecutionPlan.Template template;
     private final ProtosLanguage language;
-    private final Source source;
-    private final CanonicalBindingAnalysis bindingAnalysis;
     private final ProtosBytecodeRootNode activationRoot;
     private final RootCallTarget activationTarget;
-    /** PERF025: see {@link CanonicalReturnHomeAnalysis}; fixed per definition. */
-    private final boolean mayObserveReturnHome;
+    /** Standard Object publication state observed when this physical root was lowered. */
+    private final boolean loweredAfterStandardPublication;
 
     ProtosBytecodeClosureExecutionPlan(
             CanonicalClosure definition,
@@ -153,14 +152,24 @@ final class ProtosBytecodeClosureExecutionPlan {
             CanonicalBindingAnalysis bindingAnalysis,
             ProtosBytecodeRootNode activationRoot,
             boolean mayObserveReturnHome) {
-        this.definition =
-                Objects.requireNonNull(definition, "definition");
+        this(
+                new ProtosClosureExecutionPlan.Template(
+                        definition, source, bindingAnalysis, mayObserveReturnHome),
+                language,
+                activationRoot,
+                Objects.requireNonNull(activationRoot, "activationRoot")
+                        .loweredAfterStandardPublication());
+    }
+
+    private ProtosBytecodeClosureExecutionPlan(
+            ProtosClosureExecutionPlan.Template template,
+            ProtosLanguage language,
+            ProtosBytecodeRootNode activationRoot,
+            boolean loweredAfterStandardPublication) {
+        this.template = Objects.requireNonNull(template, "template");
         this.language =
                 Objects.requireNonNull(language, "language");
-        this.source =
-                Objects.requireNonNull(source, "source");
-        this.bindingAnalysis =
-                Objects.requireNonNull(bindingAnalysis, "bindingAnalysis");
+        CanonicalClosure definition = template.definition();
 
         for (int index = 0; index < definition.parameters().size(); index++) {
             CanonicalParameter parameter = definition.parameters().get(index);
@@ -204,44 +213,35 @@ final class ProtosBytecodeClosureExecutionPlan {
          * per ordinary source Closure call).
          */
         this.activationTarget = activationRoot.getCallTarget();
-        this.mayObserveReturnHome = mayObserveReturnHome;
+        this.loweredAfterStandardPublication = loweredAfterStandardPublication;
     }
 
-    CanonicalClosure definition() {
-        return definition;
+    /**
+     * A physical plan of {@code template} for {@code language}, lowered by the single existing
+     * lowerer with the exact stored binding analysis. The template identity is preserved.
+     */
+    static ProtosBytecodeClosureExecutionPlan lowerForLanguage(
+            ProtosClosureExecutionPlan.Template template, ProtosLanguage language) {
+        Objects.requireNonNull(template, "template");
+        Objects.requireNonNull(language, "language");
+        ProtosBytecodeRootNode root =
+                new CanonicalToBytecodeLowerer(
+                                language, template.source(), template.bindingAnalysis())
+                        .lowerClosureActivationRoot(template.definition());
+        return new ProtosBytecodeClosureExecutionPlan(
+                template, language, root, root.loweredAfterStandardPublication());
     }
 
-    /** Names in the same order as the Closure's shared captured-cell array. */
-    java.util.List<String> capturedCellNamesForTooling() {
-        return bindingAnalysis.scopeOf(definition)
-                .map(scope -> scope.freeCells().stream()
-                        .map(CanonicalBindingIdentity::name).toList())
-                .orElse(java.util.List.of());
+    ProtosClosureExecutionPlan.Template template() {
+        return template;
     }
 
-    /** Cell positions whose canonical owner is the immediate lexical creator. */
-    java.util.List<Integer> creatorCellIndicesForTooling() {
-        var scope = bindingAnalysis.scopeOf(definition).orElse(null);
-        if (scope == null || scope.lexicalParent() == null) {
-            return java.util.List.of();
-        }
-        java.util.ArrayList<Integer> indices = new java.util.ArrayList<>();
-        int index = 0;
-        for (var binding : scope.freeCells()) {
-            if (binding.owner() == scope.lexicalParent()) {
-                indices.add(index);
-            }
-            index++;
-        }
-        return java.util.List.copyOf(indices);
+    boolean loweredAfterStandardPublication() {
+        return loweredAfterStandardPublication;
     }
 
     ProtosLanguage language() {
         return language;
-    }
-
-    Source source() {
-        return source;
     }
 
     ProtosBytecodeClosureExecutionPlan rebuildForLanguage(
@@ -249,20 +249,19 @@ final class ProtosBytecodeClosureExecutionPlan {
             ProtosLanguage newLanguage) {
         CanonicalClosure requiredDefinition =
                 Objects.requireNonNull(newDefinition, "newDefinition");
-        CanonicalBindingAnalysis analysisForDefinition =
-                requiredDefinition == definition
-                        ? bindingAnalysis
-                        : bindingAnalysis.rematerializeForReparsedClosure(
-                                requiredDefinition);
+        if (requiredDefinition == template.definition()) {
+            return lowerForLanguage(template, newLanguage);
+        }
+        // A reparsed definition is a different emitted definition and gets its own template.
         return new ProtosBytecodeClosureExecutionPlan(
                 requiredDefinition,
                 Objects.requireNonNull(newLanguage, "newLanguage"),
-                source,
-                analysisForDefinition);
+                template.source(),
+                template.bindingAnalysis().rematerializeForReparsedClosure(requiredDefinition));
     }
 
     CanonicalBindingAnalysis bindingAnalysisForTesting() {
-        return bindingAnalysis;
+        return template.bindingAnalysis();
     }
 
     ProtosBytecodeRootNode activationRootForTesting() {
@@ -273,12 +272,8 @@ final class ProtosBytecodeClosureExecutionPlan {
         return activationTarget;
     }
 
-    boolean mayObserveReturnHome() {
-        return mayObserveReturnHome;
-    }
-
     void bind(ProtosActivation activation) {
-        bindParameters(definition, activation);
+        bindParameters(template.definition(), activation);
     }
 
     static void bindParameters(

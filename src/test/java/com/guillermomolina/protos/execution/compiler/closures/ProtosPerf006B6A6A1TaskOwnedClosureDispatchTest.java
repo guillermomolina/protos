@@ -1,7 +1,20 @@
 /*
  * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
- * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. See LICENSE.TXT.
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
  */
+
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +42,83 @@ import org.junit.jupiter.api.Test;
 
 final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+
+    @Test
+    void compatibleTaskEntriesShareCodeWhileOneInvocationIsSuspended() throws Exception {
+        Source source = Source.newBuilder(ProtosLanguage.ID,
+                "() => { probe()\npause()\ncaptured }", "shared-task-entry.protos").build();
+        try (Engine engine = Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            ProtosActivation[] modules = new ProtosActivation[2];
+            ProtosTask[] tasks = new ProtosTask[2];
+            ProtosClosureValue[] closures = new ProtosClosureValue[2];
+            Object[] plans = new Object[2];
+            AtomicInteger[] probes = {new AtomicInteger(), new AtomicInteger()};
+            Dependency dependency = new Dependency();
+            int installation = 0;
+            for (Context context : List.of(first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    int index = installation++;
+                    ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+                    ProtosActivation module = prelude.newModuleActivation();
+                    modules[index] = module;
+                    module.context().createLocalSlot("captured", index == 0 ? 111L : 222L);
+                    module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure(
+                            (activation, supplied) -> {
+                                probes[index].incrementAndGet();
+                                return ProtosNullValue.INSTANCE;
+                            }));
+                    module.context().createLocalSlot("pause", ProtosClosureValue.suspensionCapableNativeClosure(
+                            (activation, supplied) -> {
+                                throw new AssertionError("Task pause must use suspension-capable entry");
+                            },
+                            (activation, supplied) -> {
+                                if (index == 1) {
+                                    return ProtosNullValue.INSTANCE;
+                                }
+                                dependency.register(activation.task().orElseThrow());
+                                return ProtosNativeSuspension.pending(dependency, () -> 7L);
+                            }));
+                    var owner = ProtosLanguageContext.current();
+                    closures[index] = assertInstanceOf(ProtosClosureValue.class,
+                            owner.compileAdmittedSource(source).call(module));
+                    plans[index] = owner.taskCPrimeEntryPlanForRuntime();
+                    ProtosClosureValue closure = closures[index];
+                    tasks[index] = module.executionDomain().createTask(null, task ->
+                            ProtosBytecodeTaskExecution.executeRequest(task,
+                                    ProtosCallRequest.taskEntry(closure, task, new Object[0], module)));
+                    assertTrue(module.executionDomain().dispatchOne());
+                } finally {
+                    context.leave();
+                }
+            }
+            assertSame(plans[0], plans[1]);
+            assertSame(closures[0].executionPlan().orElseThrow().bytecodeActivationRootForTesting(),
+                    closures[1].executionPlan().orElseThrow().bytecodeActivationRootForTesting());
+            assertNotSame(modules[0], modules[1]);
+            assertNotSame(tasks[0], tasks[1]);
+            assertEquals(ProtosTask.State.SUSPENDED, tasks[0].state());
+            assertEquals(ProtosTask.State.COMPLETED, tasks[1].state());
+            assertEquals("222", com.guillermomolina.protos.runtime.ProtosNumericValueSupport
+                    .integerDecimalText(tasks[1].result().orElseThrow()));
+            first.enter();
+            try {
+                assertTrue(dependency.complete());
+                assertTrue(modules[0].executionDomain().dispatchOne());
+                assertEquals(ProtosTask.State.COMPLETED, tasks[0].state());
+                assertEquals("111", com.guillermomolina.protos.runtime.ProtosNumericValueSupport
+                        .integerDecimalText(tasks[0].result().orElseThrow()));
+                assertFalse(modules[0].executionDomain().dispatchOne());
+            } finally {
+                first.leave();
+            }
+            assertEquals(1, probes[0].get());
+            assertEquals(1, probes[1].get());
+        }
+    }
 
     private static final class Dependency implements ProtosTask.WaitDependency {
         private volatile ProtosTask task;
@@ -214,7 +304,7 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                                         module.returnHome().orElse(null),
                                         prelude,
                                         template);
-                        rebound.requireContextLocalExecutionProjectionForRuntime();
+                        rebound.detachExecutionPlanForGlobalPublicationForRuntime();
 
                         assertEquals(String.valueOf("42"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(ProtosClosureInvoker.invoke(
                                                         rebound,

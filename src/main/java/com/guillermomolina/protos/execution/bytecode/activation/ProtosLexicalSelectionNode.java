@@ -31,6 +31,7 @@ import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateInline;
@@ -120,6 +121,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
      */
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "!write",
                 "name == cachedName",
                 "closure != null",
@@ -163,6 +165,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
      */
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "!write",
                 "name == cachedName",
                 "capturedEnvironment(activation) == cachedEnvironment",
@@ -204,6 +207,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
      */
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "!write",
                 "name == cachedName",
                 "capturedEnvironment(activation) == cachedEnvironment",
@@ -238,6 +242,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
 
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "!write",
                 "name == cachedName",
                 "capturedEnvironment(activation) == cachedEnvironment",
@@ -245,6 +250,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
                 "hasNoCurrentScopeStorage(activation, name, currentLayout)",
                 "nearerScopesLackBinding(cachedEnvironment, cachedDepth, cachedName)"
             },
+            excludeForUncached = true,
             limit = "3")
     static Object readCachedOwner(
             Object activation,
@@ -278,6 +284,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
 
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "!write",
                 "name == cachedName",
                 "capturedEnvironment(activation) == cachedEnvironment",
@@ -286,6 +293,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
                 "hasNoCurrentScopeStorage(activation, name, currentLayout)",
                 "nearerScopesLackBinding(cachedEnvironment, cachedChainLength, cachedName)"
             },
+            excludeForUncached = true,
             limit = "3")
     static Object readCachedReceiver(
             Object activation,
@@ -302,8 +310,98 @@ abstract class ProtosLexicalSelectionNode extends Node {
         return readReceiverOrThrow(activation, name);
     }
 
+    /*
+     * PLAT084-C shared form of the depth-one stable-absent specializations (compact and
+     * published invocations alike, through capturedEnvironment): the nearer scope's actual
+     * current map-backed store must still have the cached Shape, which lacks the name, so its
+     * absence is proven on that actual store (never through another store's assumption); the
+     * actual outer owner's current binding is then read. No store, environment or value is
+     * retained, and a mismatch or an absent binding fails the guard.
+     */
+    @Specialization(
+            guards = {
+                "!write",
+                "name == cachedName",
+                "missingShape != null",
+                "hasNoCurrentScopeStorage(activation, name, currentLayout)",
+                "nearerStoreShape(environment) == missingShape",
+                "value != null"
+            },
+            excludeForUncached = true,
+            limit = "3")
+    static Object readSharedAbsentScope(
+            Object activation,
+            String name,
+            boolean write,
+            LexicalFrameLayout currentLayout,
+            @Bind("capturedEnvironment(activation)") ProtosLexicalEnvironment environment,
+            @Cached("name") String cachedName,
+            @Cached("missingNearerShapeOrNull(environment, cachedName)") Shape missingShape,
+            @Cached DynamicObject.GetNode getNode,
+            @Bind("outerValueOrNull(environment, cachedName, getNode)") Object value) {
+        return value;
+    }
+
+    /*
+     * PLAT084-C shared execution: the actual current captured environment of the invocation,
+     * with only the name and the owner depth observed at specialization cached. Live nearer-scope
+     * absence is validated and the owner's actual binding is bound on every execution; a depth
+     * mismatch, a missing owner or a removed binding fails the guard so another entry or the
+     * generic selection applies. No environment, owner, target, module location or frozen value
+     * is retained.
+     */
+    @Specialization(
+            guards = {
+                "!write",
+                "name == cachedName",
+                "cachedDepth >= 0",
+                "hasNoCurrentScopeStorage(activation, name, currentLayout)",
+                "nearerScopesLackBinding(environment, cachedDepth, cachedName)",
+                "value != null"
+            },
+            excludeForUncached = true,
+            limit = "3")
+    static Object readSharedOwner(
+            Object activation,
+            String name,
+            boolean write,
+            LexicalFrameLayout currentLayout,
+            @Bind("capturedEnvironment(activation)") ProtosLexicalEnvironment environment,
+            @Cached("name") String cachedName,
+            @Cached("ownerDepth(environment, cachedName)") int cachedDepth,
+            @Cached DynamicObject.GetNode getNode,
+            @Bind("ownerValueOrNull(environment, cachedDepth, cachedName, getNode)") Object value) {
+        return value;
+    }
+
+    /* Shared lexical exhaustion: every actual captured scope is validated live. */
+    @Specialization(
+            guards = {
+                "!write",
+                "name == cachedName",
+                "cachedDepth < 0",
+                "hasReceiverPrelude(activation)",
+                "hasNoCurrentScopeStorage(activation, name, currentLayout)",
+                "chainEndsWithin(environment, cachedChainLength)",
+                "nearerScopesLackBinding(environment, cachedChainLength, cachedName)"
+            },
+            excludeForUncached = true,
+            limit = "3")
+    static Object readSharedReceiver(
+            Object activation,
+            String name,
+            boolean write,
+            LexicalFrameLayout currentLayout,
+            @Bind("capturedEnvironment(activation)") ProtosLexicalEnvironment environment,
+            @Cached("name") String cachedName,
+            @Cached("ownerDepth(environment, cachedName)") int cachedDepth,
+            @Cached("chainLength(environment)") int cachedChainLength) {
+        return readReceiverOrThrow(activation, name);
+    }
+
     @Specialization(guards = "!write", replaces = {"readCachedCompactStableAbsentScope", "readCachedStableAbsentScope",
-                    "readCachedAbsentScope", "readCachedOwner", "readCachedReceiver"})
+                    "readCachedAbsentScope", "readCachedOwner", "readCachedReceiver",
+                    "readSharedAbsentScope", "readSharedOwner", "readSharedReceiver"})
     static Object read(
             Object activation, String name, boolean write, LexicalFrameLayout currentLayout) {
         ProtosActivation published = publishedActivationOrNull(activation);
@@ -312,6 +410,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
 
     @Specialization(
             guards = {
+                "isSingleContext()",
                 "write",
                 "name == cachedName",
                 "capturedEnvironment(activation) == cachedEnvironment",
@@ -319,6 +418,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
                 "hasNoCurrentScopeStorage(activation, name, currentLayout)",
                 "nearerScopesLackBinding(cachedEnvironment, cachedDepth, cachedName)"
             },
+            excludeForUncached = true,
             limit = "3")
     static Object selectWriteCachedOwner(
             Object activation,
@@ -340,7 +440,36 @@ abstract class ProtosLexicalSelectionNode extends Node {
         return selectWrite(activation, name, true, currentLayout);
     }
 
-    @Specialization(guards = "write", replaces = "selectWriteCachedOwner")
+    /*
+     * Shared write-target selection on the actual current environment: a fresh,
+     * invocation-local destination that is never cached.
+     */
+    @Specialization(
+            guards = {
+                "write",
+                "name == cachedName",
+                "cachedDepth >= 0",
+                "hasNoCurrentScopeStorage(activation, name, currentLayout)",
+                "nearerScopesLackBinding(environment, cachedDepth, cachedName)",
+                "owner != null",
+                "ownerHolds(owner, cachedName)"
+            },
+            excludeForUncached = true,
+            limit = "3")
+    static Object selectWriteSharedOwner(
+            Object activation,
+            String name,
+            boolean write,
+            LexicalFrameLayout currentLayout,
+            @Bind("capturedEnvironment(activation)") ProtosLexicalEnvironment environment,
+            @Cached("name") String cachedName,
+            @Cached("ownerDepth(environment, cachedName)") int cachedDepth,
+            @Bind("ownerOrNull(environment, cachedDepth)") ProtosLexicalEnvironment owner) {
+        // A fresh destination of this invocation, kept by the caller across the RHS.
+        return ResolvedLexicalWriteTarget.environment(owner, cachedName);
+    }
+
+    @Specialization(guards = "write", replaces = {"selectWriteCachedOwner", "selectWriteSharedOwner"})
     static Object selectWrite(
             Object activation, String name, boolean write, LexicalFrameLayout currentLayout) {
         ProtosActivation published = publishedActivationOrNull(activation);
@@ -348,6 +477,78 @@ abstract class ProtosLexicalSelectionNode extends Node {
     }
 
     // ---- Guards and specialization-time helpers ----------------------------------
+
+    @Idempotent
+    static boolean isSingleContext() {
+        return ProtosFunctionCallDispatchers.isSingleContext();
+    }
+
+    /* Whether the actual chain has at most {@code length} scopes. */
+    @NonIdempotent
+    @ExplodeLoop
+    static boolean chainEndsWithin(ProtosLexicalEnvironment environment, int length) {
+        ProtosLexicalEnvironment node = environment;
+        for (int step = 0; step < length; step++) {
+            if (node == null) {
+                return true;
+            }
+            node = node.outer();
+        }
+        return node == null;
+    }
+
+    /* Specialization time only: the Shape of a nearer map-backed store lacking name. */
+    static Shape missingNearerShapeOrNull(ProtosLexicalEnvironment environment, String name) {
+        CompilerAsserts.neverPartOfCompilation();
+        Shape shape = nearerStoreShape(environment);
+        return shape == null || shape.hasProperty(name) ? null : shape;
+    }
+
+    /* The actual nearer scope's current store Shape, or null when it has no such store. */
+    @NonIdempotent
+    static Shape nearerStoreShape(ProtosLexicalEnvironment environment) {
+        if (environment == null) {
+            return null;
+        }
+        ProtosObjectValue context = environment.materializedContextOrNullForRuntime();
+        DynamicObject store =
+                context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
+        return store == null ? null : store.getShape();
+    }
+
+    /* The actual outer owner's current value of name (depth one), or null. */
+    @NonIdempotent
+    static Object outerValueOrNull(
+            ProtosLexicalEnvironment environment, String name, DynamicObject.GetNode getNode) {
+        ProtosLexicalEnvironment owner = environment == null ? null : environment.outer();
+        return owner == null ? null : readEnvironmentOrNull(owner, name, getNode);
+    }
+
+    /* The actual owner's current value of name at depth, or null on any mismatch. */
+    @NonIdempotent
+    static Object ownerValueOrNull(
+            ProtosLexicalEnvironment environment,
+            int depth,
+            String name,
+            DynamicObject.GetNode getNode) {
+        ProtosLexicalEnvironment owner = ownerOrNull(environment, depth);
+        return owner == null ? null : readEnvironmentOrNull(owner, name, getNode);
+    }
+
+    /*
+     * The live value of name in the actual owner scope, or null when absent: a materialized
+     * map-backed context is read through the access node, any other scope through its owner.
+     */
+    static Object readEnvironmentOrNull(
+            ProtosLexicalEnvironment owner, String name, DynamicObject.GetNode getNode) {
+        ProtosObjectValue context = owner.materializedContextOrNullForRuntime();
+        DynamicObject store =
+                context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
+        if (store != null) {
+            return ProtosModuleBindingLocation.readStorageOrNull(store, name, getNode);
+        }
+        return readOwnerOrNull(owner, name);
+    }
 
     static ProtosModuleBindingLocation absentScopeLocationOrNull(
             ProtosLexicalEnvironment environment, int depth, String name) {

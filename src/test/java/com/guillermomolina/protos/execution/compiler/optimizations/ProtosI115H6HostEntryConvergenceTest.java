@@ -267,7 +267,7 @@ final class ProtosI115H6HostEntryConvergenceTest {
             }
             context.enter();
             try {
-                literal.closure.requireContextLocalExecutionProjectionForRuntime();
+                literal.closure.detachExecutionPlanForGlobalPublicationForRuntime();
             } finally {
                 context.leave();
             }

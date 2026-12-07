@@ -640,14 +640,17 @@ final class ProtosI115BytesDirectOperationTest {
                     }
                 }
                 assertTrue(selectionNode != null, function);
-                var cacheField = selectionNode.getClass().getDeclaredField("bytesInherited_cache");
+                var cacheField = selectionNode.getClass().getDeclaredField("bytesInheritedShared_cache");
                 cacheField.setAccessible(true);
                 Object entry = cacheField.get(selectionNode);
-                assertTrue(entry != null, function + ": cached Bytes inherited selection installed");
-                var selectionField = entry.getClass().getDeclaredField("selection_");
+                assertTrue(entry != null, function + ": shared Bytes inherited selection installed");
+                var selectionField = entry.getClass().getDeclaredField("shared_");
                 selectionField.setAccessible(true);
                 var selection = (ProtosValueLookup.StructuralSelection) selectionField.get(entry);
-                assertTrue(selection.isValid(), function);
+                // Shared entries retain Shapes and property access, not installation owners.
+                // Runtime guards validate their live chains; this inherited standard chain is frozen.
+                assertTrue(selection.isOwnerFree(), function);
+                assertTrue(selection.allShapesFrozen(), function);
 
                 boolean binary = !function.equals("composed");
                 String operation = binary

@@ -31,8 +31,6 @@ import com.oracle.truffle.api.source.Source;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.function.Function;
 
 /** Host-side state owned by one initialized Polyglot Protos context. */
@@ -42,21 +40,6 @@ final class ProtosLanguageContext {
 
     private final ProtosLanguage language;
     private final TruffleLanguage.Env env;
-    /*
-     * PLAT035 leaves one Context-local executable projection cache: Bytecode.
-     * Semantic Closure identity remains independent from the executable projection.
-     */
-    private final ConcurrentMap<ProtosClosureExecutionPlan, ProtosClosureExecutionPlan>
-            sharedBytecodeExecutionPlans = new ConcurrentHashMap<>();
-    /*
-     * I115 (builtin call targets): one stable ProtosBuiltinCallRootNode
-     * CallTarget per native body, keyed by body identity, never shared between
-     * Contexts. Native bodies do not override equals, so the key is identity.
-     */
-    private final ConcurrentMap<
-                    com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody,
-                    RootCallTarget>
-            builtinCallTargets = new ConcurrentHashMap<>();
     private volatile ProtosModuleResolver boundModuleResolver;
     /*
      * PERF033-A: the host wrapper owning this Context, bound once when the wrapper opens. It
@@ -64,14 +47,6 @@ final class ProtosLanguageContext {
      * the same Context-local platform services as wrapper-owned entry.
      */
     private volatile ProtosPolyglotExecutionContext hostExecutionContext;
-    private volatile ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlan;
-    /** I158: lazy Context-local root of Task-free suspendible Actor initialization. */
-    private volatile ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlan;
-    private volatile ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlan;
-    private volatile ProtosTextReaderCPrimeExecution.Plan textReaderCPrimePlan;
-    private volatile ProtosBufferedByteReaderCPrimeExecution.Plan bufferedByteReaderCPrimePlan;
-    private volatile ProtosBufferedByteWriterCPrimeExecution.Plan bufferedByteWriterCPrimePlan;
-    private volatile ProtosIoReleaseCPrimeExecution.Plan ioReleaseCPrimePlan;
     /*
      * PLAT054 standard Polyglot embedding. The scope exists from Context creation but is only a
      * view; the Process is created by the first host evaluation and never replaced afterwards.
@@ -322,137 +297,37 @@ final class ProtosLanguageContext {
         return boundModuleResolver;
     }
 
+    /*
+     * PLAT084-C: the C-prime executable plans are owned by the language and shared by its
+     * compatible Contexts. Each invocation still carries its own Task, Actor, operation, buffers
+     * and continuation state.
+     */
     ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
-        ProtosTaskCPrimeEntryExecution.Plan existing = taskCPrimeEntryPlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createTaskCPrimeEntryPlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosTaskCPrimeEntryExecution.Plan createTaskCPrimeEntryPlanOnCacheMiss() {
-        synchronized (this) {
-            if (taskCPrimeEntryPlan == null) {
-                taskCPrimeEntryPlan = ProtosTaskCPrimeEntryExecution.createPlan(language);
-            }
-            return taskCPrimeEntryPlan;
-        }
+        return language.taskCPrimeEntryPlanForRuntime();
     }
 
     ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {
-        ProtosActorBootstrapCPrimeExecution.Plan existing = actorBootstrapCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createActorBootstrapCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosActorBootstrapCPrimeExecution.Plan createActorBootstrapCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (actorBootstrapCPrimePlan == null) {
-                actorBootstrapCPrimePlan = ProtosActorBootstrapCPrimeExecution.createPlan(language);
-            }
-            return actorBootstrapCPrimePlan;
-        }
+        return language.actorBootstrapCPrimePlanForRuntime();
     }
 
     ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlanForRuntime() {
-        ProtosTextWriterCPrimeExecution.Plan existing = textWriterCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createTextWriterCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosTextWriterCPrimeExecution.Plan createTextWriterCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (textWriterCPrimePlan == null) {
-                textWriterCPrimePlan = ProtosTextWriterCPrimeExecution.createPlan(language);
-            }
-            return textWriterCPrimePlan;
-        }
+        return language.textWriterCPrimePlanForRuntime();
     }
 
     ProtosTextReaderCPrimeExecution.Plan textReaderCPrimePlanForRuntime() {
-        ProtosTextReaderCPrimeExecution.Plan existing = textReaderCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createTextReaderCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosTextReaderCPrimeExecution.Plan createTextReaderCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (textReaderCPrimePlan == null) {
-                textReaderCPrimePlan = ProtosTextReaderCPrimeExecution.createPlan(language);
-            }
-            return textReaderCPrimePlan;
-        }
+        return language.textReaderCPrimePlanForRuntime();
     }
 
     ProtosBufferedByteReaderCPrimeExecution.Plan bufferedByteReaderCPrimePlanForRuntime() {
-        ProtosBufferedByteReaderCPrimeExecution.Plan existing = bufferedByteReaderCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createBufferedByteReaderCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosBufferedByteReaderCPrimeExecution.Plan createBufferedByteReaderCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (bufferedByteReaderCPrimePlan == null) {
-                bufferedByteReaderCPrimePlan = ProtosBufferedByteReaderCPrimeExecution.createPlan(language);
-            }
-            return bufferedByteReaderCPrimePlan;
-        }
+        return language.bufferedByteReaderCPrimePlanForRuntime();
     }
 
     ProtosBufferedByteWriterCPrimeExecution.Plan bufferedByteWriterCPrimePlanForRuntime() {
-        ProtosBufferedByteWriterCPrimeExecution.Plan existing = bufferedByteWriterCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createBufferedByteWriterCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosBufferedByteWriterCPrimeExecution.Plan createBufferedByteWriterCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (bufferedByteWriterCPrimePlan == null) {
-                bufferedByteWriterCPrimePlan = ProtosBufferedByteWriterCPrimeExecution.createPlan(language);
-            }
-            return bufferedByteWriterCPrimePlan;
-        }
+        return language.bufferedByteWriterCPrimePlanForRuntime();
     }
 
     ProtosIoReleaseCPrimeExecution.Plan ioReleaseCPrimePlanForRuntime() {
-        ProtosIoReleaseCPrimeExecution.Plan existing = ioReleaseCPrimePlan;
-        if (existing != null) {
-            return existing;
-        }
-        return createIoReleaseCPrimePlanOnCacheMiss();
-    }
-
-    /** Lazy Context-local plan construction; kept out of partial evaluation on cache miss. */
-    @TruffleBoundary
-    private ProtosIoReleaseCPrimeExecution.Plan createIoReleaseCPrimePlanOnCacheMiss() {
-        synchronized (this) {
-            if (ioReleaseCPrimePlan == null) {
-                ioReleaseCPrimePlan = ProtosIoReleaseCPrimeExecution.createPlan(language);
-            }
-            return ioReleaseCPrimePlan;
-        }
+        return language.ioReleaseCPrimePlanForRuntime();
     }
 
     ProtosClosureExecutionPlan bytecodeExecutionPlanForEnteredClosure(
@@ -466,62 +341,33 @@ final class ProtosLanguageContext {
     }
 
     /**
-     * Returns the Context-owned Bytecode projection for one semantic Closure definition/template.
+     * The effective executable of one semantic Closure definition/plan in this Context's language.
      *
-     * <p>PERF006-C3D uses this definition-based form for P transfer so a transferred Closure does
-     * not retain the source Closure object merely to recover its immutable canonical definition.
-     * The executable projection remains keyed by the semantic template inside this exact
-     * ProtosLanguageContext, preserving PLAT001's one-Context-per-hosted-Process ownership while
-     * allowing all P carriers of that Process to share the same executable projection.
+     * <p>PLAT084-C: executable ownership is the language's. A plan already owned by this language
+     * and admissible for the current publication phase is reused; otherwise the language's
+     * executable cache resolves the plan's inert template. The entered Context does not take part
+     * in the decision, so compatible Contexts share the executable while every semantic capture
+     * stays with the invocation's own Closure.
      */
     ProtosClosureExecutionPlan bytecodeExecutionPlanForDefinition(
             CanonicalClosure definition, ProtosClosureExecutionPlan template) {
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(template, "template");
-
-        ProtosClosureExecutionPlan existing = existingBytecodeExecutionPlan(template);
-        if (existing != null) {
-            return existing;
+        if (definition != template.definitionForRuntime()) {
+            throw new IllegalArgumentException(
+                    "executable projection requires the template's own definition");
         }
-        return bytecodeExecutionPlanForDefinitionMiss(definition, template);
-    }
-
-    /** TEST009-K: the host ConcurrentHashMap lookup is not part of partial evaluation. */
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private ProtosClosureExecutionPlan existingBytecodeExecutionPlan(
-            ProtosClosureExecutionPlan template) {
-        return sharedBytecodeExecutionPlans.get(template);
-    }
-
-    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-    private synchronized ProtosClosureExecutionPlan bytecodeExecutionPlanForDefinitionMiss(
-            CanonicalClosure definition, ProtosClosureExecutionPlan template) {
-        ProtosClosureExecutionPlan existing = sharedBytecodeExecutionPlans.get(template);
-        if (existing != null) {
-            return existing;
-        }
-
-        /*
-         * The projection is lowered for this destination Context's language instance. PLAT067-B:
-         * there is one lowering for every Context, so no compilation profile is part of the key.
-         */
-        ProtosClosureExecutionPlan rebuilt =
-                template.rebuildBytecodeForLanguage(definition, language);
-        sharedBytecodeExecutionPlans.put(template, rebuilt);
-        return rebuilt;
+        return language.effectiveExecutionPlan(template);
     }
 
     int projectedBytecodeExecutionPlanCountForTesting() {
-        return sharedBytecodeExecutionPlans.size();
+        return language.projectedBytecodeExecutionPlanCountForTesting();
     }
 
-    /** I115: the Context-local builtin CallTarget of {@code body}. */
-    @TruffleBoundary
+    /** The language-owned builtin wrapper target of {@code body}'s executable kind. */
     RootCallTarget builtinCallTarget(
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        Objects.requireNonNull(body, "body");
-        return builtinCallTargets.computeIfAbsent(
-                body, key -> new ProtosBuiltinCallRootNode(language, key).getCallTarget());
+        return language.builtinCallTarget(ProtosBuiltinCallRootNode.kindOf(body));
     }
 
     ProtosLanguage languageForRuntime() {
@@ -577,6 +423,43 @@ final class ProtosLanguageContext {
                 .build();
     }
 
+    /**
+     * The single internal compilation entry of an already admitted Protos {@link Source}: Core
+     * loading, initial modules, synchronous imports, structured module initialization and host
+     * driver sources all reach it after source admission and host-specific readability checks.
+     *
+     * <p>In multi-context mode a cached internal source is resolved through the language-owned
+     * import cache, which compiles a miss through the ordinary public parse route with an
+     * uncached copy of the admitted Source, so Truffle's own source cache holds no second copy.
+     * Single-context mode, explicitly uncached sources and Contexts whose recognition inputs
+     * differ (an installed I190-A recognizer or the private compiler Context) never consult or
+     * populate the import cache.
+     */
+    @TruffleBoundary
+    CallTarget compileAdmittedSource(Source source) {
+        Objects.requireNonNull(source, "source");
+        if (!ProtosLanguage.ID.equals(source.getLanguage())) {
+            throw new IllegalArgumentException("Source belongs to another language");
+        }
+        if (sourceRecognizer != null || compilerContext) {
+            return parsePublic(source.isCached() ? uncachedCopy(source) : source);
+        }
+        if (!source.isCached() || language.isSingleContextForRuntime()) {
+            return parsePublic(source);
+        }
+        return language.cachedImportSourceTarget(
+                source, admitted -> parsePublic(uncachedCopy(admitted)));
+    }
+
+    /** The same source identity, characters and visibility, excluded from Truffle's cache. */
+    private static Source uncachedCopy(Source source) {
+        return Source.newBuilder(source).cached(false).build();
+    }
+
+    /**
+     * The ordinary Truffle public parse route of {@code source}, without the language import
+     * cache. Production compilation enters through {@link #compileAdmittedSource}.
+     */
     CallTarget parsePublic(Source source) {
         Objects.requireNonNull(source, "source");
         if (!ProtosLanguage.ID.equals(source.getLanguage())) {

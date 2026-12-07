@@ -38,9 +38,37 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import org.graalvm.polyglot.Context;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class ProtosLexicalSelectionNodeTest {
+    private Context hostingContext;
+    private boolean hostingContextEntered;
+
+    @BeforeEach
+    void enterLanguageForCachedSelectionGuards() {
+        hostingContext = Context.newBuilder(ProtosLanguage.ID).build();
+        hostingContext.initialize(ProtosLanguage.ID);
+        hostingContext.enter();
+        hostingContextEntered = true;
+    }
+
+    @AfterEach
+    void closeHostingContext() {
+        if (hostingContext == null) {
+            return;
+        }
+        try {
+            if (hostingContextEntered) {
+                hostingContext.leave();
+            }
+        } finally {
+            hostingContext.close();
+        }
+    }
+
     @Test
     void lookupPrefersCurrentContextThenCapturedLexicalContextsThenReceiver() {
         ProtosObjectValue root = ProtosObjectValue.rootObject();

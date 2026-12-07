@@ -1,4 +1,20 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,6 +40,94 @@ import org.junit.jupiter.api.Test;
 final class ProtosPerf006Plat029TextReaderCallbackTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
+
+    @Test
+    void compatibleReadersSharePlanWithIndependentCancellationAndLateReadAhead() throws Exception {
+        try (var engine = org.graalvm.polyglot.Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            Fixture[] fixtures = new Fixture[2];
+            ProtosObjectValue[] readers = new ProtosObjectValue[2];
+            ProtosFutureValue[] lower = new ProtosFutureValue[2];
+            ProtosFutureValue[] outer = new ProtosFutureValue[2];
+            Object[] plans = new Object[2];
+            AtomicInteger[] reads = {new AtomicInteger(), new AtomicInteger()};
+            AtomicInteger[] cancels = {new AtomicInteger(), new AtomicInteger()};
+            int installation = 0;
+            for (Context context : List.of(first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    int index = installation++;
+                    Fixture f = fixture();
+                    fixtures[index] = f;
+                    lower[index] = future(f);
+                    lower[index].attachCancellationProducer(cancels[index]::incrementAndGet);
+                    f.source.createLocalSlot("read", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        assertTrue(activation.task().isEmpty());
+                        assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
+                        reads[index].incrementAndGet();
+                        return lower[index];
+                    }));
+                    readers[index] = reader(f, false);
+                    f.module.context().createLocalSlot("reader", readers[index]);
+                    plans[index] = ProtosLanguageContext.current().textReaderCPrimePlanForRuntime();
+                    outer[index] = invokeCPrimeReturningFuture(LANGUAGE_REF.get(null), f,
+                            "reader.readText()", "shared-reader-pending.protos");
+                    assertTrue(f.domain.dispatchOne());
+                    assertEquals(ProtosFutureValue.State.PENDING, outer[index].state());
+                    assertEquals(1, reads[index].get());
+                } finally {
+                    context.leave();
+                }
+            }
+            assertSame(plans[0], plans[1]);
+            assertNotSame(readers[0], readers[1]);
+            assertNotSame(fixtures[0].source, fixtures[1].source);
+            assertNotSame(fixtures[0].domain, fixtures[1].domain);
+            first.enter();
+            try {
+                Fixture f = fixtures[0];
+                assertTrue(outer[0].cancelRequest());
+                assertEquals(1, cancels[0].get());
+                assertEquals(0, cancels[1].get());
+                assertTrue(lower[0].resolve(bytes(f.prelude, 65, 90), f.module));
+                for (int step = 0; step < 32 && f.domain.dispatchOne(); step++) {
+                    // Bounded Actor-local cleanup of the cancelled operation.
+                }
+                assertFalse(f.domain.dispatchOne());
+                assertEquals(ProtosFutureValue.State.CANCELLED, outer[0].state());
+                f.module = siblingModule(f.module);
+                ProtosFutureValue next = invokeCPrimeReturningFuture(LANGUAGE_REF.get(null), f,
+                        "reader.readText()", "shared-reader-late.protos");
+                assertEquals("AZ", assertInstanceOf(ProtosStringValue.class, next.resolvedValue().orElseThrow()).value());
+
+                assertEquals(1, reads[0].get(), "late data must not invoke the source again");
+            } finally {
+                first.leave();
+            }
+            assertEquals(ProtosFutureValue.State.PENDING, outer[1].state());
+            second.enter();
+            try {
+                Fixture f = fixtures[1];
+                assertTrue(lower[1].resolve(bytes(f.prelude, 66, 89), f.module));
+                assertEquals(ProtosFutureValue.State.PENDING, outer[1].state());
+                for (int step = 0; step < 32 && f.domain.dispatchOne(); step++) {
+                    // Resume only this reader's retained operation.
+                }
+                assertFalse(f.domain.dispatchOne());
+                assertEquals(ProtosFutureValue.State.RESOLVED, outer[1].state());
+                assertEquals("BY", assertInstanceOf(ProtosStringValue.class, outer[1].resolvedValue().orElseThrow()).value());
+
+                assertEquals(1, reads[1].get());
+                assertEquals(0, cancels[1].get());
+                assertEquals(0, f.domain.liveTaskCount());
+            } finally {
+                second.leave();
+            }
+            assertEquals(ProtosFutureValue.State.CANCELLED, outer[0].state());
+        }
+    }
 
     @Test
     void readLineRepeatsSuspendibleGuestReadsInsideOneOperationOwnedCPrime()

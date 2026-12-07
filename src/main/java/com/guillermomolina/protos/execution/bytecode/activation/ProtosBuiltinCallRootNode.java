@@ -36,11 +36,13 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * The Truffle root of one native
- * Closure body. Entered with the same B5 header as a source function:
- * Closure, receiver or function marker, methodHome, caller and ReturnHome,
- * then the supplied arguments. One CallTarget per body and Context, cached
- * by {@link ProtosLanguageContext#builtinCallTarget}.
+ * The shared Truffle wrapper root of one executable kind of native Closure
+ * body. Entered with the same B5 header as a source function: Closure,
+ * receiver or function marker, methodHome, caller and ReturnHome, then the
+ * supplied arguments. PLAT084-C: one CallTarget per {@link Kind} and language,
+ * cached by {@link ProtosLanguage#builtinCallTarget}; the root retains no
+ * native body, Context or guest object and executes the actual body of the
+ * invocation's current Closure, with that body's own authority.
  *
  * <p>Standard Integer arithmetic consumes the B5 operands directly. Other native
  * bodies materialize their activation only when their body requires one. A suspension-capable body running under a Task, a
@@ -56,7 +58,49 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     /** The host entry convention {@code (activation, closure)}; never a B5 header. */
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
-    private final ProtosNativeClosureBody body;
+    /**
+     * The existing specialized kernel distinctions of native bodies. A wrapper of one kind only
+     * owns the adopted nodes its kernel needs; every other body runs the general native path.
+     */
+    enum Kind {
+        STRING_SIZE,
+        STRING_AT,
+        STRING_CONCATENATION,
+        STRING_AGGREGATE,
+        STRING_HASH,
+        ENCODING_ENCODE,
+        ENCODING_DECODE,
+        GENERAL
+    }
+
+    /** The wrapper kind of {@code body}, selected by the existing body predicates. */
+    static Kind kindOf(ProtosNativeClosureBody body) {
+        Objects.requireNonNull(body, "body");
+        if (ProtosStandardStringProtocol.isSizeBody(body)) {
+            return Kind.STRING_SIZE;
+        }
+        if (ProtosStandardStringProtocol.isAtBody(body)) {
+            return Kind.STRING_AT;
+        }
+        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
+            return Kind.STRING_CONCATENATION;
+        }
+        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
+            return Kind.STRING_AGGREGATE;
+        }
+        if (ProtosStandardHashSupport.isStringHashBody(body)) {
+            return Kind.STRING_HASH;
+        }
+        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
+            return Kind.ENCODING_ENCODE;
+        }
+        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
+            return Kind.ENCODING_DECODE;
+        }
+        return Kind.GENERAL;
+    }
+
+    private final Kind kind;
     @Child private TruffleString.CodePointLengthNode stringLength;
     @Child private TruffleString.SubstringNode stringSubstring;
     @Child private TruffleString.ConcatNode stringConcat;
@@ -70,35 +114,39 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     @Child private TruffleString.GetCodeRangeNode textCodeRange;
     @Child private IndirectCallNode structuredCall = IndirectCallNode.create();
 
-    ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosNativeClosureBody body) {
+    ProtosBuiltinCallRootNode(ProtosLanguage language, Kind kind) {
         super(language);
-        this.body = Objects.requireNonNull(body, "body");
-        if (ProtosStandardStringProtocol.isSizeBody(body) || ProtosStandardStringProtocol.isAtBody(body)) {
-            stringLength = TruffleString.CodePointLengthNode.create();
+        this.kind = Objects.requireNonNull(kind, "kind");
+        switch (kind) {
+            case STRING_SIZE -> stringLength = TruffleString.CodePointLengthNode.create();
+            case STRING_AT -> {
+                stringLength = TruffleString.CodePointLengthNode.create();
+                stringSubstring = TruffleString.SubstringNode.create();
+            }
+            case STRING_CONCATENATION -> stringConcat = TruffleString.ConcatNode.create();
+            case STRING_AGGREGATE -> {
+                stringAppend = TruffleStringBuilder.AppendStringNode.create();
+                stringFinish = TruffleStringBuilder.ToStringNode.create();
+            }
+            case STRING_HASH -> stringHash = TruffleString.HashCodeNode.create();
+            case ENCODING_ENCODE -> {
+                encodingSwitch = TruffleString.SwitchEncodingNode.create();
+                encodedToBytes = TruffleString.CopyToByteArrayNode.create();
+                textCodeRange = TruffleString.GetCodeRangeNode.create();
+            }
+            case ENCODING_DECODE -> {
+                encodedFromBytes = TruffleString.FromByteArrayNode.create();
+                encodedIsValid = TruffleString.IsValidNode.create();
+                encodingSwitch = TruffleString.SwitchEncodingNode.create();
+            }
+            case GENERAL -> {
+                // The general native boundary needs no adopted kernel nodes.
+            }
         }
-        if (ProtosStandardStringProtocol.isAtBody(body)) {
-            stringSubstring = TruffleString.SubstringNode.create();
-        }
-        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
-            stringConcat = TruffleString.ConcatNode.create();
-        }
-        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
-            stringAppend = TruffleStringBuilder.AppendStringNode.create();
-            stringFinish = TruffleStringBuilder.ToStringNode.create();
-        }
-        if (ProtosStandardHashSupport.isStringHashBody(body)) {
-            stringHash = TruffleString.HashCodeNode.create();
-        }
-        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
-            encodingSwitch = TruffleString.SwitchEncodingNode.create();
-            encodedToBytes = TruffleString.CopyToByteArrayNode.create();
-            textCodeRange = TruffleString.GetCodeRangeNode.create();
-        }
-        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
-            encodedFromBytes = TruffleString.FromByteArrayNode.create();
-            encodedIsValid = TruffleString.IsValidNode.create();
-            encodingSwitch = TruffleString.SwitchEncodingNode.create();
-        }
+    }
+
+    Kind kindForTesting() {
+        return kind;
     }
 
     @Override
@@ -189,6 +237,8 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     }
 
     private Object executeBody(ProtosClosureValue closure, ProtosActivation activation) {
+        // The actual body of this invocation; the shared wrapper never retains one.
+        ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime();
         ProtosPreparedCalls.StructuredNativeInvocation structured =
                 ProtosPreparedCalls.StructuredNativeInvocation.forBodyOrNull(
                         closure,
@@ -202,36 +252,36 @@ final class ProtosBuiltinCallRootNode extends RootNode {
 
         }
         // String kernels consume positional storage, never shared host collection views.
-        if (ProtosStandardStringProtocol.isSizeBody(body)) {
+        if (kind == Kind.STRING_SIZE) {
             return ProtosStandardStringProtocol.size(
                     activation, activation.suppliedArgumentCountForRuntime(), stringLength);
         }
-        if (ProtosStandardStringProtocol.isAtBody(body)) {
+        if (kind == Kind.STRING_AT) {
             int count = activation.suppliedArgumentCountForRuntime();
             return ProtosStandardStringProtocol.at(activation, count,
                     count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
                     stringLength, stringSubstring);
         }
-        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
+        if (kind == Kind.STRING_CONCATENATION) {
             int count = activation.suppliedArgumentCountForRuntime();
             return ProtosStandardStringProtocol.concatenate(activation, count,
                     count == 1 ? activation.suppliedArgumentForRuntime(0) : null, stringConcat);
         }
-        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
+        if (kind == Kind.STRING_AGGREGATE) {
             return ProtosStandardStringProtocol.concatenateAll(activation, activation.suppliedArgumentArrayForRuntime(), stringAppend, stringFinish);
         }
-        if (ProtosStandardHashSupport.isStringHashBody(body)) {
+        if (kind == Kind.STRING_HASH) {
             return ProtosStandardHashSupport.executeStringHash(
                     activation, activation.suppliedArgumentCountForRuntime(), stringHash);
         }
         // Portable Encoding conversion runs on owned codec nodes, outside the generic native boundary.
-        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
+        if (kind == Kind.ENCODING_ENCODE) {
             int count = activation.suppliedArgumentCountForRuntime();
             return ProtosStandardEncodingProtocol.encode(body, activation, count,
                     count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
                     encodingSwitch, encodedToBytes, textCodeRange);
         }
-        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
+        if (kind == Kind.ENCODING_DECODE) {
             int count = activation.suppliedArgumentCountForRuntime();
             return ProtosStandardEncodingProtocol.decode(activation, count,
                     count == 1 ? activation.suppliedArgumentForRuntime(0) : null,

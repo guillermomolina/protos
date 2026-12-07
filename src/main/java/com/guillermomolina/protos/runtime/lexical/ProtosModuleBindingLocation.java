@@ -145,6 +145,46 @@ public final class ProtosModuleBindingLocation {
         return independent.installationAssumption();
     }
 
+    /**
+     * PLAT084-C shared execution: the physical map-backed binding store of the actual current
+     * {@code context}, or {@code null} when it is not a map-backed execution context. Nothing is
+     * resolved or retained; a shared executable root reads it again on every invocation.
+     */
+    public static DynamicObject mapBackedStorageOrNull(ProtosObjectValue context) {
+        return context instanceof ProtosExecutionContextValue executionContext
+                        && executionContext.lexicalBindingAuthorityForRuntime()
+                                instanceof ProtosMapBackedLexicalBindingAuthority mapBacked
+                ? mapBacked.storage()
+                : null;
+    }
+
+    /**
+     * The current guest value of the binding {@code key} (an interned name) in the actual
+     * {@code store}, or {@code null} when it is absent.
+     */
+    public static Object readStorageOrNull(
+            DynamicObject store, String key, DynamicObject.GetNode getNode) {
+        Object stored = getNode.execute(store, key, null);
+        return stored instanceof Long integer
+                ? ProtosNumericValueSupport.integer(integer.longValue())
+                : stored;
+    }
+
+    /**
+     * A fresh, invocation-local location of the PRESENT binding {@code key} (an interned name)
+     * of the actual {@code context} and its current {@code store}, or {@code null} when absent.
+     * Shared executable roots never cache the result.
+     */
+    public static ProtosModuleBindingLocation presentInStorageOrNull(
+            ProtosObjectValue context,
+            DynamicObject store,
+            String key,
+            DynamicObject.GetNode getNode) {
+        return getNode.execute(store, key, ABSENT) != ABSENT
+                ? new ProtosModuleBindingLocation(context, store, key)
+                : null;
+    }
+
     /** The current guest value of the binding, or {@code null} when it is absent. */
     public Object readOrNull(DynamicObject.GetNode getNode) {
         Object stored = getNode.execute(store, key, null);

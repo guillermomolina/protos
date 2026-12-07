@@ -240,28 +240,32 @@ final class ProtosInspectFacilityTest {
     }
 
     @Test
-    void physicalRootIsTheEnteredContextsOwnCachedProjection() {
-        // Warm the module wrappers so only the inspected Closure's projection is counted.
+    void physicalRootIsTheLanguageOwnedProjectionSharedByCompatibleContexts() {
+        // A Closure already owned by this language requires no projection for inspection.
         success("bytecode", evaluate("(y) => y"));
         ProtosClosureValue closure =
                 assertInstanceOf(ProtosClosureValue.class, evaluate("(x) => x"));
         int before = projections(authorized);
+        assertSame(closure.preparedExecutionPlanOrNullForRuntime().bytecodeActivationRootForTesting(),
+                effectiveTarget(authorized, closure));
         success("bytecode", closure);
-        assertEquals(before + 1, projections(authorized));
+        assertEquals(before, projections(authorized));
         success("truffleTree", closure);
-        assertEquals(before + 1, projections(authorized));
+        assertEquals(before, projections(authorized));
 
-        // Another authorized Context never reuses this Context's root: it builds its own.
-        int otherBefore = projections(otherAuthorized);
-        int ownAfter = projections(authorized);
+        // Both authorized Contexts belong to one retained Engine: the other Context reuses the
+        // language-owned projection and creates none of its own.
+        int after = projections(authorized);
+        assertEquals(after, projections(otherAuthorized));
         assertInstanceOf(
                 ProtosStringValue.class,
                 otherAuthorized.callEntered(
                         () ->
                                 ProtosInvocation.invokeMessage(
                                         inspect, "bytecode", List.of(closure), caller)));
-        assertTrue(projections(otherAuthorized) > otherBefore);
-        assertEquals(ownAfter, projections(authorized));
+        assertEquals(after, projections(otherAuthorized));
+        assertEquals(after, projections(authorized));
+        assertSame(effectiveTarget(authorized, closure), effectiveTarget(otherAuthorized, closure));
     }
 
     @Test
@@ -431,6 +435,51 @@ final class ProtosInspectFacilityTest {
         assertSame(Boolean.TRUE, denied);
     }
 
+    @Test
+    void denialPrecedesExecutablePreparation() {
+        ProtosClosureValue source =
+                assertInstanceOf(ProtosClosureValue.class, evaluate("(x) => x"));
+        java.util.concurrent.atomic.AtomicInteger attempts =
+                new java.util.concurrent.atomic.AtomicInteger();
+        ProtosClosureValue deferred =
+                source.parallelProjectionDeferred(
+                        List.of(),
+                        ProtosNullValue.INSTANCE,
+                        prelude,
+                        () -> {
+                            attempts.incrementAndGet();
+                            throw new IllegalStateException("must not be prepared when denied");
+                        });
+        for (String operation : CLOSURE_OPERATIONS) {
+            assertOrdinary(signal(() -> ProtosTestExecutionSupport.callEntered(
+                    () -> ProtosInvocation.invokeMessage(
+                            inspect, operation, List.of(deferred), caller))));
+        }
+        assertEquals(0, attempts.get(), "an unauthorized request never prepares the executable");
+        assertTrue(deferred.executionPlan().isEmpty());
+    }
+
+    @Test
+    void compatibleAuthorizedContextsInspectTheSameEffectiveExecutable() {
+        ProtosClosureValue closure =
+                assertInstanceOf(ProtosClosureValue.class, evaluate("(x) => x + 1"));
+        String own = success("bytecode", closure);
+        String other =
+                assertInstanceOf(
+                                ProtosStringValue.class,
+                                otherAuthorized.callEntered(
+                                        () -> ProtosInvocation.invokeMessage(
+                                                inspect, "bytecode", List.of(closure), caller)))
+                        .value();
+        // One language instance owns the effective executable of both compatible Contexts.
+        assertEquals(own, other);
+        assertSame(effectiveTarget(authorized, closure), effectiveTarget(otherAuthorized, closure));
+        assertSame(
+                authorized.callEntered(() -> ProtosLanguageContext.current().languageForTesting()),
+                otherAuthorized.callEntered(
+                        () -> ProtosLanguageContext.current().languageForTesting()));
+    }
+
     // ---- Helpers ----
 
     private static ProtosPolyglotExecutionContext open() {
@@ -481,6 +530,15 @@ final class ProtosInspectFacilityTest {
 
     private static void assertOrdinary(ProtosSignalException signal) {
         assertSame(prelude.errorPrototype(), signal.error().parent().orElseThrow());
+    }
+
+    /* The effective physical executable of {@code closure} in the entered Context's language. */
+    private static Object effectiveTarget(
+            ProtosPolyglotExecutionContext context, ProtosClosureValue closure) {
+        return context.callEntered(
+                () -> ProtosLanguageContext.current().languageForTesting()
+                        .effectiveExecutionPlan(closure.executionPlan().orElseThrow())
+                        .bytecodeActivationRootForTesting());
     }
 
     private static int projections(ProtosPolyglotExecutionContext context) {

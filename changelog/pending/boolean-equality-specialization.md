@@ -1,0 +1,1 @@
+- Execute Boolean equality internally when the selected behavior is canonical Object equality, using primitive Boolean comparison and preserving identity semantics for mixed operands.

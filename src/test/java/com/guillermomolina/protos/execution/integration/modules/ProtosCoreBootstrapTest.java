@@ -43,6 +43,63 @@ import org.junit.jupiter.api.Test;
 
 class ProtosCoreBootstrapTest {
     @Test
+    void initialPublicationAndImportCachePhaseTransitionInFreshProcesses() throws Exception {
+        runPublicationProbe("parse");
+        runPublicationProbe("cache");
+        runPublicationProbe("race");
+    }
+
+    private static void runPublicationProbe(String scenario) throws Exception {
+        java.util.List<String> command = new java.util.ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.add("--enable-native-access=ALL-UNNAMED");
+        command.add("--sun-misc-unsafe-memory-access=allow");
+        command.add("-Dpolyglot.engine.WarnInterpreterOnly=false");
+        String cache = System.getProperty("polyglot.engine.userResourceCache");
+        if (cache != null) {
+            command.add("-Dpolyglot.engine.userResourceCache=" + cache);
+        }
+        command.add("-cp");
+        command.add(System.getProperty("java.class.path"));
+        command.add(ProtosSharedEnginePublicationProbe.class.getName());
+        command.add(scenario);
+        Path log = Files.createTempFile("shared-publication-", ".log");
+        try {
+            Process child = new ProcessBuilder(command).redirectErrorStream(true)
+                    .redirectOutput(log.toFile()).start();
+            boolean finished = false;
+            try {
+                child.getOutputStream().close();
+                finished = child.waitFor(2, java.util.concurrent.TimeUnit.MINUTES);
+            } finally {
+                if (!finished) {
+                    java.util.List<ProcessHandle> descendants = child.descendants().toList();
+                    child.destroyForcibly();
+                    descendants.forEach(ProcessHandle::destroyForcibly);
+                    boolean interrupted = Thread.interrupted();
+                    while (true) {
+                        try {
+                            child.waitFor();
+                            break;
+                        } catch (InterruptedException again) {
+                            interrupted = true;
+                        }
+                    }
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            String output = Files.readString(log, java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(finished, "publication probe timed out: " + scenario + "\n" + output);
+            assertEquals(0, child.exitValue(), output);
+            assertTrue(output.lines().anyMatch(line -> line.equals("PASS " + scenario)), output);
+        } finally {
+            Files.deleteIfExists(log);
+        }
+    }
+
+    @Test
     void clockIsPrivateFrozenSourceBackedAndNeverImplicitlyGranted() throws IOException {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
         ProtosObjectValue clock = prelude.clockPrototypeForRuntime();
@@ -280,8 +337,10 @@ class ProtosCoreBootstrapTest {
                         ProtosClosureValue.class,
                         any.readLocalSlot("match").orElseThrow());
 
+        // PLAT084-C: Any belongs to this Core installation, not to the global Object graph, so
+        // its source method keeps its language-owned prepared plan.
         assertTrue(match.executionPlan().isPresent());
-        assertTrue(match.requiresContextLocalExecutionProjectionForRuntime());
+        assertFalse(match.isPublishedWithoutPhysicalPlanForRuntime());
 
         Object result =
                 ProtosTestExecutionSupport.evaluate(
@@ -333,8 +392,8 @@ class ProtosCoreBootstrapTest {
                 assertSourceBackedObjectClosure(object, "createSlot");
         ProtosClosureValue updateSlot =
                 assertSourceBackedObjectClosure(object, "updateSlot");
-        assertTrue(createSlot.requiresContextLocalExecutionProjectionForRuntime());
-        assertTrue(updateSlot.requiresContextLocalExecutionProjectionForRuntime());
+        assertTrue(createSlot.isPublishedWithoutPhysicalPlanForRuntime());
+        assertTrue(updateSlot.isPublishedWithoutPhysicalPlanForRuntime());
 
         assertFalse(object.hasLocalSlot("!="));
         for (String primitive : java.util.List.of(
@@ -503,7 +562,7 @@ class ProtosCoreBootstrapTest {
                     assertTrue(
                             assertSourceBackedObjectClosure(
                                             ProtosObjectValue.rootObject(), selector)
-                                    .requiresContextLocalExecutionProjectionForRuntime(),
+                                    .isPublishedWithoutPhysicalPlanForRuntime(),
                             selector);
                 }
             }
@@ -551,7 +610,14 @@ class ProtosCoreBootstrapTest {
                         ProtosClosureValue.class,
                         object.readLocalSlot(selector).orElseThrow());
         assertNotNull(closure.definition());
-        assertTrue(closure.executionPlan().isPresent());
+        assertTrue(closure.hasSourceExecutableDefinitionForRuntime());
+        // PLAT084-C: a globally published Object method retains only its inert template.
+        assertEquals(
+                object == ProtosObjectValue.rootObject(),
+                closure.isPublishedWithoutPhysicalPlanForRuntime());
+        assertEquals(
+                object != ProtosObjectValue.rootObject(),
+                closure.executionPlan().isPresent());
         assertTrue(closure.nativeBody().isEmpty());
         assertTrue(closure.isFrozen());
         return closure;

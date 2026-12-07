@@ -683,6 +683,31 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
      */
     @CompilationFinal private transient Assumption noPublishedPhysicalOwnerAssumption;
 
+    /*
+     * The standard Object publication state captured by the lowerer that emitted this root (the
+     * same fact that selected generic or postpublication lowering). Recorded once per group
+     * before any plan wraps the root; never resampled afterwards.
+     */
+    @CompilationFinal private transient boolean loweredAfterStandardPublication;
+
+    final void recordLoweredAfterStandardPublication(boolean afterPublication) {
+        loweredAfterStandardPublication = afterPublication;
+    }
+
+    final boolean loweredAfterStandardPublication() {
+        return loweredAfterStandardPublication;
+    }
+
+    /**
+     * The single executable phase rule: this root may run only while the standard Object
+     * publication state equals the state its lowering observed. Publication is monotonic, so a
+     * prepublication root is replaced by its postpublication projection once publication
+     * happened, and a postpublication root can never run before publication.
+     */
+    final boolean admissibleForCurrentStandardPublication() {
+        return loweredAfterStandardPublication == ProtosObjectValue.rootObject().isFrozen();
+    }
+
     final void recordReturnHomeProvenUnobservable(boolean proven) {
         returnHomeProvenUnobservable = proven;
         if (proven && noPublishedPhysicalOwnerAssumption == null) {
@@ -1794,6 +1819,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
+                    "selector == cachedSelector",
                     "isStandardIndexedValue(receiver)",
                     "receiverShape.check(receiver)",
                     "selection != null",
@@ -1806,6 +1833,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 VirtualFrame frame,
                 String selector,
                 ProtosObjectValue receiver,
+                @Cached("selector") String cachedSelector,
                 @Cached("receiver.getShape()") Shape receiverShape,
                 @Cached("selectInherited(receiver, receiverShape, selector)")
                         ProtosValueLookup.StructuralSelection selection,
@@ -1816,6 +1844,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 return frozenStandard;
             }
             return isStandardIndexedBehavior(selector, receiver, selection.read());
+        }
+
+        /*
+         * PLAT084-C shared form: the receiver Shape (proving no own slot), the selector and the
+         * owner-free inherited selection are cached; the actual chain is validated and the actual
+         * owner's current behavior is classified on every execution. A mismatch fails the guard.
+         */
+        @Specialization(
+                guards = {
+                    "selector == cachedSelector",
+                    "isStandardIndexedValue(receiver)",
+                    "receiverShape.check(receiver)",
+                    "home != null"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doShared(
+                VirtualFrame frame,
+                String selector,
+                ProtosObjectValue receiver,
+                @Cached("selector") String cachedSelector,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, receiverShape, selector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("liveInheritedHomeOrNull(shared, receiver)")
+                        ProtosObjectValue home) {
+            return isStandardIndexedBehavior(cachedSelector, receiver, shared.readFrom(home));
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return ReadMember.liveInheritedHomeOrNull(shared, receiver);
         }
 
         /*
@@ -1833,7 +1903,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         /* Receivers outside the Array/Bytes domain are never standard. */
-        @Fallback
+        @Specialization(guards = "!isStandardIndexedValue(receiver)")
         static boolean doOther(VirtualFrame frame, String selector, Object receiver) {
             return false;
         }
@@ -2125,6 +2195,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isMapFamilyValue(receiver)",
                     "receiver.getClass() == receiverClass",
                     "receiver.usesObjectStorageForRuntime()",
@@ -2159,6 +2230,50 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             if (!isCanonicalHome(
                     receiver, selection.home(), ProtosFrameArguments.admittedPreludeOrNull(arguments))) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame, snapshot(receiver, arguments));
+            return true;
+        }
+
+        /*
+         * Shared form for compatible Contexts: the receiver class and Shape (proving no own
+         * each) and the owner-free inherited selection are cached; the actual inherited owner
+         * is validated live, and the actual selected behavior and its actual home are
+         * classified against the Prelude of this invocation. A structural mismatch fails the
+         * guard; no Map, prototype, Prelude or Closure is retained.
+         */
+        @Specialization(
+                guards = {
+                    "isMapFamilyValue(receiver)",
+                    "receiver.getClass() == receiverClass",
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "selection != null",
+                    "home != null",
+                    "callSelection != null",
+                    "callSelection.isValid()"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doShared(
+                LocalAccessor snapshot,
+                ProtosObjectValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached("receiver.getClass()") Class<?> receiverClass,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, receiverShape))")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Bind("liveInheritedHomeOrNull(selection, receiver)") ProtosObjectValue home,
+                @Cached.Exclusive @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            Object behavior = selection.readFrom(home);
+            if (!isEachImplementation(receiver, behavior)) {
+                return false;
+            }
+            Object[] arguments = frame.getArguments();
+            if (!isCanonicalHome(receiver, home, ProtosFrameArguments.admittedPreludeOrNull(arguments))) {
                 return false;
             }
             snapshot.setObject(bytecode, frame, snapshot(receiver, arguments));
@@ -2200,6 +2315,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         static boolean isMapFamilyValue(Object receiver) {
             return receiver instanceof com.guillermomolina.protos.runtime.ProtosMapValue
                     || receiver instanceof com.guillermomolina.protos.runtime.ProtosIdentityMapValue;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return ReadMember.liveInheritedHomeOrNull(shared, receiver);
         }
 
         static boolean hasSelectionParent(
@@ -2437,6 +2567,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class GetArrayEachSnapshot {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "receiver.usesObjectStorageForRuntime()",
                     "receiverShape.check(receiver)",
                     "selection != null",
@@ -2462,6 +2593,40 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             if (frozen
                     ? !frozenStandard
                     : !ProtosStandardArrayProtocol.isStandardEachBehavior(selection.read())) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame, snapshot(receiver));
+            return true;
+        }
+
+        /*
+         * Shared form for compatible Contexts: the receiver Shape and the owner-free inherited
+         * each selection are cached; the actual owner is validated live and its current
+         * behavior classified. The snapshot is the actual receiver's published generation.
+         */
+        @Specialization(
+                guards = {
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "selection != null",
+                    "home != null",
+                    "callSelection != null",
+                    "callSelection.isValid()"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doShared(
+                LocalAccessor snapshot,
+                ProtosArrayValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, receiverShape))")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Bind("liveInheritedHomeOrNull(selection, receiver)") ProtosObjectValue home,
+                @Cached.Exclusive @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            if (!ProtosStandardArrayProtocol.isStandardEachBehavior(selection.readFrom(home))) {
                 return false;
             }
             snapshot.setObject(bytecode, frame, snapshot(receiver));
@@ -2498,6 +2663,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isIndexedFamilyValue(receiver)",
                     "receiver.getClass() == receiverClass",
                     "receiver.usesObjectStorageForRuntime()",
@@ -2540,6 +2706,47 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         /*
+         * Shared form of the Bytes, Vector and Matrix entry: only the receiver class, its Shape
+         * and the owner-free each selection are cached. The actual selected implementation and
+         * its actual home are classified against the Prelude of this invocation.
+         */
+        @Specialization(
+                guards = {
+                    "isIndexedFamilyValue(receiver)",
+                    "receiver.getClass() == receiverClass",
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "selection != null",
+                    "home != null",
+                    "callSelection != null",
+                    "callSelection.isValid()"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedFamily(
+                LocalAccessor snapshot,
+                ProtosObjectValue receiver,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached("receiver.getClass()") Class<?> receiverClass,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, receiverShape))")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Bind("liveInheritedHomeOrNull(selection, receiver)") ProtosObjectValue home,
+                @Cached.Exclusive @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection) {
+            if (!isFamilyEachImplementation(receiver, selection.readFrom(home))) {
+                return false;
+            }
+            if (!isCanonicalFamilyHome(
+                    receiver, home, ProtosFrameArguments.admittedPreludeOrNull(frame.getArguments()))) {
+                return false;
+            }
+            snapshot.setObject(bytecode, frame, familySnapshot(receiver));
+            return true;
+        }
+
+        /*
          * The generic selection of Bytes, Vector and Matrix. It replaces no
          * cached entry, so a site that also sees an overriding or uncached
          * receiver keeps its standard entries. Bytes iterate their octets
@@ -2563,9 +2770,29 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return true;
         }
 
-        @Fallback
+        @Specialization(guards = "!isArrayOrIndexedFamilyValue(receiver)")
         public static boolean doOther(LocalAccessor snapshot, Object receiver) {
             return false;
+        }
+
+        static boolean isArrayOrIndexedFamilyValue(Object receiver) {
+            return receiver instanceof ProtosArrayValue
+                    || isIndexedFamilyValue(receiver);
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return ReadMember.liveInheritedHomeOrNull(shared, receiver);
         }
 
         static boolean isIndexedFamilyValue(Object receiver) {
@@ -3007,6 +3234,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -3045,6 +3273,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "prelude == cachedPrelude",
                     "receiverShape.check(receiver)",
                     "eachSelection != null",
@@ -3076,6 +3305,210 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         boolean frozenLongIterationOperators) {
             return prepareCanonical(stepped, cursor, receiver, step, ascending,
                     startGetter, stopGetter, cachedPrelude, frame, bytecode);
+        }
+
+        /*
+         * Shared form for compatible Contexts. Installation establishes, through the complete
+         * selectCanonicalEach proof, only owner-free structural facts: the FROZEN receiver Shape
+         * (bounds present, neither selector owned), its bound getters, the Range, InvertedRange
+         * and Integer bindings, the FROZEN each and eachStep chains owned by the receiver's
+         * parent and the FROZEN Integer.recognizes chain. Every execution validates them on the
+         * actual receiver and the actual Prelude of this invocation: the actual parent must be
+         * the current Range or InvertedRange binding (which also chooses the direction) and the
+         * actual owner of both selected Closures. The signed-64 less, greater and plus proof
+         * keeps the FROZEN obligations of frozenStandardLongOperators: their FROZEN binding and
+         * operator chains are validated live and their actual selections classified.
+         */
+        @Specialization(
+                guards = {
+                    "isOrdinaryObject(receiver)",
+                    "receiver.usesObjectStorageForRuntime()",
+                    "receiverShape.check(receiver)",
+                    "eachSelection != null",
+                    "callSelection != null",
+                    "callSelection.isValid()",
+                    "direction != 0",
+                    "liveFrozenLongOperators(prelude, smallInteger, less, greater, plus)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doShared(
+                boolean stepped,
+                LocalAccessor cursor,
+                ProtosObjectValue receiver,
+                Object step,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("sharedCanonicalSelection(receiver, receiverShape, prelude, EACH)")
+                        ProtosValueLookup.StructuralSelection eachSelection,
+                @Cached("sharedCanonicalSelection(receiver, receiverShape, prelude, EACH_STEP)")
+                        ProtosValueLookup.StructuralSelection eachStepSelection,
+                @Cached("sharedBinding(eachSelection, prelude, RANGE)")
+                        ProtosValueLookup.StructuralSelection rangeBinding,
+                @Cached("sharedBinding(eachSelection, prelude, INVERTED_RANGE)")
+                        ProtosValueLookup.StructuralSelection invertedBinding,
+                @Cached("sharedBinding(eachSelection, prelude, INTEGER)")
+                        ProtosValueLookup.StructuralSelection integerBinding,
+                @Cached("sharedRecognizes(eachSelection, prelude)")
+                        ProtosValueLookup.StructuralSelection recognizes,
+                @Cached("boundGetter(receiverShape, START)") PropertyGetter startGetter,
+                @Cached("boundGetter(receiverShape, STOP)") PropertyGetter stopGetter,
+                @Cached.Exclusive @Cached("rootCallSelection()")
+                        ProtosStandardObjectProtocol.CanonicalRootCallSelection callSelection,
+                @Bind("liveDirection(receiver, prelude, eachSelection, eachStepSelection, rangeBinding, invertedBinding, integerBinding, recognizes)")
+                        int direction,
+                @Cached("sharedLongBinding(eachSelection, prelude)")
+                        ProtosValueLookup.StructuralSelection smallInteger,
+                @Cached("sharedLongOperator(eachSelection, prelude, LESS)")
+                        ProtosValueLookup.StructuralSelection less,
+                @Cached("sharedLongOperator(eachSelection, prelude, GREATER)")
+                        ProtosValueLookup.StructuralSelection greater,
+                @Cached("sharedLongOperator(eachSelection, prelude, PLUS)")
+                        ProtosValueLookup.StructuralSelection plus) {
+            return prepareCanonical(stepped, cursor, receiver, step, direction > 0,
+                    startGetter, stopGetter, prelude, frame, bytecode);
+        }
+
+        static final String EACH = "each";
+        static final String EACH_STEP = "eachStep";
+        static final String RANGE = "Range";
+        static final String INVERTED_RANGE = "InvertedRange";
+        static final String INTEGER = "Integer";
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static boolean isOrdinaryObject(Object receiver) {
+            return ProtosValueLookup.isOrdinaryObject(receiver);
+        }
+
+        /*
+         * Installation only: the owner-free FROZEN selection of {@code selector} owned by the
+         * receiver's direct parent, established only when the complete canonical proof of
+         * selectCanonicalEach holds for this receiver and Prelude; null otherwise.
+         */
+        @TruffleBoundary
+        static ProtosValueLookup.StructuralSelection sharedCanonicalSelection(
+                ProtosObjectValue receiver, Shape receiverShape, ProtosPrelude prelude, String selector) {
+            if (selectCanonicalEach(receiver, receiverShape, prelude) == null) {
+                return null;
+            }
+            Object parent = receiver.parent().orElse(null);
+            ProtosValueLookup.StructuralSelection selection =
+                    ProtosValueLookup.selectStructural(parent, selector);
+            return selection != null
+                            && selection.home() == parent
+                            && selection.allOwnersFrozen()
+                            && selection.read() instanceof ProtosClosureValue
+                    ? selection.withoutOwners()
+                    : null;
+        }
+
+        /* Installation only: the owner-free local Prelude binding {@code name}. */
+        @TruffleBoundary
+        static ProtosValueLookup.StructuralSelection sharedBinding(
+                ProtosValueLookup.StructuralSelection admitted, ProtosPrelude prelude, String name) {
+            if (admitted == null) {
+                return null;
+            }
+            ProtosValueLookup.StructuralSelection binding =
+                    ProtosNumericSelectionNode.selectBinding(prelude, name);
+            return binding == null ? null : binding.withoutOwners();
+        }
+
+        /* Installation only: the FROZEN SmallInteger binding of the operator proof. */
+        static ProtosValueLookup.StructuralSelection sharedLongBinding(
+                ProtosValueLookup.StructuralSelection admitted, ProtosPrelude prelude) {
+            return admitted == null ? null : ProtosNumericSelectionNode.sharedFrozenLongBinding(prelude);
+        }
+
+        /* Installation only: one FROZEN standard SmallInteger operator chain. */
+        static ProtosValueLookup.StructuralSelection sharedLongOperator(
+                ProtosValueLookup.StructuralSelection admitted, ProtosPrelude prelude, String selector) {
+            return admitted == null
+                    ? null
+                    : ProtosNumericSelectionNode.sharedFrozenLongOperator(prelude, selector);
+        }
+
+        /*
+         * frozenStandardLongOperators(prelude, <, >, +) on the actual Prelude: the FROZEN binding
+         * and operator chains observed at installation, validated live, selecting the standard
+         * operators at their actual owners.
+         */
+        @NonIdempotent
+        static boolean liveFrozenLongOperators(
+                ProtosPrelude prelude,
+                ProtosValueLookup.StructuralSelection smallInteger,
+                ProtosValueLookup.StructuralSelection less,
+                ProtosValueLookup.StructuralSelection greater,
+                ProtosValueLookup.StructuralSelection plus) {
+            return ProtosNumericSelectionNode.liveFrozenLongOperator(prelude, smallInteger, less, LESS)
+                    && ProtosNumericSelectionNode.liveFrozenLongOperator(prelude, smallInteger, greater, GREATER)
+                    && ProtosNumericSelectionNode.liveFrozenLongOperator(prelude, smallInteger, plus, PLUS);
+        }
+
+        /* Installation only: the owner-free FROZEN Integer.recognizes selection. */
+        @TruffleBoundary
+        static ProtosValueLookup.StructuralSelection sharedRecognizes(
+                ProtosValueLookup.StructuralSelection admitted, ProtosPrelude prelude) {
+            if (admitted == null) {
+                return null;
+            }
+            try {
+                ProtosValueLookup.StructuralSelection recognizes =
+                        ProtosValueLookup.selectStructural(prelude.integerPrototype(), "recognizes");
+                return recognizes != null && recognizes.allOwnersFrozen()
+                        ? recognizes.withoutOwners()
+                        : null;
+            } catch (IllegalArgumentException | IllegalStateException unavailable) {
+                return null;
+            }
+        }
+
+        /*
+         * The selectCanonicalEach obligations on the actual receiver and Prelude: 1 when the
+         * actual parent is the current Range binding, -1 when it is the current InvertedRange
+         * binding, 0 otherwise. The actual parent must own the selected each and eachStep
+         * Closures over chains with the FROZEN installation Shapes, and the current Integer
+         * prototype must select recognizes over its FROZEN installation chain. The receiver
+         * Shape (FROZEN, bounds present, neither selector owned) is checked by the guard.
+         */
+        @NonIdempotent
+        static int liveDirection(
+                ProtosObjectValue receiver,
+                ProtosPrelude prelude,
+                ProtosValueLookup.StructuralSelection eachSelection,
+                ProtosValueLookup.StructuralSelection eachStepSelection,
+                ProtosValueLookup.StructuralSelection rangeBinding,
+                ProtosValueLookup.StructuralSelection invertedBinding,
+                ProtosValueLookup.StructuralSelection integerBinding,
+                ProtosValueLookup.StructuralSelection recognizes) {
+            if (prelude == null || eachSelection == null || eachStepSelection == null
+                    || recognizes == null) {
+                return 0;
+            }
+            ProtosObjectValue parent = eachSelection.liveInheritedHomeOrNull(receiver);
+            if (parent == null
+                    || eachStepSelection.liveInheritedHomeOrNull(receiver) != parent
+                    || !(eachSelection.readFrom(parent) instanceof ProtosClosureValue)
+                    || !(eachStepSelection.readFrom(parent) instanceof ProtosClosureValue)) {
+                return 0;
+            }
+            ProtosObjectValue integer =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, integerBinding);
+            if (integer == null || recognizes.liveHomeOrNull(integer) == null) {
+                return 0;
+            }
+            if (parent == ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, rangeBinding)) {
+                return 1;
+            }
+            return parent == ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, invertedBinding)
+                    ? -1
+                    : 0;
         }
 
         /*
@@ -3610,6 +4043,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -3647,6 +4081,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "opposite != null",
@@ -3677,6 +4112,316 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             outcome.setObject(bytecode, frame, construct(keep ? cachedFactory : opposite, start, stop,
                     startGet, startPut, stopGet, stopPut, freeze));
             return false;
+        }
+
+        /*
+         * Shared typed construction for compatible Contexts. Installation requires the complete
+         * frozenStandardConstruction proof for the first factory and Prelude and retains only
+         * its owner-free structural facts. Every execution validates them on the actual
+         * factory, the actual Range and InvertedRange bindings of this invocation's Prelude and
+         * the actual owners they reach, so no factory, opposite prototype or Prelude is cached.
+         * The FROZEN signed-64 comparison chains are part of the proof and validated likewise.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "direction != 0"
+                },
+                limit = "2",
+                excludeForUncached = true)
+        public static boolean doSharedLong(
+                boolean terminal,
+                LocalAccessor outcome,
+                ProtosObjectValue factory,
+                long start,
+                long stop,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("sharedConstructionProof(factory, prelude)") SharedConstructionProof proof,
+                @Bind("liveDirection(proof, factory, prelude)") int direction,
+                @Shared("startGet") @Cached DynamicObject.GetNode startGet,
+                @Shared("startPut") @Cached DynamicObject.PutNode startPut,
+                @Shared("stopGet") @Cached DynamicObject.GetNode stopGet,
+                @Shared("stopPut") @Cached DynamicObject.PutNode stopPut,
+                @Shared("freeze") @Cached DynamicObject.SetShapeFlagsNode freeze) {
+            boolean ascending = direction > 0;
+            ProtosObjectValue opposite = ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
+                    prelude, ascending ? proof.invertedBinding : proof.rangeBinding);
+            boolean keep = ascending ? start <= stop : start >= stop;
+            outcome.setObject(bytecode, frame, construct(keep ? factory : opposite, start, stop,
+                    startGet, startPut, stopGet, stopPut, freeze));
+            return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        /**
+         * Owner-free structural facts of the canonical Range construction proof: the Prelude
+         * bindings it reads, for each canonical prototype the selections proving its FROZEN
+         * Shape, its immediate root parent and its owned source-backed construct and init, the
+         * Integer.recognizes, SmallInteger equality and comparison chains, the Array size/at
+         * chains and the root Object's call, construct, parent and freeze chains. Every observed
+         * Shape except those of the Range, InvertedRange, Integer and Array bindings was FROZEN,
+         * so a live Shape match proves a FROZEN live owner. It is passive metadata: it retains
+         * no guest object and the actual owners and values are read on each execution.
+         */
+        static final class SharedConstructionProof {
+            final ProtosValueLookup.StructuralSelection rangeBinding;
+            final ProtosValueLookup.StructuralSelection invertedBinding;
+            final ProtosValueLookup.StructuralSelection rangeRootCall;
+            final ProtosValueLookup.StructuralSelection rangeConstruct;
+            final ProtosValueLookup.StructuralSelection rangeInit;
+            final ProtosValueLookup.StructuralSelection invertedRootCall;
+            final ProtosValueLookup.StructuralSelection invertedConstruct;
+            final ProtosValueLookup.StructuralSelection invertedInit;
+            final ProtosValueLookup.StructuralSelection integerBinding;
+            final ProtosValueLookup.StructuralSelection recognizes;
+            final ProtosValueLookup.StructuralSelection smallIntegerBinding;
+            final ProtosValueLookup.StructuralSelection equality;
+            final ProtosValueLookup.StructuralSelection less;
+            final ProtosValueLookup.StructuralSelection greater;
+            final ProtosValueLookup.StructuralSelection lessEqual;
+            final ProtosValueLookup.StructuralSelection greaterEqual;
+            final ProtosValueLookup.StructuralSelection arrayBinding;
+            final ProtosValueLookup.StructuralSelection size;
+            final ProtosValueLookup.StructuralSelection at;
+            final ProtosValueLookup.StructuralSelection call;
+            final ProtosValueLookup.StructuralSelection construct;
+            final ProtosValueLookup.StructuralSelection parent;
+            final ProtosValueLookup.StructuralSelection freeze;
+
+            SharedConstructionProof(
+                    ProtosValueLookup.StructuralSelection rangeBinding,
+                    ProtosValueLookup.StructuralSelection invertedBinding,
+                    ProtosValueLookup.StructuralSelection rangeRootCall,
+                    ProtosValueLookup.StructuralSelection rangeConstruct,
+                    ProtosValueLookup.StructuralSelection rangeInit,
+                    ProtosValueLookup.StructuralSelection invertedRootCall,
+                    ProtosValueLookup.StructuralSelection invertedConstruct,
+                    ProtosValueLookup.StructuralSelection invertedInit,
+                    ProtosValueLookup.StructuralSelection integerBinding,
+                    ProtosValueLookup.StructuralSelection recognizes,
+                    ProtosValueLookup.StructuralSelection smallIntegerBinding,
+                    ProtosValueLookup.StructuralSelection equality,
+                    ProtosValueLookup.StructuralSelection less,
+                    ProtosValueLookup.StructuralSelection greater,
+                    ProtosValueLookup.StructuralSelection lessEqual,
+                    ProtosValueLookup.StructuralSelection greaterEqual,
+                    ProtosValueLookup.StructuralSelection arrayBinding,
+                    ProtosValueLookup.StructuralSelection size,
+                    ProtosValueLookup.StructuralSelection at,
+                    ProtosValueLookup.StructuralSelection call,
+                    ProtosValueLookup.StructuralSelection construct,
+                    ProtosValueLookup.StructuralSelection parent,
+                    ProtosValueLookup.StructuralSelection freeze) {
+                this.rangeBinding = rangeBinding;
+                this.invertedBinding = invertedBinding;
+                this.rangeRootCall = rangeRootCall;
+                this.rangeConstruct = rangeConstruct;
+                this.rangeInit = rangeInit;
+                this.invertedRootCall = invertedRootCall;
+                this.invertedConstruct = invertedConstruct;
+                this.invertedInit = invertedInit;
+                this.integerBinding = integerBinding;
+                this.recognizes = recognizes;
+                this.smallIntegerBinding = smallIntegerBinding;
+                this.equality = equality;
+                this.less = less;
+                this.greater = greater;
+                this.lessEqual = lessEqual;
+                this.greaterEqual = greaterEqual;
+                this.arrayBinding = arrayBinding;
+                this.size = size;
+                this.at = at;
+                this.call = call;
+                this.construct = construct;
+                this.parent = parent;
+                this.freeze = freeze;
+            }
+        }
+
+        /*
+         * Installation only: the owner-free facts when the complete frozenStandardConstruction
+         * proof (including the FROZEN signed-64 comparisons) holds for this factory and Prelude;
+         * null otherwise.
+         */
+        @TruffleBoundary
+        static SharedConstructionProof sharedConstructionProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            if (!frozenStandardConstruction(factory, prelude)) {
+                return null;
+            }
+            try {
+                ProtosObjectValue range =
+                        (ProtosObjectValue) prelude.bindings().readLocalSlot("Range").orElseThrow();
+                ProtosObjectValue inverted =
+                        (ProtosObjectValue) prelude.bindings().readLocalSlot("InvertedRange").orElseThrow();
+                ProtosObjectValue root = ProtosObjectValue.rootObject();
+                ProtosObjectValue array = prelude.arrayPrototype();
+                Object smallInteger = ProtosValueLookup.delegationParent(0L, prelude).orElse(null);
+                SharedConstructionProof proof = new SharedConstructionProof(
+                        bindingFact(prelude, "Range"),
+                        bindingFact(prelude, "InvertedRange"),
+                        frozenFact(range, CALL),
+                        frozenFact(range, CONSTRUCT),
+                        frozenFact(range, "init"),
+                        frozenFact(inverted, CALL),
+                        frozenFact(inverted, CONSTRUCT),
+                        frozenFact(inverted, "init"),
+                        bindingFact(prelude, "Integer"),
+                        frozenFact(prelude.integerPrototype(), "recognizes"),
+                        ProtosNumericSelectionNode.sharedFrozenLongBinding(prelude),
+                        frozenFact(smallInteger, EQUAL),
+                        ProtosNumericSelectionNode.sharedFrozenLongOperator(prelude, LESS),
+                        ProtosNumericSelectionNode.sharedFrozenLongOperator(prelude, GREATER),
+                        ProtosNumericSelectionNode.sharedFrozenLongOperator(prelude, LESS_EQUAL),
+                        ProtosNumericSelectionNode.sharedFrozenLongOperator(prelude, GREATER_EQUAL),
+                        bindingFact(prelude, "Array"),
+                        frozenFact(array, "size"),
+                        frozenFact(array, "at"),
+                        frozenFact(root, CALL),
+                        frozenFact(root, CONSTRUCT),
+                        frozenFact(root, PARENT),
+                        frozenFact(root, FREEZE));
+                return isComplete(proof) ? proof : null;
+            } catch (IllegalArgumentException
+                    | IllegalStateException
+                    | UnsupportedOperationException
+                    | ClassCastException
+                    | java.util.NoSuchElementException unavailable) {
+                return null;
+            }
+        }
+
+        /* Installation only: an owner-free FROZEN chain, or null. */
+        private static ProtosValueLookup.StructuralSelection frozenFact(Object origin, String selector) {
+            ProtosValueLookup.StructuralSelection selection =
+                    ProtosValueLookup.selectStructural(origin, selector);
+            return selection != null && selection.allOwnersFrozen() ? selection.withoutOwners() : null;
+        }
+
+        /* Installation only: an owner-free local Prelude binding, read live; or null. */
+        private static ProtosValueLookup.StructuralSelection bindingFact(ProtosPrelude prelude, String name) {
+            ProtosValueLookup.StructuralSelection binding =
+                    ProtosNumericSelectionNode.selectBinding(prelude, name);
+            return binding == null ? null : binding.withoutOwners();
+        }
+
+        private static boolean isComplete(SharedConstructionProof proof) {
+            for (ProtosValueLookup.StructuralSelection fact : new ProtosValueLookup.StructuralSelection[] {
+                proof.rangeBinding, proof.invertedBinding, proof.rangeRootCall, proof.rangeConstruct,
+                proof.rangeInit, proof.invertedRootCall, proof.invertedConstruct, proof.invertedInit,
+                proof.integerBinding, proof.recognizes, proof.smallIntegerBinding, proof.equality,
+                proof.less, proof.greater, proof.lessEqual, proof.greaterEqual, proof.arrayBinding,
+                proof.size, proof.at, proof.call, proof.construct, proof.parent, proof.freeze
+            }) {
+                if (fact == null) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /*
+         * The canonicalFactoryOrNull and standard root obligations on the actual factory and
+         * the actual objects reached from this invocation's Prelude: 1 when the factory is the
+         * current Range binding, -1 when it is the current InvertedRange binding, 0 otherwise.
+         */
+        @NonIdempotent
+        static int liveDirection(
+                SharedConstructionProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            if (proof == null || prelude == null) {
+                return 0;
+            }
+            ProtosObjectValue range =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.rangeBinding);
+            ProtosObjectValue inverted =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.invertedBinding);
+            if (range == null || inverted == null || (factory != range && factory != inverted)) {
+                return 0;
+            }
+            if (!liveCanonicalPrototype(range, proof.rangeRootCall, proof.rangeConstruct, proof.rangeInit)
+                    || !liveCanonicalPrototype(
+                            inverted, proof.invertedRootCall, proof.invertedConstruct, proof.invertedInit)) {
+                return 0;
+            }
+            ProtosObjectValue integer =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.integerBinding);
+            if (integer == null || proof.recognizes.liveHomeOrNull(integer) == null) {
+                return 0;
+            }
+            ProtosObjectValue smallInteger =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.smallIntegerBinding);
+            ProtosObjectValue equalityHome =
+                    smallInteger == null ? null : proof.equality.liveHomeOrNull(smallInteger);
+            if (equalityHome == null
+                    || !ProtosStandardNumberEqualityProtocol.isCanonicalStandardEqualitySelection(
+                            proof.equality.readFrom(equalityHome), equalityHome, prelude)) {
+                return 0;
+            }
+            if (!ProtosNumericSelectionNode.liveFrozenLongOperator(
+                            prelude, proof.smallIntegerBinding, proof.less, LESS)
+                    || !ProtosNumericSelectionNode.liveFrozenLongOperator(
+                            prelude, proof.smallIntegerBinding, proof.greater, GREATER)
+                    || !ProtosNumericSelectionNode.liveFrozenLongOperator(
+                            prelude, proof.smallIntegerBinding, proof.lessEqual, LESS_EQUAL)
+                    || !ProtosNumericSelectionNode.liveFrozenLongOperator(
+                            prelude, proof.smallIntegerBinding, proof.greaterEqual, GREATER_EQUAL)) {
+                return 0;
+            }
+            ProtosObjectValue array =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.arrayBinding);
+            ProtosObjectValue sizeHome = array == null ? null : proof.size.liveHomeOrNull(array);
+            ProtosObjectValue atHome = array == null ? null : proof.at.liveHomeOrNull(array);
+            if (sizeHome == null || atHome == null
+                    || !ProtosStandardArrayProtocol.isStandardIndexedBehavior(
+                            "size", proof.size.readFrom(sizeHome))
+                    || !ProtosStandardArrayProtocol.isStandardIndexedBehavior(
+                            "at", proof.at.readFrom(atHome))) {
+                return 0;
+            }
+            ProtosObjectValue root = ProtosObjectValue.rootObject();
+            ProtosObjectValue callHome = proof.call.liveHomeOrNull(root);
+            ProtosObjectValue constructHome = proof.construct.liveHomeOrNull(root);
+            ProtosObjectValue parentHome = proof.parent.liveHomeOrNull(root);
+            ProtosObjectValue freezeHome = proof.freeze.liveHomeOrNull(root);
+            if (callHome == null || constructHome == null || parentHome == null || freezeHome == null
+                    || !standardRoot(
+                            proof.call.readFrom(callHome), callHome,
+                            proof.construct.readFrom(constructHome), constructHome,
+                            proof.parent.readFrom(parentHome), parentHome,
+                            proof.freeze.readFrom(freezeHome), freezeHome)) {
+                return 0;
+            }
+            return factory == range ? 1 : -1;
+        }
+
+        /*
+         * isCanonicalPrototype on an actual prototype: its FROZEN installation Shape (no call,
+         * parent or freeze slot) is matched by the call chain, whose next examined object must
+         * be the actual root Object, and it owns source-backed construct and init.
+         */
+        private static boolean liveCanonicalPrototype(
+                ProtosObjectValue prototype,
+                ProtosValueLookup.StructuralSelection rootCall,
+                ProtosValueLookup.StructuralSelection construct,
+                ProtosValueLookup.StructuralSelection init) {
+            return ProtosValueLookup.isOrdinaryObject(prototype)
+                    && rootCall.liveHomeOrNull(prototype) == ProtosObjectValue.rootObject()
+                    && liveOwnsSourceMethod(prototype, construct)
+                    && liveOwnsSourceMethod(prototype, init);
+        }
+
+        /* ownsSourceMethod on an actual prototype and its FROZEN installation chain. */
+        private static boolean liveOwnsSourceMethod(
+                ProtosObjectValue prototype, ProtosValueLookup.StructuralSelection selection) {
+            return selection.liveHomeOrNull(prototype) == prototype
+                    && selection.readFrom(prototype) instanceof ProtosClosureValue closure
+                    && closure.nativeBodyOrNullForRuntime() == null;
         }
 
         /*
@@ -3853,14 +4598,26 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 ProtosValueLookup.StructuralSelection constructSelection,
                 ProtosValueLookup.StructuralSelection parentSelection,
                 ProtosValueLookup.StructuralSelection freezeSelection) {
-            return ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(
-                            callSelection.read(), callSelection.home())
+            return standardRoot(
+                    callSelection.read(), callSelection.home(),
+                    constructSelection.read(), constructSelection.home(),
+                    parentSelection.read(), parentSelection.home(),
+                    freezeSelection.read(), freezeSelection.home());
+        }
+
+        /* The same classification of actual selected values at their actual owners. */
+        static boolean standardRoot(
+                Object call, ProtosObjectValue callHome,
+                Object construct, ProtosObjectValue constructHome,
+                Object parent, ProtosObjectValue parentHome,
+                Object freeze, ProtosObjectValue freezeHome) {
+            return ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(call, callHome)
                     && ProtosStandardObjectProtocol.isCanonicalStandardConstructSelection(
-                            constructSelection.read(), constructSelection.home())
+                            construct, constructHome)
                     && ProtosStandardObjectProtocol.isCanonicalStandardParentSelection(
-                            parentSelection.read(), parentSelection.home())
+                            parent, parentHome)
                     && ProtosStandardObjectProtocol.isCanonicalStandardFreezeSelection(
-                            freezeSelection.read(), freezeSelection.home());
+                            freeze, freezeHome);
         }
 
         /*
@@ -4465,6 +5222,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class MakeConstantLongArray {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -4491,6 +5249,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "standard"
@@ -4510,6 +5269,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
             outcome.setObject(bytecode, frame, new ProtosArrayValue(cachedFactory, values));
             return false;
+        }
+
+        /*
+         * PLAT084-C shared form: the owner-free call/construct proof of the actual current
+         * factory and Prelude, validated live; the fresh array's parent is the actual factory
+         * and its storage is built exactly as in the identity entries.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "liveFactory(proof, factory, prelude)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedStandard(
+                long[] values,
+                boolean terminal,
+                LocalAccessor outcome,
+                ProtosObjectValue factory,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("factoryProof(factory, prelude)")
+                        MakeArray.SharedFactoryProof proof) {
+            outcome.setObject(bytecode, frame, new ProtosArrayValue(factory, values));
+            return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static MakeArray.SharedFactoryProof factoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.sharedFactoryProof(factory, prelude, false);
+        }
+
+        @NonIdempotent
+        static boolean liveFactory(
+                MakeArray.SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.liveStandardFactory(proof, factory, prelude);
         }
 
         @Specialization
@@ -4565,6 +5366,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class MakeConstantDoubleArray {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -4591,6 +5393,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "standard"
@@ -4610,6 +5413,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
             outcome.setObject(bytecode, frame, new ProtosArrayValue(cachedFactory, values));
             return false;
+        }
+
+        /*
+         * PLAT084-C shared form: the owner-free call/construct proof of the actual current
+         * factory and Prelude, validated live; the fresh array's parent is the actual factory
+         * and its storage is built exactly as in the identity entries.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "liveFactory(proof, factory, prelude)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedStandard(
+                double[] values,
+                boolean terminal,
+                LocalAccessor outcome,
+                ProtosObjectValue factory,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("factoryProof(factory, prelude)")
+                        MakeArray.SharedFactoryProof proof) {
+            outcome.setObject(bytecode, frame, new ProtosArrayValue(factory, values));
+            return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static MakeArray.SharedFactoryProof factoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.sharedFactoryProof(factory, prelude, false);
+        }
+
+        @NonIdempotent
+        static boolean liveFactory(
+                MakeArray.SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.liveStandardFactory(proof, factory, prelude);
         }
 
         @Specialization
@@ -4665,6 +5510,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class MakeConstantBooleanArray {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -4691,6 +5537,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "standard"
@@ -4710,6 +5557,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
             outcome.setObject(bytecode, frame, new ProtosArrayValue(cachedFactory, values));
             return false;
+        }
+
+        /*
+         * PLAT084-C shared form: the owner-free call/construct proof of the actual current
+         * factory and Prelude, validated live; the fresh array's parent is the actual factory
+         * and its storage is built exactly as in the identity entries.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "liveFactory(proof, factory, prelude)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedStandard(
+                boolean[] values,
+                boolean terminal,
+                LocalAccessor outcome,
+                ProtosObjectValue factory,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("factoryProof(factory, prelude)")
+                        MakeArray.SharedFactoryProof proof) {
+            outcome.setObject(bytecode, frame, new ProtosArrayValue(factory, values));
+            return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static MakeArray.SharedFactoryProof factoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.sharedFactoryProof(factory, prelude, false);
+        }
+
+        @NonIdempotent
+        static boolean liveFactory(
+                MakeArray.SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.liveStandardFactory(proof, factory, prelude);
         }
 
         @Specialization
@@ -4775,6 +5664,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class MakeArray {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -4802,6 +5692,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "standard"
@@ -4822,6 +5713,48 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             outcome.setObject(bytecode, frame,
                     new ProtosArrayValue(cachedFactory, guestElements(values)));
             return false;
+        }
+
+        /*
+         * PLAT084-C shared form: the owner-free call/construct proof of the actual current
+         * factory and Prelude, validated live; the fresh array's parent is the actual factory
+         * and its storage is built exactly as in the identity entries.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "liveFactory(proof, factory, prelude)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedStandard(
+                boolean terminal,
+                LocalAccessor outcome,
+                ProtosObjectValue factory,
+                Object[] values,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("factoryProof(factory, prelude)")
+                        MakeArray.SharedFactoryProof proof) {
+            outcome.setObject(bytecode, frame, new ProtosArrayValue(factory, guestElements(values)));
+            return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static MakeArray.SharedFactoryProof factoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.sharedFactoryProof(factory, prelude, false);
+        }
+
+        @NonIdempotent
+        static boolean liveFactory(
+                MakeArray.SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.liveStandardFactory(proof, factory, prelude);
         }
 
         @Specialization
@@ -4936,6 +5869,84 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             } catch (IllegalStateException | UnsupportedOperationException unavailable) {
                 return false;
             }
+        }
+
+        /**
+         * Owner-free facts of the standard factory proof: the call and construct selections of
+         * the factory and the Prelude binding of the standard prototype that must home the
+         * construct. It retains no factory, Prelude, prototype or owner.
+         */
+        static final class SharedFactoryProof {
+            final ProtosValueLookup.StructuralSelection call;
+            final ProtosValueLookup.StructuralSelection construct;
+            final ProtosValueLookup.StructuralSelection prototypeBinding;
+            final boolean map;
+
+            SharedFactoryProof(
+                    ProtosValueLookup.StructuralSelection call,
+                    ProtosValueLookup.StructuralSelection construct,
+                    ProtosValueLookup.StructuralSelection prototypeBinding,
+                    boolean map) {
+                this.call = call;
+                this.construct = construct;
+                this.prototypeBinding = prototypeBinding;
+                this.map = map;
+            }
+        }
+
+        /*
+         * Installation only: the owner-free facts when the existing frozen standard factory proof
+         * holds for this factory and Prelude (FROZEN chains, so a live Shape match proves frozen
+         * live owners); null otherwise.
+         */
+        @TruffleBoundary
+        static SharedFactoryProof sharedFactoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude, boolean map) {
+            boolean standard = map
+                    ? MakeMap.frozenStandardFactory(factory, prelude)
+                    : frozenStandardFactory(factory, prelude);
+            if (!standard) {
+                return null;
+            }
+            ProtosValueLookup.StructuralSelection call =
+                    ProtosValueLookup.selectStructural(factory, "call");
+            ProtosValueLookup.StructuralSelection construct =
+                    ProtosValueLookup.selectStructural(factory, "construct");
+            ProtosValueLookup.StructuralSelection binding =
+                    ProtosNumericSelectionNode.selectBinding(prelude, map ? "Map" : "Array");
+            if (call == null || construct == null || binding == null) {
+                return null;
+            }
+            return new SharedFactoryProof(
+                    call.withoutOwners(), construct.withoutOwners(), binding.withoutOwners(), map);
+        }
+
+        /*
+         * The standard factory proof on the actual live factory and Prelude: canonical
+         * Object.call, the installed standard construct, homed at the current Prelude's
+         * standard prototype.
+         */
+        @NonIdempotent
+        static boolean liveStandardFactory(
+                SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            ProtosObjectValue callHome = proof.call.liveHomeOrNull(factory);
+            if (callHome == null
+                    || !ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(
+                            proof.call.readFrom(callHome), callHome)) {
+                return false;
+            }
+            ProtosObjectValue constructHome = proof.construct.liveHomeOrNull(factory);
+            if (constructHome == null
+                    || constructHome
+                            != ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
+                                    prelude, proof.prototypeBinding)) {
+                return false;
+            }
+            Object construct = proof.construct.readFrom(constructHome);
+            return proof.map
+                    ? ProtosStandardMapProtocol.isStandardConstructBehavior(construct)
+                    : ProtosStandardArrayProtocol.isInstalledStandardConstruct(
+                            construct, constructHome);
         }
 
         /* The complete selection of any other factory. */
@@ -5474,6 +6485,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isOrdinaryObject(receiver)",
                     "receiverShape.check(receiver)",
                     "selection != null",
@@ -5491,7 +6503,30 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     receiver, selection.home(), selection.read());
         }
 
-        @Specialization(replaces = {"doLong", "doObjectCached", "doInherited"})
+        /*
+         * PLAT084-C shared form: only the observed Shapes and property access are cached; the
+         * actual chain from the receiver's parent is validated and its actual owner is read.
+         */
+        @Specialization(
+                guards = {
+                    "isOrdinaryObject(receiver)",
+                    "receiverShape.check(receiver)",
+                    "shared != null",
+                    "home != null"
+                },
+                limit = "3")
+        public static Object doInheritedShared(
+                String name,
+                ProtosObjectValue receiver,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, name))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("liveInheritedHomeOrNull(shared, receiver)")
+                        ProtosObjectValue home) {
+            return ProtosValueLookup.extractMember(receiver, home, shared.readFrom(home));
+        }
+
+        @Specialization(replaces = {"doLong", "doObjectCached", "doInherited", "doInheritedShared"})
         @StoreBytecodeIndex
         @InliningCutoff
         public static Object doGeneric(
@@ -5525,6 +6560,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return ReadMember.selectInherited(receiver, name);
         }
 
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return ReadMember.liveInheritedHomeOrNull(shared, receiver);
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
         static boolean hasSelectionParent(
                 ProtosObjectValue receiver,
                 ProtosValueLookup.StructuralSelection selection) {
@@ -5546,6 +6596,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class ReadMember {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isOrdinaryObject(receiver)",
                     "receiverShape.check(receiver)",
                     "selection != null",
@@ -5582,9 +6633,33 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     receiver, receiver, getter.get(receiver));
         }
 
+        /*
+         * PLAT084-C: the inherited selection of executable roots shared by compatible Contexts.
+         * Only the observed Shapes and property access are cached; the actual chain from the
+         * receiver's parent is validated and its actual owner is read and becomes the home.
+         */
+        @Specialization(
+                guards = {
+                    "isOrdinaryObject(receiver)",
+                    "receiverShape.check(receiver)",
+                    "shared != null",
+                    "home != null"
+                },
+                limit = "3")
+        public static Object guardedLiveInherited(
+                String name,
+                ProtosActivation activation,
+                ProtosObjectValue receiver,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, name))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("liveInheritedHomeOrNull(shared, receiver)") ProtosObjectValue home) {
+            return ProtosValueLookup.extractMember(receiver, home, shared.readFrom(home));
+        }
+
         @Specialization(
                 replaces = {
-                    "guardedSharedInherited", "guardedExactReceiver"
+                    "guardedSharedInherited", "guardedExactReceiver", "guardedLiveInherited"
                 })
         public static Object perform(
                 String name,
@@ -5607,6 +6682,22 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         static ProtosValueLookup.StructuralSelection selectInherited(
                 Object receiver, String name) {
             return ProtosValueLookup.selectInheritedStructural(receiver, name);
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return selection == null ? null : selection.withoutOwners();
+        }
+
+        /* The actual live owner of a shared inherited selection, or null on a mismatch. */
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return shared == null ? null : shared.liveInheritedHomeOrNull(receiver);
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
         }
 
         static boolean hasSelectionParent(
@@ -6145,6 +7236,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     public static final class MakeMap {
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "closure != null",
                     "closure == cachedClosure",
                     "cachedPrelude != null",
@@ -6166,6 +7258,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "factory == cachedFactory",
                     "prelude == cachedPrelude",
                     "standard"
@@ -6180,6 +7273,42 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("factory") ProtosObjectValue cachedFactory,
                 @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
             return ProtosStandardMapProtocol.newStandardMap(cachedFactory);
+        }
+
+        /*
+         * PLAT084-C shared form: the owner-free call/construct proof of the actual current
+         * factory and Prelude, validated live; the fresh Map's parent is the actual factory.
+         */
+        @Specialization(
+                guards = {
+                    "proof != null",
+                    "liveFactory(proof, factory, prelude)"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static ProtosMapValue doSharedStandard(
+                ProtosObjectValue factory,
+                @Bind VirtualFrame frame,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("factoryProof(factory, prelude)")
+                        MakeArray.SharedFactoryProof proof) {
+            return ProtosStandardMapProtocol.newStandardMap(factory);
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static MakeArray.SharedFactoryProof factoryProof(
+                ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.sharedFactoryProof(factory, prelude, true);
+        }
+
+        @NonIdempotent
+        static boolean liveFactory(
+                MakeArray.SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            return MakeArray.liveStandardFactory(proof, factory, prelude);
         }
 
         @Specialization
@@ -6479,7 +7608,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @Operation(storeBytecodeIndex = false)
     public static final class AdmitsStandardLongMatch {
         @Specialization(
-                guards = {"closure != null", "closure == cachedClosure",
+                guards = {"isSingleContext()", "closure != null", "closure == cachedClosure",
                         "cachedPrelude != null", "standard"},
                 limit = "3", excludeForUncached = true)
         public static boolean doCaptured(
@@ -6493,7 +7622,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization(
-                guards = {"prelude == cachedPrelude", "standard"},
+                guards = {"isSingleContext()", "prelude == cachedPrelude", "standard"},
                 limit = "3", excludeForUncached = true)
         public static boolean doAdmitted(
                 long matcher, long subject,
@@ -6504,9 +7633,135 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return true;
         }
 
+        /*
+         * Shared form for compatible Contexts: the owner-free facts of frozenLongMatch are
+         * validated on the actual objects reached from this invocation's Prelude, and the
+         * actual selected match and equality are certified by that Prelude.
+         */
+        @Specialization(
+                guards = {"proof != null", "liveLongMatch(proof, prelude)"},
+                limit = "3", excludeForUncached = true)
+        public static boolean doShared(
+                long matcher, long subject,
+                @Bind VirtualFrame frame,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("sharedLongMatch(prelude)") SharedLongMatchProof proof) {
+            return true;
+        }
+
         @Specialization
         public static boolean doOther(Object matcher, Object subject) {
             return false;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        /**
+         * Owner-free facts of frozenLongMatch: the FROZEN SmallInteger binding, the FROZEN match
+         * and equality chains from its prototype, and the FROZEN canonical call chains of the
+         * selected match, the selected equality and the global Object. Live Shape matches prove
+         * FROZEN live owners; no Prelude, prototype or Closure is retained.
+         */
+        static final class SharedLongMatchProof {
+            final ProtosValueLookup.StructuralSelection binding;
+            final ProtosValueLookup.StructuralSelection match;
+            final ProtosValueLookup.StructuralSelection equality;
+            final ProtosValueLookup.StructuralSelection matchCall;
+            final ProtosValueLookup.StructuralSelection equalityCall;
+            final ProtosValueLookup.StructuralSelection rootCall;
+
+            SharedLongMatchProof(
+                    ProtosValueLookup.StructuralSelection binding,
+                    ProtosValueLookup.StructuralSelection match,
+                    ProtosValueLookup.StructuralSelection equality,
+                    ProtosValueLookup.StructuralSelection matchCall,
+                    ProtosValueLookup.StructuralSelection equalityCall,
+                    ProtosValueLookup.StructuralSelection rootCall) {
+                this.binding = binding;
+                this.match = match;
+                this.equality = equality;
+                this.matchCall = matchCall;
+                this.equalityCall = equalityCall;
+                this.rootCall = rootCall;
+            }
+        }
+
+        /* Installation only: the owner-free facts when frozenLongMatch holds; null otherwise. */
+        @TruffleBoundary
+        static SharedLongMatchProof sharedLongMatch(ProtosPrelude prelude) {
+            if (!frozenLongMatch(prelude)) {
+                return null;
+            }
+            ProtosValueLookup.StructuralSelection binding = ProtosNumericSelectionNode.selectBinding(
+                    prelude, StandardKeySelectionNode.SMALL_INTEGER_BINDING);
+            ProtosValueLookup.StructuralSelection match = StandardKeySelectionNode.selectFromBinding(
+                    prelude, StandardKeySelectionNode.SMALL_INTEGER_BINDING, "match");
+            ProtosValueLookup.StructuralSelection equal = StandardKeySelectionNode.selectFromBinding(
+                    prelude, StandardKeySelectionNode.SMALL_INTEGER_BINDING, "==");
+            ProtosValueLookup.StructuralSelection matchCall = sharedCanonicalCall(match.read());
+            ProtosValueLookup.StructuralSelection equalityCall = sharedCanonicalCall(equal.read());
+            ProtosValueLookup.StructuralSelection rootCall =
+                    sharedCanonicalCall(ProtosObjectValue.rootObject());
+            if (binding == null || matchCall == null || equalityCall == null || rootCall == null) {
+                return null;
+            }
+            return new SharedLongMatchProof(
+                    binding.withoutOwners(), match.withoutOwners(), equal.withoutOwners(),
+                    matchCall, equalityCall, rootCall);
+        }
+
+        /* The frozenLongMatch obligations on the actual objects reached from {@code prelude}. */
+        @NonIdempotent
+        static boolean liveLongMatch(SharedLongMatchProof proof, ProtosPrelude prelude) {
+            ProtosObjectValue smallInteger =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.binding);
+            if (smallInteger == null) {
+                return false;
+            }
+            ProtosObjectValue root = ProtosObjectValue.rootObject();
+            ProtosObjectValue matchHome = proof.match.liveHomeOrNull(smallInteger);
+            if (matchHome != root) {
+                return false;
+            }
+            Object match = proof.match.readFrom(matchHome);
+            if (!prelude.isStandardObjectMatchForRuntime(match)) {
+                return false;
+            }
+            ProtosObjectValue equalityHome = proof.equality.liveHomeOrNull(smallInteger);
+            if (equalityHome == null) {
+                return false;
+            }
+            Object equality = proof.equality.readFrom(equalityHome);
+            return StandardKeySelectionNode.standard("==", 0L, equality, equalityHome, prelude)
+                    && liveCanonicalCall(proof.matchCall, match)
+                    && liveCanonicalCall(proof.equalityCall, equality)
+                    && liveCanonicalCall(proof.rootCall, root);
+        }
+
+        /*
+         * Installation only: the owner-free call chain of {@code receiver} when
+         * frozenCanonicalCall holds for it; null otherwise.
+         */
+        @TruffleBoundary
+        static ProtosValueLookup.StructuralSelection sharedCanonicalCall(Object receiver) {
+            if (!frozenCanonicalCall(receiver)) {
+                return null;
+            }
+            return ProtosValueLookup.selectStructural(receiver, "call").withoutOwners();
+        }
+
+        /*
+         * frozenCanonicalCall on an actual receiver: its call chain has the FROZEN installation
+         * Shapes and the actual owner selects the canonical Object.call.
+         */
+        static boolean liveCanonicalCall(ProtosValueLookup.StructuralSelection call, Object receiver) {
+            ProtosObjectValue home = call == null ? null : call.liveHomeOrNull(receiver);
+            return home != null
+                    && ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(
+                            call.readFrom(home), home);
         }
 
         @NonIdempotent
@@ -6555,7 +7810,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalAccessor.class, name = "subject")
     public static final class AdmitsDirectLongCaseOf {
         @Specialization(
-                guards = {"isLongSubject(subject, frame, bytecode)",
+                guards = {"isSingleContext()", "isLongSubject(subject, frame, bytecode)",
                         "closure != null", "closure == cachedClosure",
                         "cachedPrelude != null", "factory == cachedFactory", "standard"},
                 limit = "3", excludeForUncached = true)
@@ -6573,7 +7828,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization(
-                guards = {"isLongSubject(subject, frame, bytecode)",
+                guards = {"isSingleContext()", "isLongSubject(subject, frame, bytecode)",
                         "prelude == cachedPrelude", "factory == cachedFactory", "standard"},
                 limit = "3", excludeForUncached = true)
         public static boolean doAdmitted(
@@ -6586,6 +7841,189 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("frozenTable(cachedFactory, cachedPrelude, negatedKeys)") boolean standard) {
             evaluatedFactory.setObject(bytecode, frame, factory);
             return true;
+        }
+
+        /*
+         * Shared form for compatible Contexts: the owner-free facts of frozenTable are validated
+         * on the actual factory and on the actual objects reached from this invocation's
+         * Prelude. Nothing is invoked; the evaluated factory is staged exactly as above.
+         */
+        @Specialization(
+                guards = {"isLongSubject(subject, frame, bytecode)",
+                        "proof != null", "liveTable(proof, factory, prelude)"},
+                limit = "3", excludeForUncached = true)
+        public static boolean doShared(
+                boolean negatedKeys, LocalAccessor evaluatedFactory, LocalAccessor subject, ProtosObjectValue factory,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("sharedTable(factory, prelude, negatedKeys)") SharedTableProof proof) {
+            evaluatedFactory.setObject(bytecode, frame, factory);
+            return true;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        /**
+         * Owner-free facts of frozenTable: the Map factory proof, the long match proof, the
+         * FROZEN SmallInteger caseOf and hash chains with their canonical call chains and, for
+         * negated keys, the FROZEN SmallInteger and BigInteger negated chains with their
+         * canonical call chains and the FROZEN SmallInteger subtraction chain.
+         */
+        static final class SharedTableProof {
+            final MakeArray.SharedFactoryProof factory;
+            final AdmitsStandardLongMatch.SharedLongMatchProof match;
+            final ProtosValueLookup.StructuralSelection caseOf;
+            final ProtosValueLookup.StructuralSelection caseOfCall;
+            final ProtosValueLookup.StructuralSelection hash;
+            final ProtosValueLookup.StructuralSelection hashCall;
+            /* Present only for negated keys. */
+            final ProtosValueLookup.StructuralSelection bigIntegerBinding;
+            final ProtosValueLookup.StructuralSelection smallNegated;
+            final ProtosValueLookup.StructuralSelection smallNegatedCall;
+            final ProtosValueLookup.StructuralSelection bigNegated;
+            final ProtosValueLookup.StructuralSelection bigNegatedCall;
+            final ProtosValueLookup.StructuralSelection minus;
+
+            SharedTableProof(
+                    MakeArray.SharedFactoryProof factory,
+                    AdmitsStandardLongMatch.SharedLongMatchProof match,
+                    ProtosValueLookup.StructuralSelection caseOf,
+                    ProtosValueLookup.StructuralSelection caseOfCall,
+                    ProtosValueLookup.StructuralSelection hash,
+                    ProtosValueLookup.StructuralSelection hashCall,
+                    ProtosValueLookup.StructuralSelection bigIntegerBinding,
+                    ProtosValueLookup.StructuralSelection smallNegated,
+                    ProtosValueLookup.StructuralSelection smallNegatedCall,
+                    ProtosValueLookup.StructuralSelection bigNegated,
+                    ProtosValueLookup.StructuralSelection bigNegatedCall,
+                    ProtosValueLookup.StructuralSelection minus) {
+                this.factory = factory;
+                this.match = match;
+                this.caseOf = caseOf;
+                this.caseOfCall = caseOfCall;
+                this.hash = hash;
+                this.hashCall = hashCall;
+                this.bigIntegerBinding = bigIntegerBinding;
+                this.smallNegated = smallNegated;
+                this.smallNegatedCall = smallNegatedCall;
+                this.bigNegated = bigNegated;
+                this.bigNegatedCall = bigNegatedCall;
+                this.minus = minus;
+            }
+        }
+
+        /* Installation only: the owner-free facts when frozenTable holds; null otherwise. */
+        @TruffleBoundary
+        static SharedTableProof sharedTable(
+                ProtosObjectValue factory, ProtosPrelude prelude, boolean negatedKeys) {
+            if (!frozenTable(factory, prelude, negatedKeys)) {
+                return null;
+            }
+            MakeArray.SharedFactoryProof factoryProof = MakeArray.sharedFactoryProof(factory, prelude, true);
+            AdmitsStandardLongMatch.SharedLongMatchProof match =
+                    AdmitsStandardLongMatch.sharedLongMatch(prelude);
+            String small = StandardKeySelectionNode.SMALL_INTEGER_BINDING;
+            ProtosValueLookup.StructuralSelection caseOf =
+                    StandardKeySelectionNode.selectFromBinding(prelude, small, "caseOf");
+            ProtosValueLookup.StructuralSelection hash =
+                    StandardKeySelectionNode.selectFromBinding(prelude, small, "hash");
+            ProtosValueLookup.StructuralSelection caseOfCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(caseOf.read());
+            ProtosValueLookup.StructuralSelection hashCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(hash.read());
+            if (factoryProof == null || match == null || caseOfCall == null || hashCall == null) {
+                return null;
+            }
+            if (!negatedKeys) {
+                return new SharedTableProof(factoryProof, match,
+                        caseOf.withoutOwners(), caseOfCall, hash.withoutOwners(), hashCall,
+                        null, null, null, null, null, null);
+            }
+            // frozenNegation proved these selections present and FROZEN.
+            ProtosValueLookup.StructuralSelection bigBinding =
+                    ProtosNumericSelectionNode.selectBinding(prelude, "BigInteger");
+            ProtosValueLookup.StructuralSelection smallNegated =
+                    StandardKeySelectionNode.selectFromBinding(prelude, small, "negated");
+            ProtosValueLookup.StructuralSelection bigNegated =
+                    StandardKeySelectionNode.selectFromBinding(prelude, "BigInteger", "negated");
+            ProtosValueLookup.StructuralSelection minus =
+                    StandardKeySelectionNode.selectFromBinding(prelude, small, "-");
+            ProtosValueLookup.StructuralSelection smallNegatedCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(smallNegated.read());
+            ProtosValueLookup.StructuralSelection bigNegatedCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(bigNegated.read());
+            if (bigBinding == null || minus == null || !minus.allOwnersFrozen()
+                    || smallNegatedCall == null || bigNegatedCall == null) {
+                return null;
+            }
+            return new SharedTableProof(factoryProof, match,
+                    caseOf.withoutOwners(), caseOfCall, hash.withoutOwners(), hashCall,
+                    bigBinding.withoutOwners(), smallNegated.withoutOwners(), smallNegatedCall,
+                    bigNegated.withoutOwners(), bigNegatedCall, minus.withoutOwners());
+        }
+
+        /* The frozenTable obligations on the actual factory and the actual Prelude objects. */
+        @NonIdempotent
+        static boolean liveTable(
+                SharedTableProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            if (prelude == null
+                    || !MakeArray.liveStandardFactory(proof.factory, factory, prelude)
+                    || !AdmitsStandardLongMatch.liveLongMatch(proof.match, prelude)) {
+                return false;
+            }
+            ProtosObjectValue smallInteger =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.match.binding);
+            if (smallInteger == null) {
+                return false;
+            }
+            ProtosObjectValue caseOfHome = proof.caseOf.liveHomeOrNull(smallInteger);
+            ProtosObjectValue hashHome = proof.hash.liveHomeOrNull(smallInteger);
+            if (caseOfHome == null || hashHome == null) {
+                return false;
+            }
+            Object caseOf = proof.caseOf.readFrom(caseOfHome);
+            Object hash = proof.hash.readFrom(hashHome);
+            if (!ProtosStandardObjectProtocol.isCanonicalStandardCaseOfSelection(caseOf, caseOfHome)
+                    || !StandardKeySelectionNode.standard("hash", 0L, hash, hashHome, prelude)
+                    || !AdmitsStandardLongMatch.liveCanonicalCall(proof.hashCall, hash)
+                    || !AdmitsStandardLongMatch.liveCanonicalCall(proof.caseOfCall, caseOf)) {
+                return false;
+            }
+            return proof.smallNegated == null || liveNegation(proof, smallInteger, prelude);
+        }
+
+        /* The frozenNegation obligations on the actual SmallInteger and BigInteger prototypes. */
+        private static boolean liveNegation(
+                SharedTableProof proof, ProtosObjectValue smallInteger, ProtosPrelude prelude) {
+            ProtosObjectValue bigInteger =
+                    ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, proof.bigIntegerBinding);
+            if (bigInteger == null
+                    || !liveNegated(proof.smallNegated, proof.smallNegatedCall, smallInteger, prelude)
+                    || !liveNegated(proof.bigNegated, proof.bigNegatedCall, bigInteger, prelude)) {
+                return false;
+            }
+            ProtosObjectValue minusHome = proof.minus.liveHomeOrNull(smallInteger);
+            return minusHome != null
+                    && ProtosNumericSelectionNode.standard(
+                            "-", 0L, proof.minus.readFrom(minusHome), minusHome, prelude);
+        }
+
+        private static boolean liveNegated(
+                ProtosValueLookup.StructuralSelection negated,
+                ProtosValueLookup.StructuralSelection call,
+                ProtosObjectValue prototype,
+                ProtosPrelude prelude) {
+            ProtosObjectValue home = negated.liveHomeOrNull(prototype);
+            if (home == null) {
+                return false;
+            }
+            Object behavior = negated.readFrom(home);
+            return prelude.isStandardIntegerNegatedForRuntime(behavior)
+                    && AdmitsStandardLongMatch.liveCanonicalCall(call, behavior);
         }
 
         @Specialization
@@ -6659,7 +8097,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = LocalAccessor.class, name = "evaluatedFactory")
     public static final class AdmitsStandardCaseAny {
         @Specialization(
-                guards = {"closure != null", "closure == cachedClosure",
+                guards = {"isSingleContext()", "closure != null", "closure == cachedClosure",
                         "cachedPrelude != null", "value == cachedValue", "standard"},
                 limit = "3", excludeForUncached = true)
         public static boolean doCaptured(
@@ -6677,7 +8115,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization(
-                guards = {"prelude == cachedPrelude", "value == cachedValue", "standard"},
+                guards = {"isSingleContext()", "prelude == cachedPrelude", "value == cachedValue", "standard"},
                 limit = "3", excludeForUncached = true)
         public static boolean doAdmitted(
                 LocalAccessor rejectedValue, LocalAccessor evaluatedFactory,
@@ -6690,6 +8128,107 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("frozenAny(cachedValue, cachedPrelude)") boolean standard) {
             evaluatedFactory.clear(bytecode, frame);
             return true;
+        }
+
+        /*
+         * Shared form for compatible Contexts: the actual evaluated value must be certified as
+         * Any by this invocation's Prelude, and the owner-free facts of frozenAny are validated
+         * on it and on the actual owners its chains reach. The Any object is never cached.
+         */
+        @Specialization(
+                guards = {"proof != null", "liveAny(proof, value, prelude)"},
+                limit = "3", excludeForUncached = true)
+        public static boolean doShared(
+                LocalAccessor rejectedValue, LocalAccessor evaluatedFactory,
+                ProtosObjectValue value,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
+                @Cached("sharedAny(value, prelude)") SharedAnyProof proof) {
+            evaluatedFactory.clear(bytecode, frame);
+            return true;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        /**
+         * Owner-free facts of frozenAny: the FROZEN match chain owned by the value itself, the
+         * FROZEN hash and equality chains from it, and the FROZEN canonical call chains of the
+         * three selected behaviors.
+         */
+        static final class SharedAnyProof {
+            final ProtosValueLookup.StructuralSelection match;
+            final ProtosValueLookup.StructuralSelection hash;
+            final ProtosValueLookup.StructuralSelection equality;
+            final ProtosValueLookup.StructuralSelection matchCall;
+            final ProtosValueLookup.StructuralSelection hashCall;
+            final ProtosValueLookup.StructuralSelection equalityCall;
+
+            SharedAnyProof(
+                    ProtosValueLookup.StructuralSelection match,
+                    ProtosValueLookup.StructuralSelection hash,
+                    ProtosValueLookup.StructuralSelection equality,
+                    ProtosValueLookup.StructuralSelection matchCall,
+                    ProtosValueLookup.StructuralSelection hashCall,
+                    ProtosValueLookup.StructuralSelection equalityCall) {
+                this.match = match;
+                this.hash = hash;
+                this.equality = equality;
+                this.matchCall = matchCall;
+                this.hashCall = hashCall;
+                this.equalityCall = equalityCall;
+            }
+        }
+
+        /* Installation only: the owner-free facts when frozenAny holds; null otherwise. */
+        @TruffleBoundary
+        static SharedAnyProof sharedAny(ProtosObjectValue value, ProtosPrelude prelude) {
+            if (!frozenAny(value, prelude)) {
+                return null;
+            }
+            ProtosValueLookup.StructuralSelection match = ProtosValueLookup.selectStructural(value, "match");
+            ProtosValueLookup.StructuralSelection hash = ProtosValueLookup.selectStructural(value, "hash");
+            ProtosValueLookup.StructuralSelection equal = ProtosValueLookup.selectStructural(value, "==");
+            ProtosValueLookup.StructuralSelection matchCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(match.read());
+            ProtosValueLookup.StructuralSelection hashCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(hash.read());
+            ProtosValueLookup.StructuralSelection equalityCall =
+                    AdmitsStandardLongMatch.sharedCanonicalCall(equal.read());
+            if (matchCall == null || hashCall == null || equalityCall == null) {
+                return null;
+            }
+            return new SharedAnyProof(
+                    match.withoutOwners(), hash.withoutOwners(), equal.withoutOwners(),
+                    matchCall, hashCall, equalityCall);
+        }
+
+        /* The frozenAny obligations on the actual value and this invocation's Prelude. */
+        @NonIdempotent
+        static boolean liveAny(SharedAnyProof proof, ProtosObjectValue value, ProtosPrelude prelude) {
+            if (prelude == null || !prelude.isStandardAnyForRuntime(value)) {
+                return false;
+            }
+            if (proof.match.liveHomeOrNull(value) != value) {
+                return false;
+            }
+            Object match = proof.match.readFrom(value);
+            ProtosObjectValue hashHome = proof.hash.liveHomeOrNull(value);
+            ProtosObjectValue equalityHome = proof.equality.liveHomeOrNull(value);
+            if (hashHome == null || equalityHome != ProtosObjectValue.rootObject()
+                    || !prelude.isStandardAnyMatchForRuntime(match)) {
+                return false;
+            }
+            Object hash = proof.hash.readFrom(hashHome);
+            Object equality = proof.equality.readFrom(equalityHome);
+            return ProtosStandardHashSupport.isCanonicalStandardHashSelection(value, hash, hashHome, prelude)
+                    && prelude.isStandardObjectEqualsForRuntime(equality)
+                    && AdmitsStandardLongMatch.liveCanonicalCall(proof.matchCall, match)
+                    && AdmitsStandardLongMatch.liveCanonicalCall(proof.hashCall, hash)
+                    && AdmitsStandardLongMatch.liveCanonicalCall(proof.equalityCall, equality);
         }
 
         @Specialization
@@ -6771,6 +8310,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "subject.usesObjectStorageForRuntime()",
                     "subjectShape.check(subject)",
                     "selection != null",
@@ -6807,6 +8347,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isPrimitiveCarrier(subject)",
                     "subject.getClass() == subjectClass",
                     "prelude == cachedPrelude",
@@ -6837,6 +8378,112 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             state.setObject(bytecode, frame, new PreparedCaseOfCall(subject, cases, activation));
             return true;
+        }
+
+        /*
+         * Shared object form for compatible Contexts: the subject Shape (proving no own caseOf)
+         * and the owner-free inherited selection are cached; the actual owner is validated live
+         * and the actual selected behavior at it is classified.
+         */
+        @Specialization(
+                guards = {
+                    "subject.usesObjectStorageForRuntime()",
+                    "subjectShape.check(subject)",
+                    "selection != null",
+                    "home != null"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedObject(
+                LocalAccessor state,
+                ProtosObjectValue subject,
+                ProtosMapValue cases,
+                ProtosActivation activation,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Cached("subject.getShape()") Shape subjectShape,
+                @Cached("withoutOwners(selectInherited(subject, subjectShape))")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Bind("liveInheritedHomeOrNull(selection, subject)") ProtosObjectValue home) {
+            if (!ProtosStandardObjectProtocol.isCanonicalStandardCaseOfSelection(
+                    selection.readFrom(home), home)) {
+                return false;
+            }
+            state.setObject(bytecode, frame, new PreparedCaseOfCall(subject, cases, activation));
+            return true;
+        }
+
+        /*
+         * Shared primitive carrier form: the carrier class, the owner-free Prelude binding that
+         * delegates it (none for a Boolean, whose parent is the global Object) and the
+         * owner-free caseOf selection from that parent are cached. The actual parent is
+         * resolved from this invocation's Prelude and the actual owner is validated live.
+         */
+        @Specialization(
+                guards = {
+                    "isPrimitiveCarrier(subject)",
+                    "subject.getClass() == subjectClass",
+                    "selection != null",
+                    "home != null"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        public static boolean doSharedPrimitive(
+                LocalAccessor state,
+                Object subject,
+                ProtosMapValue cases,
+                ProtosActivation activation,
+                @Bind VirtualFrame frame,
+                @Bind BytecodeNode bytecode,
+                @Bind("preludeOf(frame)") ProtosPrelude prelude,
+                @Cached("subject.getClass()") Class<?> subjectClass,
+                @Cached("withoutOwners(carrierBinding(subject, prelude))")
+                        ProtosValueLookup.StructuralSelection binding,
+                @Cached("withoutOwners(selectFromCarrierParent(subject, prelude))")
+                        ProtosValueLookup.StructuralSelection selection,
+                @Bind("liveCarrierHomeOrNull(subjectClass, binding, selection, prelude)")
+                        ProtosObjectValue home) {
+            if (!ProtosStandardObjectProtocol.isCanonicalStandardCaseOfSelection(
+                    selection.readFrom(home), home)) {
+                return false;
+            }
+            state.setObject(bytecode, frame, new PreparedCaseOfCall(subject, cases, activation));
+            return true;
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue subject) {
+            return ReadMember.liveInheritedHomeOrNull(shared, subject);
+        }
+
+        /*
+         * boundParent on actual objects: a Boolean delegates to the global Object; an Integer or
+         * Float carrier to the prototype its actual Prelude binding currently selects (an
+         * absent binding never admits). Returns the actual caseOf owner, or null.
+         */
+        @NonIdempotent
+        static ProtosObjectValue liveCarrierHomeOrNull(
+                Class<?> subjectClass,
+                ProtosValueLookup.StructuralSelection binding,
+                ProtosValueLookup.StructuralSelection selection,
+                ProtosPrelude prelude) {
+            if (selection == null) {
+                return null;
+            }
+            ProtosObjectValue parent = subjectClass == Boolean.class
+                    ? ProtosObjectValue.rootObject()
+                    : ProtosNumericSelectionNode.liveBoundPrototypeOrNull(prelude, binding);
+            return parent == null ? null : selection.liveHomeOrNull(parent);
         }
 
         /*
@@ -7063,7 +8710,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 guards = {
                     "action == retained",
                     "isSourceFunction(retained)",
-                    "!retained.requiresContextLocalExecutionProjectionForRuntime()",
+                    "!retained.isPublishedWithoutPhysicalPlanForRuntime()",
                     "cachedShape.check(retained)"
                 },
                 limit = "2")
@@ -7097,7 +8744,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     && prepared.selectedCaptureCount() == count
                     && retained instanceof ProtosClosureValue closure
                     && isSourceFunction(closure)
-                    && !closure.requiresContextLocalExecutionProjectionForRuntime()
+                    && !closure.isPublishedWithoutPhysicalPlanForRuntime()
                     && ProtosFunctionCallDispatchers.hasCanonicalCallSelection(
                             closure, rootCallSelection());
         }
@@ -7922,6 +9569,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "selector == cachedSelector",
                     "prelude == cachedPrelude",
                     "selection != null",
@@ -7947,6 +9595,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "selector == cachedSelector",
                     "prelude == cachedPrelude",
                     "selection != null",
@@ -7972,6 +9621,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "selector == cachedSelector",
                     "prelude == cachedPrelude",
                     "selection != null",
@@ -7998,6 +9648,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         /* A Boolean or null key delegates directly to the fixed root Object. */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "isRootDelegated(receiver)",
                     "selector == cachedSelector",
                     "prelude == cachedPrelude",
@@ -8029,6 +9680,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
          */
         @Specialization(
                 guards = {
+                    "isSingleContext()",
                     "receiver.usesObjectStorageForRuntime()",
                     "selector == cachedSelector",
                     "prelude == cachedPrelude",
@@ -8054,6 +9706,137 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return frozen
                     ? frozenStandard
                     : standard(cachedSelector, receiver, selection, cachedPrelude);
+        }
+
+        /*
+         * PLAT084-C shared counterparts: the selector and owner-free structural facts are
+         * cached; the actual current prototype (from the actual Prelude, the global Object or the
+         * actual receiver's parent) is validated live, and the actual selected behavior at its
+         * actual owner is classified by the existing standard classification. A structural
+         * mismatch fails the guard; no Prelude, prototype, owner or classification is retained.
+         */
+        @Specialization(
+                guards = {"selector == cachedSelector", "home != null"},
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doLongShared(
+                String selector,
+                long receiver,
+                ProtosPrelude prelude,
+                @Cached("selector") String cachedSelector,
+                @Cached("withoutOwners(selectBinding(prelude, SMALL_INTEGER_BINDING))")
+                        ProtosValueLookup.StructuralSelection binding,
+                @Cached("withoutOwners(selectFromBinding(prelude, SMALL_INTEGER_BINDING, cachedSelector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
+                        ProtosObjectValue home) {
+            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+        }
+
+        @Specialization(
+                guards = {"selector == cachedSelector", "home != null"},
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doDoubleShared(
+                String selector,
+                double receiver,
+                ProtosPrelude prelude,
+                @Cached("selector") String cachedSelector,
+                @Cached("withoutOwners(selectBinding(prelude, FLOAT_BINDING))")
+                        ProtosValueLookup.StructuralSelection binding,
+                @Cached("withoutOwners(selectFromBinding(prelude, FLOAT_BINDING, cachedSelector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
+                        ProtosObjectValue home) {
+            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+        }
+
+        @Specialization(
+                guards = {"selector == cachedSelector", "home != null"},
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doStringShared(
+                String selector,
+                ProtosStringValue receiver,
+                ProtosPrelude prelude,
+                @Cached("selector") String cachedSelector,
+                @Cached("withoutOwners(selectBinding(prelude, STRING_BINDING))")
+                        ProtosValueLookup.StructuralSelection binding,
+                @Cached("withoutOwners(selectFromBinding(prelude, STRING_BINDING, cachedSelector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
+                        ProtosObjectValue home) {
+            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+        }
+
+        @Specialization(
+                guards = {"isRootDelegated(receiver)", "selector == cachedSelector", "home != null"},
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doRootDelegatedShared(
+                String selector,
+                Object receiver,
+                ProtosPrelude prelude,
+                @Cached("selector") String cachedSelector,
+                @Cached("withoutOwners(selectFromRoot(cachedSelector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("liveRootHomeOrNull(shared)")
+                        ProtosObjectValue home) {
+            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+        }
+
+        @Specialization(
+                guards = {
+                    "receiver.usesObjectStorageForRuntime()",
+                    "selector == cachedSelector",
+                    "receiverShape.check(receiver)",
+                    "home != null"
+                },
+                limit = "3",
+                excludeForUncached = true)
+        static boolean doObjectShared(
+                String selector,
+                ProtosObjectValue receiver,
+                ProtosPrelude prelude,
+                @Cached("selector") String cachedSelector,
+                @Cached("receiver.getShape()") Shape receiverShape,
+                @Cached("withoutOwners(selectInherited(receiver, cachedSelector))")
+                        ProtosValueLookup.StructuralSelection shared,
+                @Bind("liveInheritedHomeOrNull(shared, receiver)")
+                        ProtosObjectValue home) {
+            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+        }
+
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
+        }
+
+        @NonIdempotent
+        static ProtosObjectValue liveRootHomeOrNull(ProtosValueLookup.StructuralSelection shared) {
+            return ProtosNumericSelectionNode.liveHomeOrNull(shared, ProtosObjectValue.rootObject());
+        }
+
+        static ProtosObjectValue livePreludeHomeOrNull(
+                ProtosPrelude prelude,
+                ProtosValueLookup.StructuralSelection binding,
+                ProtosValueLookup.StructuralSelection shared) {
+            return ProtosNumericSelectionNode.livePreludeHomeOrNull(prelude, binding, shared);
+        }
+
+        static ProtosValueLookup.StructuralSelection selectBinding(
+                ProtosPrelude prelude, String name) {
+            return ProtosNumericSelectionNode.selectBinding(prelude, name);
+        }
+
+        static ProtosValueLookup.StructuralSelection withoutOwners(
+                ProtosValueLookup.StructuralSelection selection) {
+            return ReadMember.withoutOwners(selection);
+        }
+
+        static ProtosObjectValue liveInheritedHomeOrNull(
+                ProtosValueLookup.StructuralSelection shared, ProtosObjectValue receiver) {
+            return ReadMember.liveInheritedHomeOrNull(shared, receiver);
         }
 
         /*

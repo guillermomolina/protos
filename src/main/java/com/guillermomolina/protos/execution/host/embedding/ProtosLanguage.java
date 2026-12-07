@@ -19,19 +19,28 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.lexer.ProtosLexer;
 import com.guillermomolina.protos.parser.ParseError;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Option;
+import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.TruffleLanguage;
-import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.debug.DebuggerTags;
+import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.instrumentation.ProvidedTags;
 import com.oracle.truffle.api.instrumentation.StandardTags;
+import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.source.Source;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Function;
 import org.graalvm.options.OptionCategory;
 import org.graalvm.options.OptionDescriptors;
 import org.graalvm.options.OptionKey;
 import org.graalvm.options.OptionStability;
+import org.graalvm.options.OptionValues;
 
 /**
  * Truffle language identity and per-polyglot-context entry boundary for Protos.
@@ -54,6 +63,7 @@ import org.graalvm.options.OptionStability;
         name = "Protos",
         defaultMimeType = ProtosLanguage.MIME_TYPE,
         characterMimeTypes = ProtosLanguage.MIME_TYPE,
+        contextPolicy = TruffleLanguage.ContextPolicy.SHARED,
         internalResources = ProtosCoreResource.class)
 @Option.Group(ProtosLanguage.ID)
 public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext> {
@@ -129,12 +139,47 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
             help = "Explicitly grant external OS execution to the initial RootActor of this Context.")
     static final OptionKey<Boolean> ALLOW_EXECUTION = new OptionKey<>(false);
 
+    private static final LanguageReference<ProtosLanguage> REFERENCE =
+            LanguageReference.create(ProtosLanguage.class);
+
     private final ProtosSourceCompiler sourceCompiler = new ProtosSourceCompiler();
 
     /*
-     * Single-context assumption: Truffle invalidates compiled
-     * single-context paths when another Context is initialized for this
-     * language instance. Multi-context calls retain Context-local projection.
+     * PLAT084-C: executable code is owned by this language instance and shared by every
+     * compatible Context of its Engine. Semantic and platform state (Process, Actors, modules,
+     * resources, authority) stays in ProtosLanguageContext; none of the caches below retains a
+     * Context, activation, guest object or resource.
+     */
+
+    /** Import-source targets of multi-context mode, by exact source identity and phase. */
+    private final ConcurrentHashMap<SourceTargetKey, SourceTarget> importSourceTargets =
+            new ConcurrentHashMap<>();
+
+    /**
+     * Executable projections of inert Closure templates whose prepared plan is absent, foreign or
+     * of an inadmissible phase. Keys never retain a foreign physical plan or Engine.
+     */
+    private final ConcurrentHashMap<ExecutionPlanKey, ProtosClosureExecutionPlan>
+            sharedBytecodeExecutionPlans = new ConcurrentHashMap<>();
+
+    /** Builtin wrapper targets, keyed only by their executable kind. */
+    private final AtomicReferenceArray<RootCallTarget> builtinCallTargets =
+            new AtomicReferenceArray<>(ProtosBuiltinCallRootNode.Kind.values().length);
+
+    private volatile ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlan;
+    /** I158: lazy root of Task-free suspendible Actor initialization. */
+    private volatile ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlan;
+    private volatile ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlan;
+    private volatile ProtosTextReaderCPrimeExecution.Plan textReaderCPrimePlan;
+    private volatile ProtosBufferedByteReaderCPrimeExecution.Plan bufferedByteReaderCPrimePlan;
+    private volatile ProtosBufferedByteWriterCPrimeExecution.Plan bufferedByteWriterCPrimePlan;
+    private volatile ProtosIoReleaseCPrimeExecution.Plan ioReleaseCPrimePlan;
+
+    /*
+     * Single-context assumption: Truffle invalidates compiled single-context paths when another
+     * Context is initialized for this language instance. A shared explicit Engine may initialize
+     * multi-context mode before the first Context executes, so every multi-context
+     * specialization must be valid from the first execution.
      */
     @CompilationFinal private boolean singleContext = true;
 
@@ -147,6 +192,294 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     protected void initializeMultipleContexts() {
         super.initializeMultipleContexts();
         singleContext = false;
+    }
+
+    /** The language of {@code node}'s root, or of the entered Context when {@code node} is null. */
+    static ProtosLanguage get(Node node) {
+        return REFERENCE.get(node);
+    }
+
+    /**
+     * Contexts share this language instance only when every Protos option has the same effective
+     * value. The options are fixed for the life of a Context; equality is deliberately
+     * conservative.
+     */
+    @Override
+    protected boolean areOptionsCompatible(OptionValues firstOptions, OptionValues newOptions) {
+        return firstOptions.get(CORE_ROOT).equals(newOptions.get(CORE_ROOT))
+                && firstOptions.get(INSPECT).equals(newOptions.get(INSPECT))
+                && firstOptions.get(ALLOW_ENTROPY).equals(newOptions.get(ALLOW_ENTROPY))
+                && firstOptions.get(ALLOW_CLOCK).equals(newOptions.get(ALLOW_CLOCK))
+                && firstOptions.get(ALLOW_TIMING).equals(newOptions.get(ALLOW_TIMING))
+                && firstOptions.get(ALLOW_EXECUTION).equals(newOptions.get(ALLOW_EXECUTION));
+    }
+
+    /*
+     * Import-source identity: every Source property that distinguishes one admitted source from
+     * another except its characters, plus the standard Object publication phase, so
+     * prepublication code is never shared with a postpublication request.
+     */
+    private record SourceTargetKey(
+            String name,
+            String path,
+            java.net.URI uri,
+            String mimeType,
+            boolean internal,
+            boolean interactive,
+            boolean afterStandardPublication) {}
+
+    private record SourceTarget(String characters, CallTarget target) {}
+
+    /**
+     * Returns the language-owned target of an admitted internal import source, compiling it with
+     * {@code compile} on a miss or when the characters of the same identity changed. A target is
+     * published only after successful compilation; nothing of the supplying Context, resolver,
+     * frontend, activation or module instance is retained.
+     */
+    @TruffleBoundary
+    CallTarget cachedImportSourceTarget(Source source, Function<Source, CallTarget> compile) {
+        SourceTargetKey requested = sourceTargetKey(source, ProtosObjectValue.rootObject().isFrozen());
+        String characters = source.getCharacters().toString();
+        CallTarget[] lowered = new CallTarget[1];
+        // Atomic per identity: concurrent equal requests obtain one target, and a failed
+        // compilation propagates without replacing a previously successful entry. A target whose
+        // lowering observed the other publication phase is never recorded under this key.
+        SourceTarget entry =
+                importSourceTargets.compute(
+                        requested,
+                        (ignored, previous) -> {
+                            if (previous != null && previous.characters().equals(characters)) {
+                                return previous;
+                            }
+                            CallTarget target = compile.apply(source);
+                            if (loweredPhaseOrRequested(target, requested.afterStandardPublication())
+                                    != requested.afterStandardPublication()) {
+                                lowered[0] = target;
+                                return previous;
+                            }
+                            return new SourceTarget(characters, target);
+                        });
+        if (lowered[0] == null) {
+            return entry.target();
+        }
+        // Publication happened between the request and the lowering: the target is recorded
+        // under the phase its lowering actually observed.
+        // The published winner under that phase is returned, never a second candidate.
+        CallTarget target = lowered[0];
+        return importSourceTargets
+                .compute(
+                        sourceTargetKey(source, !requested.afterStandardPublication()),
+                        (ignored, previous) ->
+                                previous != null && previous.characters().equals(characters)
+                                        ? previous
+                                        : new SourceTarget(characters, target))
+                .target();
+    }
+
+    /*
+     * The identity of an admitted source. Its URI is an identity fact: a physical source carries
+     * its file URI, a virtual module source the URI of its canonical ModuleKey assigned at
+     * materialization, and any other admitted Source the URI it was given or the one Truffle
+     * derived for it.
+     */
+    private static SourceTargetKey sourceTargetKey(Source source, boolean afterPublication) {
+        return new SourceTargetKey(
+                source.getName(),
+                source.getPath(),
+                source.getURI(),
+                source.getMimeType(),
+                source.isInternal(),
+                source.isInteractive(),
+                afterPublication);
+    }
+
+    /* The publication phase recorded by the lowering of a canonical Bytecode target. */
+    private static boolean loweredPhaseOrRequested(CallTarget target, boolean requested) {
+        return target instanceof RootCallTarget root
+                        && root.getRootNode() instanceof ProtosBytecodeRootNode bytecode
+                ? bytecode.loweredAfterStandardPublication()
+                : requested;
+    }
+
+    int importSourceTargetCountForTesting() {
+        return importSourceTargets.size();
+    }
+
+    private record ExecutionPlanKey(
+            ProtosClosureExecutionPlan.Template template, boolean afterStandardPublication) {}
+
+    /**
+     * The effective executable of {@code template} in this language for the current standard
+     * Object publication phase, lowered on a miss through the single existing lowerer.
+     */
+    ProtosClosureExecutionPlan executionPlanForTemplate(
+            ProtosClosureExecutionPlan.Template template) {
+        Objects.requireNonNull(template, "template");
+        ExecutionPlanKey key =
+                new ExecutionPlanKey(template, ProtosObjectValue.rootObject().isFrozen());
+        ProtosClosureExecutionPlan existing = existingExecutionPlan(key);
+        if (existing != null) {
+            return existing;
+        }
+        return executionPlanForTemplateMiss(key);
+    }
+
+    /** TEST009-K: the host ConcurrentHashMap lookup is not part of partial evaluation. */
+    @TruffleBoundary
+    private ProtosClosureExecutionPlan existingExecutionPlan(ExecutionPlanKey key) {
+        return sharedBytecodeExecutionPlans.get(key);
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosClosureExecutionPlan executionPlanForTemplateMiss(
+            ExecutionPlanKey key) {
+        ProtosClosureExecutionPlan existing = sharedBytecodeExecutionPlans.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        ProtosClosureExecutionPlan lowered =
+                ProtosClosureExecutionPlan.lowerForLanguage(key.template(), this);
+        // The phase actually captured by the lowering is the plan's key; if publication happened
+        // between the request and the lowering, the plan is recorded under its real phase. A plan
+        // already published under that key wins and is never overwritten.
+        ProtosClosureExecutionPlan published =
+                sharedBytecodeExecutionPlans.putIfAbsent(
+                        new ExecutionPlanKey(key.template(), lowered.loweredAfterStandardPublication()),
+                        lowered);
+        return published != null ? published : lowered;
+    }
+
+    /**
+     * The effective executable of a prepared or template plan in this language: an already
+     * prepared plan owned by this language and admissible for the current publication phase is
+     * reused; any other plan is resolved through this language's executable cache by its inert
+     * template. The entered Context is never part of the decision.
+     */
+    ProtosClosureExecutionPlan effectiveExecutionPlan(ProtosClosureExecutionPlan plan) {
+        Objects.requireNonNull(plan, "plan");
+        if (plan.languageForRuntime() == this && plan.admissibleForCurrentStandardPublication()) {
+            return plan;
+        }
+        return executionPlanForTemplate(plan.templateForRuntime());
+    }
+
+    int projectedBytecodeExecutionPlanCountForTesting() {
+        return sharedBytecodeExecutionPlans.size();
+    }
+
+    /** The shared builtin wrapper target of {@code kind}; it consumes the invocation's body. */
+    RootCallTarget builtinCallTarget(ProtosBuiltinCallRootNode.Kind kind) {
+        RootCallTarget existing = builtinCallTargets.get(kind.ordinal());
+        if (existing != null) {
+            return existing;
+        }
+        return createBuiltinCallTargetOnCacheMiss(kind);
+    }
+
+    @TruffleBoundary
+    private synchronized RootCallTarget createBuiltinCallTargetOnCacheMiss(
+            ProtosBuiltinCallRootNode.Kind kind) {
+        RootCallTarget existing = builtinCallTargets.get(kind.ordinal());
+        if (existing == null) {
+            existing = new ProtosBuiltinCallRootNode(this, kind).getCallTarget();
+            builtinCallTargets.set(kind.ordinal(), existing);
+        }
+        return existing;
+    }
+
+    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
+        ProtosTaskCPrimeEntryExecution.Plan existing = taskCPrimeEntryPlan;
+        return existing != null ? existing : createTaskCPrimeEntryPlanOnCacheMiss();
+    }
+
+    /** Lazy language-owned plan construction; kept out of partial evaluation on cache miss. */
+    @TruffleBoundary
+    private synchronized ProtosTaskCPrimeEntryExecution.Plan createTaskCPrimeEntryPlanOnCacheMiss() {
+        if (taskCPrimeEntryPlan == null) {
+            taskCPrimeEntryPlan = ProtosTaskCPrimeEntryExecution.createPlan(this);
+        }
+        return taskCPrimeEntryPlan;
+    }
+
+    ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {
+        ProtosActorBootstrapCPrimeExecution.Plan existing = actorBootstrapCPrimePlan;
+        return existing != null ? existing : createActorBootstrapCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosActorBootstrapCPrimeExecution.Plan
+            createActorBootstrapCPrimePlanOnCacheMiss() {
+        if (actorBootstrapCPrimePlan == null) {
+            actorBootstrapCPrimePlan = ProtosActorBootstrapCPrimeExecution.createPlan(this);
+        }
+        return actorBootstrapCPrimePlan;
+    }
+
+    ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlanForRuntime() {
+        ProtosTextWriterCPrimeExecution.Plan existing = textWriterCPrimePlan;
+        return existing != null ? existing : createTextWriterCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosTextWriterCPrimeExecution.Plan createTextWriterCPrimePlanOnCacheMiss() {
+        if (textWriterCPrimePlan == null) {
+            textWriterCPrimePlan = ProtosTextWriterCPrimeExecution.createPlan(this);
+        }
+        return textWriterCPrimePlan;
+    }
+
+    ProtosTextReaderCPrimeExecution.Plan textReaderCPrimePlanForRuntime() {
+        ProtosTextReaderCPrimeExecution.Plan existing = textReaderCPrimePlan;
+        return existing != null ? existing : createTextReaderCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosTextReaderCPrimeExecution.Plan createTextReaderCPrimePlanOnCacheMiss() {
+        if (textReaderCPrimePlan == null) {
+            textReaderCPrimePlan = ProtosTextReaderCPrimeExecution.createPlan(this);
+        }
+        return textReaderCPrimePlan;
+    }
+
+    ProtosBufferedByteReaderCPrimeExecution.Plan bufferedByteReaderCPrimePlanForRuntime() {
+        ProtosBufferedByteReaderCPrimeExecution.Plan existing = bufferedByteReaderCPrimePlan;
+        return existing != null ? existing : createBufferedByteReaderCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosBufferedByteReaderCPrimeExecution.Plan
+            createBufferedByteReaderCPrimePlanOnCacheMiss() {
+        if (bufferedByteReaderCPrimePlan == null) {
+            bufferedByteReaderCPrimePlan = ProtosBufferedByteReaderCPrimeExecution.createPlan(this);
+        }
+        return bufferedByteReaderCPrimePlan;
+    }
+
+    ProtosBufferedByteWriterCPrimeExecution.Plan bufferedByteWriterCPrimePlanForRuntime() {
+        ProtosBufferedByteWriterCPrimeExecution.Plan existing = bufferedByteWriterCPrimePlan;
+        return existing != null ? existing : createBufferedByteWriterCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosBufferedByteWriterCPrimeExecution.Plan
+            createBufferedByteWriterCPrimePlanOnCacheMiss() {
+        if (bufferedByteWriterCPrimePlan == null) {
+            bufferedByteWriterCPrimePlan = ProtosBufferedByteWriterCPrimeExecution.createPlan(this);
+        }
+        return bufferedByteWriterCPrimePlan;
+    }
+
+    ProtosIoReleaseCPrimeExecution.Plan ioReleaseCPrimePlanForRuntime() {
+        ProtosIoReleaseCPrimeExecution.Plan existing = ioReleaseCPrimePlan;
+        return existing != null ? existing : createIoReleaseCPrimePlanOnCacheMiss();
+    }
+
+    @TruffleBoundary
+    private synchronized ProtosIoReleaseCPrimeExecution.Plan createIoReleaseCPrimePlanOnCacheMiss() {
+        if (ioReleaseCPrimePlan == null) {
+            ioReleaseCPrimePlan = ProtosIoReleaseCPrimeExecution.createPlan(this);
+        }
+        return ioReleaseCPrimePlan;
     }
 
     @Override

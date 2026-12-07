@@ -309,6 +309,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
             Source source,
             SourceSpan span,
             Object finalValue) {
+        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
         BytecodeRootNodes<ProtosBytecodeRootNode> roots =
                 ProtosBytecodeRootNodeGen.create(
                         language,
@@ -330,6 +331,7 @@ final class ProtosPerf006B2D3AOrdinaryObjectCallProtocolTest {
                             builder.endSource();
                         });
         ProtosBytecodeRootNode root = roots.getNode(0);
+        root.recordLoweredAfterStandardPublication(afterPublication);
         // The no-home proof lives on the physical root and is recorded by the
         // lowering; this hand-built `() => { null }` root has no `^`.
         root.recordReturnHomeProvenUnobservable(true);

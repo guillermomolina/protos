@@ -1036,6 +1036,53 @@ final class ProtosPerf044MatchingInlineTest {
                 (ProtosClosureValue) core.integerPrototype().readLocalSlot("%").orElseThrow());
     }
 
+    @Test
+    void oneNumericSelectionNodeAdmitsBothContextsAndRejectsChangedBehavior() throws Exception {
+        try (org.graalvm.polyglot.Engine engine = org.graalvm.polyglot.Engine.create();
+                org.graalvm.polyglot.Context first = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
+                        .engine(engine).build();
+                org.graalvm.polyglot.Context second = org.graalvm.polyglot.Context.newBuilder(ProtosLanguage.ID)
+                        .engine(engine).build()) {
+            Map<String, NumericAdmissionRoot> sites = new java.util.HashMap<>();
+            for (var context : List.of(first, second, first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
+                    for (String selector : List.of("+", "-", "*", "<", "%", "negated")) {
+                        NumericAdmissionRoot site = sites.computeIfAbsent(selector, ignored ->
+                                new NumericAdmissionRoot(ProtosLanguageContext.current().languageForTesting()));
+                        ProtosActivation caller = core.newModuleActivation();
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
+                        ProtosObjectValue custom = new ProtosObjectValue(core.smallIntegerPrototype());
+                        custom.createLocalSlot(selector,
+                                ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
+                        custom.freeze();
+                        ProtosPrelude changed = matchingPrelude(core, custom);
+                        assertEquals(Boolean.FALSE, site.getCallTarget().call(
+                                changed.newModuleActivation(), selector, 17L), selector);
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
+                    }
+                } finally {
+                    context.leave();
+                }
+            }
+        }
+    }
+
+    private static final class NumericAdmissionRoot extends com.oracle.truffle.api.nodes.RootNode {
+        @Child private ProtosNumericSelectionNode selection = ProtosNumericSelectionNodeGen.create();
+
+        NumericAdmissionRoot(ProtosLanguage language) {
+            super(language);
+        }
+
+        @Override
+        public Object execute(com.oracle.truffle.api.frame.VirtualFrame frame) {
+            return selection.execute(frame, (String) frame.getArguments()[1], frame.getArguments()[2]);
+        }
+    }
+
     /* Follow admission's false branch; ordinary instructions remain outside this interval. */
     private static List<Instruction> directRegion(ProtosBytecodeRootNode root) {
         List<Instruction> instructions = root.getBytecodeNode().getInstructionsAsList();

@@ -1,0 +1,1 @@
+- Reuse standard Any admission during structured caseOf recognition, producing its canonical true outcome internally while preserving ordinary invocation for custom matchers.

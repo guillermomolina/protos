@@ -24,6 +24,7 @@ import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
 import com.oracle.truffle.api.bytecode.OperationProxy;
+import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -62,6 +63,14 @@ import com.oracle.truffle.api.strings.TruffleString;
  * presence is checked per execution. Published Closure activations and PIC
  * misses take {@link #selectGeneric}, a selection over the same module
  * storage.
+ *
+ * <p>PLAT084-C: those identity caches retain the module context and store
+ * through their location, so they are confined to single-context mode.
+ * Shared executable roots use {@link #selectOwnShared} and {@link
+ * #selectCapturedShared}: the actual current module storage is selected
+ * before the right-hand side, and a fresh invocation-local location is
+ * returned and never cached, so a binding removed or frozen while the
+ * right-hand side runs still fails the assignment without re-resolution.
  */
 @GenerateUncached
 @GenerateInline(false)
@@ -77,6 +86,7 @@ abstract class ProtosExperimentalWriteGlobalNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "lexicalDepth == 0",
                 "context != null",
                 "context == cachedContext",
@@ -102,6 +112,7 @@ abstract class ProtosExperimentalWriteGlobalNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "lexicalDepth >= 1",
                 "closure != null",
                 "closure == cachedClosure",
@@ -124,7 +135,56 @@ abstract class ProtosExperimentalWriteGlobalNode extends Node {
         return location;
     }
 
-    @Specialization(replaces = {"selectOwnCached", "selectCapturedCached"})
+    @Specialization(excludeForUncached = true, guards = "lexicalDepth == 0")
+    static Object selectOwnShared(
+            VirtualFrame frame,
+            TruffleString name,
+            int lexicalDepth,
+            @Cached("internedKey(name)") String key,
+            @Exclusive @Cached DynamicObject.GetNode getNode) {
+        Object[] arguments = frame.getArguments();
+        return selectInStorageOrLexically(
+                ownModuleContextOrNull(arguments), key, getNode, arguments, name);
+    }
+
+    @Specialization(excludeForUncached = true, guards = "lexicalDepth >= 1")
+    static Object selectCapturedShared(
+            VirtualFrame frame,
+            TruffleString name,
+            int lexicalDepth,
+            @Cached("internedKey(name)") String key,
+            @Exclusive @Cached DynamicObject.GetNode getNode) {
+        Object[] arguments = frame.getArguments();
+        ProtosLexicalEnvironment module =
+                ProtosExperimentalReadGlobalNode.capturedModuleOrNull(arguments, lexicalDepth);
+        return selectInStorageOrLexically(
+                module == null ? null : module.materializedContextOrNullForRuntime(),
+                key, getNode, arguments, name);
+    }
+
+    private static Object selectInStorageOrLexically(
+            ProtosObjectValue context,
+            String key,
+            DynamicObject.GetNode getNode,
+            Object[] arguments,
+            TruffleString name) {
+        DynamicObject store =
+                context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
+        ProtosModuleBindingLocation location =
+                store == null
+                        ? null
+                        : ProtosModuleBindingLocation.presentInStorageOrNull(
+                                context, store, key, getNode);
+        if (location == null) {
+            return selectLexically(arguments, name);
+        }
+        return location;
+    }
+
+    @Specialization(
+            replaces = {
+                "selectOwnCached", "selectCapturedCached", "selectOwnShared", "selectCapturedShared"
+            })
     static Object selectGeneric(
             VirtualFrame frame, TruffleString name, int lexicalDepth) {
         return selectModuleBinding(frame.getArguments(), name, lexicalDepth);
@@ -132,6 +192,15 @@ abstract class ProtosExperimentalWriteGlobalNode extends Node {
 
     static ProtosObjectValue ownModuleContextOrNull(Object[] arguments) {
         return ProtosExperimentalReadGlobalNode.ownModuleContextOrNull(arguments);
+    }
+
+    @Idempotent
+    static boolean isSingleContext() {
+        return ProtosFunctionCallDispatchers.isSingleContext();
+    }
+
+    static String internedKey(TruffleString name) {
+        return ProtosExperimentalReadGlobalNode.internedKey(name);
     }
 
     static ProtosClosureValue compactClosureOrNull(Object[] arguments) {

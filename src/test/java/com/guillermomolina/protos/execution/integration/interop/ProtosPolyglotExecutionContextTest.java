@@ -213,6 +213,10 @@ class ProtosPolyglotExecutionContextTest {
         assertNotSame(first, second);
     }
 
+    /*
+     * PLAT084-C: the C-prime plans are language-owned. Each capture opens a Context with its own
+     * implicit Engine, so distinct Engines still hold distinct plans.
+     */
     @Test
     void cPrimePlansAreLazyContextLocalAndReusedWithinOneContext() {
         List<Object> first = captureCPrimePlansTwice();
