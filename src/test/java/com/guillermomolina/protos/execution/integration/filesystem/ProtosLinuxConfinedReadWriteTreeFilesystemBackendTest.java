@@ -684,6 +684,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         Files.writeString(root.resolve("dir/file"), "12345");
         Path outside = Files.writeString(temporary.resolve("referent"), "outside-bytes");
         boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        boolean dangling = tryCreateSymlink(root.resolve("dangling"), temporary.resolve("absent"));
         boolean haveFifo = mkfifo(root.resolve("fifo"));
         try (var backend = provision(root)) {
             Observed rootObserved = metadata(backend);
@@ -709,6 +710,15 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                         link.metadata().kind());
                 assertNull(link.metadata().size(), "the link referent is never observed");
             }
+            if (dangling) {
+                Observed link = metadata(backend, "dangling");
+                assertFalse(link.failed());
+                assertFalse(link.absent());
+                assertEquals(
+                        ProtosFilesystemTreeObservationFlow.EntryKind.LINK,
+                        link.metadata().kind());
+                assertNull(link.metadata().size());
+            }
             if (haveFifo) {
                 assertEquals(
                         ProtosFilesystemTreeObservationFlow.EntryKind.OTHER,
@@ -724,9 +734,18 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         Path outside = Files.createDirectories(temporary.resolve("outside"));
         Files.writeString(outside.resolve("secret"), "s");
         boolean linked = tryCreateSymlink(root.resolve("link"), outside);
+        boolean dangling = tryCreateSymlink(root.resolve("dangling"), temporary.resolve("absent"));
         try (var backend = provision(root)) {
-            assertTrue(metadata(backend, "dir", "missing").absent());
-            assertTrue(metadata(backend, "missing").absent());
+            for (String[] components :
+                    List.of(
+                            new String[] {"dir", "missing"},
+                            new String[] {"missing"},
+                            new String[] {"missing", "child"})) {
+                Observed absent = metadata(backend, components);
+                assertTrue(absent.absent());
+                assertFalse(absent.failed());
+                assertNull(absent.metadata());
+            }
             // ENOTDIR, ELOOP and invalid names are failures, never absence.
             Observed throughFile = metadata(backend, "file", "child");
             assertTrue(throughFile.failed());
@@ -736,8 +755,26 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                 assertTrue(throughLink.failed());
                 assertFalse(throughLink.absent());
             }
-            assertTrue(metadata(backend, "..").failed());
-            assertTrue(metadata(backend, "a/b").failed());
+            if (dangling) {
+                Observed throughDangling = metadata(backend, "dangling", "child");
+                assertTrue(throughDangling.failed());
+                assertFalse(throughDangling.absent());
+                assertNull(throughDangling.metadata());
+            }
+            for (String invalid : List.of("..", "a/b", "", ".", "a" + (char) 0 + "b")) {
+                Observed refused = metadata(backend, invalid);
+                assertTrue(refused.failed());
+                assertFalse(refused.absent());
+                assertNull(refused.metadata());
+            }
+        }
+        var revokedBackend = provision(root);
+        revokedBackend.close();
+        for (String name : List.of("file", "missing")) {
+            Observed revoked = metadata(revokedBackend, name);
+            assertTrue(revoked.failed());
+            assertFalse(revoked.absent());
+            assertNull(revoked.metadata());
         }
     }
 

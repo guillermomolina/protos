@@ -12,6 +12,7 @@ default = [
 ]
 failing = ["tests/failing/FailingTest.protos"]
 fixtures = ["tests/fixture/FixtureTest.protos"]
+strict-fixtures = ["tests/fixture/StrictObservationTest.protos"]
 timing = ["tests/timing/TimingTest.protos"]
 performance = ["tests/perf/MarkdownPerformance.protos"]
 unselected = ["tests/unselected/BrokenDeclaration.protos"]

@@ -805,25 +805,32 @@ provider of an otherwise admitted capability cannot guarantee a required
 contract, the operation fails with a fresh `IOError` before any effect; no
 weaker lexical, pathname or host-path fallback is used. A provider's ability
 is a property of its implementation and is never inferred from an incidental
-host flag. In this revision the kernel-confined read-write grant (§20.1)
-provides every guarantee, a host-provisioned captured Filesystem (§20.4)
-provides only the observation guarantees, and other providers provide none.
+host flag. The kernel-confined read-write grant (§20.1) continues to provide
+every guarantee, and host-provisioned captured Filesystems (§20.4) continue
+to provide their observation guarantees. A host-provisioned live read-only
+Filesystem may provide observation guarantees only when its implementation
+proves the same strict confined no-follow metadata and regular-file selection
+contracts, including concurrent namespace changes and exclusion of descendant
+mount crossings. Other providers gain no additional guarantees. A live
+read-only Filesystem gains no mutation authority.
 
 **Metadata.** `metadata(fs, path)` answers `null` only when the entry is proven
-absent at the exact final name. Otherwise it answers a fresh frozen ordinary
-object with exactly the slots `kind`, `size`, `modifiedEpochNanoseconds` and
-`accessedEpochNanoseconds`. `kind` is `"regular"`, `"directory"`, `"link"` or
-`"other"`, describing the entry itself: a final link is never followed. `size`
-is the nonnegative byte size of a regular file and `null` for every other
-kind. Each timestamp is the exact Integer `seconds * 1000000000 + nanoseconds`
+absent, including proven absence of a necessary ancestor. Otherwise it answers
+a fresh frozen ordinary object with exactly the slots `kind`, `size`,
+`modifiedEpochNanoseconds` and `accessedEpochNanoseconds`. `kind` is `"regular"`, `"directory"`, `"link"` or
+`"other"`, describing the entry itself: a final symbolic link is observed without
+following it, and a dangling final symbolic link is a link, not an absent
+entry. `size` is the nonnegative byte size of a regular file and `null` for
+every other kind. Each timestamp is the exact Integer `seconds * 1000000000 + nanoseconds`
 of the provider's native timestamp, which may be negative or exceed the range
 of a 64-bit integer, or `null` when the provider has none. An intermediate
-component that is not a directory, a link anywhere in the Path, a confinement
-or permission refusal, an invalid name, revocation and every other failure
-that does not prove absence fail the Future with `IOError`; they never answer
-`null`. An observation describes the entry selected at that moment; a later
-rename does not change what was observed, and no later operation may assume
-it selects the same entry.
+symbolic link or an existing non-directory intermediate component is an
+operational failure. Invalid paths, denied access, confinement refusal, mount
+crossing, revocation, unsupported observations and uncertain resolution fail
+the Future with `IOError`. None of these failures may be reinterpreted as
+absence or answer `null`. An observation describes the entry selected at that
+moment; a later rename does not change what was observed, and no later
+operation may assume it selects the same entry.
 
 `exists`, `isFile`, `isDirectory` and `isLink` answer canonical Booleans
 computed from one `metadata` observation and propagate its failures. A link

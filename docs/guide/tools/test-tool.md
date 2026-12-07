@@ -799,7 +799,7 @@ object:
 | `stdout` | always | the Case's private captured standard output stream |
 | `stderr` | always | the Case's private captured standard error stream |
 | `timing` | with `--allow-timing` | the monotonic Timing capability |
-| `filesystem` | with `--fixtures DIR` | a read-only Filesystem rooted at `DIR` |
+| `filesystem` | with `--fixtures DIR` | an independently owned live confined read-only Filesystem rooted at `DIR` |
 
 No other authority is ambient: there is no `process`, default Filesystem,
 Network, Clock, Entropy, Resolver or external execution capability, and the
@@ -824,13 +824,22 @@ tests: Array(
 tests.freeze()
 ```
 
-`--fixtures DIR` is resolved against the project root and must be a directory at
-or beneath it, reached without symlink aliases. The selection is retained as a
-path relative to the project root directory the Test Tool holds open, and each
-Case selects its own read-only view relative to that open directory without
-following links, so replacing `DIR` with a symlink after selection is rejected.
-Writes and traversal outside `DIR` are rejected. Fixture contents are read
-live; they are not snapshotted.
+The approved strict fixture target described here requires the pending production
+implementation; it is not an acceptance claim for the current backend.
+
+`--fixtures DIR` explicitly authorizes a live confined read-only Filesystem.
+The locator is resolved against the project root and must select a directory at
+or beneath it, reached without symlink aliases; `--fixtures .` selects the
+project root. The final component of a strict grant root cannot be a symbolic
+link. Each retained Case receives its
+own independently owned Filesystem capability, with live content rather than a
+captured snapshot. Whole-file reads, metadata, predicates, walk and glob obey
+their established contracts; all mutations remain forbidden. Unsupported strict
+fixture execution is rejected before the affected Case body.
+
+Listing and valid empty shards do not provision unused Case grants. Discovery
+and declaration signature validation receive no Case fixture authority.
+Fixture authority remains separate from package and module resolution.
 
 An empty selected group is a configuration error; a valid empty shard of a
 non-empty selection succeeds.

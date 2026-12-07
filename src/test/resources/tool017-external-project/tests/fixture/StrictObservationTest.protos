@@ -1,0 +1,204 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+
+p: (text) => { Paths.parse(text) }
+requireIoError: (body) => {
+    failure: Assertions.signals(IOError, body)
+    Assertions.require(failure.parent() === IOError)
+    null
+}
+
+// The host prepares nested/leaf.txt, file-link, outside-link and dangling-link.
+// Every Case obtains authority only from its supplied environment.
+tests: Array(
+    Test("strict whole-file text read", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.readAllText(fs, p("data.txt"), Encoding.UTF8).value() == "fixture-data\n")
+        file: fs.open(p("data.txt")).value()
+        for(selector in Array("position", "seek", "seekBy", "seekToEnd", "size", "truncate", "sync")) {
+            Assertions.require(!file.hasSlot(selector))
+        }
+        Assertions.require(file.hasSlot("read") && file.hasSlot("close"))
+        Assertions.require(file.slotNames().size() == 2)
+        Assertions.require(!file.hasSlot("write"))
+        file.close().value()
+    }),
+    Test("strict Core directory entries", (environment) => {
+        entries: environment.filesystem.entries(Path.relative()).value()
+        Assertions.require(entries.size() == 6)
+        seen: 0
+        for(entry in entries) {
+            Assertions.require(entry.slotNames().size() == 2)
+            if(entry.name == "data.txt" || entry.name == "guide.md") {
+                Assertions.require(entry.kind == "regular")
+                seen = seen + 1
+            } else {
+                if(entry.name == "nested") {
+                    Assertions.require(entry.kind == "directory")
+                    seen = seen + 1
+                } else {
+                    Assertions.require(entry.name == "outside-link" || entry.name == "dangling-link" || entry.name == "file-link")
+                    Assertions.require(entry.kind == "link")
+                    seen = seen + 1
+                }
+            }
+        }
+        Assertions.require(seen == 6)
+    }),
+    Test("strict regular-file metadata", (environment) => {
+        fs: environment.filesystem
+        metadata: Files.metadata(fs, p("data.txt")).value()
+        Assertions.require(metadata.slotNames().size() == 4)
+        for(slot in Array("kind", "size", "modifiedEpochNanoseconds", "accessedEpochNanoseconds")) {
+            Assertions.require(metadata.hasSlot(slot))
+        }
+        Assertions.require(metadata.kind == "regular" && metadata.size == 13)
+        Assertions.require(Integer.recognizes(metadata.modifiedEpochNanoseconds))
+        Assertions.require(Integer.recognizes(metadata.accessedEpochNanoseconds))
+        Assertions.require(metadata !== Files.metadata(fs, p("data.txt")).value())
+        Assertions.signals(Error, () => { metadata.kind = "directory" })
+    }),
+    Test("strict root metadata", (environment) => {
+        metadata: Files.metadata(environment.filesystem, Path.relative()).value()
+        Assertions.require(metadata.kind == "directory" && metadata.size === null)
+    }),
+    Test("strict proven absence", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.metadata(fs, p("missing.txt")).value() === null)
+        Assertions.require(Files.metadata(fs, p("missing/child.txt")).value() === null)
+    }),
+    Test("strict isFile", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.isFile(fs, p("data.txt")).value() === true)
+        Assertions.require(Files.isFile(fs, p("nested")).value() === false)
+        Assertions.require(Files.isFile(fs, p("outside-link")).value() === false)
+        Assertions.require(Files.isFile(fs, p("missing")).value() === false)
+    }),
+    Test("strict isDirectory", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.isDirectory(fs, Path.relative()).value() === true)
+        Assertions.require(Files.isDirectory(fs, p("nested")).value() === true)
+        Assertions.require(Files.isDirectory(fs, p("data.txt")).value() === false)
+        Assertions.require(Files.isDirectory(fs, p("outside-link")).value() === false)
+    }),
+    Test("strict exists", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.exists(fs, p("data.txt")).value() === true)
+        Assertions.require(Files.exists(fs, p("dangling-link")).value() === true)
+        Assertions.require(Files.exists(fs, p("missing/child")).value() === false)
+        requireIoError(() => { Files.exists(fs, p("outside-link/secret.txt")).value() })
+    }),
+    Test("strict isLink and dangling metadata", (environment) => {
+        fs: environment.filesystem
+        Assertions.require(Files.isLink(fs, p("outside-link")).value() === true)
+        Assertions.require(Files.isLink(fs, p("dangling-link")).value() === true)
+        Assertions.require(Files.isLink(fs, p("data.txt")).value() === false)
+        Assertions.require(Files.isLink(fs, p("missing")).value() === false)
+        metadata: Files.metadata(fs, p("dangling-link")).value()
+        Assertions.require(metadata.kind == "link" && metadata.size === null)
+    }),
+    Test("strict walk is root-first without link descent", (environment) => {
+        first: true
+        visits: 0
+        links: 0
+        nestedSeen: false
+        Files.walk(environment.filesystem, Path.relative(), (path, kind) => {
+            if(first) {
+                Assertions.require(path == Path.relative() && kind == "directory")
+                first = false
+            }
+            text: Paths.format(path)
+            if(text == "nested") { nestedSeen = true }
+            if(text == "nested/leaf.txt") { Assertions.require(nestedSeen) }
+            if(kind == "link") { links = links + 1 }
+            Assertions.require(
+                path == Path.relative() || text == "data.txt" || text == "guide.md" ||
+                text == "nested" || text == "nested/leaf.txt" || text == "file-link" ||
+                text == "outside-link" || text == "dangling-link"
+            )
+            visits = visits + 1
+            true
+        }).value()
+        Assertions.require(visits == 8 && links == 3)
+    }),
+    Test("strict glob exact regular-file matches", (environment) => {
+        fs: environment.filesystem
+        matches: Files.glob(fs, Path.relative(), "**/*.txt").value()
+        Assertions.require(matches.size() == 2)
+        data: false
+        leaf: false
+        for(path in matches) {
+            text: Paths.format(path)
+            Assertions.require(text == "data.txt" || text == "nested/leaf.txt")
+            Assertions.require(Files.isFile(fs, path).value())
+            if(text == "data.txt") { data = true }
+            if(text == "nested/leaf.txt") { leaf = true }
+        }
+        Assertions.require(data && leaf)
+        guide: Files.glob(fs, Path.relative(), "*.md").value()
+        Assertions.require(guide.size() == 1 && guide[0] == p("guide.md"))
+    }),
+    Test("strict fixture mutations are refused", (environment) => {
+        fs: environment.filesystem
+        before: Files.readAllText(fs, p("guide.md"), Encoding.UTF8).value()
+        requireIoError(() => { Files.writeAllText(fs, p("data.txt"), "changed", Encoding.UTF8).value() })
+        requireIoError(() => { Files.writeAllBytes(fs, p("guide.md"), Encoding.UTF8.encode("changed")).value() })
+        requireIoError(() => { Files.writeAllText(fs, p("write-text.txt"), "x", Encoding.UTF8).value() })
+        requireIoError(() => { Files.writeAllBytes(fs, p("write-bytes.bin"), Encoding.UTF8.encode("x")).value() })
+        requireIoError(() => { Files.writeNewText(fs, p("new-text.txt"), "x", Encoding.UTF8).value() })
+        requireIoError(() => { Files.writeNewBytes(fs, p("new-bytes.bin"), Encoding.UTF8.encode("x")).value() })
+        requireIoError(() => { Files.createDirectory(fs, p("made-dir")).value() })
+        requireIoError(() => { Files.createDirectories(fs, p("made-tree/child")).value() })
+        requireIoError(() => { fs.remove(p("data.txt")).value() })
+        requireIoError(() => { Files.removeTree(fs, p("nested")).value() })
+        requireIoError(() => { fs.replace(p("guide.md"), p("replacement.md")).value() })
+        requireIoError(() => { fs.open(p("create.txt"), create: true).value() })
+        requireIoError(() => { fs.open(p("create-new.txt"), createNew: true).value() })
+        requireIoError(() => { fs.open(p("data.txt"), create: true).value() })
+        requireIoError(() => { fs.open(p("data.txt"), createNew: true).value() })
+        requireIoError(() => { fs.open(p("data.txt"), write: true).value() })
+        requireIoError(() => { fs.open(p("data.txt"), read: false, write: true).value() })
+        requireIoError(() => { fs.open(p("data.txt"), write: true, truncate: true).value() })
+        file: fs.open(p("data.txt")).value()
+        requireIoError(() => { Files.setTimes(file, 0, 0).value() })
+        file.close().value()
+        requireIoError(() => { Files.copy(fs, p("data.txt"), fs, p("copy.txt")).value() })
+        requireIoError(() => { Files.copyTree(fs, p("nested"), fs, p("copy-tree")).value() })
+        for(name in Array("write-text.txt", "write-bytes.bin", "new-text.txt", "new-bytes.bin", "made-dir", "made-tree", "replacement.md", "create.txt", "create-new.txt", "copy.txt", "copy-tree")) {
+            Assertions.require(!Files.exists(fs, p(name)).value())
+        }
+        Assertions.require(Files.readAllText(fs, p("data.txt"), Encoding.UTF8).value() == "fixture-data\n")
+        Assertions.require(Files.readAllText(fs, p("guide.md"), Encoding.UTF8).value() == before)
+        Assertions.require(Files.readAllText(fs, p("nested/leaf.txt"), Encoding.UTF8).value() == "nested-data\n")
+    }),
+    Test("strict final links cannot select regular-file reads", (environment) => {
+        fs: environment.filesystem
+        requireIoError(() => { Files.readAllText(fs, p("file-link"), Encoding.UTF8).value() })
+        requireIoError(() => { Files.readAllText(fs, p("outside-link"), Encoding.UTF8).value() })
+        requireIoError(() => { Files.readAllBytes(fs, p("dangling-link")).value() })
+    }),
+    Test("strict intermediate resolution failures are not absence", (environment) => {
+        fs: environment.filesystem
+        for(text in Array("outside-link/secret.txt", "dangling-link/child", "data.txt/child")) {
+            requireIoError(() => { Files.metadata(fs, p(text)).value() })
+        }
+    })
+)
+tests.freeze()
