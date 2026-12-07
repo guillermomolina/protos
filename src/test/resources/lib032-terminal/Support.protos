@@ -205,12 +205,16 @@ abi: () => {
             answer
         }
         width: (scalar) => columnWidth(scalar)
-        ignoreEnvironment: () => {
-            record("useEnv", false)
-            record("useTioctl", true)
-            null
+        newterm: (output, input) => {
+            record("prescreen")
+            result: null
+            if(!state.nulls.containsKey("prescreen")) {
+                record("useEnv", false)
+                record("useTioctl", true)
+                result = handle("screen")
+            }
+            result
         }
-        newterm: (output, input) => handle("screen")
         cbreak: () => {
             record("cbreak")
             status("cbreak")

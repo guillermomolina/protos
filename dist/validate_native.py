@@ -950,7 +950,7 @@ def validate_native_terminal(
     print("NATIVE_DIST_TERMINAL_NO_NCURSES_DT_NEEDED_CHECK: PASS")
     run_ffm_case(
         "TERMINAL_SCREEN_DENIED",
-        [str(launcher), str(FFM_CASES / "terminal-screen-denied.protos")],
+        [str(launcher), str(FFM_CASES / "terminal/terminal-screen-denied.protos")],
         cwd=cwd,
         env=env,
         expected_stdout="TERMINAL-SCREEN-DENIED-PASS",
@@ -960,13 +960,13 @@ def validate_native_terminal(
         fail("the validation host provides no OS libncursesw.so.6 in "
              + ", ".join(terminal_screen_pty.NCURSESW_CANDIDATES))
     no_tty = terminal_screen_pty.run_without_terminal(
-        [str(launcher)], FFM_CASES / "terminal-screen-no-tty.protos",
+        [str(launcher)], FFM_CASES / "terminal/terminal-screen-no-tty.protos",
         "TERMINAL-SCREEN-NO-TTY-PASS", cwd, env)
     if not no_tty.ok:
         fail("TERMINAL_SCREEN_NO_TTY failed:\n" + no_tty.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_NO_TTY_CHECK: PASS")
     screen = terminal_screen_pty.run_screen(
-        [str(launcher)], FFM_CASES / "terminal-screen.protos", FFM_CASES, env)
+        [str(launcher)], FFM_CASES / "terminal/terminal-screen.protos", FFM_CASES / "terminal", env)
     if not screen.ok:
         fail("TERMINAL_SCREEN_PTY failed:\n" + screen.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_PTY_CHECK: PASS")

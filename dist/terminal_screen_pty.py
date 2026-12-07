@@ -29,7 +29,7 @@ input, output and error are independent pipes. Standard input carries the
 reopening acknowledgement, while diagnostics stay separate from physical
 terminal output. Standard streams never stand in for the terminal.
 
-The program (``protos/tests/foreign-provider/terminal-screen.protos``) prints
+The program (``protos/tests/foreign-provider/terminal/terminal-screen.protos``) prints
 ``STAGE <name>`` lines and waits for the harness's ``g`` key where required.
 Every presentation is bracketed by ``before <name>`` and ``after <name>``:
 the harness records the terminal-output offset on ``before`` and only then

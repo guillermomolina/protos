@@ -94,9 +94,10 @@ clockGettime: c("clock_gettime", FFI.i32, Array(FFI.i32, FFI.pointer(Timespec)))
 // int poll(struct pollfd *, nfds_t, int)
 pollNative: c("poll", FFI.i32, Array(FFI.pointer(Pollfd), FFI.u64, FFI.i32))
 
-// void use_env(bool); void use_tioctl(bool)
-useEnv: n("use_env", FFI.void, Array(cBool))
-useTioctl: n("use_tioctl", FFI.void, Array(cBool))
+// Configure the ncurses-managed prescreen before newterm consumes it.
+newPrescreen: n("new_prescr", maybeVoid, Array())
+useEnvSp: n("use_env_sp", FFI.void, Array(voidPointer, cBool))
+useTioctlSp: n("use_tioctl_sp", FFI.void, Array(voidPointer, cBool))
 // SCREEN *newterm(const char *, FILE *, FILE *)
 newtermNative: n("newterm", ownedScreen, Array(maybeVoid, voidPointer, voidPointer))
 cbreakNative: n("cbreak", FFI.i32, Array())
@@ -151,15 +152,19 @@ installLocale: (owned) => uselocale(FFI.addressOf(owned))
 restoreLocale: (previous) => uselocale(previous) !== null
 /// Native column width of one scalar under the installed locale (-1: unprintable).
 width: (scalar) => wcwidth(scalar)
-/// Ignore LINES/COLUMNS while keeping the physical window-size query, so
-/// terminfo database sizes never replace physical dimensions. Before newterm.
-ignoreEnvironment: () => {
-    useEnv(0)
-    useTioctl(1)
-    null
-}
 /// Initializes curses on the two owned controlling-terminal streams.
-newterm: (output, input) => newtermNative(null, FFI.addressOf(output), FFI.addressOf(input))
+/// Configure the actual prescreen so the geometry policy survives newterm
+/// and remains effective during subsequent native resize notifications.
+newterm: (output, input) => {
+    prescreen: newPrescreen()
+    result: null
+    if(prescreen !== null) {
+        useEnvSp(prescreen, 0)
+        useTioctlSp(prescreen, 1)
+        result = newtermNative(null, FFI.addressOf(output), FFI.addressOf(input))
+    }
+    result
+}
 cbreak: () => cbreakNative()
 noecho: () => noechoNative()
 endwin: () => endwinNative()

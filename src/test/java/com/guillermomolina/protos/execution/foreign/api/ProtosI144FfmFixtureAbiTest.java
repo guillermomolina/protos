@@ -2239,13 +2239,13 @@ class ProtosI144FfmFixtureAbiTest {
             // std:terminal/screen, and nothing else.
             assertEquals(
                     java.util.Set.of("B(B)", "S(S)", "F(F)", "I(P,B)", "I(S,S,S)", "I(P,P,I,S,P)",
-                            "B()", "V(B)"),
+                            "B()", "V(P,B)"),
                     narrow);
             // Every physical shape of the current std:terminal/screen declarations is registered.
             for (String shape :
                     List.of("P(P)", "P(P,P)", "P(I,P,P)", "P(P,P,P)", "P(I,I)", "P(I,I,I,I)",
                             "I(I,P)", "I(P,I,I)", "I(P,P,I)", "V(P,I)", "I(I)", "I(P,P)",
-                            "V(P)", "I(P,P,I,S,P)", "I(P,L,I)")) {
+                            "V(P)", "I(P,P,I,S,P)", "I(P,L,I)", "P()", "V(P,B)")) {
                 assertTrue(registered.contains(shape), shape);
             }
             // The color-pair setter of the first terminal draft is no longer registered.

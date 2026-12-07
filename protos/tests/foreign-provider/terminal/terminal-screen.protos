@@ -187,7 +187,15 @@ first: screen
         polls = polls + 1
     }
     check("resize event", resized !== null)
-    check("resize geometry", (resized.rows == 30) && (resized.columns == 100))
+    if((resized.rows != 30) || (resized.columns != 100)) {
+        CheckFailure {
+            label: "resize geometry"
+            rows: resized.rows
+            columns: resized.columns
+            expectedRows: 30
+            expectedColumns: 100
+        }.signal()
+    }
     check("resize event transfers", worker.request("echo", resized).value().rows == 30)
     size: screen.size()
     check("logical geometry follows", (size.rows == 30) && (size.columns == 100))

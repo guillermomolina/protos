@@ -558,7 +558,7 @@ class DistributionContentTest(unittest.TestCase):
 
 class TerminalScreenValidationTest(unittest.TestCase):
     def test_programs_and_markers_exist(self) -> None:
-        cases = validate_native.FFM_CASES
+        cases = validate_native.FFM_CASES / "terminal"
         for program, marker in (
                 ("terminal-screen.protos", validate_native.terminal_screen_pty.PASS_MARKER),
                 ("terminal-screen-denied.protos", "TERMINAL-SCREEN-DENIED-PASS"),

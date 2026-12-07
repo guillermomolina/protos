@@ -281,7 +281,6 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         if(locale === null) { failure("openControlling", "unsupported").signal() }
         clock = abi.newClock()
         poller = abi.newPoll(input)
-        abi.ignoreEnvironment()
         withLocale("openControlling", () => {
             // 2. curses on exactly those streams.
             native = abi.newterm(output, input)

@@ -78,6 +78,7 @@ tests: [
         names: Arrays.map(double.state.log, (entry) => entry[0])
         first: (name) => Arrays.findIndex(names, (candidate) => candidate == name)
         // LINES/COLUMNS are ignored while the physical size query stays enabled.
+        require(first("prescreen") < first("useEnv"))
         require(first("useEnv") < first("useTioctl"))
         require(first("useTioctl") < first("cbreak"))
         require(first("cbreak") < first("noecho"))
@@ -95,6 +96,8 @@ tests: [
         clean((state) => { state.terminal = false }, "noTerminal", Array("output", "input"), false)
         clean((state) => { state.nulls["locale"] = true }, "unsupported", Array("output", "input"), false)
         clean((state) => { state.installFails = true }, "unsupported",
+            Arrays.concat(Array("output", "input"), auxiliary), false)
+        clean((state) => { state.nulls["prescreen"] = true }, "unsupported",
             Arrays.concat(Array("output", "input"), auxiliary), false)
         clean((state) => { state.nulls["screen"] = true }, "unsupported",
             Arrays.concat(Array("output", "input"), auxiliary), false)

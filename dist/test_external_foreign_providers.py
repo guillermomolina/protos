@@ -733,7 +733,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     need the system libncursesw.so.6; without it they are UNSUPPORTED, never PASS.
     """
     plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
-                  "terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
+                  "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY"):
             runner.record(key, UNSUPPORTED,
@@ -754,11 +754,11 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
 
     plan.append(lambda: screen_case("LIB032_SCREEN_NO_TTY",
                   lambda: terminal_screen_pty.run_without_terminal(
-                      launcher, CASES / "terminal-screen-no-tty.protos",
+                      launcher, CASES / "terminal/terminal-screen-no-tty.protos",
                       "TERMINAL-SCREEN-NO-TTY-PASS", runner.work, runner.environment())))
     plan.append(lambda: screen_case("LIB032_SCREEN_PTY",
                   lambda: terminal_screen_pty.run_screen(
-                      launcher, CASES / "terminal-screen.protos", CASES, runner.environment())))
+                      launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment())))
 
 
 # Cases that need the two compiled C fixtures; without them none of these passes.
