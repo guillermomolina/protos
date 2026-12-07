@@ -139,8 +139,10 @@ bin/protos --allow-network --allow-resolver protos/examples/io/hostname-resoluti
 Give the flag exactly once before the file, expression or logical package
 entry. For `run` and `debug`, it may precede the subcommand or follow it before
 the entry; duplicates across those regions are errors. Forms with `=`, missing
-required entries, and uses with help, version, `test`, `lint`, `package`,
-`format` or `language-server` fail with status `2`. After an entry,
+required entries, and uses with help, version, `lint`, `package`, `format` or
+`language-server`, or before the `test` subcommand, fail with status `2`. After
+`test` the same spelling is the separate Test Tool option described in
+[Test Tool Case grants](#test-tool-case-grants-for-external-projects). After an entry,
 `--allow-resolver` is an ordinary application argument and grants nothing.
 Launcher flags before the entry do not appear in `process.args()`.
 
@@ -202,7 +204,9 @@ See [the process/authority guide](../11-process-io-filesystems-and-authority.md#
 RootActor module's bootstrap-local `network` binding. The default is absent.
 It does **not** grant a DNS `resolver`, `filesystem`, foreign/native access,
 authority to imported modules or child Actors, or permissions to bundled Tools.
-It is not a per-host or per-port restriction.
+It is not a per-host or per-port restriction. (After the `test` subcommand,
+`--allow-network` is instead the Test Tool option described in
+[Test Tool Case grants](#test-tool-case-grants-for-external-projects).)
 
 `--service=<binding>` opts into D225-B1 RootActor message-service bootstrap
 instead of one-shot evaluation. For a direct SOURCE file it selects an own
@@ -235,6 +239,36 @@ message turns. Service mode itself grants no authority. `Host.owning` owns its
 listener and Workers, not the RootActor service. No automatic graceful HTTP
 drain is promised on SIGINT, SIGTERM or OS-forced termination: a program must
 explicitly request `Host.shutdown("drain")` when graceful draining is required.
+
+### Test Tool Case grants for external projects
+
+After the `test` subcommand, `--allow-network` and `--allow-resolver` are not
+application permissions: they are independent, default-off, valueless options
+of the bundled Test Tool, interpreted by its own option parser and accepted
+only with an explicit `--project`, each at most once:
+
+```sh
+protos test --project . --allow-network
+protos test --project . --allow-resolver
+protos test --project . --allow-network --allow-resolver
+protos test --project . --allow-network --allow-timing --jobs 4
+```
+
+- They authorize only admitted external project Cases, which receive the
+  capabilities as `environment.network` and `environment.resolver`. The Test
+  Tool Process itself, test declarations, imported modules, listing and empty
+  shards receive nothing; without the option the slot is absent.
+- Network is ordinary host TCP authority, not a loopback sandbox, and does not
+  imply Resolver; numeric IP operations need no Resolver. Resolver does not
+  imply Network; its results follow the host name service and its caching.
+- Each Case keeps its fresh Process: its connections, listeners and Resolver
+  are retired with it, while physical host infrastructure may be shared.
+  Cancellation and Timing observation semantics are unchanged.
+- Without `--project`, duplicated or with an attached `=` value, they are Test
+  Tool option errors (exit `1`). Given before `test`, they remain application
+  permissions, which bundled Tools reject with usage status `2`.
+
+See [Network and Resolver grants](test-tool.md#network-and-resolver-grants).
 
 ### Filesystem authority (D248-B / I155 / I156)
 

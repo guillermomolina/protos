@@ -673,6 +673,10 @@ protos test --project . --case CASE_REF
 protos test --project . --jobs 8
 protos test --project . --shard-count 4 --shard-run 2
 protos test --project . --allow-timing
+protos test --project . --allow-network
+protos test --project . --allow-resolver
+protos test --project . --allow-network --allow-resolver
+protos test --project . --allow-network --allow-timing --jobs 4
 protos test --project . --fixtures tests/fixtures
 protos test --project . --show-output
 ```
@@ -799,11 +803,16 @@ object:
 | `stdout` | always | the Case's private captured standard output stream |
 | `stderr` | always | the Case's private captured standard error stream |
 | `timing` | with `--allow-timing` | the monotonic Timing capability |
+| `network` | with `--allow-network` | an ordinary host TCP Network capability |
+| `resolver` | with `--allow-resolver` | an ordinary host name Resolver capability |
 | `filesystem` | with `--fixtures DIR` | an independently owned live read-only Filesystem rooted at `DIR` |
 
 No other authority is ambient: there is no `process`, default Filesystem,
-Network, Clock, Entropy, Resolver or external execution capability, and the
-declaration itself never sees the environment.
+Clock, Entropy or external execution capability, Network and Resolver exist
+only when explicitly granted, and the declaration itself never sees the
+environment. An absent slot is really absent (`environment.hasSlot("network")`
+is `false`); it is not a slot bound to `null`, and it is different from passing
+an explicit `null` argument to a library operation.
 
 ```protos
 Test: import("std:test/test")
@@ -823,6 +832,75 @@ tests: Array(
 )
 tests.freeze()
 ```
+
+### Network and Resolver grants
+
+`--allow-network` and `--allow-resolver` are independent, default-off,
+valueless Test Tool options, each accepted at most once and only together with
+an explicit `--project`; they may appear before or after it. A spelling such as
+`--allow-network` consumed as the literal value of another option (for example
+`--project --allow-network`) is that value, never a grant. Attached forms
+(`--allow-network=...`) and duplicates are option errors. Given before the
+`test` subcommand they are ordinary application permissions, which are not
+available to bundled Tools.
+
+- They grant nothing to the Test Tool Process itself. Each admitted external
+  project Case receives its own capability as `environment.network` or
+  `environment.resolver`, published only after its declaration was
+  rematerialized and its signature validated. Discovery, listing
+  (`--list-cases`), valid empty shards and Cases that never reach execution
+  receive nothing.
+- They are independent: `--allow-network` implies no Resolver and
+  `--allow-resolver` implies no Network. Operations on numeric IP addresses,
+  such as the loopback `IpAddress(4, 2130706433)`, need no Resolver.
+- Network is ordinary host TCP authority, not a loopback-only sandbox: trusted
+  test code can reach any destination the host itself permits. Grant it only to
+  test code you trust.
+- Resolver lookups use the host name service; its caching remains subject to
+  the existing host contract, so do not assume any public DNS answer, ordering
+  or address-family set in a test.
+- Listen with `port: null` to obtain an automatically allocated port and read
+  it with `localPort()` while you retain the listener; this avoids fixed-port
+  conflicts between concurrently running Cases.
+- Cases keep their fresh Process isolation: connections, listeners and the
+  Resolver of one Case are retired with that Case's Process and never affect
+  another Case. Physical host infrastructure, such as the networking poller,
+  may be shared by the Cases of one invocation.
+- Existing cancellation and Timing observation semantics are unchanged: a
+  deadline observed with `--allow-timing` never cancels or aborts network work,
+  and the Test Tool never forcibly interrupts a running Case.
+
+```protos
+Test: import("std:test/test")
+Assertions: import("std:test/assertions")
+IpAddress: import("std:network/ip_addresses").IpAddress
+IpEndpoint: import("std:network/ip_endpoints").IpEndpoint
+
+loopback: IpAddress(4, 2130706433)
+
+tests: Array(
+    Test("echoes over loopback", (environment) => {
+        network: environment.network
+        listener: network.listenTcp(ipVersion: 4, address: loopback, port: null).value()
+        (() => {
+            accepting: listener.accept()
+            client: network.connectTcp(IpEndpoint(loopback, listener.localPort())).value()
+            server: accepting.value()
+            client.write(Encoding.UTF8.encode("ping")).value()
+            Assertions.require(Encoding.UTF8.decode(server.read(4).value()) != "")
+            server.close().value()
+            client.close().value()
+        }).ensure(() => { listener.close().value() })
+    }),
+    Test("resolves the local host", (environment) => {
+        addresses: environment.resolver.lookupAddresses("localhost").value()
+        Assertions.require(addresses.size() >= 1)
+    })
+)
+tests.freeze()
+```
+
+### Fixture directories
 
 `--fixtures DIR` explicitly authorizes an ordinary, live, read-only Filesystem
 over a controlled namespace. `DIR` is resolved relative to the project root (an

@@ -29,6 +29,8 @@ declarationAuthorities: Array(
     context.hasSlot("resolver"),
     context.hasSlot("environment"),
     context.hasSlot("caseStdout"),
+    context.hasSlot("caseNetwork"),
+    context.hasSlot("caseResolver"),
     context.hasSlot("Declaration"),
     context.hasSlot("Discovery")
 )
@@ -59,12 +61,17 @@ tests: Array(
         Assertions.require(environment.hasSlot("stderr"))
         Assertions.require(environment.hasSlot("timing") == false)
         Assertions.require(environment.hasSlot("filesystem") == false)
+        Assertions.require(environment.hasSlot("network") == false)
+        Assertions.require(environment.hasSlot("resolver") == false)
     }),
     Test("body has no implicit capabilities", () => {
         Assertions.require(lookupFails(() => { process.args() }))
         Assertions.require(lookupFails(() => { filesystem }))
         Assertions.require(lookupFails(() => { timing }))
         Assertions.require(lookupFails(() => { network }))
+        Assertions.require(lookupFails(() => { resolver }))
+        Assertions.require(lookupFails(() => { caseNetwork }))
+        Assertions.require(lookupFails(() => { caseResolver }))
     })
 )
 tests.freeze()

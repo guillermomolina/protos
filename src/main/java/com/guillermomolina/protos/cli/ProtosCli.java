@@ -409,9 +409,10 @@ public final class ProtosCli {
                             || grantedFilesystemRoot != null
                             || requestedService != null
                             || Arrays.stream(args).anyMatch(
-                                    value -> value.equals("--allow-network")
-                                            || value.equals("--allow-resolver")
-                                            || value.startsWith("--allow-resolver=")
+                                    value -> (!testToolCommand
+                                                    && (value.equals("--allow-network")
+                                                            || value.equals("--allow-resolver")
+                                                            || value.startsWith("--allow-resolver=")))
                                             || value.equals("--allow-entropy")
                                             || value.equals("--allow-clock")
                                             || (!testToolCommand
@@ -1633,12 +1634,14 @@ public final class ProtosCli {
             TestToolInvocationResources resources,
             PrintStream err)
             throws IOException {
-        if (supplied.size() != 3
+        if (supplied.size() != 5
                 || !(supplied.get(0) instanceof ProtosStringValue projectLocator)
                 || projectLocator.value().isEmpty()
                 || !(supplied.get(1) instanceof ProtosStringValue
                         || supplied.get(1) == ProtosNullValue.INSTANCE)
-                || !(supplied.get(2) instanceof Boolean allowTiming)) {
+                || !(supplied.get(2) instanceof Boolean allowTiming)
+                || !(supplied.get(3) instanceof Boolean allowNetwork)
+                || !(supplied.get(4) instanceof Boolean allowResolver)) {
             throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
         }
         String fixturesLocator =
@@ -1701,8 +1704,14 @@ public final class ProtosCli {
                         ProtosTestToolAsyncExecutionScope.openProject(
                                 session.runtimeHost,
                                 core,
+                                // Grants stay immutable authorization data here; live Network
+                                // and Resolver capabilities exist only per admitted Case.
                                 new ProtosTestLogicalCaseExecutionFacility.ProjectExecution(
-                                        sources, fixture, allowTiming)));
+                                        sources,
+                                        fixture,
+                                        allowTiming,
+                                        allowNetwork,
+                                        allowResolver)));
         Object logicalCaseExecution = executionScope.projectLogicalCaseExecution();
 
         // The CorpusId is derived by the Test Tool from the validated PackageId and supplied once
@@ -2935,7 +2944,7 @@ public final class ProtosCli {
                         + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
-                        + "  protos test --project <dir> [--group <name>] [--allow-timing] [--fixtures <dir>] [--show-output] [args...]\n"
+                        + "  protos test --project <dir> [--group <name>] [--allow-timing] [--allow-network] [--allow-resolver] [--fixtures <dir>] [--show-output] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
                         + "  protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution]\n"
@@ -3033,6 +3042,11 @@ public final class ProtosCli {
                         + "-e, REPL, run or debug application entry, including SOURCE and MODULE "
                         + "services. It is unavailable to Tools, help and version. After the "
                         + "entry it is an ordinary process.args() element.\n"
+                        + "After 'test --project <dir>', --allow-network and --allow-resolver "
+                        + "are independent default-off Test Tool options, each given at most "
+                        + "once: they grant nothing to the Test Tool Process and authorize only "
+                        + "admitted external project Cases, which receive the capabilities as "
+                        + "environment.network and environment.resolver.\n"
                         + "Interactive REPL: arrow-key editing/history; Ctrl-D exits.");
     }
 

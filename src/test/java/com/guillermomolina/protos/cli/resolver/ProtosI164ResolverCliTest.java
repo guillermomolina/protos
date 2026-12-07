@@ -164,7 +164,12 @@ final class ProtosI164ResolverCliTest {
         for (String tool : List.of("test", "lint", "package", "format", "language-server")) {
             for (String option : List.of("--allow-resolver", "--allow-resolver=true")) {
                 assertEquals(2, run(option, tool).code(), option + " " + tool);
-                assertEquals(2, run(tool, option).code(), tool + " " + option);
+                // After the test subcommand the spelling belongs to the Test Tool option
+                // parser, which rejects it outside explicit project mode (exit 1).
+                assertEquals(
+                        tool.equals("test") ? 1 : 2,
+                        run(tool, option).code(),
+                        tool + " " + option);
             }
         }
         assertTrue(run("--help").stdout().contains("--allow-resolver"));

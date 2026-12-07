@@ -583,6 +583,11 @@ Filesystem authority or by source/package loading authority.
 contract; `NETWORK.md` owns their networking semantics while the concurrency
 specifications own boundary behavior.
 
+The standalone CLI `--allow-network` application permission grants this slot
+only to the initial application RootActor module and is unavailable to bundled
+Tools. The external-project Test Tool Case grant below is a distinct Tool
+option, not this application permission.
+
 ### Root resolver capability provisioning (D223-A1)
 
 D223-A1 keeps name-resolution authority separate from Process, Filesystem and
@@ -620,6 +625,41 @@ provisioning host. Its host resources are retired when it is closed or when the
 host that provisioned it is closed; Process termination makes it unusable and
 no guest callback runs afterwards. A Resolver has no Actor- or P-transfer
 contract (`NETWORK.md` §§11, 14.9).
+
+### External-project Test Tool Case Network and Resolver grants (D282-B1)
+
+The bundled Test Tool exposes a narrowly scoped exception for external project
+Cases. It is a Test Tool option surface, not an application permission, and it
+does not redefine either capability or the application permission syntax and
+error classification above:
+
+- After the `test` subcommand, `--allow-network` and `--allow-resolver` are
+  independent, valueless, default-off Test Tool options interpreted by the Test
+  Tool's own option parser. Each is accepted at most once and only together
+  with an explicit `--project`. Without `--project`, duplicated, or with an
+  attached `=` form, they are Test Tool option errors, never a repository-mode
+  execution. A token consumed as the literal value of another selected option
+  is that value, never a grant. Before the `test` subcommand the same spellings
+  remain application permissions, which are unavailable to bundled Tools.
+- Neither option grants any authority to the Test Tool Process, test
+  declaration evaluation, declaration rematerialization, signature validation,
+  imported modules or Actors created by a Case. Neither implies the other.
+- Each Case admitted for execution receives its own authentic `Network` and/or
+  `Resolver` capability only as the `network` and/or `resolver` slot of the
+  ordinary frozen environment passed to the selected Test, after its
+  declaration was rematerialized and its complete signature validated. Without
+  the corresponding option the slot is absent, not bound to `null`. Host-private
+  preparation may precede declaration evaluation where Process construction
+  requires it, but performs no connect, listen or lookup and is never
+  guest-visible.
+- No grant is provisioned for listing, a valid empty shard, or a Case that
+  never reaches execution admission.
+- The granted capabilities are bound to that Case's fresh Process incarnation:
+  its termination retires them and the resources they acquired under the
+  existing Process termination and host custody rules of this document and
+  `NETWORK.md`. The provisioning host and its shared host infrastructure
+  outlive individual Cases. Cancellation, Timing observation and resource
+  semantics are unchanged.
 
 ### Root entropy capability provisioning (D243-C)
 

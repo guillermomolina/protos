@@ -82,7 +82,8 @@ final class ProtosTestToolProjectArchitectureTest {
         assertTrue(validation > 0);
         for (String authority :
                 new String[] {"\"caseStdout\"", "\"caseStderr\"", "\"caseTiming\"",
-                    "\"caseFilesystem\"", ".provision()"}) {
+                    "\"caseFilesystem\"", "\"caseNetwork\"", "\"caseResolver\"",
+                    ".provision()"}) {
             assertTrue(common.indexOf(authority) > validation, authority);
         }
 
@@ -99,6 +100,67 @@ final class ProtosTestToolProjectArchitectureTest {
         // The official repository CaseAuthority path is unchanged.
         assertTrue(bridge.contains("installProjectTreeFilesystem("));
         assertTrue(bridge.contains("!projectTreeBackend.secureConfinementAvailable()"));
+    }
+
+    @Test
+    void networkAndResolverGrantsReuseTheExistingAttemptAndHostBoundaries() throws Exception {
+        String bridge = read(CASES.resolve("ProtosTestLogicalCaseAttemptBridge.java"));
+        String common = between(bridge, "private Result executeWithinProcess(", "private static ProtosFilesystemValue readOnlyFilesystem(");
+
+        // Each grant is obtained once per attempt from the existing RuntimeHost operations,
+        // before the one hosted Process exists, and bound through the existing constructor.
+        assertEquals(1, occurrences(bridge, "runtimeHost.provisionHostNetwork(prelude)"));
+        assertEquals(1, occurrences(bridge, "runtimeHost.provisionHostResolver(prelude)"));
+        assertEquals(1, occurrences(bridge, "runtimeHost.provisionHostTiming(prelude)"));
+        int hosting = common.indexOf("runtimeHost.hostProcess(");
+        assertTrue(common.indexOf("runtimeHost.provisionHostNetwork(prelude)") < hosting);
+        assertTrue(common.indexOf("runtimeHost.provisionHostResolver(prelude)") < hosting);
+        assertEquals(1, occurrences(bridge, "new ProtosProcessRuntime("));
+
+        // Publication only after successful declaration and signature selection, and only into
+        // the private selection activation; the declaration activation receives nothing.
+        int validation = common.indexOf("selectionSource(helper)");
+        assertTrue(common.indexOf("createLocalSlot(\"caseNetwork\", network)") > validation);
+        assertTrue(common.indexOf("createLocalSlot(\"caseResolver\", resolverCapability)") > validation);
+        assertFalse(common.contains("module.createLocalSlot(\"network\""));
+        assertFalse(common.contains("module.createLocalSlot(\"resolver\""));
+
+        // The environment stays ordinary Protos composition, frozen and passed to selected().
+        String environment = between(bridge, "private static Source environmentInvocationSource(", "private static Source invocationSource(");
+        assertTrue(environment.contains("network: caseNetwork"));
+        assertTrue(environment.contains("resolver: caseResolver"));
+        assertTrue(environment.contains("environment.freeze()"));
+        assertTrue(environment.contains("selected(environment)"));
+        assertFalse(bridge.contains("createLocalSlot(\"environment\""));
+
+        // An individual attempt never closes the shared host or its networking plane, and
+        // performs no network operation itself.
+        assertFalse(bridge.contains("runtimeHost.close("));
+        assertFalse(bridge.contains("ProtosNioNetworkHost"));
+        assertFalse(bridge.contains("ProtosNioHostIoPoller"));
+        assertFalse(bridge.contains("listenTcp") || bridge.contains("connectTcp"));
+        assertFalse(bridge.contains("lookupAddresses"));
+        // Existing termination path, with terminal disposition only for a hosted Context.
+        assertEquals(1, occurrences(bridge, "process.requestTerminationForRuntime();"));
+        assertEquals(1, occurrences(bridge, "processContext.awaitTerminalDispositionForRuntime();"));
+
+        // Authorization is immutable data until admission: neither the facility nor the lazy
+        // project acquisition provisions a live capability.
+        String facility = read(CASES.resolve("ProtosTestLogicalCaseExecutionFacility.java"));
+        assertTrue(facility.contains("boolean timing,\n            boolean network,\n            boolean resolver)"));
+        assertFalse(facility.contains("provisionHost"));
+        String cli = read(MAIN_JAVA.resolve("cli/ProtosCli.java"));
+        String acquisition = between(cli, "private ProtosObjectValue acquireProjectTestTool(", "private static ProtosObjectValue projectBindings(");
+        assertFalse(acquisition.contains("provisionHost"));
+        assertTrue(acquisition.contains("supplied.size() != 5"));
+        assertFalse(acquisition.contains("networkAuthorized") || acquisition.contains("resolverAuthorized"));
+
+        // Option interpretation stays in the one Protos parser; one project acquisition call.
+        String options = read(Path.of("protos", "tools", "test", "Options.protos"));
+        assertTrue(options.contains("key: \"allowNetwork\""));
+        assertTrue(options.contains("key: \"allowResolver\""));
+        String main = read(Path.of("protos", "tools", "test", "Main.protos"));
+        assertEquals(1, occurrences(main, "projectTestAcquisition("));
     }
 
     @Test

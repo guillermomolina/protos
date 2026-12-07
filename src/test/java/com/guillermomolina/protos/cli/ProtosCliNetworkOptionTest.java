@@ -158,7 +158,11 @@ final class ProtosCliNetworkOptionTest {
     void networkOptionsCannotAuthorizeBundledTools() {
         assertEquals(2, run("--allow-network", "package").code());
         assertEquals(2, run("package", "--allow-network").code());
-        assertEquals(2, run("test", "--allow-network").code());
+        // After the test subcommand it is a Test Tool option, rejected outside --project.
+        assertEquals(1, run("test", "--allow-network").code());
+        assertEquals(1, run("test", "--allow-network=yes").code());
+        assertEquals(2, run("--allow-network", "test").code());
+        assertEquals(2, run("--allow-network", "test", "--project", ".").code());
         assertEquals(2, run("format", "--allow-network").code());
         assertEquals(2, run("lint", "--allow-network").code());
         assertEquals(2, run("language-server", "--allow-network").code());

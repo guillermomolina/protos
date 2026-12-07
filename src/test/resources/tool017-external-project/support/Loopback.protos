@@ -1,0 +1,105 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Imported helper for the explicit Network and Resolver Case grants. It never
+// receives authority itself: every operation uses the capability its caller
+// passes explicitly. Only the numeric IPv4 loopback address and automatically
+// allocated listener ports are used; no fixed port and no public name.
+Assertions: import("std:test/assertions")
+IpAddress: import("std:network/ip_addresses").IpAddress
+IpEndpoint: import("std:network/ip_endpoints").IpEndpoint
+
+loopback: IpAddress(4, 2130706433)
+
+observed: Array(
+    context.hasSlot("network"),
+    context.hasSlot("resolver"),
+    context.hasSlot("caseNetwork"),
+    context.hasSlot("caseResolver")
+)
+
+ambientAuthority: () => {
+    present: false
+    for(value in observed) {
+        if(value) { present = true }
+    }
+    present
+}
+
+// Listener on the numeric loopback address with an automatically allocated
+// port, retained by the caller.
+listen: (network) => {
+    network.listenTcp(ipVersion: 4, address: loopback, port: null).value()
+}
+
+readExactly: (connection, size) => {
+    received: Encoding.Latin1.encode("")
+    while(received.size() < size) {
+        chunk: connection.read(size - received.size()).value()
+        Assertions.require(chunk !== null)
+        for(octet in chunk) { received.add(octet) }
+    }
+    received
+}
+
+// One deterministic echo exchange over a real loopback TCP connection; every
+// acquired resource is closed before it answers.
+exchange: (network, text) => {
+    answer: null
+    listener: listen(network)
+    (() => {
+        port: listener.localPort()
+        Assertions.require(port > 0)
+        accepting: listener.accept()
+        connection: network.connectTcp(IpEndpoint(loopback, port)).value()
+        (() => {
+            peer: accepting.value()
+            (() => {
+                payload: Encoding.UTF8.encode(text)
+                Assertions.require(connection.write(payload).value() === connection)
+                echoed: readExactly(peer, payload.size())
+                Assertions.require(peer.write(echoed).value() === peer)
+                answer = Encoding.UTF8.decode(readExactly(connection, payload.size()))
+            }).ensure(() => { peer.close().value() })
+        }).ensure(() => { connection.close().value() })
+    }).ensure(() => { listener.close().value() })
+    answer
+}
+
+// Resolves the host-controlled local name without assuming result order or a
+// fixed address family set.
+resolvesLocal: (resolver) => {
+    addresses: resolver.lookupAddresses("localhost").value()
+    valid: (addresses.size() >= 1) && (addresses.size() <= 64)
+    for(address in addresses) {
+        if(IpAddress.recognizes(address) == false) { valid = false }
+    }
+    valid
+}
+
+fails: (future) => {
+    failed: false
+    Error.handle(
+        () => {
+            future.value()
+            null
+        },
+        (error) => {
+            failed = true
+            null
+        }
+    )
+    failed
+}

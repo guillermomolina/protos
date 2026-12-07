@@ -19,9 +19,11 @@ package com.guillermomolina.protos.execution;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosArrayValue;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.ProtosNetworkCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
+import com.guillermomolina.protos.runtime.ProtosResolverCapabilityValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosTimingCapabilityValue;
@@ -61,9 +63,10 @@ import java.util.Objects;
  * selected Test is invoked with one ordinary environment object. The environment is composed in
  * ordinary Protos from authentic capability values published only after successful selection:
  * independent captured {@code stdout}/{@code stderr} stream views and, when explicitly granted,
- * the Process-owned {@code timing} capability and a fresh read-only {@code filesystem} whose
- * custody is provisioned for this Case alone from the explicit ordinary fixture authorization and
- * revoked, with every File it still holds, at this attempt's cleanup boundary.
+ * the Process-owned {@code timing}, {@code network} and {@code resolver} capabilities and a fresh
+ * read-only {@code filesystem} whose custody is provisioned for this Case alone from the explicit
+ * ordinary fixture authorization and revoked, with every File it still holds, at this attempt's
+ * cleanup boundary.
  *
  * <p>This bridge owns no CaseId encoding, scheduling, retry, tags, result policy or resource
  * policy.
@@ -83,7 +86,9 @@ final class ProtosTestLogicalCaseAttemptBridge {
             String projectTreeFixtureIdentity,
             ProtosModuleKey projectEntry,
             ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection projectFixture,
-            boolean projectTiming) {
+            boolean projectTiming,
+            boolean projectNetwork,
+            boolean projectResolver) {
 
         Request {
             sourcePath =
@@ -125,7 +130,10 @@ final class ProtosTestLogicalCaseAttemptBridge {
             }
 
             if (projectEntry == null) {
-                if (projectFixture != null || projectTiming) {
+                if (projectFixture != null
+                        || projectTiming
+                        || projectNetwork
+                        || projectResolver) {
                     throw new IllegalArgumentException(
                             "Case environment grants require an external project entry");
                 }
@@ -156,6 +164,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     projectTreeFixtureIdentity,
                     null,
                     null,
+                    false,
+                    false,
                     false);
         }
 
@@ -171,7 +181,9 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 String selector,
                 ProtosModuleKey projectEntry,
                 ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection projectFixture,
-                boolean projectTiming) {
+                boolean projectTiming,
+                boolean projectNetwork,
+                boolean projectResolver) {
             return new Request(
                     sourcePath,
                     expectedSignature,
@@ -180,7 +192,9 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     null,
                     Objects.requireNonNull(projectEntry, "projectEntry"),
                     projectFixture,
-                    projectTiming);
+                    projectTiming,
+                    projectNetwork,
+                    projectResolver);
         }
     }
 
@@ -319,6 +333,16 @@ final class ProtosTestLogicalCaseAttemptBridge {
      * the declaration's lexical context. Repository Cases keep the D133 project-tree authority and
      * zero-argument invocation; external project Cases never receive the D133 module slot and are
      * invoked with their environment.
+     *
+     * <p>Network and Resolver grants follow the same rule: each authorized attempt obtains its own
+     * capability from the shared RuntimeHost (the Network capability is a view over the host's
+     * shared networking plane and has no per-capability close; the Resolver owns its backend),
+     * binds it to this fresh Process only, and publishes it only after successful selection. No
+     * connect, listen or lookup is performed while preparing them. A failure before the Process
+     * takes custody retires the Resolver and Timing grants this attempt acquired; afterwards the
+     * Process termination cutover retires them and its existing custody releases every Network
+     * resource the Case still holds. The shared RuntimeHost and its networking plane are never
+     * closed by an attempt. Cleanup failures never replace the primary failure.
      */
     private Result executeWithinProcess(
             Request request,
@@ -332,40 +356,55 @@ final class ProtosTestLogicalCaseAttemptBridge {
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
 
-        ProtosTimingCapabilityValue timing =
-                request.projectTiming() ? runtimeHost.provisionHostTiming(prelude) : null;
+        ProtosTimingCapabilityValue timing = null;
+        ProtosResolverCapabilityValue resolverCapability = null;
+        ProtosNetworkCapabilityValue network = null;
+        ProtosProcessRuntime process;
+        try {
+            timing = request.projectTiming() ? runtimeHost.provisionHostTiming(prelude) : null;
+            resolverCapability =
+                    request.projectResolver() ? runtimeHost.provisionHostResolver(prelude) : null;
+            network = request.projectNetwork() ? runtimeHost.provisionHostNetwork(prelude) : null;
 
-        ProtosProcessRuntime process =
-                new ProtosProcessRuntime(
-                        prelude.actorRefPrototypeForRuntime(),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        timing);
+            process =
+                    new ProtosProcessRuntime(
+                            prelude.actorRefPrototypeForRuntime(),
+                            null,
+                            network,
+                            null,
+                            resolverCapability,
+                            null,
+                            null,
+                            null,
+                            timing);
+        } catch (Exception | Error failure) {
+            // No Process took custody: retire this attempt's own grants. They were provisioned
+            // for this attempt alone, so no other Process can own them; retirement is idempotent.
+            retireUnownedGrant(timing, resolverCapability, failure);
+            throw failure;
+        }
 
-        var rootActor = process.rootActorForRuntime();
-
-        ProtosActivation declarationActivation =
-                prelude.newModuleActivation(
-                        rootActor.moduleState(),
-                        null,
-                        prelude.newExecutionContext(),
-                        rootActor.executionDomain());
-
-        ProtosPolyglotProcessContext processContext =
-                runtimeHost.hostProcess(
-                        process,
-                        InputStream.nullInputStream(),
-                        stdout,
-                        stderr);
-
+        ProtosPolyglotProcessContext processContext = null;
         ProtosNioReadOnlyTreeFilesystemBackend fixtureBackend = null;
+        Throwable primary = null;
 
         try {
+            var rootActor = process.rootActorForRuntime();
+
+            ProtosActivation declarationActivation =
+                    prelude.newModuleActivation(
+                            rootActor.moduleState(),
+                            null,
+                            prelude.newExecutionContext(),
+                            rootActor.executionDomain());
+
+            processContext =
+                    runtimeHost.hostProcess(
+                            process,
+                            InputStream.nullInputStream(),
+                            stdout,
+                            stderr);
+
             processContext.bindModuleResolver(resolver);
 
             process.establishStandardStreamsForRuntime(
@@ -453,6 +492,12 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 if (timing != null) {
                     selectionContext.createLocalSlot("caseTiming", timing);
                 }
+                if (network != null) {
+                    selectionContext.createLocalSlot("caseNetwork", network);
+                }
+                if (resolverCapability != null) {
+                    selectionContext.createLocalSlot("caseResolver", resolverCapability);
+                }
                 if (request.projectFixture() != null) {
                     fixtureBackend = request.projectFixture().provision();
                     selectionContext.createLocalSlot(
@@ -462,6 +507,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
                 invocation =
                         environmentInvocationSource(
                                 timing != null,
+                                network != null,
+                                resolverCapability != null,
                                 fixtureBackend != null);
             }
 
@@ -476,17 +523,88 @@ final class ProtosTestLogicalCaseAttemptBridge {
                     stdout,
                     stderr,
                     prelude);
+        } catch (Exception | Error failure) {
+            primary = failure;
+            throw failure;
         } finally {
+            retireAttempt(process, processContext, fixtureBackend, primary);
+        }
+    }
+
+    /**
+     * Retires grants acquired by an attempt whose Process never took custody of them. A Timing or
+     * Resolver grant already bound to the failed Process construction was retired by it; repeating
+     * the idempotent retirement is harmless. Secondary failures are suppressed into the primary.
+     */
+    private static void retireUnownedGrant(
+            ProtosTimingCapabilityValue timing,
+            ProtosResolverCapabilityValue resolverCapability,
+            Throwable primary) {
+        if (timing != null) {
             try {
-                process.requestTerminationForRuntime();
+                timing.retireForRuntime();
+            } catch (RuntimeException | Error cleanupFailure) {
+                primary.addSuppressed(cleanupFailure);
+            }
+        }
+        if (resolverCapability != null) {
+            try {
+                resolverCapability.retireForRuntime();
+            } catch (RuntimeException | Error cleanupFailure) {
+                primary.addSuppressed(cleanupFailure);
+            }
+        }
+    }
+
+    /**
+     * The attempt cleanup boundary. The Process owns every grant bound at construction, so its
+     * existing termination cutover retires them and releases the Network resources it holds; the
+     * hosted Context's terminal disposition is awaited only when hosting succeeded (an unhosted
+     * Process is only requested to terminate, as the standalone bootstrap does). The Case-private
+     * fixture backend is always closed. With a primary failure, cleanup failures are suppressed
+     * into it; otherwise the first cleanup failure propagates.
+     */
+    private static void retireAttempt(
+            ProtosProcessRuntime process,
+            ProtosPolyglotProcessContext processContext,
+            ProtosNioReadOnlyTreeFilesystemBackend fixtureBackend,
+            Throwable primary)
+            throws IOException {
+        Throwable cleanup = null;
+        try {
+            process.requestTerminationForRuntime();
+            if (processContext != null) {
                 process.awaitTerminationForRuntime();
                 processContext.awaitTerminalDispositionForRuntime();
-            } finally {
-                if (fixtureBackend != null) {
-                    fixtureBackend.close();
+            }
+        } catch (RuntimeException | Error failure) {
+            cleanup = failure;
+        }
+        if (fixtureBackend != null) {
+            try {
+                fixtureBackend.close();
+            } catch (IOException | RuntimeException | Error failure) {
+                if (cleanup == null) {
+                    cleanup = failure;
+                } else {
+                    cleanup.addSuppressed(failure);
                 }
             }
         }
+        if (cleanup == null) {
+            return;
+        }
+        if (primary != null) {
+            primary.addSuppressed(cleanup);
+            return;
+        }
+        if (cleanup instanceof IOException io) {
+            throw io;
+        }
+        if (cleanup instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        throw (Error) cleanup;
     }
 
     /**
@@ -678,6 +796,8 @@ final class ProtosTestLogicalCaseAttemptBridge {
      */
     private static Source environmentInvocationSource(
             boolean timing,
+            boolean network,
+            boolean resolver,
             boolean filesystem) {
         StringBuilder text = new StringBuilder();
         text.append("environment: {\n");
@@ -685,6 +805,12 @@ final class ProtosTestLogicalCaseAttemptBridge {
         text.append("    stderr: caseStderr\n");
         if (timing) {
             text.append("    timing: caseTiming\n");
+        }
+        if (network) {
+            text.append("    network: caseNetwork\n");
+        }
+        if (resolver) {
+            text.append("    resolver: caseResolver\n");
         }
         if (filesystem) {
             text.append("    filesystem: caseFilesystem\n");

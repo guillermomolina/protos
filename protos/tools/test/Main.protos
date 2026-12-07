@@ -51,6 +51,8 @@ projectGroup: options[9]
 allowTiming: options[10]
 fixturesPath: options[11]
 showOutput: options[12]
+allowNetwork: options[13]
+allowResolver: options[14]
 
 // TOOL017: an explicit --project selects one external project as the complete
 // invocation corpus. Without it the official repository corpus is selected.
@@ -97,7 +99,13 @@ if(projectMode) {
     // validated before the group is selected or any declaration evaluated.
     selectedProject:
         ProjectSuite.plannedSuites(
-            projectTestAcquisition(projectPath, fixturesPath, allowTiming),
+            projectTestAcquisition(
+                projectPath,
+                fixturesPath,
+                allowTiming,
+                allowNetwork,
+                allowResolver
+            ),
             projectGroup
         )
     invocation = selectedProject.invocation
