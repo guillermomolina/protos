@@ -71,7 +71,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             ProtosClosureValue plain = closure("() => 42", module);
             ProtosClosureValue returning = closure("() => ^42", module);
             for (ProtosClosureValue selected : List.of(plain, returning)) {
-                selected.requireContextLocalExecutionProjectionForRuntime();
+                selected.detachExecutionPlanForGlobalPublicationForRuntime();
                 Object[] arguments = ProtosFrameArguments.taskFunctionCallArguments(task, new Object[0]);
                 assertInteger(42, ProtosFunctionCallDispatchersFactory.CallNodeGen.getUncached()
                         .execute(null, false, selected, arguments, module, null));
@@ -110,7 +110,9 @@ final class ProtosI115ARuntimeAdmissionTest {
             captured.bindOwnerTaskForRuntime(task);
             ProtosClosureValue child = new ProtosClosureValue(
                     plain.definition(), plain.capturedLexicalContexts(), plain.capturedReceiver(),
-                    null, captured, module.prelude().orElseThrow(), plain.executionPlan().orElseThrow());
+                    null, captured, module.prelude().orElseThrow(),
+                    ProtosClosureCallPreparation.effectiveExecutionPlan(
+                            plain, ProtosLanguageContext.current().languageForRuntime()));
             Object[] arguments = ProtosFrameArguments.functionCallArguments(new Object[0]);
             assertInteger(42, ProtosFunctionCallDispatchersFactory.CallNodeGen.getUncached()
                     .execute(null, false, child, arguments, module, null));
@@ -166,7 +168,7 @@ final class ProtosI115ARuntimeAdmissionTest {
                                     module.prelude().orElseThrow(), body.executionPlan().orElseThrow());
                     same = selected;
                     if (tier == 2) {
-                        selected.requireContextLocalExecutionProjectionForRuntime();
+                        selected.detachExecutionPlanForGlobalPublicationForRuntime();
                     }
                     Object[] header = ProtosFrameArguments.functionCallArguments(new Object[0]);
                     Object[] caller = ProtosFrameArguments.compactDirectClosureCall(
@@ -987,8 +989,14 @@ final class ProtosI115ARuntimeAdmissionTest {
         });
     }
 
+    /*
+     * PLAT084-C replaced the Context-projection certificate: compatible Contexts share an
+     * effective executable. The remaining transition is global publication, which detaches the
+     * physical plan and invalidates only that Closure's code-stability certificate while its
+     * inert definition template is kept.
+     */
     @Test
-    void projectionCertificateInvalidatesOnTransition()
+    void publicationDetachInvalidatesOnlyItsCodeCertificate()
             throws Exception {
         withCore(module -> {
             evaluate(
@@ -999,32 +1007,28 @@ final class ProtosI115ARuntimeAdmissionTest {
             ProtosClosureValue first = closure("make()\n", module);
             ProtosClosureValue second = closure("make()\n", module);
 
-            assertFalse(
-                    first.requiresContextLocalExecutionProjectionForRuntime());
+            assertFalse(first.isPublishedWithoutPhysicalPlanForRuntime());
+            ProtosClosureExecutionPlan.Template template =
+                    first.executionTemplateOrNullForRuntime();
+            assertSame(template, second.executionTemplateOrNullForRuntime());
 
-            Assumption firstCertificate =
-                    first.contextProjectionStabilityForRuntime();
-            Assumption secondCertificate =
-                    second.contextProjectionStabilityForRuntime();
+            Assumption firstCertificate = first.codeStableAssumptionForRuntime();
+            Assumption secondCertificate = second.codeStableAssumptionForRuntime();
 
             assertTrue(firstCertificate.isValid());
             assertTrue(secondCertificate.isValid());
 
-            first.requireContextLocalExecutionProjectionForRuntime();
+            first.detachExecutionPlanForGlobalPublicationForRuntime();
 
             assertFalse(firstCertificate.isValid());
             assertTrue(secondCertificate.isValid());
-            assertTrue(
-                    first.requiresContextLocalExecutionProjectionForRuntime());
+            assertTrue(first.isPublishedWithoutPhysicalPlanForRuntime());
+            assertNull(first.preparedExecutionPlanOrNullForRuntime());
+            assertSame(template, first.executionTemplateOrNullForRuntime());
 
-            Assumption restored =
-                    first.contextProjectionStabilityForRuntime();
+            Assumption restored = first.codeStableAssumptionForRuntime();
 
             assertNotSame(firstCertificate, restored);
-            assertTrue(restored.isValid());
-
-            first.requireContextLocalExecutionProjectionForRuntime();
-
             assertTrue(restored.isValid());
             assertTrue(secondCertificate.isValid());
         });
@@ -1590,9 +1594,10 @@ final class ProtosI115ARuntimeAdmissionTest {
     }
 
     /**
-     * Two Contexts of one shared Engine each own their language instance, so a
-     * template of the other Context is projected through the entered
-     * Context's cache. PLAT067-B: no compilation profile is involved.
+     * PLAT084-C: compatible Contexts of one shared Engine share one language
+     * instance, so the prepared plan created by the other Context is the
+     * compatible effective executable of the entered Context: it is reused,
+     * never rebuilt merely because the entered Context differs.
      */
     @Test
     void otherContextTemplateOfASharedEngineIsProjected() throws Exception {
@@ -1601,9 +1606,44 @@ final class ProtosI115ARuntimeAdmissionTest {
                 Harness second = new Harness(engine)) {
             ProtosClosureValue firstClosure = first.call(() -> first.closure());
             ProtosClosureValue secondClosure = second.call(() -> second.closure());
+            assertReusedIn(second, firstClosure);
+            assertReusedIn(first, secondClosure);
+        }
+    }
+
+    /**
+     * Distinct Engines own distinct language instances: a plan of the other
+     * Engine is projected through the entered language's executable cache and
+     * never entered directly. PLAT067-B: no compilation profile is involved.
+     */
+    @Test
+    void otherEngineTemplateIsProjected() throws Exception {
+        try (Harness first = new Harness(null);
+                Harness second = new Harness(null)) {
+            ProtosClosureValue firstClosure = first.call(() -> first.closure());
+            ProtosClosureValue secondClosure = second.call(() -> second.closure());
             assertProjectedInto(second, firstClosure);
             assertProjectedInto(first, secondClosure);
         }
+    }
+
+    private static void assertReusedIn(
+            Harness destination, ProtosClosureValue other) throws Exception {
+        ProtosClosureExecutionPlan template = other.preparedExecutionPlanOrNullForRuntime();
+        RootCallTarget target = template.bytecodeActivationTargetForComposition();
+        destination.run(() -> {
+            ProtosLanguageContext context = ProtosLanguageContext.current();
+            assertSame(context.languageForRuntime(), template.language().orElseThrow());
+            int projections = context.projectedBytecodeExecutionPlanCountForTesting();
+            DispatchFacts facts = dispatchFacts(other, context);
+            assertNotNull(facts);
+            assertFalse(facts.projectionRequired());
+            assertSame(template, facts.effectivePlan());
+            assertSame(target, facts.target());
+            assertSame(template,
+                    context.bytecodeExecutionPlanForDefinition(other.definition(), template));
+            assertEquals(projections, context.projectedBytecodeExecutionPlanCountForTesting());
+        });
     }
 
     @Test
@@ -2060,8 +2100,7 @@ final class ProtosI115ARuntimeAdmissionTest {
             return null;
         }
         boolean projectionRequired =
-                closure.requiresContextLocalExecutionProjectionForRuntime()
-                        || template.language().orElseThrow() != context.languageForRuntime();
+                template.language().orElseThrow() != context.languageForRuntime();
         ProtosClosureExecutionPlan effective =
                 projectionRequired
                         ? context.bytecodeExecutionPlanForDefinition(closure.definition(), template)

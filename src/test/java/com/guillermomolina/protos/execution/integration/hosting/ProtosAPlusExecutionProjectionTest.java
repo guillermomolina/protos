@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -45,22 +46,27 @@ import org.junit.jupiter.api.Test;
 class ProtosAPlusExecutionProjectionTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
 
+    /*
+     * PLAT084-C: the globally published Object methods retain only their inert definition
+     * template. An unentered invocation runs through a bounded temporary host whose language
+     * resolves its own executable; nothing is installed back into the published Closure.
+     */
     @Test
     void sharedRootSourceClosureKeepsStagedDirectFallbackUntilA4B3() throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosClosureValue init = rootClosure("init");
-        ProtosClosureExecutionPlan template = init.executionPlan().orElseThrow();
+        ProtosClosureExecutionPlan.Template template = init.executionTemplateOrNullForRuntime();
         ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
 
         assertFalse(ProtosPolyglotExecutionContext.hasEnteredContextForRuntime());
-        assertTrue(init.requiresContextLocalExecutionProjectionForRuntime());
-        assertTrue(rootClosure("==").requiresContextLocalExecutionProjectionForRuntime());
-        assertTrue(rootClosure("match").requiresContextLocalExecutionProjectionForRuntime());
+        assertTrue(init.isPublishedWithoutPhysicalPlanForRuntime());
+        assertTrue(rootClosure("==").isPublishedWithoutPhysicalPlanForRuntime());
+        assertTrue(rootClosure("match").isPublishedWithoutPhysicalPlanForRuntime());
         ProtosClosureValue boundInit =
                 (ProtosClosureValue)
                         ProtosValueLookup.readMember(receiver, "init", prelude).orElseThrow();
-        assertTrue(boundInit.requiresContextLocalExecutionProjectionForRuntime());
-        assertSame(template, boundInit.executionPlan().orElseThrow());
+        assertTrue(boundInit.isPublishedWithoutPhysicalPlanForRuntime());
+        assertSame(template, boundInit.executionTemplateOrNullForRuntime());
         assertSame(
                 receiver,
                 ProtosInvocation.invokeMessage(
@@ -68,7 +74,8 @@ class ProtosAPlusExecutionProjectionTest {
                         "init",
                         List.of(),
                         prelude.newModuleActivation()));
-        assertSame(template, init.executionPlan().orElseThrow());
+        assertSame(template, init.executionTemplateOrNullForRuntime());
+        assertNull(init.preparedExecutionPlanOrNullForRuntime());
     }
 
     @Test
@@ -77,7 +84,7 @@ class ProtosAPlusExecutionProjectionTest {
         ProtosClosureValue init = rootClosure("init");
 
         assertFalse(ProtosPolyglotExecutionContext.hasEnteredContextForRuntime());
-        assertTrue(init.requiresContextLocalExecutionProjectionForRuntime());
+        assertTrue(init.isPublishedWithoutPhysicalPlanForRuntime());
         UnsupportedOperationException failure =
                 assertThrows(
                         UnsupportedOperationException.class,
@@ -88,7 +95,7 @@ class ProtosAPlusExecutionProjectionTest {
                                         .callUncached());
         assertSame(UnsupportedOperationException.class, failure.getClass());
         assertEquals(
-                "Context-local Closure projection requires an entered Protos Context",
+                "a published source Closure requires an entered Protos Context",
                 failure.getMessage());
     }
 
@@ -141,7 +148,7 @@ class ProtosAPlusExecutionProjectionTest {
         ProtosPrelude firstPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosPrelude secondPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosClosureValue match = rootClosure("match");
-        ProtosClosureExecutionPlan template = match.executionPlan().orElseThrow();
+        ProtosClosureExecutionPlan.Template template = match.executionTemplateOrNullForRuntime();
         ProtosProcessRuntime firstProcess =
                 new ProtosProcessRuntime(firstPrelude.actorRefPrototypeForRuntime());
         ProtosProcessRuntime secondProcess =
@@ -160,7 +167,8 @@ class ProtosAPlusExecutionProjectionTest {
                     secondContext.currentLanguageContextForTesting();
 
             assertNotSame(firstLanguageContext, secondLanguageContext);
-            assertNotSame(
+            // PLAT084-C: compatible Contexts of one explicit Engine share the language.
+            assertSame(
                     firstLanguageContext.languageForTesting(),
                     secondLanguageContext.languageForTesting());
 
@@ -185,15 +193,20 @@ class ProtosAPlusExecutionProjectionTest {
             assertSame(Boolean.TRUE, first.get(10, TimeUnit.SECONDS));
             assertSame(Boolean.TRUE, second.get(10, TimeUnit.SECONDS));
 
+            // One language-owned executable of Object.match serves both Contexts.
             assertEquals(
                     1,
                     firstLanguageContext
                             .projectedBytecodeExecutionPlanCountForTesting());
+            assertSame(
+                    firstLanguageContext.languageForTesting().executionPlanForTemplate(template),
+                    secondLanguageContext.languageForTesting().executionPlanForTemplate(template));
             assertEquals(
                     1,
                     secondLanguageContext
                             .projectedBytecodeExecutionPlanCountForTesting());
-            assertSame(template, match.executionPlan().orElseThrow());
+            assertSame(template, match.executionTemplateOrNullForRuntime());
+            assertNull(match.preparedExecutionPlanOrNullForRuntime());
             } finally {
                 releaseEquality.countDown();
                 carriers.shutdownNow();
@@ -233,8 +246,8 @@ class ProtosAPlusExecutionProjectionTest {
     @Test
     void selectedInheritedSourceMethodExecutesEachEnteredContextProjection() throws Exception {
         ProtosClosureValue match = rootClosure("match");
-        ProtosClosureExecutionPlan template = match.executionPlan().orElseThrow();
-        assertTrue(match.requiresContextLocalExecutionProjectionForRuntime());
+        ProtosClosureExecutionPlan.Template template = match.executionTemplateOrNullForRuntime();
+        assertTrue(match.isPublishedWithoutPhysicalPlanForRuntime());
         ProtosClosureExecutionPlan[] projections = new ProtosClosureExecutionPlan[2];
         for (int index = 0; index < projections.length; index++) {
             ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
@@ -258,8 +271,9 @@ class ProtosAPlusExecutionProjectionTest {
                                                     .projectedBytecodeExecutionPlanCountForTesting();
                                     assertTrue(before >= 1, "the selected send projected Object.match");
                                     projections[slot] =
-                                            languageContext.bytecodeExecutionPlanForDefinition(
-                                                    match.definition(), template);
+                                            languageContext
+                                                    .languageForRuntime()
+                                                    .executionPlanForTemplate(template);
                                     assertEquals(
                                             before,
                                             languageContext
@@ -270,13 +284,18 @@ class ProtosAPlusExecutionProjectionTest {
                 assertSame(Boolean.TRUE, result);
             }
         }
-        assertNotSame(template, projections[0]);
-        assertNotSame(projections[0], projections[1], "each Context keeps its own projection");
-        assertSame(template, match.executionPlan().orElseThrow());
+        // Each implicit Engine is distinct: distinct Engines never share an executable target.
+        assertSame(template, projections[0].templateForRuntime());
+        assertNotSame(projections[0], projections[1], "each Engine keeps its own projection");
+        assertNotSame(
+                projections[0].bytecodeActivationTargetForComposition(),
+                projections[1].bytecodeActivationTargetForComposition());
+        assertSame(template, match.executionTemplateOrNullForRuntime());
     }
 
-    // D241-B / I148: the private source Filesystem open method uses the same per-Context
-    // projection as the shared root Closures; its per-capability binding keeps that requirement.
+    // D241-B / I148, PLAT084-C: the private source Filesystem open method stays local to its Core
+    // installation and keeps its prepared plan. A Core installed through a temporary bootstrap
+    // host is projected into each hosting language by its inert template.
     @Test
     void privateFilesystemOpenMethodProjectsPerProcessContext() throws Exception {
         ProtosPrelude firstPrelude = new ProtosCoreBootstrap().bootstrap(CORE);
@@ -286,11 +305,11 @@ class ProtosAPlusExecutionProjectionTest {
             assertTrue(method.definition() != null);
             assertTrue(method.executionPlan().isPresent());
             assertTrue(method.nativeBody().isEmpty());
-            assertTrue(method.requiresContextLocalExecutionProjectionForRuntime());
+            assertFalse(method.isPublishedWithoutPhysicalPlanForRuntime());
             ProtosObjectValue filesystem = new ProtosObjectValue(ProtosObjectValue.rootObject());
-            assertTrue(
+            assertFalse(
                     method.bindMethod(filesystem, filesystem)
-                            .requiresContextLocalExecutionProjectionForRuntime());
+                            .isPublishedWithoutPhysicalPlanForRuntime());
         }
         ProtosClosureExecutionPlan firstTemplate =
                 firstPrelude.filesystemOpenMethodForRuntime().executionPlan().orElseThrow();
@@ -317,9 +336,9 @@ class ProtosAPlusExecutionProjectionTest {
                         secondPrelude,
                         secondContext.callForRuntime(() -> invokeOpen(secondPrelude)));
 
-                // Each Context already owns the projection of its own open template: looking it up
-                // again is a hit that adds no projection, and the two projections are distinct
-                // Context-owned plans, neither being the shared template.
+                // The shared language already owns the projection of each installation's foreign
+                // open template: looking it up again is a hit that adds no projection, and the two
+                // independently emitted definitions keep distinct projections.
                 ProtosClosureExecutionPlan firstProjection =
                         projectedPlan(firstLanguageContext, firstPrelude, firstTemplate);
                 ProtosClosureExecutionPlan secondProjection =

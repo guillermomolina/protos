@@ -1,4 +1,20 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,6 +40,117 @@ import org.junit.jupiter.api.Test;
 final class ProtosPerf006Plat031BufferedWriterCPrimeTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
+
+    @Test
+    void compatibleWritersSharePlanButKeepSuspendedOutputAndCompletionLocal() throws Exception {
+        try (var engine = org.graalvm.polyglot.Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            Fixture[] fixtures = new Fixture[2];
+            ProtosObjectValue[] writers = new ProtosObjectValue[2];
+            ProtosFutureValue[] gates = new ProtosFutureValue[2];
+            ProtosFutureValue[] lower = new ProtosFutureValue[2];
+            ProtosFutureValue[] outer = new ProtosFutureValue[2];
+            Object[] plans = new Object[2];
+            AtomicInteger[] flushes = {new AtomicInteger(), new AtomicInteger()};
+            List<List<List<Object>>> outputs = List.of(new java.util.ArrayList<>(), new java.util.ArrayList<>());
+            int installation = 0;
+            for (Context context : List.of(first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    int index = installation++;
+                    Fixture f = fixture();
+                    fixtures[index] = f;
+                    gates[index] = future(f);
+                    lower[index] = future(f);
+                    lower[index].resolve(f.target, f.module);
+                    f.module.context().createLocalSlot("gate", gates[index]);
+                    f.module.context().createLocalSlot("lower", lower[index]);
+                    f.module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        assertTrue(activation.task().isEmpty());
+                        assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
+                        ProtosBytesValue payload = assertInstanceOf(ProtosBytesValue.class, supplied.get(0));
+                        outputs.get(index).add(payload.indexedSnapshot());
+                        return ProtosNullValue.INSTANCE;
+                    }));
+                    f.target.createLocalSlot("write", sourceClosure(LANGUAGE_REF.get(null), f.module,
+                            "(payload) => { probe(payload)\ngate.value()\nlower }", "shared-writer-target.protos"));
+                    writers[index] = writer(f);
+                    ProtosFutureValue buffered = assertInstanceOf(ProtosFutureValue.class,
+                            ProtosInvocation.invokeMessage(writers[index], "write",
+                                    List.of(bytes(f.prelude, 65 + index)), f.module));
+                    assertEquals(ProtosFutureValue.State.RESOLVED, buffered.state());
+                    f.target.createLocalSlot("flush", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                        flushes[index].incrementAndGet();
+                        ProtosFutureValue resolved = future(f);
+                        resolved.resolve(f.target, activation);
+                        return resolved;
+                    }));
+                    f.module.context().createLocalSlot("writer", writers[index]);
+                    plans[index] = ProtosLanguageContext.current().bufferedByteWriterCPrimePlanForRuntime();
+                    outer[index] = invokeCPrimeReturningFuture(LANGUAGE_REF.get(null), f,
+                            "writer.flush()", "shared-writer-pending.protos");
+                    assertTrue(f.domain.dispatchOne());
+                    assertEquals(ProtosFutureValue.State.PENDING, outer[index].state());
+                    assertEquals(List.of(List.of(65L + index)), outputs.get(index));
+                } finally {
+                    context.leave();
+                }
+            }
+            assertSame(plans[0], plans[1]);
+            assertNotSame(writers[0], writers[1]);
+            assertNotSame(fixtures[0].target, fixtures[1].target);
+            assertNotSame(fixtures[0].domain, fixtures[1].domain);
+            second.enter();
+            try {
+                Fixture f = fixtures[1];
+                assertTrue(gates[1].resolve(ProtosNullValue.INSTANCE, f.module));
+                assertEquals(ProtosFutureValue.State.PENDING, outer[1].state());
+                for (int step = 0; step < 32 && f.domain.dispatchOne(); step++) {
+                    // Only the second writer is runnable.
+                }
+                assertEquals(ProtosFutureValue.State.RESOLVED, outer[1].state());
+                assertSame(writers[1], outer[1].resolvedValue().orElseThrow());
+
+                // A second flush observes the now-empty invocation-local buffer.
+                ProtosFutureValue empty = invokeCPrimeReturningFuture(LANGUAGE_REF.get(null), f,
+                        "writer.flush()", "shared-writer-empty-buffer.protos");
+                for (int step = 0; step < 32 && f.domain.dispatchOne(); step++) {
+                    // Flush without resending the earlier payload.
+                }
+                assertEquals(ProtosFutureValue.State.RESOLVED, empty.state());
+                assertEquals(1, outputs.get(1).size());
+                assertEquals(2, flushes[1].get());
+                assertFalse(f.domain.dispatchOne());
+            } finally {
+                second.leave();
+            }
+            assertEquals(ProtosFutureValue.State.PENDING, outer[0].state());
+            assertEquals(List.of(List.of(65L)), outputs.get(0));
+            first.enter();
+            try {
+                Fixture f = fixtures[0];
+                assertTrue(outer[0].cancelRequest());
+                assertEquals(ProtosFutureValue.State.PENDING, outer[0].state(),
+                        "an in-flight first effect keeps cancellation pending until its outcome is known");
+                assertTrue(gates[0].resolve(ProtosNullValue.INSTANCE, f.module));
+                for (int step = 0; step < 32 && f.domain.dispatchOne(); step++) {
+                    // Resume the first writer without replaying its prefix.
+                }
+                assertEquals(ProtosFutureValue.State.RESOLVED, outer[0].state());
+                assertEquals(ProtosFutureValue.State.RESOLVED, outer[1].state(),
+                        "the other writer's completed output is independent of cancellation");
+                assertSame(writers[0], outer[0].resolvedValue().orElseThrow());
+                assertEquals(List.of(List.of(65L)), outputs.get(0));
+                assertEquals(List.of(List.of(66L)), outputs.get(1));
+                assertFalse(f.domain.dispatchOne());
+                assertEquals(0, f.domain.liveTaskCount());
+            } finally {
+                first.leave();
+            }
+        }
+    }
 
     @Test
     void bufferedFlushOwnsWriteAndFlushGuestCallbacksInOneCPrime() throws Exception {
@@ -582,10 +709,16 @@ final class ProtosPerf006Plat031BufferedWriterCPrimeTest {
             String characters,
             String sourceName)
             throws Exception {
+        // Each entry owns its activation; repeated flushes share only the module state.
+        ProtosActivation entry = fixture.prelude.newModuleActivation(
+                fixture.module.actorModuleState(),
+                fixture.module.currentModuleKey().orElse(null),
+                fixture.module.context(),
+                fixture.domain);
         ProtosTask caller =
                 execute(
                         fixture.domain,
-                        fixture.module,
+                        entry,
                         lowerRoot(language, characters, sourceName));
         assertTrue(fixture.domain.dispatchOne());
         assertEquals(ProtosTask.State.COMPLETED, caller.state());

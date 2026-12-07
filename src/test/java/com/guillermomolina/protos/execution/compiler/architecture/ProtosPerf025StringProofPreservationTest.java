@@ -52,12 +52,20 @@ final class ProtosPerf025StringProofPreservationTest {
         Path main = Path.of("src/main/java/com/guillermomolina/protos");
         String root = Files.readString(main.resolve("execution/bytecode/activation/ProtosBuiltinCallRootNode.java"));
         int body = root.indexOf("private Object executeBody(");
-        int firstString = root.indexOf("if (ProtosStandardStringProtocol.isSizeBody(body))", body);
+        int firstString = root.indexOf("if (kind == Kind.STRING_SIZE)", body);
         int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
         assertTrue(firstString > body && collectionView > firstString);
         String kernels = root.substring(firstString, collectionView);
-        for (String primitive : java.util.List.of("isSizeBody", "isAtBody", "isConcatenationBody", "isAggregateBody", "isStringHashBody")) {
-            assertTrue(kernels.contains(primitive), primitive);
+        int previous = -1;
+        for (String primitive : java.util.List.of(
+                "if (kind == Kind.STRING_SIZE)",
+                "if (kind == Kind.STRING_AT)",
+                "if (kind == Kind.STRING_CONCATENATION)",
+                "if (kind == Kind.STRING_AGGREGATE)",
+                "if (kind == Kind.STRING_HASH)")) {
+            int position = kernels.indexOf(primitive);
+            assertTrue(position > previous, primitive);
+            previous = position;
         }
         assertTrue(kernels.contains("activation.suppliedArgumentCountForRuntime()"));
         assertTrue(kernels.contains("activation.suppliedArgumentForRuntime(0)"));
@@ -157,28 +165,37 @@ final class ProtosPerf025StringProofPreservationTest {
         }
         int constructor = root.indexOf("ProtosBuiltinCallRootNode(ProtosLanguage language");
         String construction = root.substring(constructor, root.indexOf("public Object execute(", constructor));
-        int encodeNodes = construction.indexOf("if (ProtosStandardEncodingProtocol.isEncodeBody(body))");
-        int decodeNodes = construction.indexOf("if (ProtosStandardEncodingProtocol.isDecodeBody(body))");
-        assertTrue(encodeNodes >= 0 && decodeNodes > encodeNodes);
+        assertTrue(constructor >= 0, "Missing kind-specialized constructor");
+        assertTrue(construction.contains("ProtosBuiltinCallRootNode(ProtosLanguage language, Kind kind)"));
+        int kindSwitch = construction.indexOf("switch (kind)");
+        int encodeNodes = construction.indexOf("case ENCODING_ENCODE -> {");
+        int decodeNodes = construction.indexOf("case ENCODING_DECODE -> {");
+        int generalNodes = construction.indexOf("case GENERAL -> {");
+        assertTrue(kindSwitch >= 0 && encodeNodes > kindSwitch && decodeNodes > encodeNodes
+                && generalNodes > decodeNodes);
         String encodeCreation = construction.substring(encodeNodes, decodeNodes);
         assertTrue(encodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
         assertTrue(encodeCreation.contains("TruffleString.CopyToByteArrayNode.create()"));
         assertTrue(encodeCreation.contains("TruffleString.GetCodeRangeNode.create()"));
         assertFalse(encodeCreation.contains("FromByteArrayNode.create()"));
-        String decodeCreation = construction.substring(decodeNodes);
+        assertFalse(encodeCreation.contains("IsValidNode.create()"));
+        String decodeCreation = construction.substring(decodeNodes, generalNodes);
         assertTrue(decodeCreation.contains("TruffleString.FromByteArrayNode.create()"));
         assertTrue(decodeCreation.contains("TruffleString.IsValidNode.create()"));
         assertTrue(decodeCreation.contains("TruffleString.SwitchEncodingNode.create()"));
         assertFalse(decodeCreation.contains("CopyToByteArrayNode.create()"));
+        assertFalse(decodeCreation.contains("GetCodeRangeNode.create()"));
 
         int body = root.indexOf("private Object executeBody(");
+        int actualBody = root.indexOf(
+                "ProtosNativeClosureBody body = closure.nativeBodyOrNullForRuntime();", body);
         int structured = root.indexOf("StructuredNativeInvocation.forBodyOrNull(", body);
-        int stringHash = root.indexOf("ProtosStandardHashSupport.isStringHashBody(body)", body);
-        int encode = root.indexOf("ProtosStandardEncodingProtocol.isEncodeBody(body)", body);
-        int decode = root.indexOf("ProtosStandardEncodingProtocol.isDecodeBody(body)", body);
+        int stringHash = root.indexOf("if (kind == Kind.STRING_HASH)", body);
+        int encode = root.indexOf("if (kind == Kind.ENCODING_ENCODE)", body);
+        int decode = root.indexOf("if (kind == Kind.ENCODING_DECODE)", body);
         int collectionView = root.indexOf("List<?> supplied = activation.suppliedArgumentsForRuntime()", body);
-        assertTrue(structured > body && stringHash > structured && encode > stringHash
-                && decode > encode && collectionView > decode);
+        assertTrue(actualBody > body && structured > actualBody && stringHash > structured
+                && encode > stringHash && decode > encode && collectionView > decode);
         String typed = root.substring(encode, collectionView);
         assertTrue(typed.contains("ProtosStandardEncodingProtocol.encode(body, activation, count,"));
         assertTrue(typed.contains("encodingSwitch, encodedToBytes, textCodeRange)"));

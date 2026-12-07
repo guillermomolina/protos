@@ -638,6 +638,20 @@ final class FfmTypes {
                 || isCallGroup(type);
     }
 
+    /**
+     * Whether {@code type} may occupy a variadic C position: a numeric scalar, {@code utf8z}, an
+     * opaque reference or a non-borrowed typed pointer, plain or nullable. An {@code out}, an
+     * owned or borrowed result descriptor, a by-value group and every private provider-supplied
+     * input, length, copy-destructor or remainder descriptor are excluded.
+     */
+    static boolean isVariadicParameterType(Type type) {
+        return isParameterType(type)
+                && (isNumericScalar(type)
+                        || type == Scalar.UTF8Z
+                        || type instanceof OpaqueType
+                        || type instanceof PointerType);
+    }
+
     /** Whether {@code type} is a fixed-width integer or floating-point scalar. */
     static boolean isNumericScalar(Type type) {
         return type instanceof Scalar scalar && scalar != Scalar.VOID && scalar != Scalar.UTF8Z;

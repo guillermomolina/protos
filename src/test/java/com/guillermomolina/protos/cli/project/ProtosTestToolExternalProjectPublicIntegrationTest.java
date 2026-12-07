@@ -323,7 +323,11 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
     void listsTheDefaultGroupWithoutExecutingOrProvisioningCases() throws Exception {
         Path project = materializeProject("listing");
 
-        Result listing = run("--project", project.toString(), "--list-cases");
+        Result withoutFixtures = run("--project", project.toString(), "--list-cases");
+        assertEquals(0, withoutFixtures.code(), withoutFixtures.diagnostics());
+        Result listing =
+                run("--project", project.toString(), "--fixtures", "tests/fixtures", "--list-cases");
+        assertEquals(withoutFixtures.stdout(), listing.stdout(), listing.diagnostics());
 
         assertEquals(0, listing.code(), listing.diagnostics());
         String stdout = listing.stdout().strip();
@@ -340,6 +344,105 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         requireNoProgressGroups(listing);
         assertFalse(listing.stdout().contains("[root/default/"), listing.diagnostics());
         assertFalse(listing.stderr().contains("[root/default/"), listing.diagnostics());
+    }
+
+    @Test
+    void strictLiveReadOnlyFixturesSupportLibraryObservations() throws Exception {
+        Path project = materializeProject("strict-observations");
+        Path fixtures = project.resolve("tests/fixtures");
+        Files.createDirectories(fixtures.resolve("nested"));
+        Files.writeString(fixtures.resolve("nested/leaf.txt"), "nested-data\n");
+        Path outside = Files.createDirectories(temp.resolve("strict-outside"));
+        Path secret = Files.writeString(outside.resolve("secret.txt"), "outside-secret\n");
+        Path sentinel = Files.writeString(temp.resolve("strict-sentinel.txt"), "sentinel\n");
+        Files.createSymbolicLink(fixtures.resolve("outside-link"), outside);
+        Files.createSymbolicLink(fixtures.resolve("dangling-link"), outside.resolve("missing"));
+        Files.createSymbolicLink(fixtures.resolve("file-link"), sentinel);
+        String guide = Files.readString(fixtures.resolve("guide.md"));
+        var modified = Files.getLastModifiedTime(fixtures.resolve("data.txt"));
+
+        for (String jobs : List.of("1", "4")) {
+            Result result =
+                    run("--project", project.toString(), "--group", "strict-fixtures",
+                            "--fixtures", "tests/fixtures", "--jobs", jobs);
+            requirePassed(result, 14);
+            assertEquals("fixture-data\n", Files.readString(fixtures.resolve("data.txt")));
+            assertEquals(guide, Files.readString(fixtures.resolve("guide.md")));
+            assertEquals("nested-data\n", Files.readString(fixtures.resolve("nested/leaf.txt")));
+            assertEquals(modified, Files.getLastModifiedTime(fixtures.resolve("data.txt")));
+            assertEquals("outside-secret\n", Files.readString(secret));
+            assertEquals("sentinel\n", Files.readString(sentinel));
+            assertEquals(outside, Files.readSymbolicLink(fixtures.resolve("outside-link")));
+            assertEquals(outside.resolve("missing"),
+                    Files.readSymbolicLink(fixtures.resolve("dangling-link")));
+            assertEquals(sentinel, Files.readSymbolicLink(fixtures.resolve("file-link")));
+            for (String destination :
+                    List.of("write-text.txt", "write-bytes.bin", "new-text.txt", "new-bytes.bin",
+                            "made-dir", "made-tree", "replacement.md", "create.txt",
+                            "create-new.txt", "copy.txt", "copy-tree")) {
+                assertFalse(Files.exists(fixtures.resolve(destination),
+                        java.nio.file.LinkOption.NOFOLLOW_LINKS), destination);
+            }
+        }
+    }
+
+    @Test
+    void strictRootFixturesObserveProjectFilesThroughTheGrantedFilesystem() throws Exception {
+        Path project = rootOnlyProject("strict-root", "strict-root", "1.0.0", """
+                Test: import("std:test/test")
+                Assertions: import("std:test/assertions")
+                Files: import("std:io/files")
+                Paths: import("std:io/paths")
+                tests: Array(Test("observes the granted project root", (environment) => {
+                    fs: environment.filesystem
+                    Assertions.require(Files.metadata(fs, Path.relative()).value().kind == "directory")
+                    Assertions.require(Files.isFile(fs, Paths.parse("package.toml")).value())
+                    Assertions.require(Files.isFile(fs, Paths.parse("tests.toml")).value())
+                    Assertions.require(Files.readAllText(
+                        fs, Paths.parse("root-fixture.txt"), Encoding.UTF8
+                    ).value() == "root fixture authority\\n")
+                }))
+                tests.freeze()
+                """);
+        Files.writeString(project.resolve("root-fixture.txt"), "root fixture authority\n");
+        requirePassed(run("--project", project.toString(), "--fixtures", "."), 1);
+    }
+
+    @Test
+    void strictExecutionRejectsSymbolicLinkGrantRootsBeforeCaseBodies() throws Exception {
+        Path project = rootOnlyProject("strict-link-root", "strict-link-root", "1.0.0", """
+                Test: import("std:test/test")
+                tests: Array(Test("body must not execute", (environment) => {
+                    environment.stdout.write(Encoding.UTF8.encode("strict-body-executed")).value()
+                    Error().signal()
+                }))
+                tests.freeze()
+                """);
+        Files.createDirectories(project.resolve("fixtures"));
+        Path fixtureAlias = project.resolve("fixture-alias");
+        Files.createSymbolicLink(fixtureAlias, project.resolve("fixtures"));
+        Path projectAlias = project.getParent().resolve("project-alias");
+        Files.createSymbolicLink(projectAlias, project);
+        Files.createDirectories(project.resolve("real/fixtures"));
+        Files.createSymbolicLink(project.resolve("route"), project.resolve("real"));
+        for (Result result :
+                List.of(
+                        run("--project", project.toString(), "--fixtures", "fixture-alias",
+                                "--show-output"),
+                        run("--project", projectAlias.toString(), "--fixtures", ".",
+                                "--show-output"),
+                        // I193: intermediate link indirection is rejected like a final one.
+                        run("--project", project.toString(), "--fixtures", "route/fixtures",
+                                "--show-output"),
+                        // I193: a linked project anchor is rejected for descendant fixtures.
+                        run("--project", projectAlias.toString(), "--fixtures", "fixtures",
+                                "--show-output"),
+                        run("--project", projectAlias.toString(), "--fixtures",
+                                projectAlias.resolve("fixtures").toString(), "--show-output"))) {
+            requireRejected(result);
+            assertFalse(result.stdout().contains("strict-body-executed"), result.diagnostics());
+            assertFalse(result.stderr().contains("strict-body-executed"), result.diagnostics());
+        }
     }
 
     @Test
@@ -974,7 +1077,7 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         int populated = 0;
         for (int shard = 1; shard <= 8; shard++) {
             Result listing =
-                    run("--project", root, "--group", "timing", "--list-cases",
+                    run("--project", root, "--group", "timing", "--fixtures", "tests/fixtures", "--list-cases",
                             "--shard-count", "8", "--shard-run", Integer.toString(shard));
             assertEquals(0, listing.code(), listing.diagnostics());
             if (listing.refs().isEmpty()) {
@@ -986,11 +1089,12 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         assertEquals(1, populated);
         assertTrue(emptyRun != null);
         Result emptyShard =
-                run("--project", root, "--group", "timing", "--allow-timing",
+                run("--project", root, "--group", "timing", "--fixtures", "tests/fixtures", "--allow-timing",
                         "--shard-count", "8", "--shard-run", emptyRun);
         assertEquals(0, emptyShard.code(), emptyShard.diagnostics());
         assertTrue(emptyShard.stderr().contains("0 passed, 0 failed"), emptyShard.diagnostics());
         requireNoProgressGroups(emptyShard);
+        assertTrue(emptyShard.stdout().contains("Protos test tool bootstrap"), emptyShard.diagnostics());
     }
 
     @Test

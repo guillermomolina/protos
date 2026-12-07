@@ -91,7 +91,8 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                     // prepares the Closure's own target.
                     "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)",
                     "callable == cachedCallable",
-                    "cachedTarget != null"
+                    "cachedTarget != null",
+                    "phaseAdmissible(cachedCallee)"
             },
             assumptions = {"cachedCallable.codeStableAssumptionForRuntime()", "cachedCallee.callerNeedsStability()"},
             excludeForUncached = true,
@@ -140,31 +141,43 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                 terminal, outcome, bytecode, bytecodeIndex);
     }
 
+    /* Observes the current publication state, so it is evaluated on every execution. */
+    @NonIdempotent
+    static boolean phaseAdmissible(ProtosBytecodeRootNode callee) {
+        return ProtosFunctionCallDispatchers.phaseAdmissible(callee);
+    }
+
+    /* The already prepared admissible target of {@code callable} in {@code root}'s language. */
+    static RootCallTarget effectiveTargetOrNull(
+            ProtosClosureValue callable, ProtosBytecodeRootNode root) {
+        return ProtosClosureCallPreparation.effectiveTargetForAdmissionOrNull(
+                callable, root.getLanguage(ProtosLanguage.class));
+    }
+
     static ProtosFunctionCallDispatchers.ReturnHomeMode classifyReturnHome(
             ProtosClosureValue closure, ProtosBytecodeRootNode callee) {
         return ProtosFunctionCallDispatchers.classifyReturnHome(closure, callee);
     }
 
     /*
-     * Once the identity PIC saturates, distinct Closures may still share one
-     * prepared execution plan. Cache that plan and its effective target,
-     * never a Closure: lexical captures and the ReturnHome are read from the
-     * current Closure on every call. A deferred plan, a Context-local
-     * projection or a foreign-language plan is never admitted here.
+     * Once the identity PIC saturates, distinct Closures (and, in multi-context mode, compatible
+     * Contexts) may still share one effective executable target of this root's language. Cache
+     * that target, never a Closure or Context: lexical captures and the ReturnHome are read from
+     * the current Closure on every call. The guard reads only the Closure's already prepared,
+     * same-language plan admissible for the current publication phase; it never resolves the
+     * language executable cache. A deferred, foreign or published-template plan fails it and is
+     * served by the template-keyed FunctionCachedCallNode tier.
      */
     @ForceQuickening
     @ForceQuickening("callSelection")
     @Specialization(
             guards = {
                     "isSourceFunction(callable)",
-                    "isSingleContext()",
                     "canonicalCallSelected(callable, rootSelection, cachedShape, cachedLocalCallGetter)",
-                    "currentPlan != null",
-                    "currentPlan == cachedPlan",
-                    "!callable.requiresContextLocalExecutionProjectionForRuntime()",
-                    "cachedTarget != null",
-                    "currentPlan.bytecodeActivationTargetForComposition() == cachedTarget",
-                    "cachedCallee != null"
+                    "effectiveTarget != null",
+                    "effectiveTarget == cachedTarget",
+                    "cachedCallee != null",
+                    "phaseAdmissible(cachedCallee)"
             },
             assumptions = "cachedCallee.callerNeedsStability()",
             excludeForUncached = true,
@@ -179,8 +192,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
             @Bind("bytecodeOf($node)") BytecodeNode bytecode,
             @Bind("bytecode.getBytecodeIndex(frame)") int bytecodeIndex,
             @Bind("rootOf($node)") ProtosBytecodeRootNode root,
-            @Bind("callable.preparedExecutionPlanOrNullForRuntime()")
-                    ProtosClosureExecutionPlan currentPlan,
+            @Bind("effectiveTargetOrNull(callable, root)") RootCallTarget effectiveTarget,
             @Exclusive @Cached(value = "rootCallSelection()", allowUncached = true)
                     ProtosStandardObjectProtocol.CanonicalRootCallSelection rootSelection,
             @Exclusive @Cached(value = "callable.getShape()", allowUncached = true)
@@ -189,9 +201,7 @@ abstract class ProtosCallUnaryMethodNode extends Node {
                     value = "callSlotGetter(cachedShape)",
                     allowUncached = true)
                     PropertyGetter cachedLocalCallGetter,
-            @Cached("currentPlan") ProtosClosureExecutionPlan cachedPlan,
-            @Cached("singleContextTargetOrNull(callable, root)")
-                    RootCallTarget cachedTarget,
+            @Cached("effectiveTarget") RootCallTarget cachedTarget,
             @Cached("createDirectCallNodeOrNull(cachedTarget)")
                     DirectCallNode callNode,
             @Cached(value = "calleeRootOrNull(cachedTarget)", adopt = false)

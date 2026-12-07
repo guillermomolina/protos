@@ -1,0 +1,1 @@
+- Fix Core bootstrap recognition of source-backed Closures whose physical execution plans were detached for standard Object publication. Keep the executable definition check observational and preserve language-owned projection.

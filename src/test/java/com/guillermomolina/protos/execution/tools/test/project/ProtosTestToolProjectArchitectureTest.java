@@ -29,7 +29,8 @@ import org.junit.jupiter.api.Test;
  * Source-structure assertions for external project testing: one logical Case execution bridge,
  * one admission path, one runner/submission mechanism, one package preparation sequence, no
  * direct-file fallback for projects, no guest-visible authority before signature validation,
- * fixture acquisition relative to pinned project custody and lazy repository provisioning.
+ * explicit ordinary fixture authorization independent of secure project custody and lazy
+ * repository provisioning.
  */
 final class ProtosTestToolProjectArchitectureTest {
     private static final Path MAIN_JAVA =
@@ -81,13 +82,78 @@ final class ProtosTestToolProjectArchitectureTest {
         assertTrue(validation > 0);
         for (String authority :
                 new String[] {"\"caseStdout\"", "\"caseStderr\"", "\"caseTiming\"",
-                    "\"caseFilesystem\"", "openSubtree("}) {
+                    "\"caseFilesystem\"", ".provision()"}) {
             assertTrue(common.indexOf(authority) > validation, authority);
         }
 
-        // Fixture custody is selected relative to the pinned project backend.
-        assertTrue(common.contains(".openSubtree(request.projectFixtureComponents())"));
+        // Each selected Case provisions its own custody from the explicit ordinary authorization
+        // and binds it through the existing standard Filesystem capability creation.
+        assertEquals(1, occurrences(common, "request.projectFixture().provision()"));
+        assertTrue(common.contains("readOnlyFilesystem(prelude, selectionActivation, fixtureBackend)"));
+        assertEquals(1, occurrences(bridge, "ProtosStandardFilesystemProtocol.createCapability("));
+        assertFalse(bridge.contains("openSubtree("));
         assertFalse(bridge.contains("new ProtosNioReadOnlyTreeFilesystemBackend(request.projectFixture"));
+        // Fixture custody is revoked at the existing cleanup boundary, after Process termination.
+        String cleanup = common.substring(common.indexOf("process.awaitTerminationForRuntime();"));
+        assertTrue(cleanup.contains("fixtureBackend.close();"));
+        // The official repository CaseAuthority path is unchanged.
+        assertTrue(bridge.contains("installProjectTreeFilesystem("));
+        assertTrue(bridge.contains("!projectTreeBackend.secureConfinementAvailable()"));
+    }
+
+    @Test
+    void ordinaryFixtureAuthorizationIsExplicitAndNeverASecureFallback() throws Exception {
+        String selection =
+                read(MAIN_JAVA.resolve(
+                        "execution/tools/test/catalog/ProtosTestToolFileSelectionFacility.java"));
+        String resolve =
+                between(selection, "resolveFixtureDirectory(Path projectRoot, String locator)",
+                        "private static Object resolveFile(");
+        assertTrue(resolve.contains("ProtosNioReadOnlyTreeFilesystemBackend.authorizeOrdinaryReadOnly("));
+        assertFalse(resolve.contains("openSubtree("));
+        assertFalse(resolve.contains("isExactDirectory("));
+        assertFalse(resolve.contains("catch (IOException"));
+
+        Path backendPath = MAIN_JAVA.resolve("execution/host/io/ProtosNioReadOnlyTreeFilesystemBackend.java");
+        String backend = read(backendPath);
+        // One standard Polyglot read-only provider over the host provider; no other route to it.
+        assertEquals(1, occurrences(backend,
+                "FileSystem.newReadOnlyFileSystem(FileSystem.newDefaultFileSystem())"));
+        String secureConstructor =
+                between(backend, "public ProtosNioReadOnlyTreeFilesystemBackend(Path authorityRoot)",
+                        "private ProtosNioReadOnlyTreeFilesystemBackend(\n            Path authorityRoot");
+        assertTrue(secureConstructor.contains("this.ordinaryProvider = null;"));
+        assertFalse(secureConstructor.contains("newReadOnlyFileSystem"));
+        String subtree = between(backend, "public ProtosNioReadOnlyTreeFilesystemBackend openSubtree(",
+                "public boolean secureConfinementAvailable()");
+        assertFalse(subtree.contains("ordinaryProvider") || subtree.contains("authorizeOrdinaryReadOnly("));
+        String secureFlag =
+                between(backend, "public boolean secureConfinementAvailable()", "}");
+        assertTrue(secureFlag.contains("secureRoot != null"));
+        assertFalse(secureFlag.contains("ordinaryProvider"));
+        // Ordinary custody advertises strict reads only, never mutations.
+        assertFalse(backend.contains("LibrarySupport.MUTATIONS"));
+        // No worker, executor or scheduler is introduced for Case custody.
+        for (String forbidden :
+                new String[] {"new Thread(", "Executors.", "ExecutorService", "ScheduledExecutor"}) {
+            assertFalse(backend.contains(forbidden), forbidden);
+        }
+
+        // Package and source providers are not widened for fixtures.
+        String readability =
+                read(MAIN_JAVA.resolve("execution/modules/ProtosSourceReadabilityAuthority.java"));
+        assertFalse(readability.contains("OrdinaryReadOnlySelection")
+                || readability.contains("authorizeOrdinaryReadOnly("));
+        String embedded =
+                read(MAIN_JAVA.resolve("execution/host/resources/ProtosEmbeddedFilesystemCustody.java"));
+        assertFalse(embedded.contains("OrdinaryReadOnlySelection")
+                || embedded.contains("ProtosNioReadOnlyTreeFilesystemBackend"));
+
+        // The Standard Library keeps one provider admission and no Test Tool branch.
+        String files = read(Path.of("protos", "lib", "io", "files", "module.protos"));
+        assertTrue(files.contains("requireProvider: (filesystem, level) => {"));
+        assertEquals(1, occurrences(files, "requireProvider: (filesystem, level) => {"));
+        assertFalse(files.contains("std:test/") || files.contains("caseFilesystem"));
     }
 
     @Test

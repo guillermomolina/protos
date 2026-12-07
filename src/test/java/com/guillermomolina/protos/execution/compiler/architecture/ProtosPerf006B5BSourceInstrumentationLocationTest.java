@@ -1044,6 +1044,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
             Source source,
             SourceSpan span,
             Object finalValue) {
+        boolean afterPublication = ProtosObjectValue.rootObject().isFrozen();
         BytecodeRootNodes<ProtosBytecodeRootNode> roots =
                 ProtosBytecodeRootNodeGen.create(
                         language,
@@ -1068,7 +1069,9 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
                             builder.endSourceSection();
                             builder.endSource();
                         });
-        return roots.getNode(0);
+        ProtosBytecodeRootNode root = roots.getNode(0);
+        root.recordLoweredAfterStandardPublication(afterPublication);
+        return root;
     }
 
     private static List<TagTree> collectTags(

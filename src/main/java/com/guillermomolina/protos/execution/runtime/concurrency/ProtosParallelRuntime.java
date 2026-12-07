@@ -501,10 +501,20 @@ public final class ProtosParallelRuntime {
                 java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer=null;
                 CanonicalClosure definition=x.definition();
                 if(definition!=null){
+                    /*
+                     * PLAT084-C: the destination retains only the inert definition template,
+                     * never the source physical plan; the entered language resolves its own
+                     * executable (shared by every P carrier) on first invocation.
+                     */
+                    ProtosClosureExecutionPlan.Template template=
+                            x.executionTemplateOrNullForRuntime();
+                    // Same-language reuse: only a plan already owned by the retained Process's
+                    // language is kept; a foreign physical plan is never retained.
+                    ProtosClosureExecutionPlan reusable=sameLanguagePlanOrNull(x);
                     rematerializer=x.executionPlanRematerializerForParallelRuntime().orElseGet(
-                            ()->x.executionPlan()
+                            ()->java.util.Optional.ofNullable(template)
                                     .<java.util.function.Supplier<ProtosClosureExecutionPlan>>map(
-                                            existing->()->{
+                                            inert->()->{
                                                 ProtosLanguageContext context=
                                                         ProtosLanguageContext.currentIfEnteredForRuntime();
                                                 if(context==null
@@ -514,8 +524,14 @@ public final class ProtosParallelRuntime {
                                                             "P source Closure Bytecode rematerialization "
                                                                     + "requires the retained Process Context");
                                                 }
-                                                return context.bytecodeExecutionPlanForDefinition(
-                                                        definition,existing);
+                                                if(reusable!=null
+                                                        && reusable.languageForRuntime()
+                                                                ==context.languageForRuntime()
+                                                        && reusable.admissibleForCurrentStandardPublication()){
+                                                    return reusable;
+                                                }
+                                                return context.languageForRuntime()
+                                                        .executionPlanForTemplate(inert);
                                             })
                                     .orElseGet(
                                             ()->()->{
@@ -735,4 +751,14 @@ public final class ProtosParallelRuntime {
     private static ProtosObjectValue occ(ProtosActivation a,ProtosCoreErrors.StandardError e){return ProtosCoreErrors.newOccurrence(a,e);}
     private static ProtosObjectValue nonParallel(ProtosActivation a){return occ(a,ProtosCoreErrors.StandardError.NON_PARALLEL_VALUE);}
     private static ProtosSignalException error(ProtosActivation a){return new ProtosSignalException(ProtosCoreErrors.newError(a));}
+
+    /* The source Closure's prepared plan when it belongs to the entered language, else null. */
+    private static ProtosClosureExecutionPlan sameLanguagePlanOrNull(ProtosClosureValue closure) {
+        ProtosClosureExecutionPlan plan = closure.preparedExecutionPlanOrNullForRuntime();
+        ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
+        return plan != null && entered != null
+                        && plan.languageForRuntime() == entered.languageForRuntime()
+                ? plan
+                : null;
+    }
 }

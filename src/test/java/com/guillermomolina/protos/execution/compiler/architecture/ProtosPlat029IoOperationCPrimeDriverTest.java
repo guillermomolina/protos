@@ -1,8 +1,25 @@
-/* APL-1.0 licensed work; see LICENSE.TXT. */
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
+ *
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
+ */
+
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -33,6 +50,93 @@ import org.junit.jupiter.api.Test;
 final class ProtosPlat029IoOperationCPrimeDriverTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
+
+    @Test
+    void compatibleReleasePlansKeepRetainedOperationsAndGuestReentryIndependent() throws Exception {
+        try (var engine = org.graalvm.polyglot.Engine.create();
+                Context first = Context.newBuilder(ProtosLanguage.ID).engine(engine).build();
+                Context second = Context.newBuilder(ProtosLanguage.ID).engine(engine).build()) {
+            Fixture[] fixtures = new Fixture[2];
+            ProtosIoOperation[] operations = new ProtosIoOperation[2];
+            Dependency[] waits = new Dependency[2];
+            Object[] plans = new Object[2];
+            AtomicInteger[] entries = {new AtomicInteger(), new AtomicInteger()};
+            AtomicInteger[] resumptions = {new AtomicInteger(), new AtomicInteger()};
+            int installation = 0;
+            for (Context context : java.util.List.of(first, second)) {
+                context.initialize(ProtosLanguage.ID);
+                context.enter();
+                try {
+                    int index = installation++;
+                    Fixture f = fixture();
+                    fixtures[index] = f;
+                    ProtosIoOperation operation = f.lifecycle.beginOperation(f.module);
+                    operations[index] = operation;
+                    Dependency wait = new Dependency(operation);
+                    waits[index] = wait;
+                    var activation = operation.deferredCPrimeActivationForRuntime();
+                    activation.context().createLocalSlot("leaf", ProtosClosureValue.suspensionCapableNativeClosure(
+                            (current, supplied) -> {
+                                throw new AssertionError("ordinary native entry is unexpected");
+                            },
+                            (current, supplied) -> {
+                                assertSame(operation, current.deferredCPrimeOperationForRuntime().orElseThrow());
+                                assertTrue(current.task().isEmpty());
+                                entries[index].incrementAndGet();
+                                return ProtosIoOperationSuspension.pending(operation, wait, () -> {
+                                    resumptions[index].incrementAndGet();
+                                    return ProtosNullValue.INSTANCE;
+                                });
+                            }));
+                    plans[index] = ProtosLanguageContext.current().ioReleaseCPrimePlanForRuntime();
+                    ProtosBytecodeIoOperationExecution.installAndSchedule(operation,
+                            lowerRoot(LANGUAGE_REF.get(null), "leaf()", "shared-release-wait.protos").getCallTarget(),
+                            activation,
+                            (current, value) -> {
+                                assertSame(operation, current);
+                                assertTrue(current.commit());
+                                assertTrue(current.resolve(value));
+                            },
+                            (current, error) -> fail("unexpected operation failure"));
+                    assertTrue(f.domain.dispatchOne());
+                    assertEquals(ProtosFutureValue.State.PENDING, operation.future().state());
+                    assertEquals(1, entries[index].get());
+                    assertEquals(0, wait.releases());
+                } finally {
+                    context.leave();
+                }
+            }
+            assertSame(plans[0], plans[1]);
+            assertNotSame(operations[0], operations[1]);
+            first.enter();
+            try {
+                assertTrue(operations[0].future().cancelRequest());
+                assertEquals(ProtosFutureValue.State.CANCELLED, operations[0].future().state());
+                assertEquals(1, waits[0].releases());
+                assertFalse(waits[0].makeReadyAndNotify());
+                assertFalse(fixtures[0].domain.dispatchOne());
+                assertEquals(0, resumptions[0].get());
+            } finally {
+                first.leave();
+            }
+            assertEquals(0, waits[1].releases());
+            assertEquals(ProtosFutureValue.State.PENDING, operations[1].future().state());
+            second.enter();
+            try {
+                assertTrue(waits[1].makeReadyAndNotify());
+                assertTrue(fixtures[1].domain.dispatchOne());
+                assertEquals(ProtosFutureValue.State.RESOLVED, operations[1].future().state());
+                assertEquals(1, waits[1].releases());
+                assertEquals(1, resumptions[1].get());
+                assertEquals(1, entries[1].get());
+                assertFalse(fixtures[1].domain.dispatchOne());
+            } finally {
+                second.leave();
+            }
+            assertEquals(1, waits[0].releases());
+            assertEquals(0, resumptions[0].get());
+        }
+    }
 
     private static final class Dependency implements ProtosIoOperationSuspension.Dependency {
         private final ProtosIoOperation operation;

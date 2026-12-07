@@ -215,8 +215,9 @@ final class ProtosDebuggerScope implements TruffleObject {
         if (closure == null || activation.capturedCellsForRuntime().length == 0) {
             return List.of();
         }
-        var plan = closure.preparedExecutionPlanOrNullForRuntime();
-        return plan == null ? List.of() : plan.capturedCellNamesForTooling();
+        // Inert definition metadata only: observation never prepares executable code.
+        var template = closure.executionTemplateOrNullForRuntime();
+        return template == null ? List.of() : template.capturedCellNamesForTooling();
     }
 
     /** Resolve only for this observation; Scope retains no creator or frame registry. */

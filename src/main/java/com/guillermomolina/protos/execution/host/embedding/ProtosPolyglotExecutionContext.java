@@ -189,6 +189,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
         Objects.requireNonNull(activation, "activation");
         return callEntered(
                 () -> {
+                    // An arbitrary host Source keeps Truffle's ordinary source cache.
                     CallTarget target = ProtosLanguageContext.current().parsePublic(source);
                     return ProtosRootTaskExecution.execute(target, activation);
                 });
@@ -205,7 +206,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     Source source = languageContext.materializeFileSource(path, characters);
-                    CallTarget target = languageContext.parsePublic(source);
+                    CallTarget target = languageContext.compileAdmittedSource(source);
                     return ProtosRootTaskExecution.execute(target, activation);
                 });
     }
@@ -219,7 +220,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     Source source = languageContext.materializeModuleSource(moduleSource);
-                    CallTarget target = languageContext.parsePublic(source);
+                    CallTarget target = languageContext.compileAdmittedSource(source);
                     return ProtosRootTaskExecution.execute(target, activation);
                 });
     }
@@ -237,6 +238,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     activation.prelude().ifPresent(languageContext::bindNumericFactoryPreludeForRuntime);
+                    // REPL inputs are not import sources; they keep Truffle's ordinary cache.
                     CallTarget target = languageContext.parsePublic(source);
                     try {
                         return target.call(activation);

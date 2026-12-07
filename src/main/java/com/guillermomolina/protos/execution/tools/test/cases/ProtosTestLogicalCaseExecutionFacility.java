@@ -57,17 +57,16 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
     /**
      * Immutable association of one explicitly selected external project invocation: its registered
      * sources and prepared package resolver, plus the host-fixed Case environment grants. None of
-     * it is ever supplied by a CaseRef or a source association.
+     * it is ever supplied by a CaseRef or a source association. A fixture grant is the explicit
+     * ordinary read-only authorization (selected base and provider), never a live backend: each
+     * selected Case provisions its own custody from it.
      */
     public record ProjectExecution(
             ProtosTestToolFileSelectionFacility.ProjectSources sources,
-            List<String> fixtureComponents,
+            ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture,
             boolean timing) {
         public ProjectExecution {
             Objects.requireNonNull(sources, "sources");
-            if (fixtureComponents != null) {
-                fixtureComponents = List.copyOf(fixtureComponents);
-            }
         }
     }
 
@@ -375,15 +374,13 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
         Path physicalPath =
                 project.sources().requireRegistered(corpusId.value(), sourcePath.value());
         ProtosModuleKey entry = project.sources().entrySource(sourcePath.value());
-        List<String> fixture = project.fixtureComponents();
 
         return ProtosTestLogicalCaseAttemptBridge.Request.project(
                 physicalPath,
                 expectedSignature,
                 selector.value(),
                 entry,
-                fixture == null ? null : project.sources().projectBackend(),
-                fixture,
+                project.fixture(),
                 project.timing());
     }
 

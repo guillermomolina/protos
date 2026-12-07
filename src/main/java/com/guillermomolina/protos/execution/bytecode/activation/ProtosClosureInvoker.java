@@ -149,15 +149,12 @@ public final class ProtosClosureInvoker {
      * A published entry through the shared dispatcher. Outside an entered
      * Process Context, a bounded host is created solely for this synchronous
      * invocation (closed on every exit, including a non-local return); a
-     * source Closure's plan then requires destination-Context projection.
+     * source Closure's executable is then resolved by that host's language.
      * The same activation, hence the same ReturnHome, is entered either way.
      */
     private static Object callPublished(ProtosClosureValue closure, ProtosActivation activation) {
         if (ProtosLanguageContext.currentIfEnteredForRuntime() != null) {
             return ProtosFunctionCallDispatchers.callPublishedUncached(closure, activation);
-        }
-        if (closure.nativeBody().isEmpty()) {
-            closure.requireContextLocalExecutionProjectionForRuntime();
         }
         try (ProtosPolyglotExecutionContext temporaryHost =
                 ProtosPolyglotExecutionContext.open(

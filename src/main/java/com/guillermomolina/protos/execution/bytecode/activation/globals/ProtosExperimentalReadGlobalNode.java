@@ -26,6 +26,7 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.ConstantOperand;
 import com.oracle.truffle.api.bytecode.ForceQuickening;
 import com.oracle.truffle.api.bytecode.OperationProxy;
+import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Exclusive;
@@ -67,6 +68,13 @@ import com.oracle.truffle.api.strings.TruffleString;
  * storage; published Closure activations and PIC misses use {@link
  * #readGeneric}.
  *
+ * <p>PLAT084-C: the identity-keyed specializations retain the module context
+ * or Closure, and through the location its store, so they are confined to
+ * single-context mode. Shared executable roots use {@link #readOwnShared} and
+ * {@link #readCapturedShared}, which cache only the interned name and the
+ * {@code DynamicObject} access node and read the actual current module storage
+ * of the invocation.
+ *
  * <p>{@code candidate} is true when the site was classified {@code
  * Candidate}: the module statically declares the name but establishment is
  * not guaranteed at this program point. Candidate classification does not
@@ -98,6 +106,7 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "lexicalDepth == 0",
                 "context != null",
                 "context == cachedContext",
@@ -126,6 +135,7 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "isSingleContext()",
                 "lexicalDepth >= 1",
                 "closure != null",
                 "closure == cachedClosure",
@@ -150,10 +160,80 @@ abstract class ProtosExperimentalReadGlobalNode extends Node {
         return value;
     }
 
-    @Specialization(replaces = {"readOwnCached", "readCapturedCached"})
+    /*
+     * Shared execution, depth 0: the actual module context of this invocation; a context that
+     * does not exist yet or is not map-backed takes the ordinary NAME read.
+     */
+    @ForceQuickening
+    @Specialization(excludeForUncached = true, guards = "lexicalDepth == 0")
+    static Object readOwnShared(
+            VirtualFrame frame,
+            TruffleString name,
+            int lexicalDepth,
+            boolean candidate,
+            @Cached("internedKey(name)") String key,
+            @Exclusive @Cached DynamicObject.GetNode getNode) {
+        Object[] arguments = frame.getArguments();
+        return readStorageOrModuleBinding(
+                ownModuleContextOrNull(arguments), key, getNode,
+                arguments, name, lexicalDepth, candidate);
+    }
+
+    /*
+     * Shared execution, depth >= 1: the actual captured module scope of this invocation (a
+     * compact call's Closure or the published activation's); never materializes it.
+     */
+    @ForceQuickening
+    @Specialization(excludeForUncached = true, guards = "lexicalDepth >= 1")
+    static Object readCapturedShared(
+            VirtualFrame frame,
+            TruffleString name,
+            int lexicalDepth,
+            boolean candidate,
+            @Cached("internedKey(name)") String key,
+            @Exclusive @Cached DynamicObject.GetNode getNode) {
+        Object[] arguments = frame.getArguments();
+        ProtosLexicalEnvironment module = capturedModuleOrNull(arguments, lexicalDepth);
+        return readStorageOrModuleBinding(
+                module == null ? null : module.materializedContextOrNullForRuntime(),
+                key, getNode, arguments, name, lexicalDepth, candidate);
+    }
+
+    private static Object readStorageOrModuleBinding(
+            ProtosObjectValue context,
+            String key,
+            DynamicObject.GetNode getNode,
+            Object[] arguments,
+            TruffleString name,
+            int lexicalDepth,
+            boolean candidate) {
+        DynamicObject store =
+                context == null ? null : ProtosModuleBindingLocation.mapBackedStorageOrNull(context);
+        if (store != null) {
+            Object value = ProtosModuleBindingLocation.readStorageOrNull(store, key, getNode);
+            if (value != null) {
+                return value;
+            }
+        }
+        return readModuleBinding(arguments, name, lexicalDepth, candidate);
+    }
+
+    @Specialization(
+            replaces = {"readOwnCached", "readCapturedCached", "readOwnShared", "readCapturedShared"})
     static Object readGeneric(
             VirtualFrame frame, TruffleString name, int lexicalDepth, boolean candidate) {
         return readModuleBinding(frame.getArguments(), name, lexicalDepth, candidate);
+    }
+
+    @Idempotent
+    static boolean isSingleContext() {
+        return ProtosFunctionCallDispatchers.isSingleContext();
+    }
+
+    /* The interned binding key of the constant operand; independent of any Context. */
+    @TruffleBoundary
+    static String internedKey(TruffleString name) {
+        return name.toJavaStringUncached().intern();
     }
 
     /*

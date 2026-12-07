@@ -357,13 +357,18 @@ public final class ProtosStandardMapProtocol {
   * {@code home} is the observing Prelude's canonical Map binding. The
   * Prelude bindings are FROZEN, so the answer holds for the Prelude.
   */
+ /** Whether {@code construct} is the standard Map construct behavior; no home is checked. */
+ static boolean isStandardConstructBehavior(Object construct) {
+  return construct instanceof ProtosClosureValue behavior
+          && behavior.nativeBodyOrNullForRuntime() == STANDARD_CONSTRUCT_BODY;
+ }
+
  static boolean isCanonicalStandardConstructSelection(
          Object construct,
          ProtosObjectValue home,
          ProtosPrelude prelude) {
   return prelude != null
-          && construct instanceof ProtosClosureValue behavior
-          && behavior.nativeBody().orElse(null) == STANDARD_CONSTRUCT_BODY
+          && isStandardConstructBehavior(construct)
           && prelude.bindings().readLocalSlot("Map").orElse(null) == home;
  }
 

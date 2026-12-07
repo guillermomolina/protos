@@ -99,7 +99,10 @@ public final class ProtosFilesystemTreeObservationFlow {
         /** The selected entry exists; its inert metadata is supplied. */
         void succeeded(Metadata metadata);
 
-        /** The platform proved that no entry exists at the exact final name. */
+        /**
+         * The provider proved that no entry exists at the exact final name or at a necessary
+         * ancestor directory of it.
+         */
         void absent();
 
         /** Any other outcome: the observation failed and absence is not claimed. */

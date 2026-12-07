@@ -11,114 +11,324 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.guillermomolina.protos.runtime.ProtosEnvironmentValue;
+import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
+import com.guillermomolina.protos.runtime.ProtosNullValue;
+import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
-import java.io.InputStream;
-import java.io.OutputStream;
+import com.oracle.truffle.api.RootCallTarget;
+import com.oracle.truffle.api.Truffle;
+import com.oracle.truffle.api.bytecode.ContinuationRootNode;
+import com.oracle.truffle.api.frame.Frame;
+import com.oracle.truffle.api.frame.FrameInstance;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
-import com.oracle.truffle.api.source.Source;
 import org.junit.jupiter.api.Test;
 
 final class ProtosPerf006C3DParallelBytecodeRematerializationTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+    private static final String WORKER_SOURCE =
+            "(x, probe) => {\n"
+                    + "    probe(context)\n"
+                    + "    x\n"
+                    + "}";
+
+    /** Test-only record of one observed worker execution inside P. */
+    private record Observation(
+            ProtosLanguageContext languageContext,
+            ProtosBytecodeRootNode root,
+            ProtosActivation activation,
+            ProtosClosureValue invoked,
+            Object guestContext) {}
 
     @Test
-    void hostedParallelClosureRematerializesThroughDestinationContextBytecodeCache()
+    void hostedParallelClosureReusesCompatibleLanguageExecutableWithoutSharingInvocationState()
             throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
-        ProtosStandaloneProcessBootstrap.Result bootstrap =
-                ProtosStandaloneProcessBootstrap.create(
-                        prelude,
-                        List.of(),
-                        exactEnvironmentDomain(),
-                        List.of(),
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null);
+        try (ProtosHostedExecutionTestFixture fixture =
+                ProtosHostedExecutionTestFixture.open(prelude)) {
+            assertTrue(
+                    fixture.process().executionHostForRuntime().isPresent(),
+                    "hosted Process must expose its retained execution host");
 
-        try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
-            ProtosPolyglotProcessContext context =
-                    host.hostProcess(
-                            bootstrap.process(),
-                            InputStream.nullInputStream(),
-                            OutputStream.nullOutputStream(),
-                            OutputStream.nullOutputStream());
-            try {
-                assertTrue(
-                        bootstrap.process().executionHostForRuntime().isPresent(),
-                        "hosted Process must expose its retained execution host");
+            // 6.1: a source-backed Closure prepared by the owning Process language.
+            ProtosClosureValue sourceClosure =
+                    assertInstanceOf(
+                            ProtosClosureValue.class,
+                            fixture.evaluatePersistent(
+                                    "<perf006-c3d-reuse-worker>", WORKER_SOURCE));
+            ProtosClosureExecutionPlan sourcePlan =
+                    sourceClosure.preparedExecutionPlanOrNullForRuntime();
+            assertNotNull(sourcePlan, "source Closure must carry a prepared plan");
+            ProtosLanguageContext owningContext =
+                    fixture.callEntered(ProtosLanguageContext::current);
+            ProtosLanguage language = owningContext.languageForRuntime();
+            assertSame(language, sourcePlan.languageForRuntime());
+            assertTrue(sourcePlan.admissibleForCurrentStandardPublication());
+            ProtosBytecodeRootNode sourceRoot = sourcePlan.bytecodeActivationRootForTesting();
+            RootCallTarget sourceTarget = sourcePlan.bytecodeActivationTargetForComposition();
+            ProtosClosureExecutionPlan.Template sourceTemplate = sourcePlan.templateForRuntime();
+            Object sourceEnvironment = sourceClosure.capturedLexicalEnvironmentForRuntime();
+            assertNotNull(sourceRoot);
+            assertNotNull(sourceTarget);
+            assertNotNull(sourceTemplate);
+            assertSame(sourceRoot, sourceTarget.getRootNode());
 
-                Object value =
-                        context.evaluatePersistent(
-                                Source.newBuilder(
-                                                ProtosLanguage.ID,
-                                                "((x) => x).parallel(42)",
-                                                "<perf006-c3d-parallel>")
-                                        .mimeType(ProtosLanguage.MIME_TYPE)
-                                        .build(),
-                                bootstrap.activation());
+            ProtosActivation caller = fixture.activation();
+            caller.context().createLocalSlot("perf006C3DWorker", sourceClosure);
 
-                ProtosFutureValue future =
-                        org.junit.jupiter.api.Assertions.assertInstanceOf(
-                                ProtosFutureValue.class, value);
+            // 6.2: a native probe observing the active worker execution.
+            ConcurrentLinkedQueue<Observation> observations = new ConcurrentLinkedQueue<>();
+            Object workerDefinition = sourceClosure.definition();
+            caller.context()
+                    .createLocalSlot(
+                            "perf006C3DProbe",
+                            ProtosClosureValue.nativeClosure(
+                                    (activation, supplied) -> {
+                                        Observation observed =
+                                                observeWorker(
+                                                        workerDefinition,
+                                                        supplied.isEmpty()
+                                                                ? null
+                                                                : supplied.get(0));
+                                        if (observed != null) {
+                                            observations.add(observed);
+                                        }
+                                        return ProtosNullValue.INSTANCE;
+                                    }));
 
-                long deadline =
-                        System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (future.isPending() && System.nanoTime() < deadline) {
-                    context.callForRuntime(
-                            () -> {
-                                bootstrap.activation().executionDomain().dispatchUntilIdle();
-                                return null;
-                            });
-                    Thread.onSpinWait();
-                }
+            // 6.3: two real P invocations of the same source Closure.
+            ProtosFutureValue first =
+                    assertInstanceOf(
+                            ProtosFutureValue.class,
+                            fixture.evaluatePersistent(
+                                    "<perf006-c3d-reuse-first>",
+                                    "perf006C3DWorker.parallel(42, perf006C3DProbe)"));
+            awaitResolved(fixture, first, "42");
+            ProtosFutureValue second =
+                    assertInstanceOf(
+                            ProtosFutureValue.class,
+                            fixture.evaluatePersistent(
+                                    "<perf006-c3d-reuse-second>",
+                                    "perf006C3DWorker.parallel(43, perf006C3DProbe)"));
+            awaitResolved(fixture, second, "43");
 
-                assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
-                assertEquals("42", com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(
-                                future.resolvedValue().orElseThrow()));
-
-                ProtosLanguageContext languageContext =
-                        context.currentLanguageContextForTesting();
-                assertTrue(
-                        languageContext.projectedBytecodeExecutionPlanCountForTesting() > 0,
-                        "P Bytecode Closure must use the destination Context projection cache");
-
-                System.out.println("PERF006_C3D_P_BYTECODE_REMATERIALIZATION=PASS");
-                System.out.println("PERF006_C3D_DESTINATION_CONTEXT_CACHE=PASS");
-                System.out.println("PERF006_C3D_AST_REPLAY_FALLBACK=NO");
-            } finally {
-                bootstrap.process().requestTerminationForRuntime();
-                bootstrap.process().awaitTerminationForRuntime();
-                context.awaitTerminalDispositionForRuntime();
+            assertEquals(2, observations.size(), "each P execution observes the worker once");
+            Observation[] observed = observations.toArray(new Observation[0]);
+            for (Observation observation : observed) {
+                assertSame(owningContext, observation.languageContext(),
+                        "P must enter the owning Process language Context");
+                assertSame(sourceRoot, observation.root(),
+                        "P must execute the original prepared source root");
+                assertSame(sourceTarget, observation.root().getCallTarget(),
+                        "P must execute the original prepared activation target");
+                ProtosClosureValue invoked = observation.invoked();
+                assertNotSame(sourceClosure, invoked,
+                        "P must invoke a semantic projection, not the caller Closure");
+                assertSame(workerDefinition, invoked.definition());
+                assertSame(sourcePlan, invoked.preparedExecutionPlanOrNullForRuntime(),
+                        "P must reuse the language-owned prepared plan");
+                assertNotSame(sourceEnvironment, invoked.capturedLexicalEnvironmentForRuntime(),
+                        "P must not share the caller lexical environment");
+                assertNotSame(caller, observation.activation());
             }
+            assertNotSame(observed[0].invoked(), observed[1].invoked());
+            assertNotSame(observed[0].activation(), observed[1].activation());
+            assertNotNull(observed[0].guestContext());
+            assertNotNull(observed[1].guestContext());
+            assertNotSame(observed[0].guestContext(), observed[1].guestContext());
+            assertNotSame(
+                    observed[0].activation().executionDomain(),
+                    observed[1].activation().executionDomain());
+
+            assertSame(sourcePlan, sourceClosure.preparedExecutionPlanOrNullForRuntime());
+            assertSame(sourceEnvironment, sourceClosure.capturedLexicalEnvironmentForRuntime());
+
+            // 6.4: reusing the language-owned plan avoids a projection.
+            fixture.callEntered(
+                    () -> {
+                        boolean[] semanticRecords = new boolean[1];
+                        List<Object> captured =
+                                ProtosParallelRuntime.captureValuesForTesting(
+                                        List.of(sourceClosure),
+                                        fixture.activation(),
+                                        semanticRecords);
+                        ProtosClosureValue projected =
+                                assertInstanceOf(ProtosClosureValue.class, captured.get(0));
+                        assertNotSame(sourceClosure, projected);
+                        assertSame(workerDefinition, projected.definition());
+                        assertNull(projected.preparedExecutionPlanOrNullForRuntime(),
+                                "P projection must not eagerly prepare a physical plan");
+                        ProtosLanguage entered =
+                                ProtosLanguageContext.current().languageForRuntime();
+                        assertSame(language, entered);
+                        int projections = entered.projectedBytecodeExecutionPlanCountForTesting();
+                        ProtosClosureExecutionPlan reused =
+                                projected.executionPlanForRuntimeInvocation();
+                        assertSame(sourcePlan, reused);
+                        assertSame(sourceTarget, reused.bytecodeActivationTargetForComposition());
+                        assertEquals(projections,
+                                entered.projectedBytecodeExecutionPlanCountForTesting(),
+                                "same-language reuse must not project a new plan");
+                        return null;
+                    });
+
+            System.out.println("PERF006_C3D_P_BYTECODE_REMATERIALIZATION=PASS");
+            System.out.println("PERF006_C3D_SAME_LANGUAGE_EXECUTABLE_REUSE=PASS");
+            System.out.println("PERF006_C3D_INDEPENDENT_INVOCATION_STATE=PASS");
+            System.out.println("PERF006_C3D_AST_REPLAY_FALLBACK=NO");
         }
     }
 
-    private static ProtosEnvironmentValue.NativeNameDomain exactEnvironmentDomain() {
-        return new ProtosEnvironmentValue.NativeNameDomain() {
-            @Override
-            public boolean sameCapturedName(String left, String right) {
-                return left.equals(right);
-            }
+    @Test
+    void foreignEngineParallelClosureProjectsIntoDestinationLanguage() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        try (ProtosHostedExecutionTestFixture source =
+                        ProtosHostedExecutionTestFixture.open(prelude);
+                ProtosHostedExecutionTestFixture destination =
+                        ProtosHostedExecutionTestFixture.open(prelude)) {
+            ProtosClosureValue sourceClosure =
+                    assertInstanceOf(
+                            ProtosClosureValue.class,
+                            source.evaluatePersistent(
+                                    "<perf006-c3d-foreign-worker>", WORKER_SOURCE));
+            ProtosClosureExecutionPlan sourcePlan =
+                    sourceClosure.preparedExecutionPlanOrNullForRuntime();
+            assertNotNull(sourcePlan, "source Closure must carry a prepared plan");
+            ProtosLanguage sourceLanguage =
+                    source.callEntered(() -> ProtosLanguageContext.current().languageForRuntime());
+            ProtosLanguage destinationLanguage =
+                    destination.callEntered(
+                            () -> ProtosLanguageContext.current().languageForRuntime());
+            assertNotSame(sourceLanguage, destinationLanguage,
+                    "each fixture owns its own Engine and language");
+            assertSame(sourceLanguage, sourcePlan.languageForRuntime());
+            ProtosBytecodeRootNode sourceRoot = sourcePlan.bytecodeActivationRootForTesting();
+            RootCallTarget sourceTarget = sourcePlan.bytecodeActivationTargetForComposition();
 
-            @Override
-            public boolean isQueryRepresentable(String name) {
-                return !name.contains("=") && name.indexOf('\0') < 0;
-            }
+            // A fresh deferred P projection captured in the source Process; never
+            // materialized there.
+            ProtosClosureValue projected =
+                    source.callEntered(
+                            () -> {
+                                boolean[] semanticRecords = new boolean[1];
+                                return assertInstanceOf(
+                                        ProtosClosureValue.class,
+                                        ProtosParallelRuntime.captureValuesForTesting(
+                                                        List.of(sourceClosure),
+                                                        source.activation(),
+                                                        semanticRecords)
+                                                .get(0));
+                            });
+            assertNull(projected.preparedExecutionPlanOrNullForRuntime());
 
-            @Override
-            public boolean matchesQuery(String captured, String query) {
-                return captured.equals(query);
-            }
-        };
+            destination.callEntered(
+                    () -> {
+                        ProtosClosureExecutionPlan destinationPlan =
+                                projected.executionPlanForRuntimeInvocation();
+                        assertSame(destinationLanguage, destinationPlan.languageForRuntime());
+                        assertNotSame(sourcePlan, destinationPlan);
+                        assertNotSame(sourceRoot, destinationPlan.bytecodeActivationRootForTesting());
+                        assertNotSame(sourceTarget,
+                                destinationPlan.bytecodeActivationTargetForComposition());
+                        assertSame(sourcePlan.templateForRuntime(),
+                                destinationPlan.templateForRuntime());
+                        assertSame(sourcePlan.definitionForRuntime(),
+                                destinationPlan.definitionForRuntime());
+                        assertTrue(destinationPlan.admissibleForCurrentStandardPublication());
+                        assertSame(destinationPlan, projected.executionPlanForRuntimeInvocation());
+                        assertSame(destinationPlan, projected.preparedExecutionPlanOrNullForRuntime());
+
+                        ProtosClosureExecutionPlan effective =
+                                ProtosClosureCallPreparation.effectiveExecutionPlan(
+                                        sourceClosure, destinationLanguage);
+                        assertSame(destinationLanguage, effective.languageForRuntime());
+                        assertNotSame(sourcePlan, effective);
+                        assertNotSame(sourceTarget, effective.bytecodeActivationTargetForComposition());
+                        return null;
+                    });
+
+            assertSame(sourcePlan, sourceClosure.preparedExecutionPlanOrNullForRuntime());
+            assertSame(sourceRoot, sourcePlan.bytecodeActivationRootForTesting());
+            assertSame(sourceTarget, sourcePlan.bytecodeActivationTargetForComposition());
+            assertSame(sourceLanguage, sourcePlan.languageForRuntime());
+
+            System.out.println("PERF006_C3D_FOREIGN_ENGINE_PROJECTION=PASS");
+        }
+    }
+
+    /*
+     * Locates the active worker invocation by its source definition identity,
+     * never by the expected physical target, so an incorrectly rematerialized
+     * target remains observable. Normalization follows
+     * ProtosI115BDeferredCallerTest.innermostSourceActivation().
+     */
+    private static Observation observeWorker(Object workerDefinition, Object guestContext) {
+        ProtosLanguageContext languageContext = ProtosLanguageContext.current();
+        return Truffle.getRuntime().iterateFrames(
+                instance -> {
+                    Frame frame = instance.getFrame(FrameInstance.FrameAccess.READ_ONLY);
+                    var root = ((RootCallTarget) instance.getCallTarget()).getRootNode();
+                    if (root instanceof ContinuationRootNode continuation) {
+                        root = (ProtosBytecodeRootNode) continuation.getSourceRootNode();
+                    }
+                    if (!(root instanceof ProtosBytecodeRootNode semantic)
+                            || !semantic.isSemanticActivationRoot()) {
+                        return null;
+                    }
+                    Frame sourceFrame = frame;
+                    if (frame.getFrameDescriptor() != semantic.getFrameDescriptor()) {
+                        sourceFrame = null;
+                        for (Object argument : frame.getArguments()) {
+                            if (argument instanceof Frame candidate
+                                    && candidate.getFrameDescriptor()
+                                            == semantic.getFrameDescriptor()) {
+                                sourceFrame = candidate;
+                                break;
+                            }
+                        }
+                        if (sourceFrame == null) {
+                            return null;
+                        }
+                    }
+                    ProtosActivation activation = ProtosFrameArguments.activation(sourceFrame);
+                    ProtosClosureValue invoked =
+                            activation == null ? null : activation.invokedClosureOrNullForRuntime();
+                    if (invoked == null || invoked.definition() != workerDefinition) {
+                        return null;
+                    }
+                    return new Observation(
+                            languageContext, semantic, activation, invoked, guestContext);
+                });
+    }
+
+    private static void awaitResolved(
+            ProtosHostedExecutionTestFixture fixture,
+            ProtosFutureValue future,
+            String expected) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (future.isPending() && System.nanoTime() < deadline) {
+            fixture.callEntered(
+                    () -> {
+                        fixture.activation().executionDomain().dispatchUntilIdle();
+                        return null;
+                    });
+            Thread.onSpinWait();
+        }
+        assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+        assertEquals(
+                expected,
+                ProtosNumericValueSupport.integerDecimalText(
+                        future.resolvedValue().orElseThrow()));
     }
 }

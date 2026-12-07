@@ -913,7 +913,7 @@ final class ProtosI112TailContinuationTest {
                                 ProtosReturnHome.unobservable(),
                                 prelude,
                                 source.executionPlan().orElseThrow());
-                        rebound.requireContextLocalExecutionProjectionForRuntime();
+                        rebound.detachExecutionPlanForGlobalPublicationForRuntime();
                         module.context().createLocalSlot("target", rebound);
 
                         ProtosBytecodeRootNode secondSite = uncheckedLowerRoot(

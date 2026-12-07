@@ -1688,11 +1688,13 @@ public final class ProtosCli {
         ProtosTestToolFileSelectionFacility.ProjectSources sources =
                 new ProtosTestToolFileSelectionFacility.ProjectSources(
                         projectRoot, projectBackend, prepared);
-        List<String> fixtureComponents =
+        // Explicit ordinary controlled-namespace fixture authorization; it is independent of the
+        // secure project custody above, which keeps serving source selection only.
+        ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture =
                 fixturesLocator == null
                         ? null
                         : ProtosTestToolFileSelectionFacility.resolveFixtureDirectory(
-                                projectRoot, projectBackend, fixturesLocator);
+                                projectRoot, fixturesLocator);
 
         ProtosTestToolAsyncExecutionScope executionScope =
                 resources.execution(
@@ -1700,7 +1702,7 @@ public final class ProtosCli {
                                 session.runtimeHost,
                                 core,
                                 new ProtosTestLogicalCaseExecutionFacility.ProjectExecution(
-                                        sources, fixtureComponents, allowTiming)));
+                                        sources, fixture, allowTiming)));
         Object logicalCaseExecution = executionScope.projectLogicalCaseExecution();
 
         // The CorpusId is derived by the Test Tool from the validated PackageId and supplied once

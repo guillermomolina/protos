@@ -799,7 +799,7 @@ object:
 | `stdout` | always | the Case's private captured standard output stream |
 | `stderr` | always | the Case's private captured standard error stream |
 | `timing` | with `--allow-timing` | the monotonic Timing capability |
-| `filesystem` | with `--fixtures DIR` | a read-only Filesystem rooted at `DIR` |
+| `filesystem` | with `--fixtures DIR` | an independently owned live read-only Filesystem rooted at `DIR` |
 
 No other authority is ambient: there is no `process`, default Filesystem,
 Network, Clock, Entropy, Resolver or external execution capability, and the
@@ -824,13 +824,49 @@ tests: Array(
 tests.freeze()
 ```
 
-`--fixtures DIR` is resolved against the project root and must be a directory at
-or beneath it, reached without symlink aliases. The selection is retained as a
-path relative to the project root directory the Test Tool holds open, and each
-Case selects its own read-only view relative to that open directory without
-following links, so replacing `DIR` with a symlink after selection is rejected.
-Writes and traversal outside `DIR` are rejected. Fixture contents are read
-live; they are not snapshotted.
+`--fixtures DIR` explicitly authorizes an ordinary, live, read-only Filesystem
+over a controlled namespace. `DIR` is resolved relative to the project root (an
+absolute `DIR` must also name a directory at or beneath the project root);
+`--fixtures .` selects the project root itself. The project root you pass to
+`--project` and every component from it down to `DIR`, including `DIR` itself,
+must be an ordinary directory: a symbolic link, junction or other reparse
+indirection on that route, including a project root that is itself a link, is
+rejected before any Case runs. Only the directories above the project root are
+trusted as given.
+
+The grant relies on the host keeping the authorized namespace controlled while
+the run lasts:
+
+- the fixture root, its ancestors and its mounts stay where they are;
+- nothing, whether a Case, the host, another grant or another process, puts a
+  symbolic link, junction, device or other special entry in place of an entry
+  an operation is walking through, or moves such a directory out of the
+  fixture tree while an operation uses it;
+- a file being opened changes at most between missing and an ordinary regular
+  file, never into a special entry; and
+- unwanted mounts, aliases and pseudo filesystems are kept out of the fixture
+  tree.
+
+These are conditions you provide, not checks the Test Tool performs: it makes
+no claim of protection against a hostile process concurrently rearranging the
+namespace. Contents are live, not snapshots: edits, and replacement of a
+regular file by another regular file, are visible to later operations, while a
+File that is already open keeps reading the file it opened. Stable mounts and
+hard links inside the fixture tree are part of it.
+
+Each selected Case receives its own independent read-only Filesystem
+capability, released together with any File still open when the Case ends. With
+it, the `std:io/files` operations `metadata`, `exists`, `isFile`,
+`isDirectory`, `isLink`, `walk`, `glob`, `readAllText`, `readAllBytes` and the
+source side of `copy` and `copyTree` work as documented: links are observed and
+never followed, a missing entry or missing parent directory reads as `null`, and
+an intermediate link or file, denied access or an invalid name fails with
+`IOError`. Every mutation fails: writes, creation, removal, replacement,
+directory creation, timestamp changes and copies into the fixture.
+
+Listing and valid empty shards do not provision unused Case grants. Discovery
+and declaration signature validation receive no Case fixture authority.
+Fixture authority remains separate from package and module resolution.
 
 An empty selected group is a configuration error; a valid empty shard of a
 non-empty selection succeeds.

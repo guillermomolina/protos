@@ -253,9 +253,13 @@ reintroduced.
 
 Production and production-representative guest execution must run inside the
 appropriate initialized Polyglot/Process execution context and use the canonical
-Bytecode-backed execution boundary. Source-backed closures crossing Context
-ownership boundaries must be rematerialized for the entered
-`ProtosLanguageContext`; a CallTarget owned by another Context must not be reused.
+Bytecode-backed execution boundary. Source-backed closures must execute through
+a CallTarget owned by the language instance of the entered compatible Truffle sharing layer. Compatible Contexts
+belonging to that same language instance may reuse executable roots, CallTargets
+and immutable executable metadata. A CallTarget belonging to another language
+instance or Engine must not be entered directly; resolve the executable through
+the destination language. Context, Process, Actor, lexical, module and capability
+state remain isolated.
 
 `ProtosSourceCompiler` itself is not globally forbidden: compiler/frontend,
 backend, compile-only, architecture, or other explicitly bounded implementation

@@ -89,6 +89,7 @@ isPointerResult: Descriptors.slotValue("isPointerResult")
 isGroup: Descriptors.slotValue("isGroup")
 isReturnDeclaration: Descriptors.slotValue("isReturnDeclaration")
 isParameterDeclaration: Descriptors.slotValue("isParameterDeclaration")
+isVariadicParameterDeclaration: Descriptors.slotValue("isVariadicParameterDeclaration")
 isOutTarget: Descriptors.slotValue("isOutTarget")
 
 voidDescriptor: scalar("void", null, null)
@@ -199,7 +200,7 @@ physical: NativeTypes.slotValue("physical")
 nativeType: NativeTypes.slotValue("nativeType")
 
 BindingsSource: import("./internal/Bindings.protos")
-Bindings: BindingsSource.create(Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, isReturnDeclaration, make, metadata, nativeType, operation, owners, pointerType, providerContext, register, requireArity, requireString, voidDescriptor, () => nativeContext)
+Bindings: BindingsSource.create(Arrays, Interop, fail, isGroup, isOutTarget, isParameterDeclaration, isReturnDeclaration, isVariadicParameterDeclaration, make, metadata, nativeType, operation, owners, pointerType, providerContext, register, requireArity, requireString, voidDescriptor, () => nativeContext)
 
 /// Declare a logical opaque reference type in the supplied authorized library.
 this.opaque: Bindings.slotValue("opaque")
@@ -241,6 +242,20 @@ this.bind: Bindings.slotValue("bind")
 /// Like bind, with the trusted declaration that the C function leaves earlier
 /// borrowed native regions valid; such calls do not revoke them.
 this.bindPreserving: Bindings.slotValue("bindPreserving")
+
+/// Bind a trusted declaration of a variadic C function and answer a fresh
+/// ordinary Closure. Both descriptor Arrays are snapshotted; at least one
+/// fixed C position is required and the variadic part may be empty. Each
+/// variadic descriptor fixes its type: i8, u8, i16 and u16 travel promoted to
+/// int and f32 to double after the original range or binary32 rounding is
+/// applied. A variadic position admits only scalars, utf8z, typed pointers
+/// and opaque references, plain or nullable. Results are published exactly
+/// as by bind.
+this.bindVariadic: Bindings.slotValue("bindVariadic")
+
+/// Like bindVariadic, with the trusted declaration that the C function leaves
+/// earlier borrowed native regions valid; such calls do not revoke them.
+this.bindVariadicPreserving: Bindings.slotValue("bindVariadicPreserving")
 
 releaseOwned: Bindings.slotValue("releaseOwned")
 /// Retire an owned handle before attempting its destructor, without retries.

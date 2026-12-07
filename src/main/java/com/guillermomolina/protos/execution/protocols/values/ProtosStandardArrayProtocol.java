@@ -110,7 +110,7 @@ public final class ProtosStandardArrayProtocol {
             Object behavior,
             ProtosObjectValue home) {
         return behavior instanceof ProtosClosureValue closure
-                && closure.nativeBody().orElse(null) instanceof StandardConstructBody body
+                && closure.nativeBodyOrNullForRuntime() instanceof StandardConstructBody body
                 && body.arrayPrototype == home;
     }
 

@@ -82,8 +82,21 @@ public record ProtosModuleSource(
         Source.LiteralBuilder builder =
                 Source.newBuilder(ProtosLanguage.ID, characters, sourceName())
                         .mimeType(ProtosLanguage.MIME_TYPE);
-        physicalPath.ifPresent(path -> builder.uri(path.toUri()));
+        builder.uri(physicalPath.map(Path::toUri).orElseGet(this::virtualModuleUri));
         return builder.build();
+    }
+
+    /*
+     * A virtual source has no file identity; its canonical ModuleKey is its identity, so its
+     * Source carries that key explicitly instead of a URI derived from its characters.
+     */
+    private java.net.URI virtualModuleUri() {
+        try {
+            return new java.net.URI(
+                    "protos-module", key.kind().name().toLowerCase(java.util.Locale.ROOT) + ":" + key.canonicalId(), null);
+        } catch (java.net.URISyntaxException invalid) {
+            throw new IllegalArgumentException("module key has no URI form", invalid);
+        }
     }
 
     /** Fail closed if a resolver returns source for a different canonical module identity. */

@@ -323,12 +323,13 @@ public final class ProtosActivation {
             return closure.invocationReturnHomeUnderTemplateProofForRuntime(
                     false, methodInvocation);
         }
-        var plan = closure.preparedExecutionPlanOrNullForRuntime();
-        if (plan == null && closure.executionPlanRematerializerForParallelRuntime().isPresent()) {
-            plan = closure.executionPlanForRuntimeInvocation();
+        var template = closure.executionTemplateOrNullForRuntime();
+        if (template == null && closure.executionPlanRematerializerForParallelRuntime().isPresent()) {
+            template = closure.executionPlanForRuntimeInvocation().templateForRuntime();
         }
+        // The ReturnHome proof is a definition fact, identical for every language projection.
         return closure.invocationReturnHomeUnderTemplateProofForRuntime(
-                plan != null && plan.returnHomeProvenUnobservableForRuntime(),
+                template != null && template.returnHomeProvenUnobservableForRuntime(),
                 methodInvocation);
     }
 

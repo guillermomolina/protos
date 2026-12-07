@@ -73,6 +73,18 @@ worker: () => {
             }
             refusals == 6
         }
+        // A variadic declaration needs a library, which is refused here.
+        variadicDeclarationRefused: () => {
+            FFI: import("std:ffi")
+            refused: null
+            Error.handle(() => FFI.bindVariadic(import("ffi:first"), "ffi_test_variadic_i32",
+                FFI.i32, Array(FFI.i32), Array(FFI.u16)), (error) => {
+                refused = error
+                error
+            })
+            if(refused === null) { ^false }
+            refused.parent() === Error
+        }
         echo: (value) => value
     }
     behavior
