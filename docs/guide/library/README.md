@@ -30,6 +30,9 @@ need authority that already exists:
   and the [persistent transactions tutorial](../../../protos/tutorials/12-system-resources/07-sqlite-durable-transactions.protos).
   Application developers who want SQLite should use `std:sqlite`; use
   [`std:ffi`](ffi.md) only to declare your own supported C functions.
+- `std:terminal/screen` acquires nothing by import; `openControlling()` needs
+  the RootActor and the host-authorized `ncursesw` and `libc` libraries. See
+  [Terminal screens](terminal.md).
 - `std:inspect` requires authority the host must already have granted to the
   Context (the `protos.Inspect` option). Without it, the import itself signals
   an ordinary `Error`; importing never creates that authority.
@@ -83,6 +86,7 @@ is not a module; import `std:datetime/date`, `std:datetime/instant`, and so on.
 | [Command-line specifications](cli.md) | `std:cli/command_line` | Named-parameter options and positionals, command trees, argument parsing, and help text |
 | [TLS client](tls.md) | `std:tls/client` | Authenticating a connected duplex with explicit trust and the original hostname |
 | [SQLite](sqlite.md) | `std:sqlite` | Memory/file connections, manual transactions, native lock waits, prepared parameters and copied rows over the authorized FFM provider; examples: [durable transactions](../../../protos/examples/ffi/sqlite-durable.protos), [numeric queries](../../../protos/examples/ffi/sqlite-prepared-numeric.protos), [copied TEXT/BLOB values](../../../protos/examples/ffi/sqlite-copied-values.protos) |
+| [Terminal screens](terminal.md) | `std:terminal/screen` | Controlling-terminal acquisition, pending logical cells with explicit `present()`, foreground colors, Unicode cells, key and resize events over the authorized system ncursesw; example: [interactive screen](../../../protos/examples/terminal/screen.protos) |
 | [Native C declarations](ffi.md) | `std:ffi` | Public ABI descriptors, ordinary Closure bindings, output parameters and owned-resource release over an explicitly authorized provider |
 | [Explicit foreign operations](interop.md) | `std:interop` | `invoke`, `instantiate`, `readMember`, and `writeMember` on foreign values |
 | [Runtime metadata](runtime.md) | `std:runtime` | Four read-only String fields: `implementation`, `implementationVersion`, `engineVersion`, `platform` (no Context mode) |

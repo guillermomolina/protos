@@ -171,7 +171,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         assertEquals(expected, actual);
         // LIB025: the subdivided HTTP leaf presents no group without retained Cases.
         // TOOL016: an empty conformance plan presents no empty library group.
-        assertEquals(37, actual.values().stream().mapToInt(List::size).sum());
+        assertEquals(38, actual.values().stream().mapToInt(List::size).sum());
     }
 
     @Test
@@ -190,9 +190,9 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                                         + "Arrays.map(Array(detached, ...reversed), (leaf) => "
                                         + "Array(leaf.id, RepositorySuite.progressGroupNames(leaf, Array())))"));
 
-        assertEquals(34, pairs.indexedSize());
+        assertEquals(35, pairs.indexedSize());
         List<String> order = new ArrayList<>();
-        for (int index = 0; index < 34; index++) {
+        for (int index = 0; index < 35; index++) {
             ProtosArrayValue pair = arrayAt(pairs, index);
             String id = stringAt(pair, 0);
             List<String> names = strings(arrayAt(pair, 1));
@@ -204,9 +204,10 @@ final class ProtosTestToolTool011ProgressGroupingTest {
             }
         }
         assertEquals("protos/actor", order.get(0));
-        assertEquals("protos/library/ffi", order.get(1));
-        assertEquals("protos/package-tool/project-projection", order.get(2));
-        assertEquals("protos/conformance", order.get(33));
+        assertEquals("protos/library/terminal", order.get(1));
+        assertEquals("protos/library/ffi", order.get(2));
+        assertEquals("protos/package-tool/project-projection", order.get(3));
+        assertEquals("protos/conformance", order.get(34));
     }
 
     @Test
@@ -780,7 +781,8 @@ final class ProtosTestToolTool011ProgressGroupingTest {
                         "package-tool/resolution-root",
                         "package-tool/execution-plan",
                         "package-tool/project-projection",
-                        "library/ffi")) {
+                        "library/ffi",
+                        "library/terminal")) {
             groups.put("protos/" + name, name);
         }
         return groups;

@@ -2339,8 +2339,22 @@ class ProtosI144FfmFixtureAbiTest {
                     narrow.add(shape);
                 }
             }
-            assertEquals(java.util.Set.of("B(B)", "S(S)", "F(F)"), narrow);
-            for (String shape : List.of("F(F,F)", "B(S)", "S(B)", "F(D)", "D(F)", "B()")) {
+            // The fixtures' narrow scalars plus the C bool and short color-number positions of
+            // std:terminal/screen, and nothing else.
+            assertEquals(
+                    java.util.Set.of("B(B)", "S(S)", "F(F)", "I(P,B)", "I(S,S,S)", "I(P,P,I,S,P)",
+                            "B()", "V(P,B)"),
+                    narrow);
+            // Every physical shape of the current std:terminal/screen declarations is registered.
+            for (String shape :
+                    List.of("P(P)", "P(P,P)", "P(I,P,P)", "P(P,P,P)", "P(I,I)", "P(I,I,I,I)",
+                            "I(I,P)", "I(P,I,I)", "I(P,P,I)", "V(P,I)", "I(I)", "I(P,P)",
+                            "V(P)", "I(P,P,I,S,P)", "I(P,L,I)", "P()", "V(P,B)")) {
+                assertTrue(registered.contains(shape), shape);
+            }
+            // The color-pair setter of the first terminal draft is no longer registered.
+            for (String shape :
+                    List.of("F(F,F)", "B(S)", "S(B)", "F(D)", "D(F)", "B(I)", "I(P,S,P)")) {
                 assertTrue(!registered.contains(shape), shape);
             }
             // Exactly the by-value group signatures of the positive fixtures.

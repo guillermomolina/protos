@@ -67,6 +67,7 @@ final class ProtosTestToolRepositoryCorpusPlansTest {
         assertPlan("protos/corpus/library/logging", 8, "logging/levels.protos", "logging/sinks.protos");
         assertPlan("protos/corpus/library/http", 18, "http/request-head.protos", "http/url-client-admission.protos");
         assertPlan("protos/corpus/library/tls", 3, "tls/client-admission.protos", "tls/identity.protos");
+        assertPlan("protos/corpus/library/terminal", 1, "terminal/ImportContractTest.protos", "terminal/ImportContractTest.protos");
     }
 
     @Test

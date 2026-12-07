@@ -1,0 +1,358 @@
+# Protos Terminal Screen v0.1
+
+Language version: 0.1
+Status: Draft
+Last updated: 2026-12-07
+
+This document is the single normative owner of the ordinary Standard Library
+MODULE `std:terminal/screen` (D260-B1 with its approved PLAT078-A1 RootActor
+ownership and exclusivity amendment). It defines an initial interactive
+terminal Screen: explicit acquisition of the operating-system controlling
+terminal, a pending logical cell image, explicit presentation, synchronous
+event polling and deterministic close.
+
+The module adds no Core type, no Prelude binding and no general-purpose
+terminal control protocol. Raw terminal control and general curses-style APIs
+remain outside Core (`IO_CORE.md` §1). Native libraries, symbols, layouts and
+foreign-function signatures used by an implementation are not part of this
+contract.
+
+---
+
+## 1. Module surface
+
+```protos
+Screen: import("std:terminal/screen")
+```
+
+The MODULE exports exactly:
+
+```protos
+Screen.openControlling()
+Screen.ScreenError
+```
+
+A Screen answered by `openControlling()` supports exactly:
+
+```protos
+screen.size()
+screen.clear()
+screen.put(row, column, text, foreground: "default")
+screen.present()
+screen.nextEvent(timeoutMs)
+screen.close()
+```
+
+`ScreenError` is an ordinary Error prototype whose immediate delegation parent
+is `Error` (`../semantics/ERRORS.md`). It is neither a Core nor a Prelude
+prototype.
+
+## 2. Import, authority and acquisition
+
+### 2.1 Inert import
+
+Importing the MODULE loads no native library, acquires no terminal, changes no
+terminal state and acquires no native authority. Import is admitted in every
+Actor.
+
+### 2.2 Explicit controlling-terminal acquisition
+
+`openControlling()` explicitly acquires the operating-system controlling
+terminal of the native operating-system process. Neither the Protos Process
+standard input nor its standard output establishes controlling-terminal
+availability, and neither is used as a substitute for it. There is no ANSI,
+`TextWriter` or standard-output fallback.
+
+When no controlling terminal is available, acquisition signals `ScreenError`
+with kind `"noTerminal"`. When the terminal or its environment cannot be
+driven by the supported backend, acquisition signals `ScreenError` with kind
+`"unsupported"`.
+
+### 2.3 Host authority
+
+The existing host native-library authorization applies unchanged
+(`../semantics/FFI.md`). Acquisition requires the host to authorize the native
+libraries the backend uses. Foreign-library authorization, availability and
+binding failures keep their existing `ForeignError` or ordinary `Error`
+categories; they are not converted into `ScreenError`.
+
+### 2.4 RootActor ownership and exclusivity
+
+Only the Process's RootActor may acquire a Screen. Acquisition from any other
+Actor signals an ordinary `Error` (immediate parent `Error`) before any native
+operation is entered.
+
+Each successful acquisition answers a fresh Screen identity. At most one
+Screen is active per Protos Process: while a Screen is active, a further
+`openControlling()` signals `ScreenError` with kind `"busy"` before any native
+operation is entered. A Screen stops being active only through its close
+lifecycle (§9).
+
+Independent Protos Processes or Contexts that share the same native
+operating-system process state are coordinated by the host. Protos gives no
+exclusivity guarantee against external operating-system processes that use the
+same terminal.
+
+### 2.5 Non-transferability
+
+A Screen is non-transferable, non-delegable and never automatically proxied
+(`../concurrency/ACTORS.md` §24L). Geometry and event objects answered by a
+Screen are ordinary frozen data and are transferable.
+
+### 2.6 Partial acquisition
+
+Acquisition is transactional. If any acquisition stage fails, every resource
+already acquired is released in reverse dependency order and the primary
+failure is signaled; a later cleanup failure never replaces it. A partially
+acquired Screen is never answered. When that cleanup leaves terminal
+restoration or controlling-terminal retirement uncertain, later
+`openControlling()` invocations may signal `ScreenError` with kind `"busy"`
+(§9).
+
+## 3. Geometry
+
+Coordinates are zero-based `(row, column)` pairs.
+
+`size()` answers a fresh frozen ordinary object whose local slots are exactly
+`rows` and `columns`, each an exact positive Integer. A terminal whose
+observed geometry has no rows or no columns is unsupported: acquisition, or
+the resize that observes it, signals `ScreenError` with kind `"unsupported"`. Both values belong to one coherent
+observation, the logical geometry of the Screen. A size observation does not
+guarantee that the physical terminal dimensions remain unchanged.
+
+The logical geometry is established at acquisition and changes only when a
+recognized resize event is answered (§7.4).
+
+## 4. Logical cells
+
+A Screen maintains one pending logical image of `rows × columns` cells in its
+current logical geometry. Each cell is empty, holds the leading cell of one
+grapheme, or is the continuation cell of a two-column grapheme.
+
+### 4.1 clear
+
+`clear()` empties every cell of the pending logical image and answers the
+receiver. It does not publish physical output.
+
+### 4.2 put
+
+`put(row, column, text, foreground: "default")` writes `text` into the pending
+logical image starting at `(row, column)` and answers the receiver. It does
+not publish physical output.
+
+Admission validates the complete argument domain before any logical mutation:
+
+- `row` is an exact Integer with `0 <= row < rows`;
+- `column` is an exact Integer with `0 <= column < columns`;
+- `text` is a String admitted by §5 in its entirety;
+- `foreground` is a String admitted by §6.
+
+Any violation signals an ordinary `Error` and leaves the pending image
+unchanged.
+
+Graphemes are placed left to right, each occupying its cell width (§5). There
+is no wrapping and no scrolling. A grapheme that would extend past the right
+boundary is not placed, and no later grapheme of the same text is placed: a
+two-column grapheme is never partially placed. Empty text changes nothing.
+
+Placing a grapheme over either cell of a previous two-column grapheme clears
+the complete footprint of that previous grapheme. No half grapheme and no
+continuation cell without its leading cell remains.
+
+### 4.3 present
+
+`present()` explicitly requests physical publication of the pending logical
+image and answers the receiver. Neither drawing nor `nextEvent()` publishes
+pending content implicitly. The pending image is unchanged by presentation.
+
+A presentation failure signals `ScreenError` with kind `"render"`. A failed
+presentation may already have emitted a prefix of its output and promises no
+rollback. After a presentation failure, `clear`, `put` and `present` signal
+`ScreenError` with kind `"render"`; `size`, `nextEvent` and `close` remain
+available.
+
+## 5. Unicode text
+
+Text is segmented into graphemes by the Unicode 17.0.0 default extended
+grapheme-cluster boundary rules. Core `String.size` and `String.at` remain
+scalar-based (`../semantics/VALUES_AND_COLLECTIONS.md`); this contract adds no
+public grapheme API.
+
+A grapheme is admitted only when the backend can represent it in a terminal
+cell:
+
+- narrow ASCII graphics occupy one column;
+- an unequivocally wide or fullwidth grapheme occupies two columns;
+- other admitted graphemes occupy one column, except that the width of an
+  East Asian ambiguous-width grapheme may depend on the terminal backend and is
+  consistent for the duration of one Screen;
+- a supported combining mark is associated with its valid preceding base
+  within one grapheme and occupies no column of its own.
+
+The following are rejected: C0 and C1 controls, including ESC, newlines and
+tabs; standalone combining marks; graphemes of several bases (including
+conjoining Hangul jamo sequences and Indic conjuncts); emoji modifier,
+variation-selector, regional-indicator and zero-width-joiner sequences; and
+every other grapheme the backend cannot safely represent as one cell
+occupant. Rejection signals an ordinary `Error` without partial logical
+mutation.
+
+Text is never normalized, truncated or replaced, and no grapheme is silently
+substituted. Identical visual rendering across terminal emulators is not
+promised.
+
+## 6. Foreground
+
+The optional `foreground` argument is exactly one of the Strings:
+
+```text
+default
+black
+red
+green
+yellow
+blue
+magenta
+cyan
+white
+```
+
+`"default"` is the terminal's default appearance. A monochrome terminal may
+render every foreground with the default appearance. There are no background
+colors, truecolor values, styles or styled-text arguments.
+
+## 7. Input events
+
+### 7.1 nextEvent
+
+`nextEvent(timeoutMs)` admits an exact Integer `timeoutMs` with
+`0 <= timeoutMs <= 2147483647`; any other value signals an ordinary `Error`.
+
+Zero polls without waiting. A positive value requests a bounded synchronous
+wait of at most approximately `timeoutMs` milliseconds, including escape
+disambiguation, interruption and skipped unrecognized input. The operation
+occupies the current Actor execution segment; it introduces no implicit
+suspension or reentry and answers no Future.
+
+`nextEvent` answers `null` on timeout or when no recognized event is
+available. Otherwise it answers exactly one fresh frozen ordinary event:
+
+```protos
+{ kind: "text", text: scalarString }
+{ kind: "key", key: keyName }
+{ kind: "resize", rows: rows, columns: columns }
+```
+
+A text event's `text` contains exactly one Unicode scalar, decoded without
+loss.
+
+### 7.2 Keys
+
+Recognized key names are exactly:
+
+```text
+up
+down
+left
+right
+enter
+escape
+backspace
+tab
+```
+
+Carriage return and line feed answer `enter`, Escape answers `escape`,
+Backspace and DEL answer `backspace`, and horizontal tab answers `tab`. Other
+controls and unrecognized keys are skipped; no event is invented for them.
+
+### 7.3 Ordering
+
+Events follow the order recognized by the backend. Consecutive resize
+observations may coalesce into one event.
+
+### 7.4 Resize
+
+A recognized resize event updates the logical geometry to the answered
+`rows` and `columns`, and replaces the pending image with an empty image of
+that geometry. The previous pending image is discarded and is not presented
+implicitly; the application recomposes before presenting.
+
+### 7.5 Input failure
+
+A demonstrable input failure, as distinct from timeout, interruption or the
+absence of a recognized event, signals `ScreenError` with kind `"input"`. A
+recognized event already available is answered before such a failure is
+reported. A zero timeout never waits, and may answer `null` after consuming
+unrecognized input.
+
+Resize recognition depends on the backend receiving the operating system's
+window-size notification. An embedding host that handles that notification
+itself may prevent resize events; its handler is never replaced.
+
+## 8. ScreenError
+
+Each `ScreenError` occurrence carries own String slots `operation` and `kind`.
+`operation` names the public operation that failed. `kind` is exactly one of:
+
+```text
+noTerminal
+unsupported
+busy
+render
+input
+restore
+```
+
+Invalid public argument domains signal ordinary `Error`, never `ScreenError`.
+Operations that require an open Screen after its close cutover signal a fresh
+`IOLifecycleError` (`IO_CORE.md` §8).
+
+## 9. Close
+
+A Screen is Closable under `IO_CORE.md` §8; this section adds only its
+resource-specific behavior.
+
+Each `close()` invocation answers a fresh standard Future. The first admitted
+invocation establishes the irreversible close cutover before it answers. After
+the cutover, `size`, `clear`, `put`, `present` and `nextEvent` signal
+`IOLifecycleError`.
+
+Close restores the terminal and releases every Screen resource exactly once.
+Native destruction is never retried. Every remaining safe cleanup step is
+attempted even when an earlier step failed; the first failure is recorded.
+A restoration or release failure is a `ScreenError` with kind `"restore"`,
+unless an existing foreign failure category applies (§2.3).
+
+Successful completion resolves to the receiver. Every later `close()` answers
+a fresh Future observing the same logical outcome; a failed close observation
+fails with the exact recorded Error identity within the same isolation domain.
+
+A failed close also permanently retires the public Screen receiver; it is
+never reopened or reused. Restoration of the terminal mode and retirement of
+the native controlling-terminal resources are distinguished from the release
+of auxiliary resources that do not hold the controlling terminal:
+
+- when terminal restoration and controlling-terminal retirement are known to
+  have completed, the Screen is no longer active and a later
+  `openControlling()` may acquire a fresh Screen, even if the release of an
+  auxiliary resource failed and the close failed for that reason;
+- when terminal restoration or controlling-terminal retirement failed or
+  remains uncertain, it is never reported as a successful release, and later
+  `openControlling()` invocations may signal `ScreenError` with kind
+  `"busy"`.
+
+The same distinction applies to the cleanup of a failed acquisition (§2.6).
+No recovery or retry of an uncertain native resource is promised.
+
+Closing never closes the Process standard input or output.
+
+Ordinary `ensure` is the deterministic cleanup mechanism. Garbage collection,
+fatal process termination and forced termination (for example `SIGKILL`) do
+not guarantee terminal restoration.
+
+## 10. Initial supported backend
+
+The initial supported backend is Linux x86-64 (LP64) with the system-provided
+wide-character curses library, authorized by the host. The backend is not
+bundled with Protos. Other platforms signal the existing foreign availability
+failures or `ScreenError` kind `"unsupported"`.

@@ -1,0 +1,363 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Deterministic doubles for the private std:terminal/screen sources. Every
+// algorithm under test is production code imported from protos/lib; these
+// doubles only stand in for the injected Unicode property facility, the
+// terminal-Future facility and the native ABI adapter. The property tables
+// are small exact excerpts of Unicode 17 data covering the scalars the Tests
+// use; real-data behavior is covered by the foreign-provider programs.
+
+Arrays: import("std:collections/array")
+Unicode: import("terminal-test:Unicode.protos")
+Cells: import("terminal-test:Cells.protos")
+Resources: import("terminal-test:Resources.protos")
+
+// Rest arguments are already frozen Arrays.
+table: (...bounds) => bounds
+
+tables: Map()
+tables["Grapheme_Cluster_Break=CR"] = table(13, 13)
+tables["Grapheme_Cluster_Break=LF"] = table(10, 10)
+tables["Grapheme_Cluster_Break=Control"] = table(0, 9, 11, 12, 14, 31, 127, 159, 8232, 8233)
+tables["Grapheme_Cluster_Break=Extend"] = table(768, 879, 2364, 2364, 2381, 2381, 8413, 8416,
+    65024, 65039, 127995, 127999)
+tables["Grapheme_Cluster_Break=ZWJ"] = table(8205, 8205)
+tables["Grapheme_Cluster_Break=Regional_Indicator"] = table(127462, 127487)
+tables["Grapheme_Cluster_Break=Prepend"] = table(1536, 1541)
+tables["Grapheme_Cluster_Break=SpacingMark"] = table(2307, 2307, 2366, 2368)
+tables["Grapheme_Cluster_Break=L"] = table(4352, 4447)
+tables["Grapheme_Cluster_Break=V"] = table(4448, 4519)
+tables["Grapheme_Cluster_Break=T"] = table(4520, 4607)
+tables["Grapheme_Cluster_Break=LV"] = table(44032, 44032)
+tables["Grapheme_Cluster_Break=LVT"] = table(44033, 44059)
+tables["Indic_Conjunct_Break=Consonant"] = table(2325, 2361)
+tables["Indic_Conjunct_Break=Linker"] = table(2381, 2381)
+tables["Indic_Conjunct_Break=Extend"] = table(768, 879, 2364, 2364, 8205, 8205)
+tables["Extended_Pictographic=Yes"] = table(10084, 10084, 128102, 128105, 128512, 128591)
+tables["East_Asian_Width=Wide"] = table(4352, 4447, 12288, 12350, 19968, 40959, 44032, 55203,
+    128102, 128105, 128512, 128591, 131072, 196605)
+tables["East_Asian_Width=Fullwidth"] = table(65281, 65376)
+tables["East_Asian_Width=Ambiguous"] = table(161, 161, 945, 969)
+tables["General_Category=Nonspacing_Mark"] = table(768, 879, 2364, 2364, 2381, 2381,
+    65024, 65039)
+tables["General_Category=Enclosing_Mark"] = table(8413, 8416)
+tables["Variation_Selector=Yes"] = table(65024, 65039)
+tables.freeze()
+
+/// Number of range queries answered; proves lazy, once-only loading.
+queries: 0
+
+/// Stand-in for the injected Unicode 17 property-range facility.
+facility: {
+    ranges: (property, value) => {
+        queries = queries + 1
+        key: property + "=" + value
+        answer: null
+        if(tables.containsKey(key)) { answer = tables[key] }
+        answer
+    }
+}
+
+queryCount: () => queries
+
+/// Stand-in for the backend column width (wcwidth) of the fixture scalars.
+columnWidth: (scalar) => {
+    answer: 1
+    if((scalar < 32) || ((scalar >= 127) && (scalar < 160))) { answer = -1 }
+    if(Unicode.contains(tables["General_Category=Nonspacing_Mark"], scalar) ||
+            Unicode.contains(tables["General_Category=Enclosing_Mark"], scalar)) { answer = 0 }
+    if((scalar >= 4448) && (scalar <= 4607)) { answer = 0 }
+    if((scalar == 8205) || ((scalar >= 127995) && (scalar <= 127999))) { answer = 0 }
+    if(Unicode.contains(tables["East_Asian_Width=Wide"], scalar) ||
+            Unicode.contains(tables["East_Asian_Width=Fullwidth"], scalar)) { answer = 2 }
+    answer
+}
+
+/// Structural equality of nested Arrays of Integers, Strings, Booleans and null.
+same: (left, right) => {
+    answer: false
+    if(Array.recognizes(left) && Array.recognizes(right)) {
+        answer = left.size() == right.size()
+        index: 0
+        while(answer && (index < left.size())) {
+            answer = same(left[index], right[index])
+            index = index + 1
+        }
+    } else {
+        if((left === null) || (right === null)) {
+            answer = left === right
+        } else {
+            answer = left == right
+        }
+    }
+    answer
+}
+
+/// The String of an Array of scalars.
+text: (scalars) => {
+    answer: ""
+    for(scalar in scalars) { answer = answer + Unicode.scalarString(scalar) }
+    answer
+}
+
+/// Terminal-Future double: each observation is a fresh record.
+terminal: (allowed) => {
+    {
+        closeAllowed: () => allowed
+        resolved: (value) => { { state: "resolved"; value: value } }
+        failed: (error) => { { state: "failed"; error: error } }
+    }
+}
+
+/// Scripted ABI double. Every native-equivalent call is recorded in order as
+/// an Array whose first element names the operation; releases are counted
+/// per handle so a duplicate destruction is observable.
+abi: () => {
+    state: {
+        log: Array()
+        rows: 3
+        columns: 4
+        colors: true
+        terminal: true
+        nulls: Map()
+        statuses: Map()
+        releaseStatuses: Map()
+        releases: Map()
+        inputs: Array()
+        inputIndex: 0
+        // Scripted poll answers Array(status, revents); afterwards a poll
+        // answers Array(0, 0) after its whole slice.
+        polls: Array()
+        pollIndex: 0
+        now: 0
+        tick: 0
+        localeDepth: 0
+        installFails: false
+        restoreFails: false
+        signals: Map()
+    }
+    record: (...entry) => {
+        state.log = Arrays.append(state.log, entry)
+    }
+    status: (name) => {
+        if(state.signals.containsKey(name)) { state.signals[name].signal() }
+        answer: 0
+        if(state.statuses.containsKey(name)) { answer = state.statuses[name] }
+        answer
+    }
+    handle: (name) => {
+        record("acquire", name)
+        answer: { name: name }
+        if(state.nulls.containsKey(name)) { answer = null }
+        answer
+    }
+    double: {
+        OK: 0
+        ERR: -1
+        KEY_CODE_YES: 256
+        KEY_DOWN: 258
+        KEY_UP: 259
+        KEY_LEFT: 260
+        KEY_RIGHT: 261
+        KEY_BACKSPACE: 263
+        KEY_ENTER: 343
+        KEY_RESIZE: 410
+        POLLIN: 1
+        POLLERR: 8
+        POLLHUP: 16
+        POLLNVAL: 32
+        state: state
+        openTerminal: (mode) => {
+            name: "output"
+            if(mode == "r") { name = "input" }
+            handle(name)
+        }
+        isTerminal: (stream) => {
+            record("isTerminal", stream.name)
+            state.terminal
+        }
+        newUtf8Locale: () => handle("locale")
+        installLocale: (locale) => {
+            answer: null
+            if(!state.installFails) {
+                state.localeDepth = state.localeDepth + 1
+                answer = "previous"
+            }
+            answer
+        }
+        restoreLocale: (previous) => {
+            if(previous != "previous") { Error().signal() }
+            answer: !state.restoreFails
+            if(answer) { state.localeDepth = state.localeDepth - 1 }
+            answer
+        }
+        width: (scalar) => columnWidth(scalar)
+        newterm: (output, input) => {
+            record("prescreen")
+            result: null
+            if(!state.nulls.containsKey("prescreen")) {
+                record("useEnv", false)
+                record("useTioctl", true)
+                result = handle("screen")
+            }
+            result
+        }
+        cbreak: () => {
+            record("cbreak")
+            status("cbreak")
+        }
+        noecho: () => {
+            record("noecho")
+            status("noecho")
+        }
+        endwin: () => {
+            record("endwin")
+            status("endwin")
+        }
+        newWindow: () => handle("window")
+        newPad: () => handle("pad")
+        keypad: (target, enabled) => {
+            record("keypad", target.name, enabled)
+            status("keypad")
+        }
+        scrollok: (target, enabled) => {
+            record("scrollok", target.name, enabled)
+            status("scrollok")
+        }
+        maxRows: (target) => state.rows
+        maxColumns: (target) => state.columns
+        move: (target, row, column) => {
+            record("move", row, column)
+            status("move")
+        }
+        erase: (target) => {
+            record("erase")
+            status("erase")
+        }
+        refresh: (target) => {
+            record("refresh")
+            status("refresh")
+        }
+        timeout: (target, milliseconds) => {
+            record("timeout", target.name, milliseconds)
+            null
+        }
+        getWideChar: (target) => {
+            record("getWideChar", target.name)
+            state.now = state.now + state.tick
+            answer: Array(-1, 0)
+            if(state.inputIndex < state.inputs.size()) {
+                answer = state.inputs[state.inputIndex]
+                state.inputIndex = state.inputIndex + 1
+            }
+            answer
+        }
+        hasColors: () => state.colors
+        startColor: () => {
+            record("startColor")
+            status("startColor")
+        }
+        useDefaultColors: () => {
+            record("useDefaultColors")
+            status("useDefaultColors")
+        }
+        initPair: (pair, foreground, background) => {
+            record("initPair", pair, foreground, background)
+            status("initPair")
+        }
+        getEscdelay: () => 1000
+        setEscdelay: (milliseconds) => {
+            record("escdelay", milliseconds)
+            status("escdelay")
+        }
+        newCharacters: () => handle("characters")
+        newCell: () => handle("cell")
+        writeCell: (target, cell, characters, scalars, pair) => {
+            record("cell", text(scalars), pair)
+            status("cell")
+        }
+        newClock: () => handle("clock")
+        monotonicMilliseconds: (clock) => state.now
+        newPoll: (stream) => handle("poll")
+        waitReadable: (region, milliseconds) => {
+            record("poll", milliseconds)
+            answer: Array(0, 0)
+            if(state.pollIndex < state.polls.size()) {
+                answer = state.polls[state.pollIndex]
+                state.pollIndex = state.pollIndex + 1
+            } else {
+                state.now = state.now + milliseconds
+            }
+            answer
+        }
+        release: (target) => {
+            record("release", target.name)
+            count: 0
+            if(state.releases.containsKey(target.name)) { count = state.releases[target.name] }
+            state.releases[target.name] = count + 1
+            if(state.signals.containsKey("release " + target.name)) {
+                state.signals["release " + target.name].signal()
+            }
+            answer: null
+            if(state.releaseStatuses.containsKey(target.name)) {
+                answer = state.releaseStatuses[target.name]
+            }
+            answer
+        }
+    }
+    double
+}
+
+/// The recorded operations named name, in order.
+entries: (double, name) => Arrays.filter(double.state.log, (entry) => entry[0] == name)
+
+/// Names released, in order.
+released: (double) => Arrays.map(entries(double, "release"), (entry) => entry[1])
+
+TestScreenError: Error {}
+
+/// Ownership double counting released and stranded notifications.
+ownership: () => {
+    counts: { released: 0; stranded: 0 }
+    {
+        counts: counts
+        released: () => {
+            counts.released = counts.released + 1
+            null
+        }
+        stranded: () => {
+            counts.stranded = counts.stranded + 1
+            null
+        }
+    }
+}
+
+/// A Screen acquired over a fresh double; answers Array(screen, double, counts).
+open: (double) => {
+    owner: ownership()
+    unicode: Unicode.create(facility)
+    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner)
+    Array(screen, double, owner.counts)
+}
+
+/// Cells written by the recorded presentations, as Array(text, pair).
+writes: (double) => Arrays.map(entries(double, "cell"), (entry) => Array(entry[1], entry[2]))
+
+/// Clears the recorded log.
+reset: (double) => {
+    double.state.log = Array()
+    null
+}

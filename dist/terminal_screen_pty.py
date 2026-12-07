@@ -1,0 +1,434 @@
+# THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+# ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+# DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+# DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+# OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+# THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+# OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+# THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+# FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+# https://github.com/guillermomolina/protos
+#
+# Software distributed under the License is distributed on an "AS IS" basis,
+# WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+# the specific language governing rights and limitations under the License.
+
+"""Test-only pseudoterminal harness for real std:terminal/screen programs.
+
+Shared by ``dist/test_external_foreign_providers.py`` (portable JVM launcher)
+and ``dist/validate_native.py`` (extracted Native launcher). It is never used
+by production Protos.
+
+``run_screen`` starts the supplied launcher with the explicit ``ncursesw`` and
+``libc`` host grants in a new session whose controlling terminal is an
+isolated pseudoterminal. A small Python bootstrap (``BOOTSTRAP``) acquires the
+explicitly inherited slave descriptor as controlling terminal with
+``TIOCSCTTY`` and replaces itself with the launcher through ``os.execvpe``;
+no ``preexec_fn`` runs in the possibly multithreaded test runner. Standard
+input, output and error are independent pipes. Standard input carries the
+reopening acknowledgement, while diagnostics stay separate from physical
+terminal output. Standard streams never stand in for the terminal.
+
+The program (``protos/tests/foreign-provider/terminal/terminal-screen.protos``) prints
+``STAGE <name>`` lines and waits for the harness's ``g`` key where required.
+Every presentation is bracketed by ``before <name>`` and ``after <name>``:
+the harness records the terminal-output offset on ``before`` and only then
+grants the presentation, so output that arrives before the diagnostic
+``after`` line is processed is still attributed correctly. Terminal attributes
+are compared before acquisition, after the first close and after the child
+exits; a successful exit alone is never taken as proof of restoration.
+
+Every descriptor is drained concurrently through one selector with raw
+``os.read``; no buffered ``readline`` shares a descriptor with ``select``.
+Waits are bounded and condition-driven; settling periods only drain output.
+The child and every descriptor are always cleaned up, including when
+process creation or any later step fails.
+
+``run_without_terminal`` runs a program in a new session with no controlling
+terminal at all.
+"""
+
+from __future__ import annotations
+
+import argparse
+import errno
+import fcntl
+import os
+from pathlib import Path
+import selectors
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+GRANTS = ("ncursesw=libncursesw.so.6", "libc=libc.so.6")
+NCURSESW_CANDIDATES = (
+    "/usr/lib/x86_64-linux-gnu/libncursesw.so.6",
+    "/lib/x86_64-linux-gnu/libncursesw.so.6",
+    "/usr/lib64/libncursesw.so.6",
+    "/usr/lib/libncursesw.so.6",
+)
+PASS_MARKER = "TERMINAL-SCREEN-PASS"
+INITIAL_SIZE = (24, 80)
+RESIZED = (30, 100)
+
+# Unique physical-output sequences expected after each presentation, relative
+# to the offset recorded when that presentation was granted. None of them can
+# be mistaken for a control-sequence final byte.
+PRESENTATIONS = {
+    "pending": ("PENDING-MARK-7Q".encode(),),
+    "unicode": ("UNI-é".encode(), "中文".encode(), "WIDE-Ａ".encode()),
+    "corner-combining": (b"ABCDEFGH", "é".encode()),
+    "corner-wide-combining": (b"IJKLMNOP", "界́".encode()),
+    "corner-marks": (b"QRSTUVWX", "è́̂̃".encode()),
+    "corner-wide": (b"abcdefgh", "界".encode()),
+    "corner-overwrite": ("Ø".encode(),),
+    "resized": (b"RESIZED-MARK-30x100",),
+}
+PRESENTATION_ORDER = ("pending", "unicode", "corner-combining", "corner-wide-combining",
+                      "corner-marks", "corner-wide", "corner-overwrite")
+EXPECTED_STAGES = (
+    "start", "pending-drawn",
+    *(f"{edge} {name}" for name in PRESENTATION_ORDER for edge in ("before", "after")),
+    "keys", "deadline", "deadline-done", "escape-deadline", "escape-deadline-done",
+    "resize", "before resized", "after resized", "closed",
+)
+# Typed keys, in the order terminal-screen.protos expects them. xterm keypad
+# (application) mode spells F1 ESC O P (unrecognized, skipped) and up ESC O A.
+KEYS = (b"a", b"\x1bOP", b"\x1bOA", b"\r", b"\x1b", b"\t", b"\x7f", "é".encode("utf-8"))
+# An idle nextEvent(1000) and an Escape answered within nextEvent(1500).
+DEADLINE_BOUNDS = (0.6, 5.0)
+ESCAPE_BOUND = 3.0
+
+# Child-side bootstrap: become the session's controlling-terminal owner on the
+# inherited slave descriptor, close it, and exec the launcher.
+BOOTSTRAP = (
+    "import fcntl, os, sys, termios\n"
+    "fd = int(sys.argv[1])\n"
+    "fcntl.ioctl(fd, termios.TIOCSCTTY, 0)\n"
+    "os.close(fd)\n"
+    "os.execvpe(sys.argv[2], sys.argv[2:], os.environ)\n"
+)
+
+
+def system_ncursesw() -> str | None:
+    """The system libncursesw.so.6, or None when it is not installed."""
+    for candidate in NCURSESW_CANDIDATES:
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def grant_options() -> list[str]:
+    options: list[str] = []
+    for grant in GRANTS:
+        options += ["--allow-library", grant]
+    return options
+
+
+def child_command(slave: int, command: list[str]) -> list[str]:
+    """The bootstrap command that acquires slave as controlling terminal, then execs."""
+    return [sys.executable, "-I", "-c", BOOTSTRAP, str(slave), *command]
+
+
+class Result:
+    def __init__(self) -> None:
+        self.problems: list[str] = []
+        self.stdout = b""
+        self.stderr = b""
+        self.screen = b""
+        self.returncode: int | None = None
+        self.stages: list[str] = []
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def diagnostics(self) -> str:
+        return (f"exit={self.returncode}\nstages={self.stages}\nproblems={self.problems}\n"
+                f"--- stdout\n{self.stdout.decode('utf-8', 'replace')}"
+                f"--- stderr\n{self.stderr.decode('utf-8', 'replace')}"
+                f"--- terminal (repr, last 4000 bytes)\n{self.screen[-4000:]!r}\n")
+
+
+class Observations:
+    """Presentation offsets recorded before each presentation is granted."""
+
+    def __init__(self) -> None:
+        self.marks: dict[str, int] = {}
+
+    def begin(self, name: str, offset: int) -> None:
+        if name not in PRESENTATIONS:
+            raise ValueError("unknown presentation " + name)
+        self.marks[name] = offset
+
+    def missing(self, name: str, screen: bytes) -> list[bytes]:
+        """Expected sequences not yet output since the presentation was granted."""
+        if name not in self.marks:
+            raise ValueError("presentation observed before it was granted: " + name)
+        observed = screen[self.marks[name]:]
+        return [sequence for sequence in PRESENTATIONS[name] if sequence not in observed]
+
+
+def set_size(fd: int, rows: int, columns: int) -> None:
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
+
+def attributes(fd: int) -> list:
+    """Complete terminal modes and control characters, without line speeds."""
+    iflag, oflag, cflag, lflag, _ispeed, _ospeed, cc = termios.tcgetattr(fd)
+    return [iflag, oflag, cflag, lflag, list(cc)]
+
+
+def restored(before: list, after: list) -> bool:
+    return before == after
+
+
+class _Session:
+    def __init__(self, result: Result, timeout: float) -> None:
+        self.result = result
+        self.deadline = time.monotonic() + timeout
+        self.master: int | None = None
+        self.slave: int | None = None
+        self.process: subprocess.Popen | None = None
+        self.selector: selectors.BaseSelector | None = None
+        self.lines: list[str] = []
+        self.partial = b""
+        self.open_streams = 0
+        self.before: list | None = None
+        self.observations = Observations()
+        self.timestamps: dict[str, float] = {}
+
+    def start(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+        self.master, self.slave = os.openpty()
+        set_size(self.slave, *INITIAL_SIZE)
+        self.before = attributes(self.slave)
+        child_env = dict(env)
+        child_env["TERM"] = "xterm-256color"
+        # The Screen must observe physical dimensions, never these overrides.
+        child_env["LINES"] = "5"
+        child_env["COLUMNS"] = "7"
+        self.process = subprocess.Popen(
+            child_command(self.slave, command), cwd=cwd, env=child_env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            pass_fds=(self.slave,), start_new_session=True)
+        os.set_blocking(self.master, False)
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(self.master, selectors.EVENT_READ, "screen")
+        self.selector.register(self.process.stdout.fileno(), selectors.EVENT_READ, "stdout")
+        self.selector.register(self.process.stderr.fileno(), selectors.EVENT_READ, "stderr")
+        self.open_streams = 2
+
+    def problem(self, text: str) -> None:
+        self.result.problems.append(text)
+
+    def expired(self) -> bool:
+        return time.monotonic() >= self.deadline
+
+    def pump(self, wait: float) -> None:
+        """Drain whatever is readable within wait seconds."""
+        if not self.selector.get_map():
+            time.sleep(max(0.0, min(wait, self.deadline - time.monotonic())))
+            return
+        for key, _ in self.selector.select(max(0.0, min(wait, self.deadline - time.monotonic()))):
+            fd, name = key.fd, key.data
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
+            except OSError as error:
+                # EIO on the master once no slave remains open is end of output.
+                if error.errno != errno.EIO:
+                    raise
+                chunk = b""
+            if not chunk:
+                self.selector.unregister(fd)
+                if name != "screen":
+                    self.open_streams -= 1
+                continue
+            if name == "screen":
+                self.result.screen += chunk
+            elif name == "stderr":
+                self.result.stderr += chunk
+            else:
+                self.result.stdout += chunk
+                self.partial += chunk
+                *complete, self.partial = self.partial.split(b"\n")
+                self.lines += [line.decode("utf-8", "replace") for line in complete]
+
+    def settle(self, seconds: float) -> None:
+        end = min(time.monotonic() + seconds, self.deadline)
+        while time.monotonic() < end:
+            self.pump(end - time.monotonic())
+
+    def exited(self) -> bool:
+        return self.process.poll() is not None and not self.open_streams
+
+    def observe(self, name: str) -> None:
+        while self.observations.missing(name, self.result.screen):
+            if self.expired() or self.exited():
+                self.problem(f"presentation {name} never showed "
+                             f"{self.observations.missing(name, self.result.screen)}")
+                return
+            self.pump(0.1)
+
+    def send(self, data: bytes) -> None:
+        os.write(self.master, data)
+
+    def stage(self, name: str) -> None:
+        self.timestamps[name] = time.monotonic()
+        if name == "pending-drawn":
+            self.settle(0.3)
+            if PRESENTATIONS["pending"][0] in self.result.screen:
+                self.problem("pending content appeared before present")
+            self.send(b"g")
+        elif name.startswith("before "):
+            # The offset is fixed before the presentation is permitted.
+            self.observations.begin(name[len("before "):], len(self.result.screen))
+            self.send(b"g")
+        elif name.startswith("after "):
+            self.observe(name[len("after "):])
+            self.send(b"g")
+        elif name == "keys":
+            for key in KEYS:
+                self.send(key)
+                # Let a lone Escape resolve before the next key arrives.
+                self.settle(0.6 if key == b"\x1b" else 0.2)
+        elif name == "deadline-done":
+            elapsed = self.timestamps[name] - self.timestamps.get("deadline", 0.0)
+            if not DEADLINE_BOUNDS[0] <= elapsed <= DEADLINE_BOUNDS[1]:
+                self.problem(f"idle nextEvent(1000) took {elapsed:.3f}s")
+        elif name == "escape-deadline":
+            self.send(b"\x1b")
+        elif name == "escape-deadline-done":
+            elapsed = self.timestamps[name] - self.timestamps.get("escape-deadline", 0.0)
+            if elapsed > ESCAPE_BOUND:
+                self.problem(f"Escape within nextEvent(1500) took {elapsed:.3f}s")
+        elif name == "resize":
+            set_size(self.master, *RESIZED)
+        elif name == "closed":
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem(f"terminal attributes not restored after close: {self.before} -> {after}")
+            self.process.stdin.write(b"reopen\n")
+            self.process.stdin.flush()
+
+    def run(self) -> None:
+        while True:
+            while self.lines:
+                line = self.lines.pop(0)
+                if line.startswith("STAGE "):
+                    name = line[len("STAGE "):]
+                    self.result.stages.append(name)
+                    self.stage(name)
+                elif line != PASS_MARKER:
+                    self.problem("unexpected standard output line " + repr(line))
+            if self.exited():
+                break
+            if self.expired():
+                self.problem("timed out")
+                break
+            self.pump(0.2)
+        # Final terminal output still buffered in the master.
+        self.settle(0.1)
+
+    def close(self) -> None:
+        process = self.process
+        try:
+            if process is not None:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    self.problem("child could not be reaped")
+                self.result.returncode = process.returncode
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    if stream is not None:
+                        stream.close()
+                # Final restoration check, after both Screens and the child ended.
+                if self.slave is not None and self.before is not None:
+                    after = attributes(self.slave)
+                    if not restored(self.before, after):
+                        self.problem(f"terminal attributes differ after exit: {self.before} -> {after}")
+        finally:
+            if self.selector is not None:
+                self.selector.close()
+            for fd in (self.master, self.slave):
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+
+def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+               timeout: float = 180, expected_stages: tuple[str, ...] | None = EXPECTED_STAGES,
+               marker: str | None = PASS_MARKER) -> Result:
+    """Run the real Screen program under an isolated controlling pseudoterminal."""
+    result = Result()
+    session = _Session(result, timeout)
+    try:
+        session.start([*launcher, *grant_options(), str(program)], cwd, env)
+        session.run()
+    except Exception as error:  # noqa: BLE001 - every failure is reported, then cleaned up.
+        result.problems.append(f"harness failure: {error!r}")
+    finally:
+        session.close()
+    stdout = result.stdout.decode("utf-8", "replace")
+    if b"\x1b" in result.stdout:
+        result.problems.append("terminal control output reached standard output")
+    if result.returncode != 0:
+        result.problems.append(f"exit {result.returncode}")
+    if marker is not None and marker not in stdout.splitlines():
+        result.problems.append("missing " + marker)
+    if expected_stages is not None and tuple(result.stages) != expected_stages:
+        result.problems.append(f"stages {result.stages} != {list(expected_stages)}")
+    return result
+
+
+def run_without_terminal(launcher: list[str], program: Path, marker: str, cwd: Path,
+                         env: dict[str, str], libraries: tuple[str, ...] = GRANTS,
+                         timeout: float = 120) -> Result:
+    """Run a program in a new session that has no controlling terminal."""
+    result = Result()
+    options: list[str] = []
+    for grant in libraries:
+        options += ["--allow-library", grant]
+    try:
+        completed = subprocess.run(
+            [*launcher, *options, str(program)], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, start_new_session=True, timeout=timeout)
+    except subprocess.TimeoutExpired as expired:
+        result.problems.append(f"timed out after {timeout}s")
+        result.stdout = expired.stdout or b""
+        result.stderr = expired.stderr or b""
+        return result
+    result.returncode = completed.returncode
+    result.stdout, result.stderr = completed.stdout, completed.stderr
+    if completed.returncode != 0:
+        result.problems.append(f"exit {completed.returncode}")
+    if marker not in completed.stdout.decode("utf-8", "replace").splitlines():
+        result.problems.append("missing " + marker)
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("program", type=Path)
+    parser.add_argument("launcher", nargs="+",
+                        help="launcher command and its options, before the grants")
+    arguments = parser.parse_args()
+    result = run_screen(arguments.launcher, arguments.program.resolve(), Path.cwd(),
+                        dict(os.environ))
+    sys.stdout.write(result.diagnostics())
+    return 0 if result.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

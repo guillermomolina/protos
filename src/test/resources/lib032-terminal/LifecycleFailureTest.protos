@@ -1,0 +1,278 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Acquisition, presentation failure, locale and close lifecycle of the
+// production std:terminal/screen Resources source over the scripted ABI
+// double: transactional acquisition with reverse-order cleanup at every
+// stage, primary-error preservation, exactly-once destruction, the
+// distinction between controlling-terminal retirement and auxiliary release,
+// fresh terminal observations and the exact recorded failure identity.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Unicode: import("terminal-test:Unicode.protos")
+Resources: import("terminal-test:Resources.protos")
+Support: import("./Support.protos")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+Marker: Error {}
+
+acquisitionOrder: Array("input", "output", "locale", "clock", "poll", "screen", "window", "pad")
+closeOrder: Array("pad", "window", "screen", "output", "input", "poll", "clock", "locale")
+auxiliary: Array("poll", "clock", "locale")
+afterScreen: Arrays.concat(Array("screen", "output", "input"), auxiliary)
+afterPad: Arrays.concat(Array("pad", "window"), afterScreen)
+
+// Every handle was destroyed at most once.
+once: (double) => {
+    for(name in Support.released(double)) { require(double.state.releases[name] == 1) }
+    null
+}
+
+// Acquisition over a configured double must fail with kind; answers
+// Array(double, ownershipCounts).
+failing: (configure, kind, expectedReleases, endwin) => {
+    double: Support.abi()
+    configure(double.state)
+    owner: Support.ownership()
+    error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+        Support.TestScreenError, Unicode.create(Support.facility), owner))
+    require(error.parent() === Support.TestScreenError)
+    require((error.operation == "openControlling") && (error.kind == kind))
+    require(Support.same(Support.released(double), expectedReleases))
+    require((Support.entries(double, "endwin").size() == 1) == endwin)
+    require(owner.counts.released == 0)
+    once(double)
+    Array(double, owner.counts)
+}
+
+// A clean failure strands nothing.
+clean: (configure, kind, expectedReleases, endwin) => {
+    outcome: failing(configure, kind, expectedReleases, endwin)
+    require(outcome[1].stranded == 0)
+    require(outcome[0].state.localeDepth == 0)
+    outcome
+}
+
+tests: [
+    Test("acquisition runs every stage in dependency order", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        acquired: Arrays.map(Support.entries(double, "acquire"), (entry) => entry[1])
+        require(Support.same(acquired, acquisitionOrder))
+        names: Arrays.map(double.state.log, (entry) => entry[0])
+        first: (name) => Arrays.findIndex(names, (candidate) => candidate == name)
+        // LINES/COLUMNS are ignored while the physical size query stays enabled.
+        require(first("prescreen") < first("useEnv"))
+        require(first("useEnv") < first("useTioctl"))
+        require(first("useTioctl") < first("cbreak"))
+        require(first("cbreak") < first("noecho"))
+        require(Support.same(Support.entries(double, "keypad")[0], Array("keypad", "pad", true)))
+        require(Support.same(Support.entries(double, "scrollok")[0], Array("scrollok", "window", false)))
+        require(first("startColor") < first("useDefaultColors"))
+        require(Support.released(double).size() == 0)
+        require(double.state.localeDepth == 0)
+        require((counts.released == 0) && (counts.stranded == 0))
+        require(Support.open(Support.abi())[0] !== screen)
+    }),
+    Test("a failure at each acquisition stage releases what was acquired", () => {
+        clean((state) => { state.nulls["input"] = true }, "noTerminal", Array(), false)
+        clean((state) => { state.nulls["output"] = true }, "noTerminal", Array("input"), false)
+        clean((state) => { state.terminal = false }, "noTerminal", Array("output", "input"), false)
+        clean((state) => { state.nulls["locale"] = true }, "unsupported", Array("output", "input"), false)
+        clean((state) => { state.installFails = true }, "unsupported",
+            Arrays.concat(Array("output", "input"), auxiliary), false)
+        clean((state) => { state.nulls["prescreen"] = true }, "unsupported",
+            Arrays.concat(Array("output", "input"), auxiliary), false)
+        clean((state) => { state.nulls["screen"] = true }, "unsupported",
+            Arrays.concat(Array("output", "input"), auxiliary), false)
+        clean((state) => { state.statuses["cbreak"] = -1 }, "unsupported", afterScreen, true)
+        clean((state) => { state.statuses["noecho"] = -1 }, "unsupported", afterScreen, true)
+        clean((state) => { state.nulls["window"] = true }, "unsupported", afterScreen, true)
+        clean((state) => { state.nulls["pad"] = true }, "unsupported",
+            Arrays.concat(Array("window"), afterScreen), true)
+        clean((state) => { state.statuses["keypad"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => { state.statuses["scrollok"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => { state.rows = 0 }, "unsupported", afterPad, true)
+        clean((state) => { state.columns = 0 }, "unsupported", afterPad, true)
+    }),
+    Test("color initialization failures are unsupported, never monochrome", () => {
+        clean((state) => { state.statuses["startColor"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => { state.statuses["useDefaultColors"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => { state.statuses["initPair"] = -1 }, "unsupported", afterPad, true)
+        // A genuinely monochrome backend initializes no colors and succeeds.
+        double: Support.abi()
+        double.state.colors = false
+        double.state.statuses["startColor"] = -1
+        Support.open(double)
+        require(Support.entries(double, "startColor").size() == 0)
+    }),
+    Test("acquisition cleanup failures keep the primary error and classify the terminal", () => {
+        // An uncertain endwin or SCREEN retirement strands the controlling terminal.
+        stranded: failing((state) => {
+            state.statuses["cbreak"] = -1
+            state.statuses["endwin"] = -1
+        }, "unsupported", afterScreen, true)
+        require(stranded[1].stranded == 1)
+        signalled: failing((state) => {
+            state.statuses["cbreak"] = -1
+            state.signals["release screen"] = Marker()
+        }, "unsupported", afterScreen, true)
+        require(signalled[1].stranded == 1)
+        streams: failing((state) => {
+            state.nulls["screen"] = true
+            state.releaseStatuses["input"] = -1
+        }, "unsupported", Arrays.concat(Array("output", "input"), auxiliary), false)
+        require(streams[1].stranded == 1)
+        // An auxiliary release failure after confirmed terminal cleanup does not.
+        auxiliaryFailure: failing((state) => {
+            state.statuses["cbreak"] = -1
+            state.signals["release clock"] = Marker()
+        }, "unsupported", afterScreen, true)
+        require(auxiliaryFailure[1].stranded == 0)
+    }),
+    Test("successful close restores once and answers fresh observations", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        Support.reset(double)
+        first: screen.close()
+        require((first.state == "resolved") && (first.value === screen))
+        require(Support.same(Support.released(double), closeOrder))
+        names: Arrays.map(double.state.log, (entry) => entry[0])
+        endwin: Arrays.findIndex(names, (name) => name == "endwin")
+        require(double.state.log[endwin - 1][1] == "window")
+        require(double.state.log[endwin + 1][1] == "screen")
+        require(counts.released == 1)
+        second: screen.close()
+        require(second !== first)
+        require((second.state == "resolved") && (second.value === screen))
+        require(Support.released(double).size() == closeOrder.size())
+        require(Support.entries(double, "endwin").size() == 1)
+        require(counts.released == 1)
+        require(double.state.localeDepth == 0)
+        once(double)
+        // A fresh acquisition after a successful retirement is independent.
+        (again, againDouble, againCounts): Support.open(Support.abi())
+        require((again !== screen) && (again.size().rows == 3))
+    }),
+    Test("operations after the close cutover signal IOLifecycleError", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        screen.close()
+        Support.reset(double)
+        for(body in Array(() => screen.size(), () => screen.clear(), () => screen.put(0, 0, "A"),
+                () => screen.present(), () => screen.nextEvent(0), () => screen.put(99, 0, null))) {
+            first: Assertions.signals(IOLifecycleError, body)
+            second: Assertions.signals(IOLifecycleError, body)
+            require(first !== second)
+        }
+        require(double.state.log.size() == 0)
+    }),
+    Test("terminal retirement failures keep the exact error and the terminal owned", () => {
+        configure: Array(
+            (state) => { state.statuses["endwin"] = -1 },
+            (state) => { state.releaseStatuses["window"] = -1 },
+            (state) => { state.releaseStatuses["pad"] = -1 },
+            (state) => { state.signals["release screen"] = Marker() },
+            (state) => { state.releaseStatuses["output"] = -1 })
+        for(setup in configure) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double)
+            setup(double.state)
+            first: screen.close()
+            require(first.state == "failed")
+            require(Support.same(Support.released(double), closeOrder))
+            require(counts.released == 0)
+            second: screen.close()
+            require((second !== first) && (second.state == "failed") && (second.error === first.error))
+            require(Support.released(double).size() == closeOrder.size())
+            once(double)
+        }
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        double.state.statuses["endwin"] = -1
+        error: screen.close().error
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "close") && (error.kind == "restore"))
+    }),
+    Test("an auxiliary release failure after terminal retirement still releases ownership", () => {
+        double: Support.abi()
+        marker: Marker()
+        (screen, ignored, counts): Support.open(double)
+        double.state.signals["release clock"] = marker
+        first: screen.close()
+        require((first.state == "failed") && (first.error === marker))
+        require(Support.same(Support.released(double), closeOrder))
+        require(counts.released == 1)
+        require(screen.close().error === marker)
+        require(counts.released == 1)
+        once(double)
+    }),
+    Test("a failed locale restoration pins the locale and is reported", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        double.state.restoreFails = true
+        error: Assertions.signals(Error, () => screen.put(0, 0, "A"))
+        require((error.parent() === Support.TestScreenError) && (error.kind == "restore"))
+        observed: screen.close()
+        require(observed.state == "failed")
+        require(observed.error.kind == "restore")
+        // The possibly installed locale is never freed; the terminal is released.
+        require(Support.same(Support.released(double),
+            Array("pad", "window", "screen", "output", "input", "poll", "clock")))
+        require(counts.released == 1)
+        other: Support.abi()
+        (failing, otherIgnored, otherCounts): Support.open(other)
+        other.state.installFails = true
+        failure: Assertions.signals(Error, () => failing.nextEvent(0))
+        require((failure.parent() === Support.TestScreenError) && (failure.kind == "input"))
+        require(Support.entries(other, "getWideChar").size() == 0)
+    }),
+    Test("a close refused before the cutover leaves the Screen open", () => {
+        double: Support.abi()
+        screen: Resources.open(double, Support.terminal(false), Support.TestScreenError,
+            Unicode.create(Support.facility), Support.ownership())
+        observed: screen.close()
+        require(observed.state == "failed")
+        require(observed.error.parent() === IOLifecycleError)
+        require(Support.released(double).size() == 0)
+        require(screen.size().rows == 3)
+    }),
+    Test("a presentation failure stops drawing and keeps cleanup", () => {
+        for(stage in Array("refresh", "cell", "erase", "move")) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double)
+            screen.put(0, 0, "A", "red")
+            double.state.statuses[stage] = -1
+            error: Assertions.signals(Error, () => screen.present())
+            require(error.parent() === Support.TestScreenError)
+            require((error.operation == "present") && (error.kind == "render"))
+            for(body in Array(() => screen.clear(), () => screen.put(0, 0, "B"), () => screen.present())) {
+                later: Assertions.signals(Error, body)
+                require((later.parent() === Support.TestScreenError) && (later.kind == "render"))
+            }
+            require(screen.size().columns == 4)
+            require(screen.nextEvent(0) === null)
+            // Temporary storage, once allocated, is released by the failed presentation.
+            temporaries: Array("characters", "cell")
+            if(stage == "erase") { temporaries = Array() }
+            require(Support.same(Support.released(double), temporaries))
+            require(screen.close().state == "resolved")
+            require(double.state.localeDepth == 0)
+            once(double)
+        }
+    })
+]

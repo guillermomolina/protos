@@ -1,0 +1,526 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Screen resources, admission and state transitions. All terminal policy
+//! lives here; the ABI adapter, the terminal-Future facility, ScreenError, the
+//! Unicode instance and the ownership notifications are injected, so
+//! deterministic Protos fixtures exercise acquisition, presentation, input and
+//! close failures without a native backend.
+//!
+//! Ownership notifications: ownership.released() is invoked once the
+//! controlling terminal is known to be restored and its native terminal
+//! resources retired, even when an auxiliary release failed;
+//! ownership.stranded() is invoked when a failed acquisition left that
+//! restoration or retirement uncertain.
+Unicode: import("./Unicode.protos")
+Cells: import("./Cells.protos")
+
+/// Admitted foreground names; the position is the curses color pair number,
+/// and the position minus one is the curses color number.
+FOREGROUNDS: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
+    "cyan", "white")
+
+/// Longest single native input wait; resize notifications queued by the
+/// backend are observed at least this often while waiting.
+POLL_SLICE: 50
+
+/// Unrecognized input consumed by one zero-budget call before it answers null.
+DRAIN_LIMIT: 64
+
+/// The color pair of an admitted foreground String, or null.
+foregroundPair: (value) => {
+    answer: null
+    if(String.recognizes(value)) {
+        index: 0
+        while(index < FOREGROUNDS.size()) {
+            if(FOREGROUNDS[index] == value) { answer = index }
+            index = index + 1
+        }
+    }
+    answer
+}
+
+/// An exact Integer in low..high, or an ordinary Error.
+requireInteger: (value, low, high) => {
+    Integer.recognizes(value).ifFalse(() => Error().signal())
+    if((value < low) || (value > high)) { Error().signal() }
+    value
+}
+
+/// Whether the single-bit mask is set in a non-negative flag word.
+hasBit: (flags, mask) => (flags.div(mask) % 2) == 1
+
+/// Fresh frozen event records.
+keyEvent: (name) => { { kind: "key"; key: name }.freeze() }
+textEvent: (text) => { { kind: "text"; text: text }.freeze() }
+resizeEvent: (rows, columns) => { { kind: "resize"; rows: rows; columns: columns }.freeze() }
+
+/// The event of a character delivered with status OK, or null when skipped.
+characterEvent: (value) => {
+    answer: null
+    if((value == 10) || (value == 13)) {
+        answer = keyEvent("enter")
+    } else {
+        if(value == 27) {
+            answer = keyEvent("escape")
+        } else {
+            if((value == 8) || (value == 127)) {
+                answer = keyEvent("backspace")
+            } else {
+                if(value == 9) {
+                    answer = keyEvent("tab")
+                } else {
+                    // Other C0/C1 controls are not recognized events.
+                    if((value >= 32) && ((value < 127) || (value >= 160))) {
+                        text: Unicode.scalarString(value)
+                        if(text !== null) { answer = textEvent(text) }
+                    }
+                }
+            }
+        }
+    }
+    answer
+}
+
+/// The event of a native key code other than resize, or null when unsupported.
+nativeKeyEvent: (abi, code) => {
+    answer: null
+    if(code == abi.KEY_UP) { answer = keyEvent("up") }
+    if(code == abi.KEY_DOWN) { answer = keyEvent("down") }
+    if(code == abi.KEY_LEFT) { answer = keyEvent("left") }
+    if(code == abi.KEY_RIGHT) { answer = keyEvent("right") }
+    if(code == abi.KEY_ENTER) { answer = keyEvent("enter") }
+    if(code == abi.KEY_BACKSPACE) { answer = keyEvent("backspace") }
+    answer
+}
+
+/// The ScreenError kind of a native locale failure during operation.
+localeKind: (operation) => {
+    answer: "render"
+    if(operation == "openControlling") { answer = "unsupported" }
+    if(operation == "nextEvent") { answer = "input" }
+    if(operation == "close") { answer = "restore" }
+    answer
+}
+
+/// Acquires the controlling terminal transactionally and answers a Screen.
+open: (abi, terminal, ScreenError, unicode, ownership) => {
+    failure: (operation, kind) => ScreenError {
+        operation: operation
+        kind: kind
+    }
+
+    input: null
+    output: null
+    locale: null
+    clock: null
+    poller: null
+    native: null
+    window: null
+    pad: null
+    // Whether curses was initialized and endwin has not yet been attempted.
+    initialized: false
+    // Whether a failed locale restoration may have left the owned locale
+    // installed; it is then never freed (an explicitly reported leak).
+    localePinned: false
+    published: false
+    colors: false
+    escapeDelay: 0
+    image: null
+    widths: Map()
+    closing: false
+    closeError: null
+    broken: false
+    screen: null
+
+    // Runs body with this Screen's UTF-8 character-type locale installed and
+    // reinstalls the previous locale afterwards, all within one synchronous,
+    // non-suspending call extent: body never waits on a Future or an Actor.
+    // A failed restoration pins the locale and is never discarded; the
+    // primary failure of body is preserved.
+    withLocale: (operation, body) => {
+        previous: abi.installLocale(locale)
+        if(previous === null) { failure(operation, localeKind(operation)).signal() }
+        result: null
+        primary: null
+        Error.handle(() => { result = body() }, (error) => {
+            primary = error
+            null
+        })
+        if(!abi.restoreLocale(previous)) {
+            localePinned = true
+            if(primary === null) { primary = failure(operation, "restore") }
+        }
+        if(primary !== null) { primary.signal() }
+        result
+    }
+    // Backend column width of one scalar, observed once per Screen so the
+    // ambiguous-width policy stays consistent for the Screen's lifetime.
+    width: (scalar) => {
+        if(!widths.containsKey(scalar)) { widths[scalar] = abi.width(scalar) }
+        widths[scalar]
+    }
+    // A monochrome backend uses pair zero for every foreground. A color
+    // backend must start colors, keep the default background and initialize
+    // all eight foreground pairs; anything less is unsupported.
+    setupColors: () => {
+        answer: false
+        if(abi.hasColors()) {
+            unsupported: () => failure("openControlling", "unsupported").signal()
+            if(abi.startColor() != abi.OK) { unsupported() }
+            if(abi.useDefaultColors() != abi.OK) { unsupported() }
+            pair: 1
+            while(pair < FOREGROUNDS.size()) {
+                if(abi.initPair(pair, pair - 1, -1) != abi.OK) { unsupported() }
+                pair = pair + 1
+            }
+            answer = true
+        }
+        answer
+    }
+    geometry: (operation, kind) => {
+        rows: abi.maxRows(window)
+        columns: abi.maxColumns(window)
+        if((rows < 1) || (columns < 1)) { failure(operation, kind).signal() }
+        Array(rows, columns)
+    }
+
+    // Retires every remaining resource once, in reverse dependency order.
+    // Answers Array(firstError, terminalCertain): terminalCertain is true only
+    // when terminal mode was restored (or never changed) and every native
+    // terminal resource (windows, SCREEN, terminal streams) was retired
+    // without failure. Auxiliary failures are recorded but never make the
+    // terminal uncertain. Nothing is ever retried.
+    retireAll: (operation) => {
+        first: null
+        certain: true
+        record: (error) => {
+            if(first === null) { first = error }
+            null
+        }
+        retire: (handle, critical) => {
+            if(handle !== null) {
+                Error.handle(() => {
+                    status: abi.release(handle)
+                    if((status !== null) && (status != abi.OK)) { failure(operation, "restore").signal() }
+                }, (error) => {
+                    if(critical) { certain = false }
+                    record(error)
+                })
+            }
+        }
+        retiredPad: pad
+        pad = null
+        retire(retiredPad, true)
+        retiredWindow: window
+        window = null
+        retire(retiredWindow, true)
+        if(initialized) {
+            initialized = false
+            // Only endwin's own outcome decides terminal restoration; a locale
+            // failure around a successful endwin is an auxiliary failure.
+            ended: null
+            Error.handle(() => withLocale(operation, () => {
+                ended = abi.endwin()
+                ended
+            }), record)
+            if((ended === null) || (ended != abi.OK)) {
+                certain = false
+                if(ended !== null) { record(failure(operation, "restore")) }
+            }
+        }
+        retiredNative: native
+        native = null
+        retire(retiredNative, true)
+        retiredOutput: output
+        output = null
+        retire(retiredOutput, true)
+        retiredInput: input
+        input = null
+        retire(retiredInput, true)
+        retiredPoller: poller
+        poller = null
+        retire(retiredPoller, false)
+        retiredClock: clock
+        clock = null
+        retire(retiredClock, false)
+        retiredLocale: locale
+        locale = null
+        if(localePinned) {
+            // The locale may still be installed on the native thread that used
+            // it: it is deliberately not freed, and the condition is reported.
+            record(failure(operation, "restore"))
+        } else {
+            retire(retiredLocale, false)
+        }
+        Array(first, certain)
+    }
+
+    (() => {
+        // 1. Separate controlling-terminal input and output streams.
+        input = abi.openTerminal("r")
+        if(input === null) { failure("openControlling", "noTerminal").signal() }
+        output = abi.openTerminal("w")
+        if(output === null) { failure("openControlling", "noTerminal").signal() }
+        if(!abi.isTerminal(input) || !abi.isTerminal(output)) {
+            failure("openControlling", "noTerminal").signal()
+        }
+        locale = abi.newUtf8Locale()
+        if(locale === null) { failure("openControlling", "unsupported").signal() }
+        clock = abi.newClock()
+        poller = abi.newPoll(input)
+        withLocale("openControlling", () => {
+            // 2. curses on exactly those streams.
+            native = abi.newterm(output, input)
+            if(native === null) { failure("openControlling", "unsupported").signal() }
+            initialized = true
+            // 3. Input mode without echo.
+            if(abi.cbreak() != abi.OK) { failure("openControlling", "unsupported").signal() }
+            if(abi.noecho() != abi.OK) { failure("openControlling", "unsupported").signal() }
+            // 4. Rendering window and 5. independent input pad.
+            window = abi.newWindow()
+            if(window === null) { failure("openControlling", "unsupported").signal() }
+            pad = abi.newPad()
+            if(pad === null) { failure("openControlling", "unsupported").signal() }
+            // 6. Keypad decoding on the input pad; no scrolling when drawing.
+            if(abi.keypad(pad, true) != abi.OK) { failure("openControlling", "unsupported").signal() }
+            if(abi.scrollok(window, false) != abi.OK) {
+                failure("openControlling", "unsupported").signal()
+            }
+            // 7. Color pairs.
+            colors = setupColors()
+            escapeDelay = abi.getEscdelay()
+            // 8. One coherent initial geometry and 9. its logical image.
+            size: geometry("openControlling", "unsupported")
+            image = Cells.create(size[0], size[1])
+        })
+
+        requireOpen: () => {
+            if(closing) { IOLifecycleError().signal() }
+        }
+        requireDrawable: (operation) => {
+            requireOpen()
+            if(broken) { failure(operation, "render").signal() }
+        }
+        now: () => {
+            answer: abi.monotonicMilliseconds(clock)
+            if(answer === null) { failure("nextEvent", "input").signal() }
+            answer
+        }
+        observe: (receiver, error) => {
+            if(error === null) { terminal.resolved(receiver) } else { terminal.failed(error) }
+        }
+
+        present: () => {
+            requireDrawable("present")
+            completed: false
+            characters: null
+            cell: null
+            (() => {
+                withLocale("present", () => {
+                    check: (status) => {
+                        if(status != abi.OK) { failure("present", "render").signal() }
+                    }
+                    check(abi.erase(window))
+                    characters = abi.newCharacters()
+                    cell = abi.newCell()
+                    row: 0
+                    while(row < image.rows) {
+                        line: image.lines[row]
+                        column: 0
+                        while(column < image.columns) {
+                            lead: line[column]
+                            advance: 1
+                            if((lead !== null) && (lead !== Cells.continuation)) {
+                                pair: 0
+                                if(colors) { pair = foregroundPair(lead.foreground) }
+                                check(abi.move(window, row, column))
+                                check(abi.writeCell(window, cell, characters, lead.scalars, pair))
+                                advance = lead.width
+                            }
+                            column = column + advance
+                        }
+                        row = row + 1
+                    }
+                    check(abi.refresh(window))
+                })
+                completed = true
+            }).ensure(() => {
+                if(!completed) { broken = true }
+                // Temporary storage is released once; a release failure after
+                // a failed presentation never replaces its primary error.
+                for(temporary in Array(characters, cell)) {
+                    if(temporary !== null) {
+                        if(completed) {
+                            abi.release(temporary)
+                        } else {
+                            Error.handle(() => abi.release(temporary), (error) => null)
+                        }
+                    }
+                }
+            })
+            screen
+        }
+
+        resize: () => {
+            size: geometry("nextEvent", "unsupported")
+            image = Cells.create(size[0], size[1])
+            resizeEvent(size[0], size[1])
+        }
+
+        // One absolute monotonic deadline for a positive budget. The pad reads
+        // without blocking so queued keys and resize notifications are seen
+        // first; native waiting is a poll of the controlling input in slices of
+        // at most POLL_SLICE ms and never longer than the remaining budget.
+        // Escape disambiguation is capped by the remaining budget.
+        nextEvent: (timeoutMs) => {
+            requireOpen()
+            requireInteger(timeoutMs, 0, 2147483647)
+            deadline: null
+            if(timeoutMs > 0) { deadline = now() + timeoutMs }
+            remaining: () => {
+                left: 0
+                if(deadline !== null) {
+                    left = deadline - now()
+                    if(left < 0) { left = 0 }
+                }
+                left
+            }
+            event: null
+            withLocale("nextEvent", () => {
+                (() => {
+                    abi.timeout(pad, 0)
+                    done: false
+                    skipped: 0
+                    while(!done) {
+                        left: remaining()
+                        delay: escapeDelay
+                        if(left < delay) { delay = left }
+                        if(abi.setEscdelay(delay) != abi.OK) { failure("nextEvent", "input").signal() }
+                        answer: abi.getWideChar(pad)
+                        status: answer[0]
+                        if(status == abi.OK) {
+                            event = characterEvent(answer[1])
+                        } else {
+                            if(status == abi.KEY_CODE_YES) {
+                                if(answer[1] == abi.KEY_RESIZE) {
+                                    event = resize()
+                                } else {
+                                    event = nativeKeyEvent(abi, answer[1])
+                                }
+                            }
+                        }
+                        if(event !== null) {
+                            done = true
+                        } else {
+                            if((status == abi.OK) || (status == abi.KEY_CODE_YES)) {
+                                // Unrecognized input: skipped, never an invented event.
+                                skipped = skipped + 1
+                                if((remaining() == 0) && (skipped >= DRAIN_LIMIT)) { done = true }
+                            } else {
+                                // Nothing queued: wait for descriptor input or answer null.
+                                left = remaining()
+                                if(left == 0) {
+                                    done = true
+                                } else {
+                                    slice: POLL_SLICE
+                                    if(left < slice) { slice = left }
+                                    polled: abi.waitReadable(poller, slice)
+                                    if(polled[0] < 0) {
+                                        // Interrupted or ambiguous: retry within the same
+                                        // deadline unless the terminal demonstrably vanished.
+                                        if(!abi.isTerminal(input)) { failure("nextEvent", "input").signal() }
+                                    } else {
+                                        revents: polled[1]
+                                        failed: hasBit(revents, abi.POLLERR) || hasBit(revents, abi.POLLHUP) ||
+                                            hasBit(revents, abi.POLLNVAL)
+                                        // Readable data is consumed first, even beside a hangup.
+                                        if(failed && !hasBit(revents, abi.POLLIN)) {
+                                            failure("nextEvent", "input").signal()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }).ensure(() => abi.setEscdelay(escapeDelay))
+            })
+            event
+        }
+
+        close: () => {
+            if(!closing && !terminal.closeAllowed()) {
+                terminal.failed(IOLifecycleError())
+            } else {
+                if(!closing) {
+                    // The cutover permanently retires the receiver before any
+                    // native cleanup; no step is retried.
+                    closing = true
+                    outcome: retireAll("close")
+                    closeError = outcome[0]
+                    if(outcome[1]) {
+                        Error.handle(() => ownership.released(), (error) => {
+                            if(closeError === null) { closeError = error }
+                            null
+                        })
+                    }
+                }
+                observe(screen, closeError)
+            }
+        }
+
+        screen = {
+            /// A fresh frozen { rows, columns } of the logical geometry.
+            size: () => {
+                requireOpen()
+                { rows: image.rows; columns: image.columns }.freeze()
+            }
+            /// Empties the pending logical image; no physical output.
+            clear: () => {
+                requireDrawable("clear")
+                Cells.clear(image)
+                screen
+            }
+            /// Writes admitted graphemes into the pending logical image from
+            /// (row, column), clipped at the right; no physical output.
+            put: (row, column, text, foreground: "default") => {
+                requireDrawable("put")
+                requireInteger(row, 0, image.rows - 1)
+                requireInteger(column, 0, image.columns - 1)
+                String.recognizes(text).ifFalse(() => Error().signal())
+                pair: foregroundPair(foreground)
+                if(pair === null) { Error().signal() }
+                clusters: withLocale("put", () => unicode.clusters(text, width))
+                Cells.place(image, row, column, clusters, FOREGROUNDS[pair])
+                screen
+            }
+            /// Publishes the pending logical image to the terminal.
+            present: present
+            /// Synchronously waits at most timeoutMs for one recognized event;
+            /// null on timeout or when none is available.
+            nextEvent: nextEvent
+            /// Restores and releases once; each call answers a fresh Future.
+            close: close
+        }.freeze()
+        published = true
+        screen
+    }).ensure(() => {
+        if(!published) {
+            // Reverse dependency order; the primary failure is preserved.
+            outcome: retireAll("openControlling")
+            if(!outcome[1]) { ownership.stranded() }
+        }
+    })
+}

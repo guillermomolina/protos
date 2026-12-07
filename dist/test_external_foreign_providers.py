@@ -51,6 +51,13 @@ and examples (``protos/tutorials``, ``protos/examples/ffi``) run from their
 real paths against the same JAR; they validate by assertion and must exit 0
 with empty stdout and stderr.
 
+LIB032 runs ``std:terminal/screen`` under the same provider JAR: denial
+without terminal grants, absence of a controlling terminal, and the real
+program under an isolated controlling pseudoterminal through the shared
+test-only harness ``dist/terminal_screen_pty.py``, with exactly the grants
+``ncursesw=libncursesw.so.6`` and ``libc=libc.so.6``. A host without the system
+``libncursesw.so.6`` reports the terminal cases as UNSUPPORTED, never PASS.
+
 Before any I144/I169 case, two minimal launcher invocations (no provider, no
 library) confirm that the extracted archive implements the I169 option
 contract; a stale archive is an explicit I169_DISTRIBUTION_BASELINE failure
@@ -77,6 +84,7 @@ import time
 import zipfile
 
 import build_ffm_provider
+import terminal_screen_pty
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "protos" / "tests" / "foreign-provider"
@@ -218,6 +226,9 @@ RESULT_KEYS = (
     "I174_FFM_NATIVE_MEMORY_NO_LIBRARY",
     "I174_FFM_GROUPS",
     "I174_FFM_GROUPS_UNREGISTERED_JVM",
+    "LIB032_SCREEN_DENIED",
+    "LIB032_SCREEN_NO_TTY",
+    "LIB032_SCREEN_PTY",
     *(key for key, _, _ in LIB029_CASES),
     *(key for key, _, _ in LIB030_CASES),
     *(key for key, _ in LIB031_CASES),
@@ -604,7 +615,8 @@ I169_PARSE_KEYS = ("I169_DISTRIBUTION_BASELINE", "I169_CLI_INVALID_OPTIONS", "I1
 def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
-            if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_"))
+            if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
+                                "LIB032_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
 
@@ -712,6 +724,42 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
                   "i144-zero-discovery", "I144-FFM-DENIED-PASS", [], exposed))
 
     plan_i169(runner, install, provider, plan)
+    plan_lib032(runner, install, provider, plan)
+
+
+def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> None:
+    """std:terminal/screen over the system ncursesw and libc through the FFM provider.
+
+    Denial needs no terminal library. The no-terminal and pseudoterminal cases
+    need the system libncursesw.so.6; without it they are UNSUPPORTED, never PASS.
+    """
+    plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
+                  "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
+    if terminal_screen_pty.system_ncursesw() is None:
+        for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY"):
+            runner.record(key, UNSUPPORTED,
+                          f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
+        return
+    launcher = [str(install / "bin" / "protos"), "--foreign-provider-path", str(provider)]
+
+    def screen_case(key: str, run) -> None:
+        try:
+            result = run()
+        except (OSError, subprocess.SubprocessError) as error:
+            runner.record(key, FAIL, f"harness failure: {error}")
+            return
+        (runner.evidence / f"{key.lower()}.log").write_text(result.diagnostics(), encoding="utf-8")
+        report(key, [provider], result.problems)
+        runner.record(key, PASS if result.ok else FAIL,
+                      "; ".join(result.problems) if result.problems else None)
+
+    plan.append(lambda: screen_case("LIB032_SCREEN_NO_TTY",
+                  lambda: terminal_screen_pty.run_without_terminal(
+                      launcher, CASES / "terminal/terminal-screen-no-tty.protos",
+                      "TERMINAL-SCREEN-NO-TTY-PASS", runner.work, runner.environment())))
+    plan.append(lambda: screen_case("LIB032_SCREEN_PTY",
+                  lambda: terminal_screen_pty.run_screen(
+                      launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment())))
 
 
 # Cases that need the two compiled C fixtures; without them none of these passes.

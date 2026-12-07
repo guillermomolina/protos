@@ -823,6 +823,14 @@ public final class ProtosCoreBootstrap {
                         Map.of(
                                 "_terminalFutureFacility",
                                 ProtosHttpAsyncFacility::createTerminalFacility)),
+                // std:terminal/screen: terminal close Futures and Unicode property ranges.
+                Map.entry(
+                        ProtosModuleKey.module("std:terminal/screen"),
+                        Map.of(
+                                "_terminalFutureFacility",
+                                ProtosHttpAsyncFacility::createTerminalFacility,
+                                "_terminalUnicodeFacility",
+                                ProtosRegexUnicodeFacility::createFacility)),
                 // std:ffi: exact ordinary-object recognition and the lazy native context.
                 Map.entry(
                         ProtosModuleKey.module("std:ffi"),

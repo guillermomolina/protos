@@ -1,0 +1,230 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Real std:terminal/screen acquisition over the host-authorized system
+// ncursesw and libc (ncursesw=libncursesw.so.6, libc=libc.so.6). Run only by
+// dist/terminal_screen_pty.py, which makes an isolated pseudoterminal the
+// controlling terminal (with LINES=5 and COLUMNS=7 in the environment, which
+// must be ignored), keeps standard output and error as pipes, and drives the
+// program. Each "STAGE <name>" line on standard output is answered by the
+// harness; "before <name>" and "after <name>" bracket every presentation so
+// the harness fixes its observation offset before the presentation happens.
+// Physical output never goes to standard output.
+
+Screen: import("std:terminal/screen")
+
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+caught: (prototype, body) => {
+    result: null
+    prototype.handle(body, (error) => {
+        result = error
+        error
+    })
+    result
+}
+
+stage: (name) => {
+    print("STAGE " + name)
+    null
+}
+
+// Waits, within a bounded number of polls, for the harness's "g".
+gate: (screen) => {
+    found: false
+    polls: 0
+    while(!found && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "text") && (event.text == "g")) { found = true }
+        }
+        polls = polls + 1
+    }
+    check("harness answered", found)
+}
+
+// One harness-observed presentation: the offset is fixed on "before".
+presentation: (screen, name, draw) => {
+    stage("before " + name)
+    gate(screen)
+    draw()
+    screen.present()
+    stage("after " + name)
+    gate(screen)
+}
+
+// ---- RootActor ownership: a secondary Actor imports but never acquires.
+
+worker: Actor.spawn("./terminal-screen-worker.protos", "worker")
+check("worker import is inert", worker.request("importInert").value() == true)
+check("worker acquisition refused", worker.request("acquisitionRefused").value() == true)
+
+stage("start")
+screen: Screen.openControlling()
+first: screen
+(() => {
+    busy: caught(Screen.ScreenError, () => Screen.openControlling())
+    check("duplicate acquisition", busy !== null)
+    check("busy kind", (busy.kind == "busy") && (busy.operation == "openControlling"))
+    check("Screen is not transferable",
+        caught(NonTransferableValue, () => worker.request("echo", screen)) !== null)
+    geometry: screen.size()
+    copied: worker.request("echo", geometry).value()
+    check("geometry is transferable data",
+        (copied.rows == geometry.rows) && (copied.columns == geometry.columns))
+    // Physical 24 x 80, never LINES=5 / COLUMNS=7.
+    check("initial physical geometry", (geometry.rows == 24) && (geometry.columns == 80))
+    rows: geometry.rows
+    columns: geometry.columns
+
+    check("zero timeout polls", screen.nextEvent(0) === null)
+    check("positive timeout expires", screen.nextEvent(50) === null)
+
+    // ---- pending content is invisible until present
+    screen.put(0, 0, "PENDING-MARK-7Q", "green")
+    stage("pending-drawn")
+    gate(screen)
+    presentation(screen, "pending", () => null)
+
+    // ---- Unicode cells
+    presentation(screen, "unicode", () => {
+        screen.clear()
+        screen.put(1, 0, "UNI-e\u{301}")
+        screen.put(2, 0, "\u{4E2D}\u{6587}")
+        screen.put(3, 0, "WIDE-\u{FF21}")
+        check("unsupported emoji rejected",
+            caught(Error, () => screen.put(4, 0, "\u{1F468}\u{200D}\u{1F469}")) !== null)
+    })
+
+    // ---- the bottom-right cell, with complex cells and a non-default foreground
+    presentation(screen, "corner-combining", () => {
+        screen.clear()
+        screen.put(1, 0, "ABCDEFGH")
+        screen.put(rows - 1, columns - 1, "e\u{301}", "magenta")
+    })
+    presentation(screen, "corner-wide-combining", () => {
+        screen.clear()
+        screen.put(1, 0, "IJKLMNOP")
+        screen.put(rows - 1, columns - 2, "\u{754C}\u{301}", "cyan")
+    })
+    presentation(screen, "corner-marks", () => {
+        screen.clear()
+        screen.put(1, 0, "QRSTUVWX")
+        screen.put(rows - 1, columns - 1, "e\u{300}\u{301}\u{302}\u{303}")
+    })
+    presentation(screen, "corner-wide", () => {
+        screen.clear()
+        screen.put(1, 0, "abcdefgh")
+        screen.put(rows - 1, columns - 2, "\u{754C}", "red")
+    })
+    // Overwriting the continuation half clears the whole wide grapheme.
+    presentation(screen, "corner-overwrite", () => {
+        screen.put(rows - 1, columns - 1, "\u{D8}", "yellow")
+    })
+
+    // ---- keyboard input; F1 is unrecognized and skipped
+    stage("keys")
+    wanted: Array("text:a", "key:up", "key:enter", "key:escape", "key:tab", "key:backspace",
+        "text:\u{E9}")
+    seen: 0
+    polls: 0
+    while((seen < wanted.size()) && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            label: ""
+            if(event.kind == "text") { label = "text:" + event.text }
+            if(event.kind == "key") { label = "key:" + event.key }
+            check("event order " + label, label == wanted[seen])
+            check("frozen event", caught(Error, () => { event.extra: 1 }) !== null)
+            // The actual event object crosses the Actor boundary as data.
+            echoed: worker.request("echo", event).value()
+            check("event transfers", (echoed.kind == event.kind) && (echoed !== event))
+            seen = seen + 1
+        }
+        polls = polls + 1
+    }
+    check("every key arrived", seen == wanted.size())
+
+    // ---- one deadline for an idle wait, and Escape answered near it
+    stage("deadline")
+    check("idle wait answers null", screen.nextEvent(1000) === null)
+    stage("deadline-done")
+    stage("escape-deadline")
+    escape: screen.nextEvent(1500)
+    check("Escape within the budget", escape !== null)
+    check("Escape key", (escape.kind == "key") && (escape.key == "escape"))
+    stage("escape-deadline-done")
+
+    // ---- resize through the backend's window-size notification
+    stage("resize")
+    resized: null
+    polls = 0
+    while((resized === null) && (polls < 200)) {
+        event: screen.nextEvent(100)
+        if(event !== null) {
+            if(event.kind == "resize") { resized = event }
+        }
+        polls = polls + 1
+    }
+    check("resize event", resized !== null)
+    if((resized.rows != 30) || (resized.columns != 100)) {
+        CheckFailure {
+            label: "resize geometry"
+            rows: resized.rows
+            columns: resized.columns
+            expectedRows: 30
+            expectedColumns: 100
+        }.signal()
+    }
+    check("resize event transfers", worker.request("echo", resized).value().rows == 30)
+    size: screen.size()
+    check("logical geometry follows", (size.rows == 30) && (size.columns == 100))
+    presentation(screen, "resized", () => {
+        screen.put(29, 0, "RESIZED-MARK-30x100")
+        screen.put(29, 99, "E")
+    })
+}).ensure(() => screen.close().value())
+
+// ---- after close
+
+check("close repeats with a fresh Future", screen.close() !== screen.close())
+check("close resolves to the receiver", screen.close().value() === screen)
+check("use after close", caught(IOLifecycleError, () => screen.size()) !== null)
+check("draw after close", caught(IOLifecycleError, () => screen.put(0, 0, "x")) !== null)
+check("input after close", caught(IOLifecycleError, () => screen.nextEvent(0)) !== null)
+stage("closed")
+acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
+(() => {
+    check("reopening authorized", acknowledgement.readLine().value() == "reopen")
+}).ensure(() => acknowledgement.close().value())
+
+// ---- a fresh Screen after a successful close
+again: Screen.openControlling()
+(() => {
+    check("fresh Screen identity", again !== first)
+    check("reopened geometry", again.size().rows == 30)
+}).ensure(() => again.close().value())
+check("reopened Screen closed", caught(IOLifecycleError, () => again.size()) !== null)
+
+// Standard output still works after both Screens closed.
+print("TERMINAL-SCREEN-PASS")

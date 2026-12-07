@@ -1,0 +1,246 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Linux x86-64 LP64 libc and ncursesw (ABI 6) declarations of
+//! std:terminal/screen. Source dependency imported only by Screen acquisition;
+//! never public API. Importing this source requires the host aliases ncursesw
+//! and libc and the RootActor's native authority. No address, pointer, native
+//! region or layout leaves this adapter: Resources sees only owned handles and
+//! ordinary values.
+FFI: import("std:ffi")
+libc: import("ffi:libc")
+curses: import("ffi:ncursesw")
+
+// ncurses status and key codes of the supported ABI.
+OK: 0
+ERR: -1
+KEY_CODE_YES: 256
+KEY_DOWN: 258
+KEY_UP: 259
+KEY_LEFT: 260
+KEY_RIGHT: 261
+KEY_BACKSPACE: 263
+KEY_ENTER: 343
+KEY_RESIZE: 410
+// glibc: LC_CTYPE is category 0, so LC_CTYPE_MASK is 1; CLOCK_MONOTONIC is 1.
+LC_CTYPE_MASK: 1
+CLOCK_MONOTONIC: 1
+// Linux poll event bits.
+POLLIN: 1
+POLLERR: 8
+POLLHUP: 16
+POLLNVAL: 32
+// Supported UTF-8 character-type locales, in preference order.
+LOCALES: Array("C.UTF-8", "en_US.UTF-8")
+// Scalars one complex cell holds (CCHARW_MAX of the selected ABI).
+CELL_SCALARS: 5
+
+voidPointer: FFI.pointer(FFI.void)
+maybeVoid: FFI.nullable(voidPointer)
+// C bool is one byte; callers pass exactly 0 or 1.
+cBool: FFI.u8
+// wchar_t is a signed 32-bit int on the supported ABI; wint_t and attr_t are unsigned.
+wchar: FFI.i32
+
+file: FFI.opaque(libc, "FILE")
+ownedFile: FFI.owned(file, "fclose", FFI.i32)
+locale: FFI.opaque(libc, "locale_t")
+ownedLocale: FFI.owned(locale, "freelocale", FFI.void)
+screen: FFI.opaque(curses, "SCREEN")
+ownedScreen: FFI.owned(screen, "delscreen", FFI.void)
+window: FFI.opaque(curses, "WINDOW")
+ownedWindow: FFI.owned(window, "delwin", FFI.i32)
+Timespec: FFI.struct(Array(FFI.field("seconds", FFI.i64), FFI.field("nanoseconds", FFI.i64)))
+// struct pollfd: 8 bytes, 4-byte alignment.
+Pollfd: FFI.struct(Array(FFI.field("fd", FFI.i32), FFI.field("events", FFI.i16),
+    FFI.field("revents", FFI.i16)))
+// The wide-character input of one complex cell: up to five scalars and NUL.
+Characters: FFI.array(wchar, CELL_SCALARS + 1)
+// One extended-color cchar_t of ncursesw ABI 6: attr_t, wchar_t[5] and the
+// extended color int; 28 bytes, 4-byte alignment. Its members are never read
+// or written here: only setcchar populates it. No cchar_t array is formed.
+ComplexCell: FFI.struct(Array(FFI.field("attributes", FFI.u32),
+    FFI.field("characters", FFI.array(wchar, CELL_SCALARS)), FFI.field("color", FFI.i32)))
+
+c: (symbol, returns, parameters) => FFI.bind(libc, symbol, returns, parameters)
+n: (symbol, returns, parameters) => FFI.bind(curses, symbol, returns, parameters)
+
+// FILE *fopen(const char *, const char *)
+fopen: c("fopen", ownedFile, Array(FFI.utf8z, FFI.utf8z))
+// int fileno(FILE *); int isatty(int)
+fileno: c("fileno", FFI.i32, Array(file))
+isatty: c("isatty", FFI.i32, Array(FFI.i32))
+// locale_t newlocale(int, const char *, locale_t); locale_t uselocale(locale_t)
+// uselocale answers (locale_t) 0 on failure, so its result is nullable; the
+// LC_GLOBAL_LOCALE sentinel is an ordinary non-null pointer capability.
+newlocale: c("newlocale", ownedLocale, Array(FFI.i32, FFI.utf8z, maybeVoid))
+uselocale: c("uselocale", maybeVoid, Array(voidPointer))
+// int wcwidth(wchar_t)
+wcwidth: c("wcwidth", FFI.i32, Array(wchar))
+// int clock_gettime(clockid_t, struct timespec *)
+clockGettime: c("clock_gettime", FFI.i32, Array(FFI.i32, FFI.pointer(Timespec)))
+// int poll(struct pollfd *, nfds_t, int)
+pollNative: c("poll", FFI.i32, Array(FFI.pointer(Pollfd), FFI.u64, FFI.i32))
+
+// Configure the ncurses-managed prescreen before newterm consumes it.
+newPrescreen: n("new_prescr", maybeVoid, Array())
+useEnvSp: n("use_env_sp", FFI.void, Array(voidPointer, cBool))
+useTioctlSp: n("use_tioctl_sp", FFI.void, Array(voidPointer, cBool))
+// SCREEN *newterm(const char *, FILE *, FILE *)
+newtermNative: n("newterm", ownedScreen, Array(maybeVoid, voidPointer, voidPointer))
+cbreakNative: n("cbreak", FFI.i32, Array())
+noechoNative: n("noecho", FFI.i32, Array())
+endwinNative: n("endwin", FFI.i32, Array())
+// WINDOW *newwin(int, int, int, int); WINDOW *newpad(int, int)
+newwinNative: n("newwin", ownedWindow, Array(FFI.i32, FFI.i32, FFI.i32, FFI.i32))
+newpadNative: n("newpad", ownedWindow, Array(FFI.i32, FFI.i32))
+// int keypad(WINDOW *, bool); int scrollok(WINDOW *, bool)
+keypadNative: n("keypad", FFI.i32, Array(window, cBool))
+scrollokNative: n("scrollok", FFI.i32, Array(window, cBool))
+getmaxy: n("getmaxy", FFI.i32, Array(window))
+getmaxx: n("getmaxx", FFI.i32, Array(window))
+wmove: n("wmove", FFI.i32, Array(window, FFI.i32, FFI.i32))
+werase: n("werase", FFI.i32, Array(window))
+wrefresh: n("wrefresh", FFI.i32, Array(window))
+// int setcchar(cchar_t *, const wchar_t *, const attr_t, short, const void *)
+setcchar: n("setcchar", FFI.i32, Array(FFI.pointer(ComplexCell), FFI.pointer(Characters),
+    FFI.u32, FFI.i16, maybeVoid))
+// int wadd_wchnstr(WINDOW *, const cchar_t *, int)
+waddWchnstr: n("wadd_wchnstr", FFI.i32, Array(window, FFI.pointer(ComplexCell), FFI.i32))
+// void wtimeout(WINDOW *, int); int wget_wch(WINDOW *, wint_t *)
+wtimeout: n("wtimeout", FFI.void, Array(window, FFI.i32))
+wgetWch: n("wget_wch", FFI.i32, Array(window, FFI.out(FFI.u32)))
+// bool has_colors(void)
+hasColorsNative: n("has_colors", cBool, Array())
+startColorNative: n("start_color", FFI.i32, Array())
+useDefaultColorsNative: n("use_default_colors", FFI.i32, Array())
+// int init_pair(short, short, short)
+initPairNative: n("init_pair", FFI.i32, Array(FFI.i16, FFI.i16, FFI.i16))
+getEscdelayNative: n("get_escdelay", FFI.i32, Array())
+setEscdelayNative: n("set_escdelay", FFI.i32, Array(FFI.i32))
+
+// ---- adapter operations used by Resources
+
+/// Opens the controlling terminal for "r" or "w"; null when unavailable.
+openTerminal: (mode) => fopen("/dev/tty", mode)
+/// Whether an owned FILE stream refers to a genuine terminal device.
+isTerminal: (stream) => isatty(fileno(stream)) == 1
+/// A fresh owned UTF-8 character-type locale object, or null when none exists.
+newUtf8Locale: () => {
+    created: null
+    for(name in LOCALES) {
+        if(created === null) { created = newlocale(LC_CTYPE_MASK, name, null) }
+    }
+    created
+}
+/// Installs the owned locale for the current native call extent; answers the
+/// previous locale capability, or null when installation failed.
+installLocale: (owned) => uselocale(FFI.addressOf(owned))
+/// Reinstalls a previous locale capability; answers whether that succeeded.
+restoreLocale: (previous) => uselocale(previous) !== null
+/// Native column width of one scalar under the installed locale (-1: unprintable).
+width: (scalar) => wcwidth(scalar)
+/// Initializes curses on the two owned controlling-terminal streams.
+/// Configure the actual prescreen so the geometry policy survives newterm
+/// and remains effective during subsequent native resize notifications.
+newterm: (output, input) => {
+    prescreen: newPrescreen()
+    result: null
+    if(prescreen !== null) {
+        useEnvSp(prescreen, 0)
+        useTioctlSp(prescreen, 1)
+        result = newtermNative(null, FFI.addressOf(output), FFI.addressOf(input))
+    }
+    result
+}
+cbreak: () => cbreakNative()
+noecho: () => noechoNative()
+endwin: () => endwinNative()
+/// Full-terminal rendering window.
+newWindow: () => newwinNative(0, 0, 0, 0)
+/// Independent one-cell input pad.
+newPad: () => newpadNative(1, 1)
+// The exact C bool carrier of a Boolean.
+flag: (enabled) => {
+    value: 0
+    if(enabled) { value = 1 }
+    value
+}
+keypad: (target, enabled) => keypadNative(target, flag(enabled))
+scrollok: (target, enabled) => scrollokNative(target, flag(enabled))
+maxRows: (target) => getmaxy(target)
+maxColumns: (target) => getmaxx(target)
+move: (target, row, column) => wmove(target, row, column)
+erase: (target) => werase(target)
+refresh: (target) => wrefresh(target)
+timeout: (target, milliseconds) => {
+    wtimeout(target, milliseconds)
+    null
+}
+/// Answers Array(status, wint).
+getWideChar: (target) => wgetWch(target)
+hasColors: () => hasColorsNative() != 0
+startColor: () => startColorNative()
+useDefaultColors: () => useDefaultColorsNative()
+initPair: (pair, foreground, background) => initPairNative(pair, foreground, background)
+getEscdelay: () => getEscdelayNative()
+setEscdelay: (milliseconds) => setEscdelayNative(milliseconds)
+
+/// Reusable owned wide-character input storage for one complex cell.
+newCharacters: () => FFI.allocate(Characters)
+/// Reusable owned storage for exactly one native complex cell.
+newCell: () => FFI.allocate(ComplexCell)
+/// Writes one admitted grapheme (one to five scalars) at the cursor as one
+/// complex cell with attributes zero and the given color pair. Answers OK
+/// only when setcchar and wadd_wchnstr both answer OK; otherwise the first
+/// non-OK status.
+writeCell: (target, cell, characters, scalars, pair) => {
+    index: 0
+    while(index <= CELL_SCALARS) {
+        value: 0
+        if(index < scalars.size()) { value = scalars[index] }
+        characters[index] = value
+        index = index + 1
+    }
+    status: setcchar(FFI.addressOf(cell), FFI.addressOf(characters), 0, pair, null)
+    if(status == OK) { status = waddWchnstr(target, FFI.addressOf(cell), 1) }
+    status
+}
+/// A zero-initialized owned timespec region for monotonic observations.
+newClock: () => FFI.allocate(Timespec)
+/// Monotonic milliseconds, or null when the clock cannot be read.
+monotonicMilliseconds: (clock) => {
+    answer: null
+    if(clockGettime(CLOCK_MONOTONIC, FFI.addressOf(clock)) == 0) {
+        answer = (clock["seconds"] * 1000) + clock["nanoseconds"].div(1000000)
+    }
+    answer
+}
+/// An owned pollfd region watching the descriptor of an owned FILE for input.
+newPoll: (stream) => {
+    region: FFI.allocate(Pollfd)
+    region["fd"] = fileno(stream)
+    region["events"] = POLLIN
+    region
+}
+/// Waits at most milliseconds for the watched descriptor. Answers
+/// Array(pollStatus, revents) with revents cleared before the call.
+waitReadable: (region, milliseconds) => {
+    region["revents"] = 0
+    status: pollNative(FFI.addressOf(region), 1, milliseconds)
+    Array(status, region["revents"])
+}
+/// Retires an owned handle or allocation root once; answers the native status.
+release: (handle) => FFI.release(handle)

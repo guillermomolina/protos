@@ -319,6 +319,16 @@ load: (corpusId) => {
         matched = true
     }
 
+    if(corpusId == "protos/corpus/library/terminal") {
+        selected = planFromEntries(
+            "terminal/",
+            Array(
+            Array("ImportContractTest.protos", "suite-native", "-")
+            )
+        )
+        matched = true
+    }
+
     if(corpusId == "protos/corpus/library/tls") {
         selected = planFromEntries(
             "tls/",

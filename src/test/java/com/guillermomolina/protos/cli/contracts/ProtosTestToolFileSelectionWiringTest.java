@@ -68,6 +68,7 @@ final class ProtosTestToolFileSelectionWiringTest {
             "protos/corpus/library/logging",
             "protos/corpus/library/http",
             "protos/corpus/library/tls",
+            "protos/corpus/library/terminal",
             "protos/corpus/package-tool/version",
             "protos/corpus/package-tool/lock",
             "protos/corpus/package-tool/resolution-input",
@@ -84,10 +85,10 @@ final class ProtosTestToolFileSelectionWiringTest {
                     () -> "missing file-selection corpus authority: " + corpusId);
         }
 
-        // The 33 repository corpus roots; an external project root is constructed by its
+        // The 34 repository corpus roots; an external project root is constructed by its
         // registration inside the file-selection facility, never here.
         assertEquals(
-                33,
+                34,
                 occurrences(
                         source,
                         "new ProtosTestToolFileSelectionFacility.CorpusSourceRoot("));
