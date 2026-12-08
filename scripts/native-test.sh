@@ -375,7 +375,12 @@ run_resolver_case DEBUG_DUPLICATE 2 '' --allow-resolver debug --allow-resolver e
 for resolver_bad in --allow-resolver= --allow-resolver=true --allow-resolver=false; do
     run_resolver_case "MALFORMED-${resolver_bad}" 2 '' "${resolver_bad}" -e null
 done
-for resolver_tool in test lint package format language-server; do
+# Test Tool owns its trailing project-option validation.
+run_resolver_case TOOL-PREFIX-test 2 '' --allow-resolver test
+run_resolver_case TOOL-SUFFIX-test 1 '' test --allow-resolver
+run_resolver_case TOOL-MALFORMED-test 1 '' test --allow-resolver=true
+
+for resolver_tool in lint package format language-server; do
     run_resolver_case "TOOL-PREFIX-${resolver_tool}" 2 '' --allow-resolver "${resolver_tool}"
     run_resolver_case "TOOL-SUFFIX-${resolver_tool}" 2 '' "${resolver_tool}" --allow-resolver
     run_resolver_case "TOOL-MALFORMED-${resolver_tool}" 2 '' "${resolver_tool}" --allow-resolver=true
