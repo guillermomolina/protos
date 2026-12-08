@@ -19,15 +19,16 @@
 this.digest: (bytes) => {
     maxBytes: 2305843009213693951
 
-    originalSize: bytes.size()
+    // Latin1 validates the actual Bytes domain and preserves every
+    // octet through a private, independently mutable copy.
+    message: Encoding.Latin1.encode(
+        Encoding.Latin1.decode(bytes)
+    )
+
+    originalSize: message.size()
     if(originalSize > maxBytes) {
         Error().signal()
     }
-
-    // Bytes is deliberately not a required public Prelude binding. Latin1
-    // accepts every octet sequence, so this performs exact standard-Bytes
-    // argument validation without changing the digest input or result.
-    ignoredBytesDomainValidation: Encoding.Latin1.decode(bytes)
 
     roundConstants: Array(
         1116352408,
@@ -108,11 +109,6 @@ this.digest: (bytes) => {
     h6: 528734635
     h7: 1541459225
 
-    message: Encoding.UTF8.encode("")
-    for(octet in bytes) {
-        message.add(octet)
-    }
-
     message.add(128)
 
     remainder: message.size().mod(64)
@@ -127,54 +123,22 @@ this.digest: (bytes) => {
     }
 
     bitLength: originalSize * 8
-    lengthDivisors: Array(
-        72057594037927936,
-        281474976710656,
-        1099511627776,
-        4294967296,
-        16777216,
-        65536,
-        256,
-        1
-    )
-    for(divisor in lengthDivisors) {
-        message.add(bitLength.div(divisor).mod(256))
+    shift: 56
+    while(shift >= 0) {
+        message.add((bitLength >> shift) & 255)
+        shift = shift - 8
     }
 
-    // Every word below is a nonnegative 32-bit Integer; each shift and sum
-    // stays within the signed 64-bit range before the explicit word mask.
+    // Schedule, chaining and working words are nonnegative 32-bit Integers.
+    // Retain the high bits of the sigma expressions and temporary sums
+    // until the next schedule or working-word reduction modulo 2^32.
+    // The largest left shift is 30. Compression sigma values are below
+    // 2^62 and 2^58 respectively; their combined sums fit signed 64 bits.
     mask32: 4294967295
     paddedSize: message.size()
     blockOffset: 0
 
     while(blockOffset < paddedSize) {
-        j: 0
-        while(j < 16) {
-            offset: blockOffset + j * 4
-            schedule[j] =
-                (message[offset] << 24) |
-                (message[offset + 1] << 16) |
-                (message[offset + 2] << 8) |
-                message[offset + 3]
-            j = j + 1
-        }
-
-        while(j < 64) {
-            x: schedule[j - 15]
-            y: schedule[j - 2]
-            sigma0:
-                ((x >> 7) | ((x << 25) & mask32)) ~
-                ((x >> 18) | ((x << 14) & mask32)) ~
-                (x >> 3)
-            sigma1:
-                ((y >> 17) | ((y << 15) & mask32)) ~
-                ((y >> 19) | ((y << 13) & mask32)) ~
-                (y >> 10)
-            schedule[j] =
-                (schedule[j - 16] + sigma0 + schedule[j - 7] + sigma1) & mask32
-            j = j + 1
-        }
-
         a: h0
         b: h1
         c: h2
@@ -186,21 +150,49 @@ this.digest: (bytes) => {
 
         round: 0
         while(round < 64) {
+            // Generate each schedule word immediately before consumption.
+            // Expansion depends only on previously generated words.
+            word: if(round < 16) {
+                offset: blockOffset + round * 4
+                (message[offset] << 24) |
+                    (message[offset + 1] << 16) |
+                    (message[offset + 2] << 8) |
+                    message[offset + 3]
+            } else {
+                x: schedule[round - 15]
+                y: schedule[round - 2]
+
+                smallSigma0:
+                    ((x >> 7) | (x << 25)) ~
+                    ((x >> 18) | (x << 14)) ~
+                    (x >> 3)
+
+                smallSigma1:
+                    ((y >> 17) | (y << 15)) ~
+                    ((y >> 19) | (y << 13)) ~
+                    (y >> 10)
+
+                (schedule[round - 16] + smallSigma0 +
+                    schedule[round - 7] + smallSigma1) & mask32
+            }
+
+            schedule[round] = word
+
             sigma1:
-                ((e >> 6) | ((e << 26) & mask32)) ~
-                ((e >> 11) | ((e << 21) & mask32)) ~
-                ((e >> 25) | ((e << 7) & mask32))
+                ((e >> 6) | (e << 26)) ~
+                ((e >> 11) | (e << 21)) ~
+                ((e >> 25) | (e << 7))
             // g ~ (e & (f ~ g)) is the standard choose without a complement.
             choose: g ~ (e & (f ~ g))
             temporary1:
-                (h + sigma1 + choose + roundConstants[round] + schedule[round]) & mask32
+                h + sigma1 + choose + roundConstants[round] + word
 
             sigma0:
-                ((a >> 2) | ((a << 30) & mask32)) ~
-                ((a >> 13) | ((a << 19) & mask32)) ~
-                ((a >> 22) | ((a << 10) & mask32))
+                ((a >> 2) | (a << 30)) ~
+                ((a >> 13) | (a << 19)) ~
+                ((a >> 22) | (a << 10))
             majority: (a & b) | (c & (a | b))
-            temporary2: (sigma0 + majority) & mask32
+            temporary2: sigma0 + majority
 
             h = g
             g = f
@@ -228,10 +220,10 @@ this.digest: (bytes) => {
 
     result: Encoding.UTF8.encode("")
     for(value in Array(h0, h1, h2, h3, h4, h5, h6, h7)) {
-        result.add(value.div(16777216).mod(256))
-        result.add(value.div(65536).mod(256))
-        result.add(value.div(256).mod(256))
-        result.add(value.mod(256))
+        result.add(value >> 24)
+        result.add((value >> 16) & 255)
+        result.add((value >> 8) & 255)
+        result.add(value & 255)
     }
 
     result

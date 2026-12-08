@@ -1,12 +1,12 @@
-# Standard Library Cryptography: HMAC-SHA256
+# Standard Library Cryptography: HMAC-SHA256 and SHA-256
 
 Language version: 0.1
 Status: Draft
-Last updated: 2026-11-08
-Decision: D244-C; implementation: I159.
+Last updated: 2026-12-08
+Decisions: D244-C, D291-A; implementation: I159, PERF075.
 
 This document is the **normative owner** of the initial ordinary Standard
-Library HMAC-SHA256 operation contract. It does not add a Core prototype,
+Library HMAC-SHA256 and SHA-256 operation contracts. It does not add a Core prototype,
 new syntax, Process authority, global symbol, host permission, or general
 cryptographic service. `VALUES_AND_COLLECTIONS.md` retains ownership of
 standard Bytes semantics; `MODULES.md` owns MODULE import and Actor-local
@@ -175,3 +175,39 @@ The public contract is identical for a JVM build and an actually rebuilt
 Native Image build. Provider reachability during Native Image construction
 is a packaging detail; no global registration of all security providers is
 implied.
+
+## 8. Unkeyed SHA-256 (D291-A)
+
+The ordinary Actor-local Standard Library MODULE `std:crypto/sha256`
+exports exactly `digest(bytes)`.
+
+The operation accepts actual standard Bytes, including open, closed and
+frozen Bytes. Objects merely delegating to Bytes, structural facades,
+foreign byte-like values, Strings and Arrays are not admitted. No implicit
+conversion is performed.
+
+The digest is computed over the actual stored octets, in ascending index
+order, and their actual sequence length. Redefinitions of `size`, `at`,
+`each`, or other caller-owned slots do not affect admission or digest
+calculation. No caller-defined behavior is invoked to obtain the octets
+or their length.
+
+Ordinary argument evaluation and invocation before entry to the operation
+remain unchanged.
+
+The maximum admitted input length is 2305843009213693951 octets, preserving
+the SHA-256 unsigned 64-bit message-length representation. Invalid input
+domains or lengths signal an ordinary Error.
+
+The computation is synchronous and deterministic. It does not mutate or
+retain its argument, perform I/O, acquire authority, invoke caller callbacks
+or introduce a suspension point.
+
+A successful invocation answers a fresh independent open standard Bytes
+value containing exactly the 32 octets of the complete SHA-256 message
+digest. The existing standard Bytes-producing result guarantees apply.
+
+The operation introduces no incremental hashing API, implicit encoding,
+algorithm registry or privileged cryptographic provider. The physical
+representation and snapshot mechanism are implementation details.
+The HMAC-SHA256 contracts above remain unchanged.
