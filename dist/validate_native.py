@@ -2100,7 +2100,7 @@ COMPILATION_FAILURE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 TRACE_COMPILATION_LINE_RE = re.compile(
-    r"^\[engine\]\s+opt (?:queued|start|done|failed)\b.*$",
+    r"^\[engine\]\s+opt (?:(?:queued|start|done|failed)\b|inval\.(?=\s|$)).*$",
     flags=re.IGNORECASE,
 )
 

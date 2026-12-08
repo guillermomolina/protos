@@ -167,6 +167,32 @@ first: screen
         screen.put(rows - 1, columns - 1, "\u{D8}", "yellow")
     })
 
+    // ---- complete styles and default restoration in one presentation
+    presentation(screen, "styles", () => {
+        screen.clear()
+        screen.put(5, 0, "STY-COLOR-2A", "red", "blue")
+        screen.put(6, 0, "STY-BACK-3B", background: "green")
+        screen.put(7, 0, "STY-REV-4C", reverse: true)
+        screen.put(8, 0, "STY-MIX-5D", "white", "blue", true)
+        screen.put(9, 0, "STY-SPACE-DM   STY-END-EN", "white", "magenta", true)
+        screen.put(10, 0, "STY-PLAIN-7F")
+    })
+    presentation(screen, "style-overwrite", () => {
+        screen.put(11, 0, "XXXXXXXXXXXX", "red", "blue", true)
+        screen.put(11, 0, "STY-RESET-8G")
+    })
+    presentation(screen, "style-clear", () => {
+        screen.clear()
+        screen.put(0, 0, "STY-CLEAR-9H")
+    })
+    presentation(screen, "style-unicode", () => {
+        screen.clear()
+        screen.put(12, 0, "STY-WIDE-AJ\u{754C}\u{301}", "cyan", "red", true)
+        screen.put(13, 0, "STY-COMB-BKe\u{301}", "green", "blue", true)
+        screen.put(14, 0, "STY-CORNER-CL", "white", "red", true)
+        screen.put(rows - 1, columns - 1, "o\u{302}", "white", "red", true)
+    })
+
     // ---- keyboard input; F1 is unrecognized and skipped
     stage("keys")
     wanted: Array("text:a", "key:up", "key:enter", "key:escape", "key:tab", "key:backspace",

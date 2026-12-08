@@ -665,7 +665,7 @@ class TerminalScreenHarnessTest(unittest.TestCase):
         screen = b"\x1b[Hinit"
         observations.begin("pending", len(screen))
         # The presentation output arrives before the diagnostic "after" line.
-        screen += b"\x1b[1;1HPENDING-MARK-7Q"
+        screen += b"\x1b[32m\x1b[1;1HPENDING-MARK-7Q"
         self.assertEqual([], observations.missing("pending", screen))
 
     def test_output_before_the_grant_does_not_count(self) -> None:
@@ -683,6 +683,72 @@ class TerminalScreenHarnessTest(unittest.TestCase):
         for sequences in self.harness.PRESENTATIONS.values():
             for sequence in sequences:
                 self.assertGreater(len(sequence), 1)
+
+    def test_rendition_replays_state_before_the_observation_offset(self) -> None:
+        observations = self.harness.Observations()
+        screen = b"\x1b[32mold"
+        observations.begin("pending", len(screen))
+        screen += b"\x1b[2;1HPENDING-\x1b[32mMARK-7Q"
+        self.assertEqual([], observations.missing("pending", screen))
+        # The right rendition elsewhere never rescues an unstyled marker.
+        screen = b"\x1b[32melsewhere\x1b[0mPENDING-MARK-7Q"
+        self.assertEqual([b"PENDING-MARK-7Q"], observations.missing("pending", screen))
+
+    def test_only_markers_after_the_grant_with_uniform_rendition_count(self) -> None:
+        observations = self.harness.Observations()
+        before = b"\x1b[32mPENDING-MARK-7Q"
+        observations.begin("pending", len(before))
+        self.assertEqual([b"PENDING-MARK-7Q"], observations.missing("pending", before))
+        screen = before + b"PENDING-\x1b[31mMARK-7Q\x1b[32m"
+        self.assertEqual([b"PENDING-MARK-7Q"], observations.missing("pending", screen))
+        self.assertEqual([], observations.missing("pending", screen + b"PENDING-MARK-7Q"))
+
+    def test_combined_sgr_defaults_and_reverse_cancellation(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b[31;44;7mA\x1b[39mB\x1b[49mC\x1b[27mD"
+            b"\x1b[7;32;45mE\x1b[0mF\x1b[7mG\x1b[mH")
+        self.assertEqual(b"ABCDEFGH", text)
+        self.assertEqual([(1, 4, True), (-1, 4, True), (-1, -1, True),
+                          (-1, -1, False), (2, 5, True), (-1, -1, False),
+                          (-1, -1, True), (-1, -1, False)], styles)
+
+    def test_equivalent_indexed_colors_and_charset_controls(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b(B\x1b[0;7;38;5;7;48;5;4mA\x1b[27;39;49mB"
+            b"\x1b[38:5:1;48:5:2;7mC")
+        self.assertEqual(b"ABC", text)
+        self.assertEqual([(7, 4, True), (-1, -1, False), (1, 2, True)], styles)
+
+    def test_control_strings_and_partial_controls_cannot_supply_marker_text(self) -> None:
+        text, styles, _ = self.harness.rendition_bytes(
+            b"\x1b]0;PENDING-MARK-7Q\x07\x1b[32mX\x1b[4")
+        self.assertEqual(b"X", text)
+        self.assertEqual([(2, -1, False)], styles)
+
+    def test_each_new_marker_requires_its_own_rendition(self) -> None:
+        for name, markers in self.harness.RENDITIONS.items():
+            observations = self.harness.Observations()
+            observations.begin(name, 0)
+            screen = b""
+            for marker, (foreground, background, reverse) in markers.items():
+                sgr = [0, 7 if reverse else 27,
+                       39 if foreground == -1 else 30 + foreground,
+                       49 if background == -1 else 40 + background]
+                screen += b"\x1b[" + b";".join(str(value).encode() for value in sgr) + b"m" + marker
+            self.assertEqual([], observations.missing(name, screen), name)
+            # Removing SGR leaves the physical text intact but must fail style
+            # witnesses, without relying on one global color/reverse sequence.
+            if name in ("pending", "styles", "style-unicode"):
+                self.assertTrue(observations.missing(name, b"".join(markers)), name)
+
+    def test_styled_spaces_need_no_literal_space_bytes(self) -> None:
+        observations = self.harness.Observations()
+        observations.begin("styles", 0)
+        screen = (b"\x1b[31;44mSTY-COLOR-2A\x1b[39;42mSTY-BACK-3B"
+                  b"\x1b[49;7mSTY-REV-4C\x1b[37;44mSTY-MIX-5D"
+                  b"\x1b[45mSTY-SPACE-DM\x1b[3CSTY-END-EN"
+                  b"\x1b[0mSTY-PLAIN-7F")
+        self.assertEqual([], observations.missing("styles", screen))
 
     def test_final_restoration_compares_complete_attributes(self) -> None:
         before = [1, 2, 3, 4, [b"a", b"b"]]

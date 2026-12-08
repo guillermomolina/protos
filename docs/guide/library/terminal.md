@@ -67,8 +67,9 @@ both are always positive. The geometry is the terminal's physical size: the
 
 ## Drawing is pending until `present()`
 
-`put(row, column, text, foreground)` and `clear()` change only a pending
-logical image; nothing appears until `present()`. Reading events never
+`put(row, column, text, foreground: "default", background: "default", reverse: false)`
+and `clear()` change only a pending logical image; nothing appears until
+`present()`. Reading events never
 presents either. `row` and `column` must be exact Integers inside the current
 geometry; every argument is validated before anything changes, and invalid
 arguments signal an ordinary `Error`.
@@ -77,11 +78,39 @@ Text never wraps or scrolls. It is clipped at the right edge, and a
 two-column character that does not fit is left out entirely. Writing over
 either half of a wide character clears all of it.
 
-`foreground` is one of `"default"`, `"black"`, `"red"`, `"green"`,
-`"yellow"`, `"blue"`, `"magenta"`, `"cyan"` or `"white"`, always over the
-terminal's default background. A monochrome terminal shows every color with
-the default appearance; a color terminal that cannot set up these colors is
-reported as `"unsupported"` when the Screen is opened.
+`foreground` and `background` independently accept `"default"`, `"black"`,
+`"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"` or `"white"`.
+Each defaults to its respective terminal default. `reverse` accepts exactly
+Boolean `true` or `false` and defaults to `false`; it requests inversion of the
+whole appearance, including default colors. Existing positional foreground
+calls continue to work.
+
+```protos
+screen.put(0, 0, "Selected",
+    foreground: "white",
+    background: "blue")
+
+screen.put(1, 0, "Focused", reverse: true)
+
+screen.put(2, 0, "          ", background: "blue")
+screen.present()
+```
+
+Each write supplies a complete style for its graphemes, including explicit
+spaces. There is no style inheritance: a subsequent `screen.put(0, 0, "Plain")`
+uses both defaults and no reverse. Empty text creates no styled cells. Clear
+and resize remove all contents and styles. Presentation leaves the pending
+image available for later presentation.
+
+A monochrome terminal may show both colors as defaults; reverse is requested
+independently, though its rendering depends on the backend. On color terminals,
+failure to start colors, enable defaults or initialize the existing eight
+foregrounds still signals `"unsupported"` during acquisition. If an additional
+color combination is unavailable, the Screen keeps its requested logical style
+but renders the requested foreground over the default background, preserving
+the reverse request. This limitation stays stable for that Screen and does not
+depend on drawing order. Foreign invocation errors retain their existing
+categories.
 
 If presentation fails, `present()` signals `ScreenError` with kind
 `"render"`; afterwards drawing is unavailable, but `close()` still restores

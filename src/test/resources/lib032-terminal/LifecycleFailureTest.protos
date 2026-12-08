@@ -115,12 +115,46 @@ tests: [
         clean((state) => { state.statuses["startColor"] = -1 }, "unsupported", afterPad, true)
         clean((state) => { state.statuses["useDefaultColors"] = -1 }, "unsupported", afterPad, true)
         clean((state) => { state.statuses["initPair"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => { state.pairStatuses[8] = -1 }, "unsupported", afterPad, true)
+        limited: Support.abi()
+        limited.state.pairStatuses[9] = -1
+        (limitedScreen, ignored, limitedCounts): Support.open(limited)
+        require(Support.entries(limited, "initPair").size() == 80)
+        limitedScreen.put(0, 0, "A", background: "black", reverse: true)
+        limitedScreen.present()
+        require(Support.same(Support.writes(limited), Array(Array("A", 0, true))))
+        require(limitedScreen.close().state == "resolved")
+        require(limitedCounts.released == 1)
+        once(limited)
+        // Invocation Errors are primary even when cleanup itself fails.
+        for(strand in Array(false, true)) {
+            invocation: Support.abi()
+            marker: Marker()
+            invocation.state.pairSignals[29] = marker
+            invocation.state.signals["release clock"] = Marker()
+            if(strand) { invocation.state.statuses["endwin"] = -1 }
+            owner: Support.ownership()
+            error: Assertions.signals(Error, () => Resources.open(invocation, Support.terminal(true),
+                Support.TestScreenError, Unicode.create(Support.facility), owner))
+            require(error === marker)
+            require(Support.entries(invocation, "initPair").size() == 29)
+            require(Support.same(Support.released(invocation), afterPad))
+            require(Support.entries(invocation, "endwin").size() == 1)
+            require(invocation.state.localeDepth == 0)
+            require(owner.counts.released == 0)
+            expectedStranded: 0
+            if(strand) { expectedStranded = 1 }
+            require(owner.counts.stranded == expectedStranded)
+            once(invocation)
+        }
         // A genuinely monochrome backend initializes no colors and succeeds.
         double: Support.abi()
         double.state.colors = false
         double.state.statuses["startColor"] = -1
         Support.open(double)
         require(Support.entries(double, "startColor").size() == 0)
+        require(Support.entries(double, "useDefaultColors").size() == 0)
+        require(Support.entries(double, "initPair").size() == 0)
     }),
     Test("acquisition cleanup failures keep the primary error and classify the terminal", () => {
         // An uncertain endwin or SCREEN retirement strands the controlling terminal.
@@ -174,7 +208,8 @@ tests: [
         screen.close()
         Support.reset(double)
         for(body in Array(() => screen.size(), () => screen.clear(), () => screen.put(0, 0, "A"),
-                () => screen.present(), () => screen.nextEvent(0), () => screen.put(99, 0, null))) {
+                () => screen.present(), () => screen.nextEvent(0), () => screen.put(99, 0, null),
+                () => screen.put(99, 0, null, background: {}, reverse: 0))) {
             first: Assertions.signals(IOLifecycleError, body)
             second: Assertions.signals(IOLifecycleError, body)
             require(first !== second)
@@ -255,12 +290,13 @@ tests: [
         for(stage in Array("refresh", "cell", "erase", "move")) {
             double: Support.abi()
             (screen, ignored, counts): Support.open(double)
-            screen.put(0, 0, "A", "red")
+            screen.put(0, 0, "A", "red", "blue", true)
             double.state.statuses[stage] = -1
             error: Assertions.signals(Error, () => screen.present())
             require(error.parent() === Support.TestScreenError)
             require((error.operation == "present") && (error.kind == "render"))
-            for(body in Array(() => screen.clear(), () => screen.put(0, 0, "B"), () => screen.present())) {
+            for(body in Array(() => screen.clear(), () => screen.put(0, 0, "B"), () => screen.present(),
+                    () => screen.put(99, 0, null, background: {}, reverse: 0))) {
                 later: Assertions.signals(Error, body)
                 require((later.parent() === Support.TestScreenError) && (later.kind == "render"))
             }

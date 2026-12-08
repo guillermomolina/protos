@@ -142,6 +142,8 @@ abi: () => {
         terminal: true
         nulls: Map()
         statuses: Map()
+        pairStatuses: Map()
+        pairSignals: Map()
         releaseStatuses: Map()
         releases: Map()
         inputs: Array()
@@ -284,7 +286,10 @@ abi: () => {
         }
         initPair: (pair, foreground, background) => {
             record("initPair", pair, foreground, background)
-            status("initPair")
+            answer: status("initPair")
+            if(state.pairSignals.containsKey(pair)) { state.pairSignals[pair].signal() }
+            if(state.pairStatuses.containsKey(pair)) { answer = state.pairStatuses[pair] }
+            answer
         }
         getEscdelay: () => 1000
         setEscdelay: (milliseconds) => {
@@ -293,8 +298,8 @@ abi: () => {
         }
         newCharacters: () => handle("characters")
         newCell: () => handle("cell")
-        writeCell: (target, cell, characters, scalars, pair) => {
-            record("cell", text(scalars), pair)
+        writeCell: (target, cell, characters, scalars, pair, reverse) => {
+            record("cell", text(scalars), pair, reverse)
             status("cell")
         }
         newClock: () => handle("clock")
@@ -361,8 +366,8 @@ open: (double) => {
     Array(screen, double, owner.counts)
 }
 
-/// Cells written by the recorded presentations, as Array(text, pair).
-writes: (double) => Arrays.map(entries(double, "cell"), (entry) => Array(entry[1], entry[2]))
+/// Cells written by the recorded presentations, as Array(text, pair, reverse).
+writes: (double) => Arrays.map(entries(double, "cell"), (entry) => Array(entry[1], entry[2], entry[3]))
 
 /// Clears the recorded log.
 reset: (double) => {

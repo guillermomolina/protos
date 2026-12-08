@@ -158,6 +158,27 @@ class GuestJitEvidenceTest(unittest.TestCase):
             unexpected_guest_jit_stderr(GOOD_TRACE),
         )
 
+    def test_argument_profile_invalidation_is_expected(self) -> None:
+        diagnostic = (
+            "[engine] opt inval. engine=2 id=372 "
+            "ProtosBuiltinCallRootNode@65f3f032"
+            "|UTC 2026-12-08T04:24:21.868"
+            "|Src n/a|Reason Profiled Argument Types\n"
+        )
+        output = GOOD_TRACE + diagnostic
+        self.assertEqual("", unexpected_guest_jit_stderr(output))
+        self.assertEqual(evidence(), count_guest_jit_evidence(output))
+        self.assertIsNone(
+            guest_jit_failure(count_guest_jit_evidence(output))
+        )
+
+    def test_invalidation_prefix_does_not_admit_unknown_events(self) -> None:
+        diagnostic = "[engine] opt inval.unexpected diagnostic\n"
+        self.assertEqual(
+            diagnostic,
+            unexpected_guest_jit_stderr(GOOD_TRACE + diagnostic),
+        )
+
     def test_exact_log_hint_is_expected(self) -> None:
         self.assertEqual(
             "",
