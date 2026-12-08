@@ -189,9 +189,24 @@ cell:
 - a supported combining mark is associated with its valid preceding base
   within one grapheme and occupies no column of its own.
 
+A bounded exception admits exactly these modern Hangul forms as one grapheme:
+
+- L + V, with L in U+1100–U+1112 and V in U+1161–U+1175;
+- L + V + T, with those L and V ranges and T in U+11A8–U+11C2;
+- LV + T, with T in U+11A8–U+11C2 and LV a precomposed syllable in
+  U+AC00–U+D7A3 whose scalar offset from U+AC00 is divisible by 28.
+
+Each form is admitted only when the first scalar has native backend width two,
+every subsequent scalar has native backend width zero, and the backend can
+preserve all original scalars in one cell occupant. Its logical footprint is
+exactly two columns. This exception admits no additional combining marks or
+other suffixes; previously admitted single-base combining graphemes retain
+their existing admission conditions.
+
 The following are rejected: C0 and C1 controls, including ESC, newlines and
 tabs; standalone combining marks; graphemes of several bases (including
-conjoining Hangul jamo sequences and Indic conjuncts); emoji modifier,
+nonselected Hangul sequences and Indic conjuncts), except for the exact
+modern Hangul forms above; emoji modifier,
 variation-selector, regional-indicator and zero-width-joiner sequences; and
 every other grapheme the backend cannot safely represent as one cell
 occupant. Rejection signals an ordinary `Error` without partial logical

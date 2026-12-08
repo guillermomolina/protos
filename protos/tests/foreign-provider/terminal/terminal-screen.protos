@@ -116,6 +116,31 @@ first: screen
             caught(Error, () => screen.put(4, 0, "\u{1F468}\u{200D}\u{1F469}")) !== null)
     })
 
+    presentation(screen, "hangul", () => {
+        screen.clear()
+        screen.put(1, 0, "HANGUL-LV:")
+        screen.put(1, 12, "\u{1100}\u{1161}")
+        screen.put(1, 14, "X1")
+        screen.put(2, 0, "HANGUL-LVT:")
+        screen.put(2, 12, "\u{1112}\u{1161}\u{11AB}")
+        screen.put(2, 14, "Y2")
+        screen.put(3, 0, "HANGUL-LV-T:")
+        screen.put(3, 12, "\u{D558}\u{11AB}")
+        screen.put(3, 14, "Z3")
+    })
+    presentation(screen, "hangul-corner", () => {
+        screen.clear()
+        screen.put(1, 0, "CORNER-9Q-HANGUL")
+        screen.put(rows - 1, columns - 2, "\u{1100}\u{1161}\u{11A8}", "cyan")
+        screen.put(rows - 2, columns - 1, "\u{1112}\u{1161}\u{11AB}")
+        check("unsupported Hangul suffix rejected",
+            caught(Error, () => screen.put(4, 0, "\u{1100}\u{1161}\u{301}")) !== null)
+    })
+    presentation(screen, "hangul-overwrite", () => {
+        screen.put(2, 0, "OVERWRITE-8R-HANGUL")
+        screen.put(rows - 1, columns - 1, "\u{DE}", "yellow")
+    })
+
     // ---- the bottom-right cell, with complex cells and a non-default foreground
     presentation(screen, "corner-combining", () => {
         screen.clear()

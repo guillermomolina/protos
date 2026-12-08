@@ -87,6 +87,11 @@ PHYSICAL_RESIZED = (28, 90)
 PRESENTATIONS = {
     "pending": ("PENDING-MARK-7Q".encode(),),
     "unicode": ("UNI-é".encode(), "中文".encode(), "WIDE-Ａ".encode()),
+    "hangul": (b"HANGUL-LV:", b"HANGUL-LVT:", b"HANGUL-LV-T:",
+               "\u1100\u1161".encode("utf-8"), "\u1112\u1161\u11ab".encode("utf-8"),
+               "\ud558\u11ab".encode("utf-8"), b"X1", b"Y2", b"Z3"),
+    "hangul-corner": (b"CORNER-9Q-HANGUL", "\u1100\u1161\u11a8".encode("utf-8")),
+    "hangul-overwrite": (b"OVERWRITE-8R-HANGUL", "\u00de".encode("utf-8")),
     "corner-combining": (b"ABCDEFGH", "é".encode()),
     "corner-wide-combining": (b"IJKLMNOP", "界́".encode()),
     "corner-marks": (b"QRSTUVWX", "è́̂̃".encode()),
@@ -96,7 +101,8 @@ PRESENTATIONS = {
     "physical-resized": (b"PHYSICAL-MARK-28x90",),
     "returned": (b"RETURNED-MARK-30x100",),
 }
-PRESENTATION_ORDER = ("pending", "unicode", "corner-combining", "corner-wide-combining",
+PRESENTATION_ORDER = ("pending", "unicode", "hangul", "hangul-corner", "hangul-overwrite",
+                      "corner-combining", "corner-wide-combining",
                       "corner-marks", "corner-wide", "corner-overwrite")
 EXPECTED_STAGES = (
     "start", "pending-drawn",

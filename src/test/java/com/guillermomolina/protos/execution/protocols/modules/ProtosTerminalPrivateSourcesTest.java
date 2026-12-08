@@ -120,7 +120,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void unicodeCells() throws Exception {
-        verify("UnicodeCellsTest.protos", 11L);
+        verify("UnicodeCellsTest.protos", 14L);
     }
 
     @Test
