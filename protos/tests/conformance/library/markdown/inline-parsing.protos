@@ -287,6 +287,95 @@ tests: [
             Assertions.require(plain[0].value == source)
         }
         null
+    }),
+
+    Test("ordinary intervals retain interior whitespace around every marker", () => {
+        prefix: Fixtures.repeat("ordinary  words\twith tabs ", 40)
+        suffix: Fixtures.repeat(" long  continuation\ttext", 40)
+        for(marker in ["!", "]", "~", "&bad;", "<1", "[missing]", "`", "*", "_", "\\q"]) {
+            source: prefix.concat(marker, suffix)
+            nodes: Markdown.parse(source).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "text")
+            Assertions.require(nodes[0].value == source)
+        }
+        nodes: Markdown.parse(prefix.concat("*x*", suffix)).children[0].children
+        Assertions.require(nodes.size() == 3)
+        Assertions.require(nodes[0].value == prefix)
+        Assertions.require(nodes[1].kind == "emphasis")
+        Assertions.require(nodes[1].children[0].value == "x")
+        Assertions.require(nodes[2].value == suffix)
+    }),
+    Test("ordinary suffix whitespace distinguishes tabs and trailing spaces", () => {
+        for(row in [
+            { source: "a\t  \n  b"; kind: "hardBreak" },
+            { source: "a  \t\n\tb"; kind: "softBreak" },
+            { source: "a \t \n b"; kind: "softBreak" },
+            { source: "a\\\n   b"; kind: "hardBreak" }
+        ]) {
+            nodes: Markdown.parse(row.source).children[0].children
+            Assertions.require(nodes.size() == 3)
+            Assertions.require(nodes[0].value == "a")
+            Assertions.require(nodes[1].kind == row.kind)
+            Assertions.require(nodes[2].value == "b")
+        }
+        nodes: Markdown.parse("a  b\tc \t  ").children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == "a  b\tc")
+    }),
+    Test("single transformed and mixed text contributions preserve values", () => {
+        for(row in [
+            { source: "&amp;"; value: "&" },
+            { source: "\\*"; value: "*" },
+            { source: "a&amp;b\\*c&copy;d"; value: "a&b*c©d" },
+            { source: "~~~"; value: "~~~" }
+        ]) {
+            // Prefixing keeps a repeated marker out of block-fence grammar.
+            nodes: Markdown.parse("x ".concat(row.source)).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == "x ".concat(row.value))
+        }
+        node: Markdown.parse("&NotEqualTilde;").children[0].children[0]
+        Assertions.require(node.kind == "text")
+        Assertions.require(node.value == "≂\u{338}")
+    }),
+    Test("destination inspection threshold preserves bare angle and escaped grammar", () => {
+        for(width in [4, 125, 126, 127, 128, 129, 300]) {
+            plain: Fixtures.repeat("u", width)
+            for(destination in [plain, plain.concat("(a(b))"), plain.concat("\\(a\\)")]) {
+                source: "[x](".concat(destination, ")")
+                nodes: Markdown.parse(source).children[0].children
+                Assertions.require(nodes.size() == 1)
+                Assertions.require(nodes[0].kind == "link")
+                expected: destination
+                if(destination == plain.concat("\\(a\\)")) { expected = plain.concat("(a)") }
+                Assertions.require(nodes[0].destination == expected)
+            }
+            angle: Markdown.parse("[x](<".concat(plain, "\\>x>)")).children[0].children
+            Assertions.require(angle.size() == 1)
+            Assertions.require(angle[0].kind == "link")
+            Assertions.require(angle[0].destination == plain.concat(">x"))
+            for(source in ["[x](".concat(plain, "(a)"), "[x](<".concat(plain)]) {
+                nodes: Markdown.parse(source).children[0].children
+                Assertions.require(nodes.size() == 1)
+                Assertions.require(nodes[0].kind == "text")
+                Assertions.require(nodes[0].value == source)
+            }
+        }
+        null
+    }),
+    Test("code spans materialize exact unchanged and multiline intervals", () => {
+        for(row in [
+            { source: "`\u{feff}😀 x`"; value: "\u{feff}😀 x" },
+            { source: "` a\nb\r\nc\rd `"; value: "a b c d" },
+            { source: "`   `"; value: "   " }
+        ]) {
+            nodes: Markdown.parse(row.source).children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "codeSpan")
+            Assertions.require(nodes[0].value == row.value)
+        }
+        null
     })
 ]
 tests.freeze()

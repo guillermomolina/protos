@@ -27,7 +27,7 @@ Limits: import("./Limits.protos")
 frame: (kind, parent, start, end) => {
     {
         kind: kind; parent: parent; open: null; depth: 0
-        children: Builders.array(); lines: Builders.array()
+        children: null; lines: null; discardedChildren: 0; retainedLines: 0
         start: start; end: end; lastLineBlank: false; separated: false; charged: false
         level: null; marker: null; ordered: false; number: null
         tight: true; task: null; alignments: null
@@ -37,13 +37,22 @@ frame: (kind, parent, start, end) => {
     }
 }
 
+// Absence is an empty collection; no mutable empty builder is shared.
+childCount: (frame) => { if(frame.children === null) { ^0 }; frame.children.size }
+childValues: (frame) => { if(frame.children === null) { ^[] }; Builders.finish(frame.children) }
+lineValues: (frame) => { if(frame.lines === null) { ^[] }; Builders.finish(frame.lines) }
+appendChild: (frame, child) => {
+    if(frame.children === null) { frame.children = Builders.array() }
+    Builders.push(frame.children, child)
+}
+
 // A nested list ends with a blank line when its
 // last structural descendant ends with one.
 endsWithBlankLine: (node) => {
     cursor: node
     while(
         ((cursor.kind == "list") || (cursor.kind == "listItem")) &&
-        (cursor.children.size > 0)
+        (childCount(cursor) > 0)
     ) {
         cursor = cursor.children.last
     }
@@ -66,7 +75,7 @@ parse: (lines, extension, budget, names: null) => {
             Limits.charge(budget, 1, child.depth)
             child.charged = true
         }
-        Builders.push(top.children, child)
+        appendChild(top, child)
         top.open = child
         top = child
         child
@@ -75,19 +84,19 @@ parse: (lines, extension, budget, names: null) => {
     close: () => {
         current: top
         if(current.kind == "paragraph") {
-            subject: Source.joinLines(Builders.finish(current.lines))
+            subject: Source.joinLines(lineValues(current))
             remaining: References.leading(subject, definitions)
             current.value = Source.leftTrim(remaining)
             if((Source.size(remaining) > 0) && (Source.size(remaining) < Source.size(subject))) { current.start = Source.originLineStart(remaining, 0) }
         }
         if((current.kind == "codeBlock") || (current.kind == "htmlBlock")) {
-            content: Builders.finish(current.lines)
+            content: lineValues(current)
             code: current.kind == "codeBlock"
             // Trailing blank lines of an indented code block are excluded by
             // bounding the traversal, not by copying the line Array.
             last: content.size()
             if(code && (current.marker === null)) {
-                while((last > 0) && Markers.blank(content[last - 1].subject)) { last = last - 1 }
+                last = current.retainedLines
             }
             cost: 0
             index: 0
@@ -115,14 +124,14 @@ parse: (lines, extension, budget, names: null) => {
             // The list and its items are closed: their child Arrays are final
             // and are kept for materialization. Tightness stops being checked
             // once the list is known to be loose.
-            items: Builders.finish(current.children)
+            items: childValues(current)
             current.finished = items
             count: items.size()
             index: 0
             while((index < count) && current.tight) {
                 item: items[index]
                 if(item.separated || (item.lastLineBlank && (index + 1 < count))) { current.tight = false }
-                children: Builders.finish(item.children)
+                children: childValues(item)
                 item.finished = children
                 width: children.size()
                 j: 0
@@ -136,6 +145,7 @@ parse: (lines, extension, budget, names: null) => {
             }
         }
         surviving: (current.kind != "paragraph") || (Source.size(current.value) > 0)
+        if((surviving === false) && (current.parent !== null)) { current.parent.discardedChildren = current.parent.discardedChildren + 1 }
         if(surviving && (current.charged === false)) { Limits.charge(budget, 1, current.depth); current.charged = true }
         if(current.parent !== null) {
             top = current.parent
@@ -145,47 +155,52 @@ parse: (lines, extension, budget, names: null) => {
     }
 
     appendLine: (subject, physical) => {
-        Builders.push(top.lines, { subject: subject; start: physical.start; end: physical.end; terminator: physical.terminator })
+        if(top.lines === null) { top.lines = Builders.array() }
+        Builders.push(top.lines, { subject: subject; start: physical.start; end: physical.end; terminator: physical.terminator; terminatorRange: physical.terminatorRange })
         top.end = physical.end
 
         if(top.kind == "codeBlock") {
             top.lastLineBlank = (top.marker === null) && Markers.blank(subject)
+            if(top.lastLineBlank === false) { top.retainedLines = top.lines.size }
         }
     }
 
     for(line in lines) {
         subject: line.subject
+        originalPrefix: Markers.indent(subject)
+        originalBlank: Markers.blank(subject, originalPrefix)
+        prefix: originalPrefix
         matched: root
         cursor: root.open
         failed: false
         while((cursor !== null) && (failed === false)) {
             kind: cursor.kind
             if(kind == "blockquote") {
-                rest: Markers.quote(subject)
+                rest: Markers.quote(subject, prefix)
                 if(rest === null) { failed = true }
-                if(rest !== null) { subject = rest }
+                if(rest !== null) { subject = rest; prefix = Markers.indent(subject) }
             }
             if(kind == "listItem") {
-                measure: Markers.indent(subject)
+                measure: prefix
                 blankLine: measure.index == Source.size(subject)
-                if(blankLine && (cursor.children.size == 0)) { failed = true }
+                if(blankLine && (childCount(cursor) == 0)) { failed = true }
                 if(blankLine === false) {
                     if(measure.columns < cursor.marker.indent) { failed = true }
-                    if(measure.columns >= cursor.marker.indent) { subject = Source.indent(subject, cursor.marker.indent).subject }
+                    if(measure.columns >= cursor.marker.indent) { subject = Source.indent(subject, cursor.marker.indent).subject; prefix = Markers.indent(subject) }
                 }
             }
             if(failed === false) { matched = cursor; cursor = cursor.open }
         }
         // The indentation record and blank classification of subject; both
         // are measured again whenever subject changes.
-        prefix: Markers.indent(subject)
         empty: prefix.index == Source.size(subject)
         sibling: false
+        siblingMarker: null
         if(failed && (matched.kind == "list")) {
-            marker: Markers.list(subject, false, prefix)
+            siblingMarker = Markers.list(subject, false, prefix)
             // A new marker ends lazy continuation even when its type or
             // delimiter requires a separate list rather than another item.
-            sibling = marker !== null
+            sibling = siblingMarker !== null
         }
         lazy: false
         if(failed && (sibling === false) && (top.kind == "paragraph") && (empty === false)) { lazy = Markers.interrupts(subject, prefix) === false }
@@ -237,7 +252,7 @@ parse: (lines, extension, budget, names: null) => {
                         cell.depth = row.depth + 1
                         Limits.charge(budget, 1, cell.depth)
                         cell.charged = true
-                        Builders.push(row.children, cell)
+                        appendChild(row, cell)
                         column = column + 1
                     }
                     close()
@@ -247,7 +262,7 @@ parse: (lines, extension, budget, names: null) => {
             if((handled === false) && (top.kind == "paragraph")) {
                 underline: Markers.setext(subject, prefix)
                 if(underline !== null) {
-                    remaining: References.leading(Source.joinLines(Builders.finish(top.lines)), definitions)
+                    remaining: References.leading(Source.joinLines(lineValues(top)), definitions)
                     if(Source.size(remaining) > 0) {
                         top.kind = "heading"
                         top.start = Source.originLineStart(remaining, 0)
@@ -257,12 +272,13 @@ parse: (lines, extension, budget, names: null) => {
                         close()
                         handled = true
                     }
-                    if(Source.size(remaining) == 0) { top.lines = Builders.array(); close() }
+                    if(Source.size(remaining) == 0) { top.lines = null; close() }
                 }
                 if((handled === false) && extension && (top.kind == "paragraph")) {
                     alignment: Tables.alignments(subject)
                     if(alignment !== null) {
-                        headerLine: top.lines.last
+                        headerLine: null
+                        if(top.lines !== null) { headerLine = top.lines.last }
                         if(
                             (headerLine !== null) &&
                             (Tables.hasPipe(headerLine.subject) || Tables.hasPipe(subject))
@@ -270,7 +286,7 @@ parse: (lines, extension, budget, names: null) => {
                             header: Tables.cells(headerLine.subject)
                             if(header.size() == alignment.size()) {
                                 if(top.lines.size > 1) {
-                                    content: Builders.finish(top.lines)
+                                    content: lineValues(top)
                                     preceding: Builders.array()
                                     index: 0
 
@@ -302,9 +318,9 @@ parse: (lines, extension, budget, names: null) => {
                                     cell.depth = row.depth + 1
                                     Limits.charge(budget, 1, cell.depth)
                                     cell.charged = true
-                                    Builders.push(row.children, cell)
+                                    appendChild(row, cell)
                                 }
-                                Builders.push(top.children, row)
+                                appendChild(top, row)
                                 handled = true
                             }
                         }
@@ -318,7 +334,7 @@ parse: (lines, extension, budget, names: null) => {
             if((handled === false) && empty) {
                 top.lastLineBlank = top.kind != "blockquote"
 
-                if(top.children.size > 0) {
+                if(childCount(top) > 0) {
                     top.children.last.lastLineBlank = true
                 }
 
@@ -331,6 +347,8 @@ parse: (lines, extension, budget, names: null) => {
             }
             if(handled === false) {
                 searching: true
+                finalRule: null
+                siblingSubject: subject
                 while(searching) {
                     searching = false
                     // The thematic-break and list-marker results of the
@@ -340,7 +358,7 @@ parse: (lines, extension, budget, names: null) => {
                     known: false
 
                     if(top.kind == "list") {
-                        marker = Markers.list(subject, false, prefix)
+                        if(sibling && (subject === siblingSubject)) { marker = siblingMarker } else { marker = Markers.list(subject, false, prefix) }
                         known = true
                         compatible: marker !== null
                         if(compatible) {
@@ -353,7 +371,7 @@ parse: (lines, extension, budget, names: null) => {
                         }
                     }
 
-                    if((top.kind == "listItem") && top.lastLineBlank && (top.children.size > 0)) { top.separated = true }
+                    if((top.kind == "listItem") && top.lastLineBlank && (childCount(top) > 0)) { top.separated = true }
                     top.lastLineBlank = false
                     rest: Markers.quote(subject, prefix)
                     if(rest !== null) {
@@ -381,6 +399,7 @@ parse: (lines, extension, budget, names: null) => {
                             }
                         }
                     }
+                    if(searching === false) { finalRule = rule }
                 }
                 if(top.kind == "list") { close() }
                 // Only the recognizers selected by the first significant
@@ -390,7 +409,8 @@ parse: (lines, extension, budget, names: null) => {
                 lead: Source.at(subject, prefix.index)
                 shallow: prefix.columns <= 3
                 if((handled === false) && shallow && ((lead == 42) || (lead == 45) || (lead == 95))) {
-                    if(Markers.thematic(subject, prefix)) { open("thematicBreak", line); close(); handled = true }
+                    if(finalRule === null) { finalRule = Markers.thematic(subject, prefix) }
+                    if(finalRule) { open("thematicBreak", line); close(); handled = true }
                 }
                 if((handled === false) && shallow && (lead == 35)) {
                     heading: Markers.heading(subject, prefix)
@@ -429,7 +449,7 @@ parse: (lines, extension, budget, names: null) => {
                 if(handled === false) { open("paragraph", line); appendLine(subject, line) }
             }
         })
-        if(Markers.blank(line.subject) === false) {
+        if(originalBlank === false) {
             live: top
             while(live !== null) {
                 if((live.kind == "blockquote") || (live.kind == "list") || (live.kind == "listItem") || (live.kind == "document")) { live.end = line.end }

@@ -36,9 +36,7 @@ httpStem: Encoding.UTF8.encode("http")
 // ASCII scalars that may begin inline syntax or whitespace handling; every
 // other scalar, including all non-ASCII scalars, continues ordinary text.
 special: Builders.sized(128, false)
-special[9] = true
 special[10] = true
-special[32] = true
 special[33] = true
 special[38] = true
 special[42] = true
@@ -48,8 +46,10 @@ special[92] = true
 special[93] = true
 special[95] = true
 special[96] = true
-special[126] = true
 special.freeze()
+extendedSpecial: Array(...special)
+extendedSpecial[126] = true
+extendedSpecial.freeze()
 
 // A raw literal text token that a contiguous raw interval may extend.
 mergeable: (token) => {
@@ -58,26 +58,42 @@ mergeable: (token) => {
 }
 
 materialize: (sequence, positions, budget, depth) => {
-    // The UTF-8 text buffer of a frame exists only while it holds a pending
-    // non-empty contribution.
+    // A first nonempty contribution stays in its original representation.
+    // A second contribution creates the BOM-preserving UTF-8 buffer.
     // The pending extent is kept as numeric endpoints; its record is built
     // only when a text node with positions is flushed.
-    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: null; spanned: false; low: 0; high: 0; owner: null; parent: null; depth: depth; textScalars: 0 }
+    stack: { sequence: sequence; token: sequence.head.next; output: Builders.array(); text: null; pending: null; spanned: false; low: 0; high: 0; owner: null; parent: null; depth: depth; textScalars: 0 }
+    appendContribution: (output, entry) => {
+        if(entry.repeat > 0) {
+            j: 0
+            while(j < entry.repeat) { Builders.scalar(output, entry.scalar); j = j + 1 }
+        } else {
+            if(entry.value !== null) { Builders.append(output, entry.value) } else {
+                Source.appendRange(output, entry.range, 0, Source.size(entry.range))
+            }
+        }
+        output
+    }
     flush: (frame) => {
         if(frame.textScalars > 0) {
             Limits.charge(budget, 1, frame.depth + 1)
-            text: Builders.string(frame.text)
+            text: null
+            if(frame.text !== null) { text = Builders.string(frame.text) } else {
+                pending: frame.pending
+                if(pending.repeat > 0) { text = Builders.string(appendContribution(Builders.text(), pending)) } else {
+                    if(pending.value !== null) { text = pending.value } else {
+                        text = Source.value(pending.range, 0, Source.size(pending.range))
+                    }
+                }
+            }
             extent: null
             if(frame.spanned) { extent = { start: frame.low; end: frame.high } }
             Builders.push(frame.output, Nodes.value("text", text, positions, extent))
         }
         frame.textScalars = 0
         frame.text = null
+        frame.pending = null
         frame.spanned = false
-    }
-    buffer: (frame) => {
-        if(frame.text === null) { frame.text = Builders.text() }
-        frame.text
     }
     while(stack !== null) {
         frame: stack
@@ -99,26 +115,24 @@ materialize: (sequence, positions, budget, depth) => {
         (entry === frame.sequence.tail).ifFalse(() => {
             frame.token = entry.next
             if(entry.kind == "text") {
-                contributed: false
-                if(entry.repeat > 0) {
-                    Limits.text(budget, entry.repeat)
-                    frame.textScalars = frame.textScalars + entry.repeat
-                    output: buffer(frame)
-                    j: 0
-                    while(j < entry.repeat) { Builders.scalar(output, entry.scalar); j = j + 1 }
-                    contributed = true
+                count: 0
+                if(entry.repeat > 0) { count = entry.repeat } else {
+                    if(entry.value !== null) { count = entry.value.size() } else {
+                        if(entry.range !== null) { count = Source.size(entry.range) }
+                    }
                 }
-                if(entry.value !== null) {
-                    count: entry.value.size()
+                contributed: count > 0
+                if(contributed) {
                     Limits.text(budget, count)
+                    if(frame.textScalars == 0) { frame.pending = entry } else {
+                        if(frame.text === null) {
+                            frame.text = Builders.text()
+                            appendContribution(frame.text, frame.pending)
+                            frame.pending = null
+                        }
+                        appendContribution(frame.text, entry)
+                    }
                     frame.textScalars = frame.textScalars + count
-                    if(count > 0) { Builders.append(buffer(frame), entry.value); contributed = true }
-                }
-                if(entry.range !== null) {
-                    count: Source.size(entry.range)
-                    Limits.text(budget, count)
-                    frame.textScalars = frame.textScalars + count
-                    if(count > 0) { Source.appendRange(buffer(frame), entry.range, 0, count); contributed = true }
                 }
                 if(contributed && positions && (entry.extent !== null)) {
                     extent: entry.extent
@@ -136,7 +150,7 @@ materialize: (sequence, positions, budget, depth) => {
                 flush(frame)
                 if(entry.children !== null) {
                     Limits.charge(budget, 1, frame.depth + 1, entry.textSize)
-                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: null; spanned: false; low: 0; high: 0; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
+                    stack = { sequence: entry.children; token: entry.children.head.next; output: Builders.array(); text: null; pending: null; spanned: false; low: 0; high: 0; owner: entry; parent: frame; depth: frame.depth + 1; textScalars: 0 }
                 }
                 (entry.children !== null).ifFalse(() => {
                     cost: 0
@@ -156,6 +170,8 @@ materialize: (sequence, positions, budget, depth) => {
 parse: (s, definitions, extension, positions, budget, depth, names: null) => {
     // Link scan state, HTML failure memo and the code-span index are created
     // the first time their constructs are reached.
+    classification: special
+    if(extension) { classification = extendedSpecial }
     linkScan: null
     htmlFailures: null
     sequence: Delimiters.sequence()
@@ -167,22 +183,32 @@ parse: (s, definitions, extension, positions, budget, depth, names: null) => {
     emit: (kind, value, start, end) => {
         token: Delimiters.token(kind, Positions.span(s, start, end))
         token.value = value
+        if(extension && (kind == "text") && (value !== null) && (value.size() > 0)) {
+            found: admits(s, start, end)
+            token.mail = found.mail; token.url = found.url
+        }
         token.first = start
         token.last = end
         Delimiters.append(sequence, token)
     }
     // Original characters stay a pending range until final materialization.
     // A contiguous raw interval extends the preceding ordinary raw token.
-    emitRange: (start, end) => {
+    emitRange: (start, end, admission: null) => {
+        found: admission
+        if(extension && (found === null)) { found = admits(s, start, end) }
         previous: sequence.tail.previous
         merged: mergeable(previous) && (previous.last == start)
         if(merged) {
             previous.last = end
             previous.range.end = previous.range.begin + end - previous.first
-            previous.extent.end = Source.originEnd(s, end - 1)
+            if(previous.extent !== null) { previous.extent.end = Source.originEnd(s, end - 1) }
+            if(extension) { previous.mail = previous.mail || found.mail; previous.url = previous.url || found.url }
         }
         merged.ifFalse(() => {
-            token: Delimiters.token("text", Positions.span(s, start, end))
+            extent: null
+            if(positions) { extent = Positions.span(s, start, end) }
+            token: Delimiters.token("text", extent)
+            if(extension) { token.mail = found.mail; token.url = found.url }
             token.range = Source.slice(s, start, end)
             token.first = start
             token.last = end
@@ -202,105 +228,45 @@ parse: (s, definitions, extension, positions, budget, depth, names: null) => {
     }
     length: Source.size(s)
     while(i < length) {
-        start: i
         c: Source.at(s, i)
         handled: false
-        if(c == 92) {
-            after: Source.at(s, i + 1)
-            if(Characters.escapable(after)) { emit("text", Characters.string(after), i, i + 2); i = i + 2; handled = true }
-            if(after == 10) { emit("hardBreak", null, i, i + 2); i = i + 2; handled = true }
-        }
-        if((handled === false) && (c == 38)) {
-            entity: Entities.recognize(s, i, names)
-            if(entity !== null) { emit("text", entity.value, i, entity.end); i = entity.end; handled = true }
-        }
-        if((handled === false) && (c == 96)) {
-            if(runs === null) { runs = Code.index(s) }
-            code: Code.recognize(s, i, runs)
-            if(code.value !== null) { emit("codeSpan", code.value, i, code.end) }
-            if(code.value === null) { emitRange(i, code.end) }
-            i = code.end
+        // Ordinary input precedes the syntax dispatcher. Whitespace at an
+        // interval's end remains available to the established break rules.
+        literal: ((c == 33) && (Source.at(s, i + 1) != 91)) || ((c == 93) && (brackets === null))
+        if(literal || (((c >= 128) || (classification[c] === false)) && (c != 32) && (c != 9))) {
+            run: Source.ordinary(s, i, classification, literal, extension, Autolinks.wwwPrefix, httpStem)
+            emitRange(i, run.end, run)
+            i = run.end
             handled = true
         }
-        if((handled === false) && (c == 60)) {
-            autolink: Autolinks.angle(s, i)
-            if(autolink !== null) {
-                token: emit("link", null, i, autolink.end)
-                token.destination = autolink.destination
-                token.textSize = autolink.destination.size()
-                token.children = Delimiters.sequence()
-                text: Delimiters.token("text", Positions.span(s, autolink.displayStart, autolink.displayEnd))
-                text.range = Source.slice(s, autolink.displayStart, autolink.displayEnd)
-                Delimiters.append(token.children, text)
-                older: brackets
-                scanning: true
-                while((older !== null) && scanning) {
-                    if(older.image === false) {
-                        if(older.active === false) { scanning = false }
-                        older.active = false
-                    }
-                    older = older.previous
-                }
-                i = autolink.end
+        if(handled === false) {
+            if((handled === false) && (c == 92)) {
+                after: Source.at(s, i + 1)
+                if(Characters.escapable(after)) { emit("text", Characters.string(after), i, i + 2); i = i + 2; handled = true }
+                if(after == 10) { emit("hardBreak", null, i, i + 2); i = Source.horizontalEnd(s, i + 2, length); handled = true }
+            }
+            if((handled === false) && (c == 38)) {
+                entity: Entities.recognize(s, i, names)
+                if(entity !== null) { emit("text", entity.value, i, entity.end); i = entity.end; handled = true }
+            }
+            if((handled === false) && (c == 96)) {
+                if(runs === null) { runs = Code.index(s) }
+                code: Code.recognize(s, i, runs)
+                if(code.value !== null) { emit("codeSpan", code.value, i, code.end) }
+                if(code.value === null) { emitRange(i, code.end) }
+                i = code.end
                 handled = true
             }
-            if(handled === false) {
-                if(htmlFailures === null) { htmlFailures = Html.state() }
-                end: Html.recognize(s, i, htmlFailures)
-                if(end !== null) { emit("htmlInline", Source.value(s, i, end), i, end); i = end; handled = true }
-            }
-        }
-        if((handled === false) && ((c == 91) || ((c == 33) && (Source.at(s, i + 1) == 91)))) {
-            image: c == 33
-            end: i + 1
-            if(image) { end = end + 1 }
-            token: emitStructural(i, end)
-            if(brackets !== null) { brackets.intervening = true }
-            brackets = { intervening: false; previous: brackets; token: token; start: i; content: end; image: image; active: true; bottom: delimiters.serial }
-            i = end
-            handled = true
-        }
-        if((handled === false) && (c == 93) && (brackets !== null)) {
-            bracket: brackets
-            brackets = bracket.previous
-            recognized: null
-            if(bracket.active) {
-                if(linkScan === null) { linkScan = Links.state() }
-                candidate: Links.inline(s, i + 1, linkScan)
-                if(candidate !== null) { recognized = Links.commit(candidate, names) }
-                // Without definitions no reference form can succeed.
-                if((recognized === null) && referencing) {
-                    explicit: Links.label(s, i + 1)
-                    collapsed: Source.matchesAscii(s, i + 1, collapsedLabel)
-                    label: null
-                    end: i + 1
-                    if(explicit !== null) { label = explicit.subject; end = explicit.end }
-                    if((explicit === null) && (bracket.intervening === false)) {
-                        own: Links.label(s, bracket.content - 1)
-                        if((own !== null) && (own.end == i + 1)) {
-                            label = own.subject
-                            if(collapsed) { end = i + 3 }
-                        }
-                    }
-                    if(label !== null) {
-                        reference: References.lookup(definitions, label)
-                        if(reference !== null) { recognized = { destination: reference.destination; title: reference.title; textSize: reference.textSize; end: end } }
-                    }
-                }
-            }
-            if(recognized !== null) {
-                closer: emit("text", "", i, i + 1)
-                Delimiters.resolve(delimiters, bracket.bottom)
-                kind: "link"
-                if(bracket.image) { kind = "image" }
-                token: Delimiters.wrap(bracket.token, closer, kind, Positions.span(s, bracket.start, recognized.end))
-                token.destination = recognized.destination
-                token.title = recognized.title
-                token.textSize = recognized.textSize
-                bracket.token.value = ""
-                bracket.token.range = null
-                bracket.token.raw = false
-                if(bracket.image === false) {
+            if((handled === false) && (c == 60)) {
+                autolink: Autolinks.angle(s, i)
+                if(autolink !== null) {
+                    token: emit("link", null, i, autolink.end)
+                    token.destination = autolink.destination
+                    token.textSize = autolink.destination.size()
+                    token.children = Delimiters.sequence()
+                    text: Delimiters.token("text", Positions.span(s, autolink.displayStart, autolink.displayEnd))
+                    text.range = Source.slice(s, autolink.displayStart, autolink.displayEnd)
+                    Delimiters.append(token.children, text)
                     older: brackets
                     scanning: true
                     while((older !== null) && scanning) {
@@ -310,96 +276,159 @@ parse: (s, definitions, extension, positions, budget, depth, names: null) => {
                         }
                         older = older.previous
                     }
-                }
-                i = recognized.end
-                handled = true
-            }
-        }
-        if((handled === false) && ((c == 42) || (c == 95) || (extension && (c == 126)))) {
-            end: i + 1
-            while(Source.at(s, end) == c) { end = end + 1 }
-            width: end - i
-            if((c == 126) && (width > 2)) {
-                literal: emit("text", null, i, end)
-                literal.raw = true
-                literal.scalar = c
-                literal.repeat = width
-                i = end
-                handled = true
-            }
-
-            if((c != 126) || (width <= 2)) {
-                token: emit("text", null, i, end)
-                token.raw = true
-                token.scalar = c
-                token.repeat = width
-                flank: Delimiters.flanking(Source.at(s, i - 1), Source.at(s, end), c)
-                delimiters.serial = delimiters.serial + 1
-                record: {
-                    id: delimiters.serial
-                    mark: c
-                    original: width
-                    remaining: width
-                    opening: flank.opening
-                    closing: flank.closing
-                    token: token
-                    searchPrevious: delimiters.searchLast
-                    searchNext: null
-                    active: true
-                }
-
-                if(delimiters.searchLast !== null) {
-                    delimiters.searchLast.searchNext = record
-                }
-                delimiters.searchLast = record
-                i = end
-                handled = true
-            }
-        }
-        if((handled === false) && ((c == 32) || (c == 9) || (c == 10))) {
-            if((c == 32) || (c == 9)) {
-                end: i
-                while((Source.at(s, end) == 32) || (Source.at(s, end) == 9)) { end = end + 1 }
-                if(Source.at(s, end) == 10) {
-                    spaces: 0
-                    j: end - 1
-                    while(Source.at(s, j) == 32) { spaces = spaces + 1; j = j - 1 }
-                    kind: "softBreak"
-                    begin: end
-                    if(spaces >= 2) { kind = "hardBreak"; begin = end - spaces }
-                    if(end + 1 < Source.size(s)) { emit(kind, null, begin, end + 1) }
-                    i = end + 1
+                    i = autolink.end
                     handled = true
                 }
-                if((handled === false) && (end == Source.size(s))) {
-                    i = end
-                    handled = true
-                }
-
                 if(handled === false) {
-                    emitRange(i, end)
+                    if(htmlFailures === null) { htmlFailures = Html.state() }
+                    end: Html.recognize(s, i, htmlFailures)
+                    if(end !== null) { emit("htmlInline", Source.value(s, i, end), i, end); i = end; handled = true }
+                }
+            }
+            if((handled === false) && ((c == 91) || ((c == 33) && (Source.at(s, i + 1) == 91)))) {
+                image: c == 33
+                end: i + 1
+                if(image) { end = end + 1 }
+                token: emitStructural(i, end)
+                if(brackets !== null) { brackets.intervening = true }
+                brackets = { intervening: false; previous: brackets; token: token; start: i; content: end; image: image; active: true; bottom: delimiters.serial }
+                i = end
+                handled = true
+            }
+            if((handled === false) && (c == 93) && (brackets !== null)) {
+                bracket: brackets
+                brackets = bracket.previous
+                recognized: null
+                if(bracket.active) {
+                    candidate: null
+                    if(Source.at(s, i + 1) == 40) {
+                        if(linkScan === null) { linkScan = Links.state() }
+                        candidate = Links.inline(s, i + 1, linkScan)
+                    }
+                    if(candidate !== null) { recognized = Links.commit(candidate, names) }
+                    // Without definitions no reference form can succeed.
+                    if((recognized === null) && referencing) {
+                        explicit: Links.label(s, i + 1)
+                        collapsed: Source.matchesAscii(s, i + 1, collapsedLabel)
+                        label: null
+                        end: i + 1
+                        if(explicit !== null) { label = explicit.subject; end = explicit.end }
+                        if((explicit === null) && (bracket.intervening === false)) {
+                            own: Links.label(s, bracket.content - 1)
+                            if((own !== null) && (own.end == i + 1)) {
+                                label = own.subject
+                                if(collapsed) { end = i + 3 }
+                            }
+                        }
+                        if(label !== null) {
+                            reference: References.lookup(definitions, label, names)
+                            if(reference !== null) { recognized = { destination: reference.destination; title: reference.title; textSize: reference.textSize; end: end } }
+                        }
+                    }
+                }
+                if(recognized !== null) {
+                    closer: emit("text", "", i, i + 1)
+                    Delimiters.resolve(delimiters, bracket.bottom)
+                    kind: "link"
+                    if(bracket.image) { kind = "image" }
+                    token: Delimiters.wrap(bracket.token, closer, kind, Positions.span(s, bracket.start, recognized.end))
+                    token.destination = recognized.destination
+                    token.title = recognized.title
+                    token.textSize = recognized.textSize
+                    bracket.token.value = ""
+                    bracket.token.range = null
+                    bracket.token.raw = false
+                    if(bracket.image === false) {
+                        older: brackets
+                        scanning: true
+                        while((older !== null) && scanning) {
+                            if(older.image === false) {
+                                if(older.active === false) { scanning = false }
+                                older.active = false
+                            }
+                            older = older.previous
+                        }
+                    }
+                    i = recognized.end
+                    handled = true
+                }
+            }
+            if((handled === false) && ((c == 42) || (c == 95) || (extension && (c == 126)))) {
+                end: Source.runEnd(s, i, length, c)
+                width: end - i
+                if((c == 126) && (width > 2)) {
+                    literal: emit("text", null, i, end)
+                    literal.raw = true
+                    literal.scalar = c
+                    literal.repeat = width
+                    i = end
+                    handled = true
+                }
+
+                if((c != 126) || (width <= 2)) {
+                    token: emit("text", null, i, end)
+                    token.raw = true
+                    token.scalar = c
+                    token.repeat = width
+                    flank: Delimiters.flanking(Source.at(s, i - 1), Source.at(s, end), c)
+                    delimiters.serial = delimiters.serial + 1
+                    record: {
+                        id: delimiters.serial
+                        mark: c
+                        original: width
+                        remaining: width
+                        opening: flank.opening
+                        closing: flank.closing
+                        token: token
+                        searchPrevious: delimiters.searchLast
+                        searchNext: null
+                        active: true
+                    }
+
+                    if(delimiters.searchLast !== null) {
+                        delimiters.searchLast.searchNext = record
+                    }
+                    delimiters.searchLast = record
                     i = end
                     handled = true
                 }
             }
-            if((handled === false) && (c == 10)) {
-                if(i + 1 < Source.size(s)) { emit("softBreak", null, i, i + 1) }
-                i = i + 1
-                handled = true
+            if((handled === false) && ((c == 32) || (c == 9) || (c == 10))) {
+                if((c == 32) || (c == 9)) {
+                    end: Source.horizontalEnd(s, i, length)
+                    if(Source.at(s, end) == 10) {
+                        spaces: 0
+                        j: end - 1
+                        while(Source.at(s, j) == 32) { spaces = spaces + 1; j = j - 1 }
+                        kind: "softBreak"
+                        begin: end
+                        if(spaces >= 2) { kind = "hardBreak"; begin = end - spaces }
+                        if(end + 1 < Source.size(s)) { emit(kind, null, begin, end + 1) }
+                        i = Source.horizontalEnd(s, end + 1, length)
+                        handled = true
+                    }
+                    if((handled === false) && (end == Source.size(s))) {
+                        i = end
+                        handled = true
+                    }
+
+                    if(handled === false) {
+                        emitRange(i, end)
+                        i = end
+                        handled = true
+                    }
+                }
+                if((handled === false) && (c == 10)) {
+                    if(i + 1 < Source.size(s)) { emit("softBreak", null, i, i + 1) }
+                    i = Source.horizontalEnd(s, i + 1, length)
+                    handled = true
+                }
             }
-        }
-        handled.ifFalse(() => {
-            end: i + 1
-            ordinary: true
-            while((end < length) && ordinary) {
-                next: Source.at(s, end)
-                if((next < 128) && special[next]) { ordinary = false } else { end = end + 1 }
-            }
-            emitRange(i, end)
-            i = end
-        })
-        if((i > start) && (Source.at(s, i - 1) == 10)) {
-            while((Source.at(s, i) == 32) || (Source.at(s, i) == 9)) { i = i + 1 }
+            handled.ifFalse(() => {
+                run: Source.ordinary(s, i, classification, true, extension, Autolinks.wwwPrefix, httpStem)
+                emitRange(i, run.end, run)
+                i = run.end
+            })
         }
     }
     Delimiters.resolve(delimiters, 0)
@@ -413,6 +442,15 @@ parse: (s, definitions, extension, positions, budget, depth, names: null) => {
 // Consecutive raw intervals, including the preceding context scalar, become
 // one source slice.
 projectText: (first, last, source) => {
+    probe: first
+    allRaw: true
+    while(allRaw && (probe !== last)) { allRaw = probe.raw; probe = probe.next }
+    allRaw = allRaw && last.raw
+    if(allRaw) {
+        begin: first.first
+        if(begin > 0) { begin = begin - 1 }
+        ^Source.slice(source, begin, last.last)
+    }
     parts: Builders.array()
     rawStart: first.first
     if(rawStart > 0) { rawStart = rawStart - 1 }
@@ -451,7 +489,7 @@ projectText: (first, last, source) => {
 // "www." or "http" spelling, and fresh or raw scalars are original characters
 // of the group. Presence only admits candidates; it never recognizes a link.
 admits: (source, start, end) => {
-    found: Source.markers(source, start, end, 64, Autolinks.wwwPrefix, httpStem)
+    found: Source.markers(source, start, end + 3, 64, Autolinks.wwwPrefix, httpStem)
     { mail: found.scalar; url: found.spelling }
 }
 
@@ -522,9 +560,13 @@ extend: (root, source) => {
             if(textToken(entry)) {
                 first: entry
                 last: entry
-                while((last.next !== sequence.tail) && textToken(last.next) && (last.last == last.next.first)) { last = last.next }
+                admitted: { mail: entry.mail; url: entry.url }
+                while((last.next !== sequence.tail) && textToken(last.next) && (last.last == last.next.first)) {
+                    last = last.next
+                    admitted.mail = admitted.mail || last.mail
+                    admitted.url = admitted.url || last.url
+                }
                 after: last.next
-                admitted: admits(source, first.first, last.last)
                 if(admitted.mail || admitted.url) { extendGroup(first, last, source, admitted) }
                 entry = after
             } else {

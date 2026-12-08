@@ -90,7 +90,8 @@ find: (s, start, spelling, failures: null) => {
 nameEnd: (s, start) => {
     if(Characters.alpha(Source.at(s, start)) === false) { ^start }
     i: start + 1
-    while(Characters.alpha(Source.at(s, i)) || Characters.digit(Source.at(s, i)) || (Source.at(s, i) == 45)) { i = i + 1 }
+    c: Source.at(s, i)
+    while(Characters.alpha(c) || Characters.digit(c) || (c == 45)) { i = i + 1; c = Source.at(s, i) }
     i
 }
 
@@ -143,10 +144,11 @@ recognize: (s, start, failures: null) => {
             }
             ((quote == 34) || (quote == 39)).ifFalse(() => {
                 begin: i
-                while((i < Source.size(s)) && (Characters.asciiSpace(Source.at(s, i)) === false) && (Source.at(s, i) != 62)) {
-                    c: Source.at(s, i)
+                c: Source.at(s, i)
+                while((i < Source.size(s)) && (Characters.asciiSpace(c) === false) && (c != 62)) {
                     if((c == 34) || (c == 39) || (c == 61) || (c == 60) || (c == 96)) { ^null }
                     i = i + 1
+                    c = Source.at(s, i)
                 }
                 if(i == begin) { ^null }
             })
@@ -181,7 +183,9 @@ block: (s, start, paragraph) => {
     // Name-dependent categories need a name and a terminating context; the
     // raw-text context is a subset of the block-name context.
     named: (end > i) && (Characters.asciiSpace(following) || (following == 62) || (following == -1) || Source.matchesAscii(s, end, selfClosing))
-    if(named) {
+    // blockquote/figcaption are the longest eligible names (10 scalars);
+    // raw-text names are shorter. Category seven remains unrestricted.
+    if(named && (end - i <= 10)) {
         name: lower(s, i, end)
         if((closing === false) && ((name == "script") || (name == "pre") || (name == "style") || (name == "textarea")) && (Characters.asciiSpace(following) || (following == 62) || (following == -1))) {
             ^{ category: 1; close: "</" + name + ">" }

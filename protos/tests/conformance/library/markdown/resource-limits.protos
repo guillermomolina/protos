@@ -230,6 +230,36 @@ tests: [
         dimensions: Fixtures.measure(Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions"), source)
         Assertions.require(dimensions.nodes == 2 + 199)
         Assertions.require(dimensions.text == 600)
+    }),
+
+    Test("deferred materialization paths agree with independent public accounting", () => {
+        for(row in [
+            { source: "abc😀"; text: 4; nodes: 3 },
+            { source: "a&amp;b\\*c"; text: 5; nodes: 3 },
+            { source: "a\nb"; text: 2; nodes: 5 },
+            { source: "a\r\nb"; text: 2; nodes: 5 },
+            { source: "[r]: /unused\n\n[s]: /other"; text: 0; nodes: 1 },
+            { source: "[r] [r]\n\n[r]: /&amp; \"\""; text: 7; nodes: 7 }
+        ]) {
+            for(positions in [true, false]) {
+                root: Markdown.parse(row.source, positions: positions)
+                measured: Fixtures.measure(root, row.source)
+                Assertions.require(measured.text == row.text)
+                Assertions.require(measured.nodes == row.nodes)
+            }
+        }
+        null
+    }),
+    Test("reference reuse and table padding retain full final costs", () => {
+        destination: Fixtures.repeat("u", 512)
+        source: Fixtures.repeat("[r] ", 63).concat("[r]\n\n[r]: ", destination)
+        measured: Fixtures.measure(Markdown.parse(source), source)
+        Assertions.require(measured.text == 64 * 512 + 127)
+        Assertions.require(measured.nodes == 193)
+        source = "|a|b|c|\n|-|-|-|\n|x|"
+        measured = Fixtures.measure(Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions"), source)
+        Assertions.require(measured.text == 4)
+        Assertions.require(measured.nodes == 14)
     })
 ]
 tests.freeze()

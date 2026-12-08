@@ -53,11 +53,13 @@ thematic: (s, known: null) => {
     if((mark != 42) && (mark != 45) && (mark != 95)) { ^false }
     count: 0
     i: prefix.index
-    while(i < Source.size(s)) {
-        c: Source.at(s, i)
-        if(c == mark) { count = count + 1 }
-        if((c != mark) && (c != 32) && (c != 9)) { ^false }
-        i = i + 1
+    length: Source.size(s)
+    while(i < length) {
+        end: Source.runEnd(s, i, length, mark)
+        count = count + end - i
+        next: Source.horizontalEnd(s, end, length)
+        if(next == i) { ^false }
+        i = next
     }
     count >= 3
 }
@@ -68,8 +70,8 @@ setext: (s, known: null) => {
     mark: Source.at(s, prefix.index)
     if((mark != 61) && (mark != 45)) { ^null }
     i: prefix.index
-    while(Source.at(s, i) == mark) { i = i + 1 }
-    while((Source.at(s, i) == 32) || (Source.at(s, i) == 9)) { i = i + 1 }
+    i = Source.runEnd(s, i, Source.size(s), mark)
+    i = Source.horizontalEnd(s, i, Source.size(s))
     if(i != Source.size(s)) { ^null }
     level: 1
     if(mark == 45) { level = 2 }
@@ -80,20 +82,20 @@ heading: (s, known: null) => {
     prefix: measured(s, known)
     if(prefix.columns > 3) { ^null }
     i: prefix.index
-    while(Source.at(s, i) == 35) { i = i + 1 }
+    i = Source.runEnd(s, i, Source.size(s), 35)
     level: i - prefix.index
     if((level < 1) || (level > 6)) { ^null }
     c: Source.at(s, i)
     if((c != -1) && (c != 32) && (c != 9)) { ^null }
     begin: i
-    while((Source.at(s, begin) == 32) || (Source.at(s, begin) == 9)) { begin = begin + 1 }
+    begin = Source.horizontalEnd(s, begin, Source.size(s))
     end: Source.size(s)
-    while((Source.at(s, end - 1) == 32) || (Source.at(s, end - 1) == 9)) { end = end - 1 }
+    end = Source.horizontalStart(s, begin, end)
     if(end < begin) { end = begin }
     hashes: end
-    while(Source.at(s, hashes - 1) == 35) { hashes = hashes - 1 }
-    if((hashes < end) && ((Source.at(s, hashes - 1) == 32) || (Source.at(s, hashes - 1) == 9) || (hashes == begin))) { end = hashes }
-    { level: level; subject: Source.trim(Source.slice(s, begin, end)) }
+    while((hashes > begin) && (Source.at(s, hashes - 1) == 35)) { hashes = hashes - 1 }
+    if((hashes < end) && ((Source.at(s, hashes - 1) == 32) || (Source.at(s, hashes - 1) == 9) || (hashes == begin))) { end = Source.horizontalStart(s, begin, hashes) }
+    { level: level; subject: Source.slice(s, begin, end) }
 }
 
 fence: (s, known: null) => {
@@ -102,11 +104,11 @@ fence: (s, known: null) => {
     mark: Source.at(s, prefix.index)
     if((mark != 96) && (mark != 126)) { ^null }
     i: prefix.index
-    while(Source.at(s, i) == mark) { i = i + 1 }
+    i = Source.runEnd(s, i, Source.size(s), mark)
     width: i - prefix.index
     if(width < 3) { ^null }
     info: Source.trim(Source.slice(s, i, Source.size(s)))
-    if(mark == 96) { j: 0; while(j < Source.size(info)) { if(Source.at(info, j) == 96) { ^null }; j = j + 1 } }
+    if((mark == 96) && (Source.find(info, 0, Source.size(info), 96) >= 0)) { ^null }
     { mark: mark; width: width; indent: prefix.columns; info: info }
 }
 
@@ -114,7 +116,7 @@ closeFence: (s, opener, known: null) => {
     prefix: measured(s, known)
     if(prefix.columns > 3) { ^false }
     i: prefix.index
-    while(Source.at(s, i) == opener.mark) { i = i + 1 }
+    i = Source.runEnd(s, i, Source.size(s), opener.mark)
     if(i - prefix.index < opener.width) { ^false }
     blank(Source.slice(s, i, Source.size(s)))
 }
@@ -130,13 +132,15 @@ list: (s, paragraph, known: null) => {
         ordered = true
         start = 0
         digits: 0
-        while(Characters.digit(Source.at(s, i))) {
-            start = start * 10 + Source.at(s, i) - 48
+        digit: mark
+        while(Characters.digit(digit)) {
+            start = start * 10 + digit - 48
             digits = digits + 1
             i = i + 1
             if(digits > 9) { ^null }
+            digit = Source.at(s, i)
         }
-        mark = Source.at(s, i)
+        mark = digit
         if((mark != 46) && (mark != 41)) { ^null }
         if(paragraph && (start != 1)) { ^null }
     }

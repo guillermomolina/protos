@@ -169,6 +169,56 @@ tests: [
         Assertions.require(nodes[0].destination == "mailto:x@y.z")
         Assertions.require(nodes[1].value == " www.q_r.s ")
         Assertions.require(nodes[1999].value == " www.q_r.s")
+    }),
+
+    Test("large ordinary dense and composite paragraphs preserve exact lines", () => {
+        word: Fixtures.repeat("word  word\t", 40).concat("end")
+        for(prefix in ["", "> "]) {
+            source: Fixtures.repeat(prefix.concat(word, "\n"), 100)
+            root: Markdown.parse(source)
+            paragraph: root.children[0]
+            if(prefix != "") { paragraph = paragraph.children[0] }
+            Assertions.require(paragraph.children.size() == 199)
+            for(i in [0, 1, 50, 99]) { Assertions.require(paragraph.children[i * 2].value == word) }
+        }
+        null
+    }),
+    Test("repeated bounded destinations and long unmatched runs preserve grammar", () => {
+        nodes: Markdown.parse(Fixtures.repeat("[x](u) ", 250).concat("end")).children[0].children
+        Assertions.require(nodes.size() == 500)
+        Assertions.require(nodes[498].destination == "u")
+        Assertions.require(nodes[499].value == " end")
+        source: "x ".concat(Fixtures.repeat("`", 2000), " tail")
+        plain: Markdown.parse(source).children[0].children
+        Assertions.require(plain.size() == 1)
+        Assertions.require(plain[0].value == source)
+        for(width in [8, 160]) {
+            part: "[x](".concat(Fixtures.repeat("u", width), "( ")
+            malformed: Fixtures.repeat(part, 80).concat("end")
+            result: Markdown.parse(malformed).children[0].children
+            Assertions.require(result.size() == 1)
+            Assertions.require(result[0].value == malformed)
+        }
+        null
+    }),
+    Test("false GFM admissions mixed with transformed text preserve successful links", () => {
+        source: Fixtures.repeat("&amp; www.x @ http:/ a@b ", 100).concat("www.e.org")
+        nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == Fixtures.repeat("& www.x @ http:/ a@b ", 100))
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+    }),
+    Test("long invalid alignment cells and HTML names remain literal", () => {
+        row: Fixtures.repeat("-|", 200).concat("x")
+        root: Markdown.parse("a|b\n".concat(row), profile: "commonmark-0.31.2-gfm-extensions")
+        Assertions.require(root.children[0].kind == "paragraph")
+        name: Fixtures.repeat("a", 300)
+        source: "x <".concat(name, " incomplete=\"")
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == source)
+        valid: Markdown.parse("<".concat(name, ">\nx")).children[0]
+        Assertions.require(valid.kind == "htmlBlock")
     })
 ]
 tests.freeze()

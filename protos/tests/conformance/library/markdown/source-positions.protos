@@ -322,6 +322,90 @@ tests: [
         Assertions.require(nodes[1].span.end == 11)
         Assertions.require(nodes[1].children[0].span.start == 3)
         Assertions.require(nodes[1].children[0].span.end == 10)
+    }),
+
+    Test("prepared physical lines preserve each original terminator extent", () => {
+        for(ending in ["\n", "\r", "\r\n"]) {
+            for(tail in ["", ending]) {
+                source: "😀a".concat(ending, "b", tail)
+                root: Markdown.parse(source, positions: true)
+                Assertions.require(root.span.start == 0)
+                Assertions.require(root.span.end == source.size())
+                Assertions.require(root.children.size() == 1)
+                nodes: root.children[0].children
+                Assertions.require(nodes.size() == 3)
+                Assertions.require(nodes[0].span.start == 0)
+                Assertions.require(nodes[0].span.end == 2)
+                Assertions.require(nodes[1].kind == "softBreak")
+                Assertions.require(nodes[1].span.start == 2)
+                Assertions.require(nodes[1].span.end == 2 + ending.size())
+                Assertions.require(nodes[2].span.start == 2 + ending.size())
+                Assertions.require(nodes[2].span.end == 3 + ending.size())
+            }
+        }
+        source: "a\r\nb\rc\n\n"
+        root: Markdown.parse(source, positions: true)
+        nodes: root.children[0].children
+        Assertions.require(nodes.size() == 5)
+        Assertions.require(nodes[1].span.start == 1)
+        Assertions.require(nodes[1].span.end == 3)
+        Assertions.require(nodes[3].span.start == 4)
+        Assertions.require(nodes[3].span.end == 5)
+        Assertions.require(nodes[4].span.start == 5)
+        Assertions.require(nodes[4].span.end == 6)
+    }),
+    Test("composite hard breaks keep tabs prefixes and delimiter extents", () => {
+        source: "> - 😀a\t  \r\n>   b **c*"
+        root: Markdown.parse(source, positions: true)
+        nodes: root.children[0].children[0].children[0].children[0].children
+        Assertions.require(nodes.size() == 4)
+        Assertions.require(nodes[0].value == "😀a")
+        Assertions.require(nodes[0].span.start == 4)
+        Assertions.require(nodes[0].span.end == 6)
+        Assertions.require(nodes[1].kind == "hardBreak")
+        Assertions.require(nodes[1].span.start == 7)
+        Assertions.require(nodes[1].span.end == 11)
+        Assertions.require(nodes[2].value == "b *")
+        Assertions.require(nodes[2].span.start == 15)
+        Assertions.require(nodes[2].span.end == 18)
+        Assertions.require(nodes[3].kind == "emphasis")
+        Assertions.require(nodes[3].span.start == 18)
+        Assertions.require(nodes[3].span.end == 21)
+    }),
+    Test("long container intervals preserve exact scalar spans in both modes", () => {
+        word: Fixtures.repeat("a  b\tc ", 30).concat("😀")
+        source: Fixtures.repeat("> ".concat(word, "\n"), 80)
+        for(positions in [true, false]) {
+            nodes: Markdown.parse(source, positions: positions).children[0].children[0].children
+            Assertions.require(nodes.size() == 159)
+            i: 0
+            while(i < 80) {
+                text: nodes[i * 2]
+                Assertions.require(text.value == word)
+                Assertions.require(text.hasSlot("span") === positions)
+                if(positions) {
+                    start: i * (word.size() + 3) + 2
+                    Assertions.require(text.span.start == start)
+                    Assertions.require(text.span.end == start + word.size())
+                }
+                i = i + 1
+            }
+        }
+        null
+    }),
+    Test("BOM NUL and transformed GFM context retain physical extents", () => {
+        source: "\u{feff}a\u{0}\u{feff}😀"
+        node: Markdown.parse(source, positions: true).children[0].children[0]
+        Assertions.require(node.value == "\u{feff}a�\u{feff}😀")
+        Assertions.require(node.span.start == 0)
+        Assertions.require(node.span.end == 5)
+        nodes: Markdown.parse("&#32;www.e.org", profile: "commonmark-0.31.2-gfm-extensions", positions: true).children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == " ")
+        Assertions.require(nodes[0].span.start == 0)
+        Assertions.require(nodes[0].span.end == 5)
+        Assertions.require(nodes[1].span.start == 5)
+        Assertions.require(nodes[1].span.end == 14)
     })
 ]
 tests.freeze()

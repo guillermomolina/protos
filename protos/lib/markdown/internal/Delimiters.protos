@@ -16,6 +16,7 @@
 //! Linked delimiter resolution with lower search boundaries per closer class.
 Characters: import("./Characters.protos")
 Positions: import("./Positions.protos")
+Builders: import("./Builders.protos")
 
 flanking: (before, after, mark) => {
     beforeSpace: (before == -1) || Characters.whitespace(before)
@@ -41,12 +42,12 @@ flanking: (before, after, mark) => {
 token: (kind, extent) => {
     { kind: kind; extent: extent; value: null; range: null; children: null; destination: null
       title: null; textSize: 0; first: -1; last: -1; raw: false; previous: null; next: null; repeat: 0; scalar: -1
-      structural: false }
+      structural: false; mail: false; url: false }
 }
 
 sequence: () => {
-    head: token("sentinel", null)
-    tail: token("sentinel", null)
+    head: { kind: "sentinel"; previous: null; next: null }
+    tail: { kind: "sentinel"; previous: null; next: null }
     head.next = tail
     tail.previous = head
     { head: head; tail: tail }
@@ -95,10 +96,13 @@ resolve: (state, bottom) => {
     while(closer !== null) {
         next: closer.searchNext
         if((closer.id > bottom) && closer.active && closer.closing && (closer.remaining > 0)) {
-            key: closer.mark * 6 + closer.original % 3
+            family: 0
+            if(closer.mark == 95) { family = 1 }
+            if(closer.mark == 126) { family = 2 }
+            key: family * 6 + closer.original % 3
             if(closer.opening) { key = key + 3 }
             floor: bottom
-            if((lower !== null) && lower.containsKey(key)) { floor = lower[key] }
+            if(lower !== null) { floor = lower[key] }
             opener: closer.searchPrevious
             found: null
             while((opener !== null) && (opener.id > floor) && (found === null)) {
@@ -111,7 +115,7 @@ resolve: (state, bottom) => {
                 valid.ifFalse(() => { opener = opener.searchPrevious })
             }
             if(found === null) {
-                if(lower === null) { lower = Map() }
+                if(lower === null) { lower = Builders.sized(18, bottom) }
                 lower[key] = closer.id - 1
 
                 if(closer.opening === false) {

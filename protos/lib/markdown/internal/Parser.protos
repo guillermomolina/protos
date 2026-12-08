@@ -25,13 +25,13 @@ Entities: import("./Entities.protos")
 
 parse: (source, profile, positions, prototype) => {
     extension: profile == "commonmark-0.31.2-gfm-extensions"
-    prepared: Source.scan(source)
+    prepared: Source.prepare(source)
     budget: Limits.create(prototype)
     // Private entity-name state of this invocation; never part of the tree.
     names: Entities.state()
-    blocks: Blocks.parse(Source.lines(prepared), extension, budget, names)
+    blocks: Blocks.parse(prepared.lines, extension, budget, names)
     root: blocks.root
-    root.end = Source.size(prepared)
+    root.end = Source.size(prepared.subject)
     parseState: { definitions: blocks.definitions; extension: extension; positions: positions; budget: budget; names: names }
     // Work records keep the child frames materialized at the first visit; they
     // never reach the public tree. Frames without block children are
@@ -42,8 +42,12 @@ parse: (source, profile, positions, prototype) => {
         stack = entry.next
         frame: entry.frame
         if(entry.visited === false) {
-            children: frame.finished
-            if(children === null) { children = Builders.finish(frame.children) }
+            hasChildren: branch(frame.kind)
+            children: null
+            if(hasChildren) {
+                children = frame.finished
+                if(children === null) { children = Blocks.childValues(frame) }
+            }
             if(extension && (frame.kind == "listItem")) {
                 index: 0
                 while((index < children.size()) && (children[index].kind == "paragraph") && (Source.size(children[index].value) == 0)) { index = index + 1 }
@@ -52,14 +56,14 @@ parse: (source, profile, positions, prototype) => {
                     if(task !== null) { frame.task = task.task; children[index].value = task.subject }
                 }
             }
-            if(branch(frame.kind)) {
+            if(hasChildren) {
                 stack = { frame: frame; visited: true; children: children; next: stack }
                 i: children.size() - 1
                 while(i >= 0) { stack = { frame: children[i]; visited: false; children: null; next: stack }; i = i - 1 }
             }
-            if(branch(frame.kind) === false) { finalize(frame, children, parseState) }
+            if(hasChildren === false) { finalize(frame, children, parseState, false) }
         }
-        if(entry.visited) { finalize(frame, entry.children, parseState) }
+        if(entry.visited) { finalize(frame, entry.children, parseState, true) }
     }
     Limits.verify(root.result, prototype)
 }
@@ -69,14 +73,14 @@ branch: (kind) => {
     (kind == "document") || (kind == "blockquote") || (kind == "tableRow") || (kind == "list") || (kind == "listItem") || (kind == "table")
 }
 
-finalize: (frame, children, parseState) => {
+finalize: (frame, children, parseState, hasChildren) => {
     positions: parseState.positions
     extent: null
     if(positions && (frame.start !== null)) { extent = { start: frame.start; end: frame.end } }
     kind: frame.kind
     finalized: null
-    if(branch(kind)) { finalized = results(children) }
-    if((kind == "paragraph") || (kind == "heading") || (kind == "tableCell")) {
+    if(hasChildren) { finalized = results(children, frame.discardedChildren) }
+    if(((kind == "paragraph") && (Source.size(frame.value) > 0)) || (kind == "heading") || (kind == "tableCell")) {
         finalized = Inlines.parse(frame.value, parseState.definitions, parseState.extension, positions, parseState.budget, frame.depth, parseState.names)
         if(kind == "heading") { frame.result = Nodes.heading(frame.level, finalized, positions, extent) }
         (kind == "heading").ifFalse(() => {
@@ -93,7 +97,7 @@ finalize: (frame, children, parseState) => {
 }
 
 // A fresh exact-length Array of the non-null child results, in order.
-results: (children) => {
+results: (children, discarded) => {
     total: children.size()
     if(total == 0) { ^[] }
     if(total == 1) {
@@ -101,8 +105,7 @@ results: (children) => {
         if(only === null) { ^[] }
         ^[only]
     }
-    count: 0
-    for(child in children) { if(child.result !== null) { count = count + 1 } }
+    count: total - discarded
     output: Builders.sized(count)
     index: 0
     for(child in children) {
