@@ -1,0 +1,151 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Presentation-local keyboard interaction: focus order, text box carets and
+//! horizontal viewports, ASCII editing and the status message. None of this
+//! state is stored in the widgets; widget state changes only through their
+//! ordinary public messages.
+
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+Rendering: import("./Rendering.protos")
+
+// Shown when a focused text box receives a scalar outside printable ASCII.
+UNSUPPORTED: "Only printable ASCII characters can be typed here"
+
+/// A fresh presentation state: initial focus on the first target, no caret
+/// records and no status message.
+create: () => {
+    state: { focus: 0; edits: IdentityMap(); status: null }
+    state
+}
+
+/// Creates the caret of every newly seen text box at the end of its text and
+/// clamps existing carets to the current text length.
+sync: (state, view) => {
+    for(target in view.targets) {
+        if(target.kind == "textBox") {
+            length: target.node.text.size()
+            if(state.edits.containsKey(target.widget)) {
+                edit: state.edits[target.widget]
+                if(edit.caret > length) { edit.caret = length }
+            } else {
+                state.edits[target.widget] = { caret: length; offset: 0 }
+            }
+        }
+    }
+    state
+}
+
+// Focus navigation wraps in both directions.
+move: (state, view, delta) => {
+    count: view.targets.size()
+    next: state.focus + delta
+    if(next >= count) { next = 0 }
+    if(next < 0) { next = count - 1 }
+    state.focus = next
+    null
+}
+
+moveCaret: (state, target, delta) => {
+    if(target.kind == "textBox") {
+        edit: state.edits[target.widget]
+        next: edit.caret + delta
+        if((next >= 0) && (next <= target.node.text.size())) { edit.caret = next }
+    }
+    null
+}
+
+insert: (state, target, scalar) => {
+    edit: state.edits[target.widget]
+    characters: Rendering.scalars(target.node.text)
+    edited: Arrays.insertAt(characters, edit.caret, scalar)
+    target.widget.setText(Rendering.join(edited, 0, edited.size()))
+    edit.caret = edit.caret + 1
+    state.status = null
+    null
+}
+
+erase: (state, target) => {
+    if(target.kind == "textBox") {
+        edit: state.edits[target.widget]
+        if(edit.caret > 0) {
+            characters: Rendering.scalars(target.node.text)
+            edited: Arrays.removeAt(characters, edit.caret - 1)
+            target.widget.setText(Rendering.join(edited, 0, edited.size()))
+            edit.caret = edit.caret - 1
+            state.status = null
+        }
+    }
+    null
+}
+
+// Activates the focused target with Enter (`enter` true) or Space. Answers
+// "accept", "cancel", "acknowledge" or null.
+activate: (state, target, enter) => {
+    command: null
+    kind: target.kind
+    if(kind == "button") {
+        // A custom action never accepts or closes; its result is ignored and
+        // never awaited.
+        target.widget.activate()
+    }
+    if(kind == "checkBox") {
+        target.widget.toggle()
+        state.status = null
+    }
+    if(kind == "textBox") {
+        if(enter) { command = "accept" } else { insert(state, target, " ") }
+    }
+    if((kind == "accept") || (kind == "cancel") || (kind == "acknowledge")) { command = kind }
+    command
+}
+
+/// Applies one recognized Screen event to the refreshed `view` and answers
+/// "accept", "cancel", "acknowledge" or null. While the dialog does not fit,
+/// only Escape (and the recomposition after resize) has an effect.
+handle: (state, view, layout, event) => {
+    command: null
+    kind: event.kind
+    if(kind == "key") {
+        key: event.key
+        if(key == "escape") { command = "cancel" }
+        if(layout.fits) {
+            target: view.targets[state.focus]
+            if((key == "tab") || (key == "down")) { move(state, view, 1) }
+            if(key == "up") { move(state, view, -1) }
+            if(key == "left") { moveCaret(state, target, -1) }
+            if(key == "right") { moveCaret(state, target, 1) }
+            if(key == "backspace") { erase(state, target) }
+            if(key == "enter") { command = activate(state, target, true) }
+        }
+    }
+    if((kind == "text") && layout.fits) {
+        target: view.targets[state.focus]
+        if(event.text == " ") {
+            command = activate(state, target, false)
+        } else {
+            if(target.kind == "textBox") {
+                if(Domains.isEditable(event.text)) {
+                    insert(state, target, event.text)
+                } else {
+                    // Unsupported input leaves the text and the caret unchanged.
+                    state.status = UNSUPPORTED
+                }
+            }
+        }
+    }
+    command
+}

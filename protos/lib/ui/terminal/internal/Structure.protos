@@ -1,0 +1,187 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Presentation preflight and structural snapshots. A presentation accepts any
+//! ordinary object answering a recognized role through the ordinary role()
+//! protocol together with that role's queries; no prototype identity is
+//! privileged. Each read answers a fresh private view: the current queried
+//! state, the depth-first composition entries and the focus targets. Identity
+//! checks use IdentityMap, never customizable equality.
+
+Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
+
+fail: () => {
+    Error().signal()
+}
+
+// Records `widget` once; a repeated identity is a cycle or shared child.
+visit: (widget, seen) => {
+    if(widget === null) { fail() }
+    if(seen.containsKey(widget)) { fail() }
+    seen[widget] = true
+    null
+}
+
+// Appends a focus target to the shared accumulator record.
+addTarget: (accumulated, kind, widget, node) => {
+    target: { kind: kind; widget: widget; node: node }
+    accumulated.targets = Arrays.append(accumulated.targets, target)
+    null
+}
+
+// Reads one body node depth-first, appending its composition entry and, for
+// interactive roles, its focus target in child order to `accumulated`.
+readNode: (widget, seen, accumulated) => {
+    visit(widget, seen)
+    role: Domains.text(widget.role())
+    node: {
+        widget: widget
+        role: role
+        text: null
+        label: null
+        checked: null
+        children: null
+        spacing: null
+        weights: null
+    }
+    entry: {
+        widget: widget
+        role: role
+        count: 0
+        spacing: null
+        weights: null
+    }
+    accumulated.entries = Arrays.append(accumulated.entries, entry)
+    known: false
+    if(role == "label") {
+        known = true
+        node.text = Domains.text(widget.text())
+    }
+    if(role == "button") {
+        known = true
+        node.label = Domains.nonemptyText(widget.label())
+        addTarget(accumulated, "button", widget, node)
+    }
+    if(role == "textBox") {
+        known = true
+        node.label = Domains.nonemptyText(widget.label())
+        // The terminal editing domain is printable ASCII; an incompatible
+        // value is rejected, never removed, replaced or normalized.
+        node.text = Domains.editable(widget.text())
+        addTarget(accumulated, "textBox", widget, node)
+    }
+    if(role == "checkBox") {
+        known = true
+        node.label = Domains.nonemptyText(widget.label())
+        node.checked = Domains.boolean(widget.checked())
+        addTarget(accumulated, "checkBox", widget, node)
+    }
+    if((role == "row") || (role == "column")) {
+        known = true
+        children: Domains.children(widget.children())
+        node.spacing = Domains.spacing(widget.spacing())
+        node.weights = Domains.weights(widget.weights(), children.size())
+        entry.count = children.size()
+        entry.spacing = node.spacing
+        entry.weights = node.weights
+        node.children = Arrays.map(children, (child) => readNode(child, seen, accumulated))
+    }
+    // Unknown roles and a nested dialog are rejected.
+    known.ifFalse(() => fail())
+    node
+}
+
+/// Answers a fresh view of a presentation root. `root` is either
+/// { message: false, dialog } for a dialog presentation or
+/// { message: true, title, body } for the acknowledgement-only presentation.
+read: (root) => {
+    seen: IdentityMap()
+    accumulated: {
+        entries: Array()
+        targets: Array()
+    }
+    view: {
+        message: root.message
+        dialog: null
+        title: null
+        acceptLabel: "OK"
+        cancelLabel: null
+        body: null
+        entries: null
+        targets: null
+    }
+    body: null
+    if(root.message) {
+        view.title = Domains.nonemptyText(root.title)
+        body = root.body
+    } else {
+        dialog: root.dialog
+        visit(dialog, seen)
+        role: Domains.text(dialog.role())
+        (role == "dialog").ifFalse(() => fail())
+        view.dialog = dialog
+        view.title = Domains.nonemptyText(dialog.title())
+        view.acceptLabel = Domains.nonemptyText(dialog.acceptLabel())
+        view.cancelLabel = Domains.nonemptyText(dialog.cancelLabel())
+        body = dialog.body()
+    }
+    view.body = readNode(body, seen, accumulated)
+    if(root.message) {
+        addTarget(accumulated, "acknowledge", null, null)
+    } else {
+        addTarget(accumulated, "accept", null, null)
+        addTarget(accumulated, "cancel", null, null)
+    }
+    view.entries = accumulated.entries
+    view.targets = accumulated.targets
+    view
+}
+
+sameWeights: (left, right) => {
+    same: (left === null) && (right === null)
+    if((left !== null) && (right !== null)) {
+        same = left.size() == right.size()
+        index: 0
+        while(same && (index < left.size())) {
+            same = left[index] == right[index]
+            index = index + 1
+        }
+    }
+    same
+}
+
+/// Signals an ordinary Error unless `current` has exactly the composition of
+/// the established view: identities, roles, order and container structure.
+require: (established, current) => {
+    expected: established.entries
+    observed: current.entries
+    (expected.size() == observed.size()).ifFalse(() => fail())
+    index: 0
+    while(index < expected.size()) {
+        left: expected[index]
+        right: observed[index]
+        (left.widget === right.widget).ifFalse(() => fail())
+        (left.role == right.role).ifFalse(() => fail())
+        (left.count == right.count).ifFalse(() => fail())
+        (left.spacing == right.spacing).ifFalse(() => fail())
+        sameWeights(left.weights, right.weights).ifFalse(() => fail())
+        index = index + 1
+    }
+    current
+}
+
+/// Re-reads `root` and verifies it against the established view.
+refresh: (root, established) => require(established, read(root))

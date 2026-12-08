@@ -1,0 +1,272 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Terminal layout through the public showOn on a scripted Screen: natural and
+//! minimum sizing, gaps, exact cumulative-quotient shrinking and weighted
+//! growth, cross-axis leading alignment, containment, whole-String Unicode
+//! measurement through Screen.textWidth, insufficient geometry and status
+//! clipping delegated to Screen.put.
+//
+// Footer captions "Y" and "N" draw as " [ Y ] " and " [ N ] ": the footer
+// needs 15 columns. With no interactive body control the initially focused
+// accept target draws as ">[ Y ]<", so the cancel target marks the footer row. Dialog rows: title, body, footer, status.
+
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+
+escape: Array(S.key("escape"))
+
+dialog: (body) => Dialog("T", body, acceptLabel: "Y", cancelLabel: "N")
+
+// Presents `body` once (Escape) on a rows x columns scripted Screen.
+show: (body, rows, columns, widths: null) => {
+    fake: S.screen(rows, columns, escape, widths)
+    Assertions.require(Terminal.showOn(fake, dialog(body)) == false)
+    fake
+}
+
+// The first recorded put of exactly `text`.
+putOf: (fake, text) => {
+    found: null
+    for(record in fake.puts) {
+        if((found === null) && (record.text == text)) { found = record }
+    }
+    Assertions.require(found !== null)
+    found
+}
+
+columnOf: (fake, text) => putOf(fake, text).column
+
+rowOf: (fake, text) => putOf(fake, text).row
+
+warned: (fake) => S.showsAt(fake, 0, "!") && !S.shows(fake, "[ Y ]")
+
+labels: (texts) => {
+    Arrays.map(texts, (text) => Label(text))
+}
+
+tests: [
+    Test("Row natural sizes with both spacing policies", () => {
+        tight: show(Row(labels(Array("aa", "bbb", "c")), spacing: "none"), 6, 40)
+        Assertions.require(columnOf(tight, "aa") == 0)
+        Assertions.require(columnOf(tight, "bbb") == 2)
+        Assertions.require(columnOf(tight, "c") == 5)
+        spaced: show(Row(labels(Array("aa", "bbb", "c"))), 6, 40)
+        Assertions.require(columnOf(spaced, "bbb") == 3)
+        Assertions.require(columnOf(spaced, "c") == 7)
+    }),
+    Test("Column natural sizes with both spacing policies", () => {
+        tight: show(Column(labels(Array("a", "b", "c")), spacing: "none"), 8, 40)
+        Assertions.require(rowOf(tight, "a") == 1)
+        Assertions.require(rowOf(tight, "c") == 3)
+        // The footer sits immediately before the status row.
+        Assertions.require(rowOf(tight, " [ N ] ") == 6)
+        spaced: show(Column(labels(Array("a", "b", "c"))), 10, 40)
+        Assertions.require(rowOf(spaced, "b") == 3)
+        Assertions.require(rowOf(spaced, "c") == 5)
+        Assertions.require(rowOf(spaced, " [ N ] ") == 8)
+    }),
+    Test("empty containers contribute no extent or gaps", () => {
+        fake: show(Column(Array(Row(Array()), Label("x"), Column(Array())), spacing: "none"), 6, 40)
+        Assertions.require(rowOf(fake, "x") == 1)
+        // Zero-height containers around one label; the footer stays last.
+        Assertions.require(rowOf(fake, " [ N ] ") == 4)
+        empty: show(Row(Array()), 3, 15)
+        Assertions.require(rowOf(empty, " [ N ] ") == 1)
+    }),
+    Test("exact minimum fit and one cell less", () => {
+        body: () => Row(Array(TextBox("A"), TextBox("B")))
+        // Each TextBox: prefix " A [" (4) + 2 viewport cells + "]" = 7.
+        exact: show(body(), 4, 15)
+        Assertions.require(columnOf(exact, " B [") == 8)
+        Assertions.require(putOf(exact, " B [").row == 1)
+        Assertions.require(warned(show(body(), 4, 14)))
+        Assertions.require(warned(show(body(), 3, 15)))
+    }),
+    Test("intermediate shrinking uses cumulative capacity quotients", () => {
+        // Minimum 7 + 7, natural 29 + 29, one gap: 39 cells leave 25 over the
+        // minima, shared 12 and 13 by capacities 22 and 22.
+        fake: show(Row(Array(TextBox("A"), TextBox("B"))), 6, 40)
+        Assertions.require(columnOf(fake, " B [") == 20)
+        // TextBox A: 19 cells = prefix 4 + 14 viewport cells + "]".
+        Assertions.require(putOf(fake, ">A [").column == 0)
+        field: null
+        for(record in fake.puts) {
+            if((field === null) && (record.row == 1) && (record.column == 4)) { field = record }
+        }
+        Assertions.require(field.text.size() == 15)
+    }),
+    Test("natural fit leaves surplus unused without weights", () => {
+        fake: show(Row(Array(TextBox("A"), TextBox("B"))), 6, 80)
+        Assertions.require(columnOf(fake, " B [") == 30)
+        zero: show(Row(labels(Array("aa", "bbb", "c")), spacing: "none", weights: Array(0, 0, 0)), 6, 40)
+        Assertions.require(columnOf(zero, "c") == 5)
+    }),
+    Test("weighted surplus uses differences of cumulative quotients", () => {
+        // Naturals 2, 3, 1 in 40 cells: surplus 34 over weights 1, 1, 1 is
+        // shared 11, 11, 12.
+        even: show(Row(labels(Array("aa", "bbb", "c")), spacing: "none", weights: Array(1, 1, 1)), 6, 40)
+        Assertions.require(columnOf(even, "bbb") == 13)
+        Assertions.require(columnOf(even, "c") == 27)
+        // Surplus 38 over weights 1, 2: floor(38/3) = 12, then 26.
+        uneven: show(Row(labels(Array("x", "y")), spacing: "none", weights: Array(1, 2)), 6, 40)
+        Assertions.require(columnOf(uneven, "y") == 13)
+        // A zero weight receives nothing.
+        partial: show(Row(labels(Array("x", "y", "z")), spacing: "none", weights: Array(0, 1, 0)), 6, 40)
+        Assertions.require(columnOf(partial, "y") == 1)
+        Assertions.require(columnOf(partial, "z") == 39)
+    }),
+    Test("weights outside the signed 64-bit range stay exact", () => {
+        huge: 18446744073709551616
+        fake: show(Row(labels(Array("x", "y")), spacing: "none", weights: Array(huge, huge * 2)), 6, 40)
+        Assertions.require(columnOf(fake, "y") == 13)
+    }),
+    Test("a root Column distributes the full body height by equal weights", () => {
+        // 10 rows: body height 7, naturals 1 + 1, surplus 5 shared 2 and 3.
+        fake: show(Column(labels(Array("a", "b")), spacing: "none", weights: Array(1, 1)), 10, 40)
+        Assertions.require(rowOf(fake, "a") == 1)
+        Assertions.require(rowOf(fake, "b") == 4)
+        Assertions.require(rowOf(fake, " [ N ] ") == 8)
+        Assertions.require(S.frame(fake).size() == 10)
+    }),
+    Test("unequal Column weights use cumulative quotients", () => {
+        // Surplus 5 over weights 1, 3: floor(5/4) = 1, then 4.
+        fake: show(Column(labels(Array("a", "b")), spacing: "none", weights: Array(1, 3)), 10, 40)
+        Assertions.require(rowOf(fake, "b") == 3)
+    }),
+    Test("zero and absent Column weights leave the vertical surplus unused", () => {
+        zero: show(Column(labels(Array("a", "b")), spacing: "none", weights: Array(0, 0)), 10, 40)
+        Assertions.require(rowOf(zero, "b") == 2)
+        absent: show(Column(labels(Array("a", "b")), spacing: "none"), 10, 40)
+        Assertions.require(rowOf(absent, "b") == 2)
+        Assertions.require(rowOf(absent, " [ N ] ") == 8)
+    }),
+    Test("nested Columns distribute their allocated vertical surplus", () => {
+        // Outer naturals 2 and 1 in 7 rows: weights 1, 0 give the inner
+        // Column 6 rows; its surplus 4 over weights 1, 1 gives extents 3, 3.
+        inner: Column(labels(Array("a", "b")), spacing: "none", weights: Array(1, 1))
+        fake: show(Column(Array(inner, Label("c")), spacing: "none", weights: Array(1, 0)), 10, 40)
+        Assertions.require(rowOf(fake, "a") == 1)
+        Assertions.require(rowOf(fake, "b") == 4)
+        Assertions.require(rowOf(fake, "c") == 7)
+    }),
+    Test("cross-axis alignment starts at the leading edge", () => {
+        body: Column(Array(Label("top"), Row(labels(Array("b", "c")), spacing: "none")), spacing: "none")
+        fake: show(body, 6, 40)
+        Assertions.require(columnOf(fake, "top") == 0)
+        Assertions.require(columnOf(fake, "b") == 0)
+        Assertions.require(columnOf(fake, "c") == 1)
+        Assertions.require(rowOf(fake, "c") == 2)
+    }),
+    Test("every fixed control is drawn inside the physical width", () => {
+        body: Column(Array(
+            Row(Array(Button("Apply", () => null), CheckBox("Remember"), TextBox("Host"))),
+            Label("footer text")))
+        fake: show(body, 8, 40)
+        for(record in fake.puts) {
+            Assertions.require((record.column + fake.textWidth(record.text)) <= 40)
+        }
+        true
+    }),
+    Test("fixed Unicode text is measured whole through textWidth", () => {
+        widths: Map()
+        widths["界界"] = 4
+        widths["e\u{301}x"] = 2
+        widths["\u{1100}\u{1161}\u{11A8}"] = 2
+        fake: show(Row(labels(Array("界界", "e\u{301}x", "\u{1100}\u{1161}\u{11A8}", "z")), spacing: "none"), 6, 40, widths)
+        Assertions.require(columnOf(fake, "e\u{301}x") == 4)
+        Assertions.require(columnOf(fake, "\u{1100}\u{1161}\u{11A8}") == 6)
+        Assertions.require(columnOf(fake, "z") == 8)
+        // No partial or per-scalar measurement was requested.
+        for(text in fake.measured) {
+            Assertions.require(text != "界")
+            Assertions.require(text != "\u{301}")
+            Assertions.require(text != "\u{1100}")
+        }
+        true
+    }),
+    Test("decorated Unicode captions are measured as their drawable Strings", () => {
+        widths: Map()
+        widths[" [ 界 ] "] = 8
+        widths[">[ 界 ]<"] = 8
+        widths[" [ ] \u{301}x"] = 6
+        widths[">[x] \u{301}x"] = 6
+        fake: show(Row(Array(Button("界", () => null), CheckBox("\u{301}x")), spacing: "none"), 6, 40, widths)
+        Assertions.require(columnOf(fake, " [ ] \u{301}x") == 8)
+    }),
+    Test("a title wider than the Screen is insufficient geometry", () => {
+        widths: Map()
+        widths["設定"] = 4
+        fits: S.screen(5, 15, escape, widths)
+        Assertions.require(Terminal.showOn(fits, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N")) == false)
+        Assertions.require(putOf(fits, "設定").column == 0)
+        wide: Map()
+        wide["設定"] = 16
+        small: S.screen(5, 15, escape, wide)
+        Assertions.require(Terminal.showOn(small, Dialog("設定", Label(""), acceptLabel: "Y", cancelLabel: "N")) == false)
+        Assertions.require(warned(small))
+    }),
+    Test("the insufficient-size warning keeps one ASCII marker at 1x1", () => {
+        fake: show(Label("x"), 1, 1)
+        Assertions.require(S.frame(fake)[0] == "!")
+        Assertions.require(fake.presents == 1)
+    }),
+    Test("the status row spans the physical width and Screen.put clips it", () => {
+        message: "This validation message is longer than the screen"
+        fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")))
+        result: Terminal.showOn(fake, Dialog("T", Button("B", () => null),
+            validate: () => message, acceptLabel: "Y", cancelLabel: "N"))
+        Assertions.require(result == false)
+        record: putOf(fake, message)
+        Assertions.require(record.row == 3)
+        Assertions.require(record.column == 0)
+        Assertions.require(S.frame(fake)[3] == "This validation mess")
+    }),
+    Test("the complete status is admitted before the pending image changes", () => {
+        // The visible prefix is ASCII, but the scripted Screen admits no width
+        // for the complete String; nothing is cleared or presented for it.
+        message: "This message ends badly 界"
+        fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")))
+        dialog: Dialog("T", Button("B", () => null), validate: () => message, acceptLabel: "Y", cancelLabel: "N")
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog))
+        Assertions.require(fake.clears == 2)
+        Assertions.require(fake.presents == 2)
+        for(record in fake.puts) { Assertions.require(record.text != message) }
+        Assertions.require(fake.measured[fake.measured.size() - 1] == message)
+        true
+    }),
+    Test("an admitted status wider than the Screen is drawn whole and clipped", () => {
+        widths: Map()
+        widths["Wide status 界界 past the edge"] = 30
+        message: "Wide status 界界 past the edge"
+        fake: S.screen(4, 20, Array(S.key("tab"), S.key("enter"), S.key("escape")), widths)
+        dialog: Dialog("T", Button("B", () => null), validate: () => message, acceptLabel: "Y", cancelLabel: "N")
+        Assertions.require(Terminal.showOn(fake, dialog) == false)
+        record: putOf(fake, message)
+        Assertions.require((record.row == 3) && (record.column == 0))
+    })
+]
+tests.freeze()

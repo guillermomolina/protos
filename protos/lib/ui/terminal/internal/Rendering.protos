@@ -1,0 +1,136 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private composition of the pending Screen image through the public Screen
+//! operations only: size, textWidth, clear, put and present. Focus, caret and
+//! check state are ASCII markers, visible on a monochrome terminal. Fixed
+//! strings are drawn whole inside their allocated rectangles; Screen.put owns
+//! clipping at the physical right edge.
+
+Arrays: import("std:collections/array")
+Layout: import("./Layout.protos")
+
+// Shown alone, clipped by Screen.put, while the dialog cannot fit. Its first
+// character keeps one ASCII marker visible even on a 1x1 Screen.
+WARNING: "! Terminal too small for this dialog; enlarge it or press Escape"
+
+/// The scalar Strings of `text`, in order.
+scalars: (text) => {
+    result: Array()
+    for(scalar in text) { result = Arrays.append(result, scalar) }
+    result
+}
+
+/// The concatenation of `parts[start, end)`.
+join: (parts, start, end) => {
+    "".concat(...Arrays.slice(parts, start, end))
+}
+
+spaces: (count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + " "
+        index = index + 1
+    }
+    result
+}
+
+focusedTarget: (view, state) => view.targets[state.focus]
+
+isFocused: (view, state, widget) => focusedTarget(view, state).widget === widget
+
+isFooterFocused: (view, state, kind) => focusedTarget(view, state).kind == kind
+
+// Draws a nonempty String; an empty String occupies no cell.
+draw: (screen, row, column, text) => {
+    if(text.size() > 0) { screen.put(row, column, text) }
+    null
+}
+
+// The ASCII viewport of a focused or unfocused text box. The caret position
+// is kept visible by moving the presentation-local horizontal offset.
+field: (node, edit, focused, cells) => {
+    characters: scalars(node.text)
+    length: characters.size()
+    visible: cells - 1
+    if(edit.caret < edit.offset) { edit.offset = edit.caret }
+    if(edit.caret > (edit.offset + visible)) { edit.offset = edit.caret - visible }
+    end: edit.offset + visible
+    if(end > length) { end = length }
+    content: join(characters, edit.offset, end)
+    if(focused) {
+        content = join(characters, edit.offset, edit.caret) + "|" + join(characters, edit.caret, end)
+    }
+    // ASCII content: one scalar per cell, never wider than the viewport.
+    content + spaces(cells - content.size()) + "]"
+}
+
+drawNode: (screen, node, view, state) => {
+    rect: node.rect
+    role: node.role
+    widget: node.widget
+    if(role == "label") { draw(screen, rect.row, rect.column, node.text) }
+    if(role == "button") {
+        draw(screen, rect.row, rect.column, Layout.buttonText(node.label, isFocused(view, state, widget)))
+    }
+    if(role == "checkBox") {
+        draw(screen, rect.row, rect.column,
+            Layout.checkText(node.label, node.checked, isFocused(view, state, widget)))
+    }
+    if(role == "textBox") {
+        focused: isFocused(view, state, widget)
+        draw(screen, rect.row, rect.column, Layout.fieldPrefix(node.label, focused))
+        cells: rect.width - node.prefixWidth - 1
+        draw(screen, rect.row, rect.column + node.prefixWidth,
+            field(node, state.edits[widget], focused, cells))
+    }
+    if((role == "row") || (role == "column")) {
+        for(child in node.children) { drawNode(screen, child, view, state) }
+    }
+    null
+}
+
+/// Recomposes the complete pending image from the validated view and the
+/// presentation state, then presents it explicitly.
+compose: (screen, view, layout, state) => {
+    status: state.status
+    if(layout.fits && (status !== null)) {
+        // The complete message is admitted before the pending image changes;
+        // an inadmissible message signals the Screen's Error and is never
+        // substituted or validated only by its visible prefix.
+        screen.textWidth(status)
+    }
+    screen.clear()
+    if(layout.fits) {
+        draw(screen, 0, 0, view.title)
+        drawNode(screen, view.body, view, state)
+        if(view.message) {
+            draw(screen, layout.footerRow, layout.acceptColumn,
+                Layout.buttonText(view.acceptLabel, isFooterFocused(view, state, "acknowledge")))
+        } else {
+            draw(screen, layout.footerRow, layout.acceptColumn,
+                Layout.buttonText(view.acceptLabel, isFooterFocused(view, state, "accept")))
+            draw(screen, layout.footerRow, layout.cancelColumn,
+                Layout.buttonText(view.cancelLabel, isFooterFocused(view, state, "cancel")))
+        }
+        // Screen.put clips the status at the physical right edge.
+        if(status !== null) { draw(screen, layout.statusRow, 0, status) }
+    } else {
+        draw(screen, 0, 0, WARNING)
+    }
+    screen.present()
+    null
+}

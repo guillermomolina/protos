@@ -1,0 +1,87 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The private modal engine over an operational Screen supplied by its caller;
+//! it never acquires or closes that Screen. Events are polled synchronously
+//! with a bounded timeout. A timeout neither redraws nor invokes any callback.
+//! Current widget state is re-read and the established structure re-verified
+//! before each recognized event is processed, before each composition and
+//! before success is answered.
+
+Domains: import("../../internal/Domains.protos")
+Structure: import("./Structure.protos")
+Layout: import("./Layout.protos")
+Rendering: import("./Rendering.protos")
+Interaction: import("./Interaction.protos")
+
+// The bound of one synchronous Screen.nextEvent call, in milliseconds.
+POLL_MS: 500
+
+is: (command, name) => (command !== null) && (command == name)
+
+// Re-reads state, recomputes geometry and recomposes the Screen.
+recompose: (screen, root, established, state) => {
+    view: Structure.refresh(root, established)
+    Interaction.sync(state, view)
+    Rendering.compose(screen, view, Layout.compute(screen, view), state)
+    null
+}
+
+/// Runs one presentation of the preflighted `root`, whose established view is
+/// `established`. A dialog answers true after successful validated
+/// acceptance and false after Cancel or Escape; the acknowledgement-only
+/// message presentation answers null. Errors and non-local returns of
+/// callbacks propagate unchanged.
+run: (screen, root, established) => {
+    state: Interaction.create()
+    recompose(screen, root, established, state)
+    finished: false
+    result: null
+    while(!finished) {
+        event: screen.nextEvent(POLL_MS)
+        if(event !== null) {
+            view: Structure.refresh(root, established)
+            Interaction.sync(state, view)
+            layout: Layout.compute(screen, view)
+            command: Interaction.handle(state, view, layout, event)
+            if(is(command, "accept")) {
+                state.status = null
+                // Exactly one validation per acceptance attempt.
+                message: Domains.validation(view.dialog.validate())
+                if(message === null) {
+                    // State, structure, Screen admission and geometry are
+                    // verified again after validation. A dialog that no longer
+                    // fits stays active in insufficient-size mode; the same
+                    // attempt never validates again.
+                    accepted: Structure.refresh(root, established)
+                    Interaction.sync(state, accepted)
+                    if(Layout.compute(screen, accepted).fits) {
+                        finished = true
+                        result = true
+                    }
+                } else {
+                    state.status = message
+                }
+            }
+            if(is(command, "cancel")) {
+                finished = true
+                if(!root.message) { result = false }
+            }
+            if(is(command, "acknowledge")) { finished = true }
+            if(!finished) { recompose(screen, root, established, state) }
+        }
+    }
+    result
+}

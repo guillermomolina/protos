@@ -1,0 +1,57 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Minimal semantic widgets: ordinary prototypes for static text, commands,
+//! single-line text, Boolean choices, horizontal and vertical composition and
+//! modal dialogs. Importing this module grants no authority and depends on no
+//! presentation backend; `std:ui/terminal` presents these widgets on a
+//! terminal Screen. Constructors are ordinary prototype invocation:
+//! `UI: import("std:ui")`, `Label: UI.Label`, `label: Label("Hello")`.
+//! Invalid argument domains signal an ordinary Error.
+
+Widgets: import("./internal/Widgets.protos")
+
+/// Label(text): static single-line text, possibly empty. Answers role
+/// "label", text() and setText(value) -> receiver.
+this.Label: Widgets.Label
+
+/// Button(label, action): a nonempty caption and an invokable action stored by
+/// exact reference. activate() invokes it with no arguments and answers its
+/// exact normal result.
+this.Button: Widgets.Button
+
+/// TextBox(label, text: ""): a nonempty label and an admitted single-line
+/// Unicode text. Answers role "textBox", label(), text() and
+/// setText(value) -> receiver.
+this.TextBox: Widgets.TextBox
+
+/// CheckBox(label, checked: false): a nonempty label and a canonical Boolean.
+/// Answers role "checkBox", label(), checked(), setChecked(value) and
+/// toggle(), both answering the receiver.
+this.CheckBox: Widgets.CheckBox
+
+/// Row(children, spacing: "normal", weights: null): horizontal composition of
+/// a frozen shallow child snapshot. spacing is "none" or "normal"; weights is
+/// null or one nonnegative Integer per child.
+this.Row: Widgets.Row
+
+/// Column(children, spacing: "normal", weights: null): vertical composition
+/// with the same domains as Row.
+this.Column: Widgets.Column
+
+/// Dialog(title, body, validate: null, acceptLabel: "OK",
+/// cancelLabel: "Cancel"): a modal root. validate() invokes the optional
+/// validator once and answers null or a nonempty single-line message.
+this.Dialog: Widgets.Dialog

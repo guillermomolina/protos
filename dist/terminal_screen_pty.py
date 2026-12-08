@@ -52,6 +52,14 @@ process creation or any later step fails.
 
 ``run_without_terminal`` runs a program in a new session with no controlling
 terminal at all.
+
+``run_ui`` drives the std:ui/terminal acceptance program
+(``protos/tests/foreign-provider/terminal/terminal-ui.protos``) over the same
+session substrate. Each ``STAGE <name>`` line selects a fixed step list in
+``UI_SCRIPT``: keyboard input is sent only after the stage's physical marker
+has been observed in terminal output past the current observation offset,
+physical resizes move that offset, and every ``-closed`` stage compares the
+complete terminal attributes with those recorded before acquisition.
 """
 
 from __future__ import annotations
@@ -663,6 +671,130 @@ class _Session:
                         os.close(fd)
                     except OSError:
                         pass
+
+
+UI_PASS_MARKER = "TERMINAL-UI-PASS"
+UI_SMALL = (3, 20)
+# The insufficient-size warning as clipped at UI_SMALL; no repeated characters.
+UI_WARNING = b"! Terminal t"
+ENTER = b"\r"
+ESCAPE = b"\x1b"
+
+
+def _restored_step() -> tuple:
+    return (("restored",),)
+
+
+# Ordered stages of terminal-ui.protos and the steps answering each one:
+# ("wait", marker) blocks until marker appears past the observation offset,
+# ("send", bytes) types, ("size", (rows, columns)) resizes physically,
+# ("settle", seconds) only drains output and ("restored",) compares attributes.
+UI_SCRIPT = {
+    "confirm-yes": (("wait", b"UI-CONFIRM-YES-7K"), ("send", ENTER)),
+    "confirm-yes-closed": _restored_step(),
+    "confirm-no": (("wait", b"UI-CONFIRM-NO-3P"), ("send", ESCAPE)),
+    "confirm-no-closed": _restored_step(),
+    "notice": (("wait", b"UI-NOTICE-5M"), ("send", ENTER)),
+    "notice-closed": _restored_step(),
+    "form": (("wait", b"UI-FORM-TITLE-4F"), ("send", ENTER),
+             ("wait", b"UI-HOST-REQUIRED-9V"), ("send", b"db1"), ("send", b"\t"),
+             ("send", b"\x7f\x7f"), ("send", b"8080"), ("send", b"\t"), ("send", b" "),
+             ("send", b"\t"), ("send", ENTER)),
+    "form-closed": _restored_step(),
+    "draft": (("wait", b"UI-DRAFT-TITLE-8D"), ("send", b"xyz"), ("settle", 0.3),
+              ("send", ESCAPE)),
+    "draft-closed": _restored_step(),
+    "resize": (("wait", b"UI-RESIZE-TITLE-6R"), ("size", UI_SMALL), ("wait", UI_WARNING),
+               ("send", ENTER), ("settle", 0.3), ("size", INITIAL_SIZE),
+               ("wait", b"UI-RESIZE-TITLE-6R"), ("send", ENTER)),
+    "resize-closed": _restored_step(),
+    "lent": (("wait", b"UI-LENT-1B"), ("send", ENTER)),
+    "lent-after": (("wait", b"LENT-VALID-7Z"), ("send", b"g")),
+    "lent-closed": _restored_step(),
+    "error": (("wait", b"UI-FAIL-DIALOG-2E"), ("send", ENTER)),
+    "error-closed": _restored_step(),
+    "fresh": (("wait", b"UI-FRESH-0F"), ("send", ENTER)),
+    "fresh-closed": _restored_step(),
+}
+UI_STAGES = tuple(UI_SCRIPT)
+# A lone Escape must resolve before any following byte arrives.
+UI_ESCAPE_SETTLE = 0.6
+
+
+class UiStepFailure(Exception):
+    """A UI scenario step whose required observation never happened."""
+
+
+class _UiSession(_Session):
+    """Observation-gated keyboard driver of the std:ui acceptance program."""
+
+    def __init__(self, result: Result, timeout: float) -> None:
+        super().__init__(result, timeout, marker=UI_PASS_MARKER)
+        self.offset = 0
+
+    def wait_for(self, marker: bytes) -> None:
+        """Block until marker appears past the offset, then move the offset past it."""
+        while True:
+            found = self.result.screen.find(marker, self.offset)
+            if found >= 0:
+                self.offset = found + len(marker)
+                return
+            if self.expired() or self.exited():
+                self.problem(f"marker {marker!r} never appeared")
+                raise UiStepFailure(marker)
+            self.pump(0.1)
+
+    def stage(self, name: str) -> None:
+        steps = UI_SCRIPT.get(name)
+        if steps is None:
+            self.problem("unexpected stage " + name)
+            raise UiStepFailure(name)
+        for step in steps:
+            kind = step[0]
+            if kind == "wait":
+                self.wait_for(step[1])
+            elif kind == "send":
+                self.send(step[1])
+                self.settle(UI_ESCAPE_SETTLE if step[1] == ESCAPE else 0.05)
+            elif kind == "size":
+                # Only output produced after the resize can witness it.
+                self.pump(0)
+                self.offset = len(self.result.screen)
+                set_size(self.master, *step[1])
+            elif kind == "settle":
+                self.settle(step[1])
+            elif kind == "restored":
+                after = attributes(self.slave)
+                if not restored(self.before, after):
+                    self.problem(f"terminal attributes not restored at {name}: {self.before} -> {after}")
+                self.acknowledge(b"restored\n")
+            else:
+                raise ValueError("unknown UI step " + kind)
+
+
+def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
+           timeout: float = 240) -> Result:
+    """Run the real std:ui acceptance program under an isolated controlling pseudoterminal."""
+    result = Result()
+    session = _UiSession(result, timeout)
+    try:
+        session.start([*launcher, *grant_options(), str(program)], cwd, env)
+        session.run()
+    except UiStepFailure:
+        pass
+    except Exception as error:  # noqa: BLE001 - every failure is reported, then cleaned up.
+        result.problems.append(f"harness failure: {error!r}")
+    finally:
+        session.close()
+    if b"\x1b" in result.stdout:
+        result.problems.append("terminal control output reached standard output")
+    if result.returncode != 0:
+        result.problems.append(f"exit {result.returncode}")
+    if UI_PASS_MARKER not in result.stdout.decode("utf-8", "replace").splitlines():
+        result.problems.append("missing " + UI_PASS_MARKER)
+    if tuple(result.stages) != UI_STAGES:
+        result.problems.append(f"stages {result.stages} != {list(UI_STAGES)}")
+    return result
 
 
 def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],

@@ -1,0 +1,224 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Test-only support for the std:ui suites: an ordinary Screen-shaped object
+//! with scripted events, controlled geometry, recorded drawing, known width
+//! answers, a presentation count and detectable close calls. It is not a
+//! production backend and is never injected; tests pass it to showOn.
+//! ASCII text is measured by scalar count after verifying the ASCII domain;
+//! any other String must have an explicit known fixture answer.
+
+Arrays: import("std:collections/array")
+
+/// Signaled by the scripted Screen for an out-of-contract use.
+ScriptFailure: Error {}
+
+scriptFail: () => {
+    failure: ScriptFailure {}
+    failure.signal()
+}
+
+isAscii: (text) => {
+    ascii: true
+    for(octet in Encoding.UTF8.encode(text)) {
+        if((octet < 32) || (octet > 126)) { ascii = false }
+    }
+    ascii
+}
+
+/// Whether `text` contains `part` as a contiguous scalar sequence.
+has: (text, part) => {
+    found: part.size() == 0
+    start: 0
+    while(!found && ((start + part.size()) <= text.size())) {
+        index: 0
+        matching: true
+        while(matching && (index < part.size())) {
+            matching = text[start + index] == part[index]
+            index = index + 1
+        }
+        found = matching
+        start = start + 1
+    }
+    found
+}
+
+/// A text event.
+text: (scalar) => {
+    event: { kind: "text"; text: scalar }
+    event.freeze()
+}
+
+/// A key event.
+key: (name) => {
+    event: { kind: "key"; key: name }
+    event.freeze()
+}
+
+/// A resize event; the scripted Screen adopts its geometry when answered.
+resize: (rows, columns) => {
+    event: { kind: "resize"; rows: rows; columns: columns }
+    event.freeze()
+}
+
+/// A script step that runs `action` during polling and answers its result
+/// (an event or null) as the polled event.
+step: (action) => {
+    entry: { kind: "step"; action: action }
+    entry.freeze()
+}
+
+/// The events for typing every scalar of `characters`.
+typing: (characters) => {
+    events: Array()
+    for(scalar in characters) { events = Arrays.append(events, text(scalar)) }
+    events
+}
+
+/// A fresh scripted Screen of `rows` x `columns` answering `script` entries
+/// in order. `widths` maps complete non-ASCII Strings to their known widths.
+screen: (rows, columns, script, widths: null) => {
+    known: widths
+    if(known === null) { known = Map() }
+    fake: {
+        rows: rows
+        columns: columns
+        position: 0
+        polls: 0
+        presents: 0
+        clears: 0
+        closes: 0
+        timeouts: Array()
+        puts: Array()
+        frames: Array()
+        measured: Array()
+        lines: Array()
+    }
+    blank: () => {
+        fresh: Array()
+        row: 0
+        while(row < fake.rows) {
+            cells: Array()
+            column: 0
+            while(column < fake.columns) {
+                cells = Arrays.append(cells, " ")
+                column = column + 1
+            }
+            fresh = Arrays.append(fresh, cells)
+            row = row + 1
+        }
+        fake.lines = fresh
+        null
+    }
+    blank()
+    fake.size: () => {
+        geometry: { rows: fake.rows; columns: fake.columns }
+        geometry.freeze()
+    }
+    fake.textWidth: (value) => {
+        String.recognizes(value).ifFalse(() => scriptFail())
+        fake.measured = Arrays.append(fake.measured, value)
+        width: null
+        if(isAscii(value)) {
+            width = value.size()
+        } else {
+            known.containsKey(value).ifFalse(() => scriptFail())
+            width = known[value]
+        }
+        width
+    }
+    fake.clear: () => {
+        fake.clears = fake.clears + 1
+        blank()
+        fake
+    }
+    fake.put: (row, column, value) => {
+        Integer.recognizes(row).ifFalse(() => scriptFail())
+        Integer.recognizes(column).ifFalse(() => scriptFail())
+        ((row >= 0) && (row < fake.rows)).ifFalse(() => scriptFail())
+        ((column >= 0) && (column < fake.columns)).ifFalse(() => scriptFail())
+        fake.textWidth(value)
+        record: { row: row; column: column; text: value }
+        fake.puts = Arrays.append(fake.puts, record.freeze())
+        // ASCII text is written cell by cell and clipped at the right edge;
+        // a fixture String occupies its first cell only in this test image.
+        if(isAscii(value)) {
+            at: column
+            for(scalar in value) {
+                if(at < fake.columns) { fake.lines[row][at] = scalar }
+                at = at + 1
+            }
+        } else {
+            fake.lines[row][column] = "#"
+        }
+        fake
+    }
+    fake.present: () => {
+        fake.presents = fake.presents + 1
+        image: Arrays.map(fake.lines, (cells) => "".concat(...cells))
+        fake.frames = Arrays.append(fake.frames, image.freeze())
+        fake
+    }
+    fake.nextEvent: (timeoutMs) => {
+        fake.polls = fake.polls + 1
+        fake.timeouts = Arrays.append(fake.timeouts, timeoutMs)
+        (fake.position < script.size()).ifFalse(() => scriptFail())
+        entry: script[fake.position]
+        fake.position = fake.position + 1
+        event: entry
+        if(entry !== null) {
+            if(entry.kind == "step") {
+                // The exact stored callback is invoked locally, never as a
+                // method of the script entry.
+                action: entry.slotValue("action")
+                event = action()
+            }
+        }
+        if(event !== null) {
+            if(event.kind == "resize") {
+                fake.rows = event.rows
+                fake.columns = event.columns
+                blank()
+            }
+        }
+        event
+    }
+    fake.close: () => {
+        fake.closes = fake.closes + 1
+        scriptFail()
+    }
+    fake
+}
+
+/// The rows of the last presented image.
+frame: (fake) => {
+    (fake.frames.size() > 0).ifFalse(() => scriptFail())
+    fake.frames[fake.frames.size() - 1]
+}
+
+/// Whether any row of the last presented image contains `part`.
+shows: (fake, part) => {
+    found: false
+    for(line in frame(fake)) {
+        if(has(line, part)) { found = true }
+    }
+    found
+}
+
+/// Whether row `row` of the last presented image contains `part`.
+showsAt: (fake, row, part) => has(frame(fake)[row], part)
+
+/// A script ending with `tail` after the leading `events`.
+script: (events, tail) => Arrays.concat(events, tail)

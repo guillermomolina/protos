@@ -1025,6 +1025,11 @@ def validate_native_terminal(
     if not unsupported.ok:
         fail("TERMINAL_SCREEN_UNSUPPORTED failed:\n" + unsupported.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_UNSUPPORTED_CHECK: PASS")
+    ui = terminal_screen_pty.run_ui(
+        [str(launcher)], FFM_CASES / "terminal/terminal-ui.protos", FFM_CASES / "terminal", env)
+    if not ui.ok:
+        fail("TERMINAL_UI_PTY failed:\n" + ui.diagnostics())
+    print("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS")
     ignored = terminal_screen_pty.run_screen(
         [str(launcher)], FFM_CASES / "terminal/terminal-screen.protos", FFM_CASES / "terminal", env,
         ignore_winch=True)

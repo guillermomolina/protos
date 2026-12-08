@@ -165,6 +165,9 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                             "conformance/library/io/commands/Fixtures.protos",
                             "auxiliary execution and byte-endpoint fixtures for the io/commands suite sources"),
                     Map.entry(
+                            "conformance/library/ui/Support.protos",
+                            "auxiliary scripted Screen-shaped object and widget fixtures for the ui suite sources"),
+                    Map.entry(
                             "conformance/library/markdown/official/suite/commonmark/Harness.protos",
                             "auxiliary harness of the markdown-official suite sources"),
                     Map.entry(

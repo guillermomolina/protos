@@ -1,0 +1,189 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Real std:ui/terminal acceptance over std:terminal/screen with the
+// host-authorized system ncursesw and libc (ncursesw=libncursesw.so.6,
+// libc=libc.so.6). Run only by dist/terminal_screen_pty.py (run_ui), which
+// makes an isolated pseudoterminal the controlling terminal, keeps standard
+// output and error as pipes, and answers each "STAGE <name>" line: it waits
+// for the stage's physical marker before typing, resizes the pseudoterminal,
+// and compares terminal attributes at every "-closed" stage. Markers avoid
+// repeated adjacent characters so they are emitted as contiguous text.
+
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+Screen: import("std:terminal/screen")
+
+CheckFailure: Error {}
+AppError: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+stage: (name) => {
+    print("STAGE " + name)
+    null
+}
+
+acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
+
+awaitRestored: () => {
+    check("restoration acknowledged",
+        acknowledgement.readLine().value() == "restored")
+}
+
+// Ordinary local application state, committed only after acceptance.
+configuration: { host: "none"; port: "80"; secure: false }
+
+numeric: (text) => {
+    valid: text.size() > 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        if((octet < 48) || (octet > 57)) { valid = false }
+    }
+    valid
+}
+
+serverDialog: (title, host, port, secure) => {
+    Dialog(title, Column(Array(
+        Row(Array(host, port), weights: Array(3, 1)),
+        secure)), validate: () => {
+            result: null
+            if(host.text() == "") { result = "UI-HOST-REQUIRED-9V" }
+            if((result === null) && !numeric(port.text())) { result = "UI-PORT-INVALID-2W" }
+            result
+        })
+}
+
+stage("confirm-yes")
+check("confirm accepted", Terminal.confirm("UI-CONFIRM-YES-7K") === true)
+stage("confirm-yes-closed")
+awaitRestored()
+
+stage("confirm-no")
+check("confirm cancelled", Terminal.confirm("UI-CONFIRM-NO-3P", title: "Confirm two") === false)
+stage("confirm-no-closed")
+awaitRestored()
+
+stage("notice")
+check("message acknowledged", Terminal.message("UI-NOTICE-5M") === null)
+stage("notice-closed")
+awaitRestored()
+
+// Navigation, ASCII editing, a rejected validation later corrected, the
+// check box and the explicit application commit.
+host: TextBox("Host")
+port: TextBox("Port", text: "80")
+secure: CheckBox("Secure")
+stage("form")
+accepted: Terminal.showModal(serverDialog("UI-FORM-TITLE-4F", host, port, secure))
+check("form accepted", accepted === true)
+if(accepted) {
+    configuration.host = host.text()
+    configuration.port = port.text()
+    configuration.secure = secure.checked()
+}
+check("committed host", configuration.host == "db1")
+check("committed port", configuration.port == "8080")
+check("committed secure", configuration.secure === true)
+stage("form-closed")
+awaitRestored()
+
+// Cancel: the draft changes, the configuration does not.
+draftHost: TextBox("Host", text: configuration.host)
+draftPort: TextBox("Port", text: configuration.port)
+draftSecure: CheckBox("Secure", checked: configuration.secure)
+stage("draft")
+check("draft cancelled",
+    Terminal.showModal(serverDialog("UI-DRAFT-TITLE-8D", draftHost, draftPort, draftSecure)) === false)
+check("draft text", draftHost.text() == "db1xyz")
+check("configuration kept", configuration.host == "db1")
+stage("draft-closed")
+awaitRestored()
+
+// Physical resize below the minimum and recovery; Enter is ignored while
+// the warning is shown, then accepts after recovery.
+validations: { count: 0 }
+stage("resize")
+resized: Terminal.showModal(Dialog("UI-RESIZE-TITLE-6R", Label("UI-RESIZE-BODY-5Q"), validate: () => {
+    validations.count = validations.count + 1
+    null
+}))
+check("resize accepted", resized === true)
+check("one validation", validations.count == 1)
+stage("resize-closed")
+awaitRestored()
+
+// A borrowed Screen stays operational after showOn and is closed by its
+// owner.
+lent: Screen.openControlling()
+lentResult: null
+(() => {
+    stage("lent")
+    lentResult = Terminal.showOn(lent, Dialog("UI-LENT-1B", Label("borrowed")))
+    lent.clear()
+    lent.put(3, 0, "LENT-VALID-7Z")
+    lent.present()
+    stage("lent-after")
+    found: false
+    polls: 0
+    while(!found && (polls < 200)) {
+        event: lent.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "text") && (event.text == "g")) { found = true }
+        }
+        polls = polls + 1
+    }
+    check("lent gate", found)
+}).ensure(() => {
+    lent.close().value()
+})
+check("lent accepted", lentResult === true)
+stage("lent-closed")
+awaitRestored()
+
+// A handled application Error restores the owned terminal.
+raised: AppError {}
+caught: null
+stage("error")
+AppError.handle(() => {
+    Terminal.showModal(Dialog("UI-FAIL-DIALOG-2E", Button("Fail", () => raised.signal())))
+}, (error) => {
+    caught = error
+    null
+})
+check("application error", caught === raised)
+stage("error-closed")
+awaitRestored()
+
+// A fresh presentation after the abnormal exit.
+stage("fresh")
+check("fresh accepted", Terminal.confirm("UI-FRESH-0F") === true)
+stage("fresh-closed")
+awaitRestored()
+
+acknowledgement.close().value()
+print("TERMINAL-UI-PASS")
