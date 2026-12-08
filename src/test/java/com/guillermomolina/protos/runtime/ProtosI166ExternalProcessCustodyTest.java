@@ -2294,10 +2294,10 @@ final class ProtosI166ExternalProcessCustodyTest {
                 run: null
                 owner: null
                 readState: { operation: null }
-                command: (mode) => {
+                command: (mode, readinessPath) => {
                     answer: Commands.command("/bin/sleep", ["30"], Map(), null)
                     if(mode == "ignoresTerm") {
-                        answer = Commands.command("/bin/sh", ["-c", "trap '' TERM; exec /bin/sleep 30"], Map(), null)
+                        answer = Commands.command("/bin/sh", ["-c", "trap '' TERM && printf ready > \\\"$1\\\" && exec /bin/sleep 30", "sh", readinessPath], Map(), null)
                     }
                     answer
                 }
@@ -2325,20 +2325,20 @@ final class ProtosI166ExternalProcessCustodyTest {
                 behavior: {
                     heldReadState: readState
                     beginAndStop: () => {
-                        run = Commands.run(grant, [command("plain")], null, null, [null])
+                        run = Commands.run(grant, [command("plain", "")], null, null, [null])
                         run.stop()
                         result: run.wait().value()
                         result.stopped && (result.started[0] == false) && (result.failures.size() == 0) &&
                             (result.cancelledOperations.size() == 0)
                     }
                     begin: () => {
-                        run = Commands.run(grant, [command("plain")], null, null, [null])
+                        run = Commands.run(grant, [command("plain", "")], null, null, [null])
                         true
                     }
-                    beginOwned: (mode) => {
+                    beginOwned: (mode, readinessPath) => {
                         source: input(mode)
                         owner = (() => {
-                            run = Commands.run(grant, [command(mode)], source, null, [null])
+                            run = Commands.run(grant, [command(mode, readinessPath)], source, null, [null])
                             run.wait().value()
                         }).future()
                         true
@@ -2375,8 +2375,8 @@ final class ProtosI166ExternalProcessCustodyTest {
                 pendingBegin = holder.request("begin")
                 true
             }
-            beginOwned: (mode) => {
-                pendingBegin = holder.request("beginOwned", mode)
+            beginOwned: (mode, readinessPath) => {
+                pendingBegin = holder.request("beginOwned", mode, readinessPath)
                 true
             }
             began: () => { pendingBegin.value() }
@@ -2446,8 +2446,13 @@ final class ProtosI166ExternalProcessCustodyTest {
         }
 
         boolean startOwned(String mode) {
+            return startOwned(mode, "");
+        }
+
+        boolean startOwned(String mode, String readinessPath) {
             return context.getBindings(ProtosLanguage.ID)
-                    .getMember("beginOwned").execute(mode).asBoolean();
+                    .getMember("beginOwned")
+                    .execute(mode, readinessPath).asBoolean();
         }
 
         boolean member(String name) {
@@ -2775,15 +2780,25 @@ final class ProtosI166ExternalProcessCustodyTest {
      * while the child is alive. The Context close then reclaims the child.
      */
     @Test
-    void lib027PendingWaitObservationIsNotStranded() throws Exception {
+    void lib027PendingWaitObservationIsNotStranded(
+            @org.junit.jupiter.api.io.TempDir Path temporaryDirectory)
+            throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(
                 java.nio.file.Files.isExecutable(Path.of("/bin/sh")), "/bin/sh is required");
         CommandsFixture x = new CommandsFixture(false);
         try {
             x.handler.proceed.countDown();
-            assertTrue(x.startOwned("ignoresTerm"));
+            Path readiness = temporaryDirectory.resolve("ready");
+            assertTrue(x.startOwned("ignoresTerm", readiness.toString()));
             awaitCondition(() -> x.handler.created.size() == 1
                     && !x.process.externalChildrenForRuntime().isEmpty(), "the child is acquired");
+
+            // Process acquisition does not establish that the shell has
+            // installed its signal disposition. Wait for explicit readiness.
+            awaitCondition(() -> java.nio.file.Files.isRegularFile(readiness),
+                    "the child has installed its TERM disposition");
+
+            assertTrue(x.handler.created.get(0).isAlive());
             assertTrue(x.call("cancelOwner").asBoolean());
             var observation = awaitCleanupObservation(x.holder);
             assertTrue(x.handler.created.get(0).isAlive(), "the exit is still unpublished");
