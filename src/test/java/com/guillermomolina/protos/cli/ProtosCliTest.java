@@ -960,5 +960,44 @@ final class ProtosCliTest {
         assertTrue(help.o.contains("--foreign-provider-path"), help.o);
     }
 
+    @Test
+    void testToolNetworkAndResolverOptionsReachOnlyTheTestToolParser() {
+        // Before the subcommand they remain forbidden application permissions (usage, exit 2).
+        for (List<String> args :
+                List.of(
+                        List.of("--allow-network", "test", "--project", "."),
+                        List.of("--allow-resolver", "test", "--project", "."),
+                        List.of("format", "--allow-network"),
+                        List.of("lint", "--allow-resolver"),
+                        List.of("package", "--allow-network"),
+                        List.of("language-server", "--allow-resolver"))) {
+            R result = run(args.toArray(String[]::new));
+            assertEquals(2, result.c, () -> args + ": " + result.e);
+            assertTrue(result.e.contains("not available to bundled Tools"), result.e);
+        }
+        // After the test subcommand, the Test Tool option parser owns them: outside project mode,
+        // duplicated or attached they are Tool option errors (exit 1), never usage failures and
+        // never repository execution.
+        for (List<String> args :
+                List.of(
+                        List.of("test", "--allow-network"),
+                        List.of("test", "--allow-resolver"),
+                        List.of("test", "--allow-network=yes"),
+                        List.of("test", "--allow-resolver="),
+                        List.of("test", "--project", ".", "--allow-network", "--allow-network"))) {
+            R result = run(args.toArray(String[]::new));
+            assertEquals(1, result.c, () -> args + ": " + result.e);
+            assertFalse(result.e.contains("not available to bundled Tools"), result.e);
+            assertFalse(result.o.contains("Protos test tool bootstrap"), result.o);
+        }
+        R help = run("--help");
+        assertTrue(
+                help.o.contains(
+                        "protos test --project <dir> [--group <name>] [--allow-timing]"
+                                + " [--allow-network] [--allow-resolver] [--fixtures <dir>]"),
+                help.o);
+        assertTrue(help.o.contains("environment.network and environment.resolver"), help.o);
+    }
+
     private record R(int c, String o, String e) {}
 }

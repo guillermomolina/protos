@@ -169,6 +169,30 @@ allowTimingOption: CommandLine.option(
     help: null
 )
 
+allowNetworkOption: CommandLine.option(
+    key: "allowNetwork",
+    long: "allow-network",
+    short: null,
+    minValues: 0,
+    maxValues: 0,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: null,
+    help: null
+)
+
+allowResolverOption: CommandLine.option(
+    key: "allowResolver",
+    long: "allow-resolver",
+    short: null,
+    minValues: 0,
+    maxValues: 0,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: null,
+    help: null
+)
+
 fixturesOption: CommandLine.option(
     key: "fixtures",
     long: "fixtures",
@@ -208,6 +232,8 @@ commandSpec: CommandLine.command({
         projectOption,
         groupOption,
         allowTimingOption,
+        allowNetworkOption,
+        allowResolverOption,
         fixturesOption,
         showOutputOption
     ]
@@ -226,6 +252,8 @@ attachedShardPrefixes: Array(
     Encoding.UTF8.encode("--group="),
     Encoding.UTF8.encode("--fixtures="),
     Encoding.UTF8.encode("--allow-timing="),
+    Encoding.UTF8.encode("--allow-network="),
+    Encoding.UTF8.encode("--allow-resolver="),
     Encoding.UTF8.encode("--show-output=")
 )
 for(prefix in attachedShardPrefixes) {
@@ -244,8 +272,8 @@ attachedShardPrefixes.freeze()
 // second option merely because it begins with "-". Unknown tokens, including
 // "--", attached forms such as --jobs=3 and future foreign options, remain
 // ignored exactly as before, except unsupported attached shard options fail.
-// The selected value-less --list-cases, --allow-timing and --show-output flags
-// are projected alone.
+// The selected value-less --list-cases, --allow-timing, --allow-network,
+// --allow-resolver and --show-output flags are projected alone.
 projectArguments: (arguments) => {
     builder: ArrayAccumulator.create()
     expectingSelectedValue: false
@@ -300,6 +328,14 @@ projectArguments: (arguments) => {
                 ArrayAccumulator.append(builder, argument)
             }
 
+            if(argument === "--allow-network") {
+                ArrayAccumulator.append(builder, argument)
+            }
+
+            if(argument === "--allow-resolver") {
+                ArrayAccumulator.append(builder, argument)
+            }
+
             if(argument === "--show-output") {
                 ArrayAccumulator.append(builder, argument)
             }
@@ -333,6 +369,8 @@ parse: (arguments) => {
     allowTimingValue: false
     fixturesPathValue: null
     showOutputValue: false
+    allowNetworkValue: false
+    allowResolverValue: false
 
     for(occurrence in parsed.command.options) {
         if(occurrence.key == "shardCount") {
@@ -386,6 +424,14 @@ parse: (arguments) => {
         if(occurrence.key == "showOutput") {
             showOutputValue = true
         }
+
+        if(occurrence.key == "allowNetwork") {
+            allowNetworkValue = true
+        }
+
+        if(occurrence.key == "allowResolver") {
+            allowResolverValue = true
+        }
     }
 
     // TOOL017: project selection is explicit and exact. An empty locator is
@@ -400,6 +446,8 @@ parse: (arguments) => {
         (groupValue === null).ifFalse(() => { optionError() })
         (fixturesPathValue === null).ifFalse(() => { optionError() })
         if(allowTimingValue) { optionError() }
+        if(allowNetworkValue) { optionError() }
+        if(allowResolverValue) { optionError() }
     }
     (groupValue === null).ifFalse(() => {
         if(groupValue == "") { optionError() }
@@ -438,7 +486,9 @@ parse: (arguments) => {
         groupValue,
         allowTimingValue,
         fixturesPathValue,
-        showOutputValue
+        showOutputValue,
+        allowNetworkValue,
+        allowResolverValue
     ]
 }
 
@@ -508,4 +558,15 @@ fixturesPath: (arguments) => {
 // TOOL017: captured Case output presentation after the run.
 showOutput: (arguments) => {
     parse(arguments)[12]
+}
+
+// Explicit Network grant published only to admitted external project Cases.
+allowNetwork: (arguments) => {
+    parse(arguments)[13]
+}
+
+// Explicit Resolver grant published only to admitted external project Cases;
+// independent of the Network grant.
+allowResolver: (arguments) => {
+    parse(arguments)[14]
 }

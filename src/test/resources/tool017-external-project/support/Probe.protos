@@ -21,7 +21,11 @@ observed: Array(
     context.hasSlot("filesystem"),
     context.hasSlot("environment"),
     context.hasSlot("caseStdout"),
-    context.hasSlot("caseTiming")
+    context.hasSlot("caseTiming"),
+    context.hasSlot("network"),
+    context.hasSlot("resolver"),
+    context.hasSlot("caseNetwork"),
+    context.hasSlot("caseResolver")
 )
 
 flags: (values) => {

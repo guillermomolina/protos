@@ -525,13 +525,299 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             String selector,
             ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture)
             throws Exception {
+        return projectRequest(
+                project, prepared, PROJECT_SOURCE, signature, selector, fixture, false, false);
+    }
+
+    private static ProtosTestLogicalCaseAttemptBridge.Request projectRequest(
+            Path project,
+            ProtosPackageRunDriver.Prepared prepared,
+            String source,
+            List<String> signature,
+            String selector,
+            ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture,
+            boolean network,
+            boolean resolver)
+            throws Exception {
         return ProtosTestLogicalCaseAttemptBridge.Request.project(
-                project.resolve(PROJECT_SOURCE),
+                project.resolve(source),
                 signature,
                 selector,
-                prepared.entrySource(PROJECT_SOURCE),
+                prepared.entrySource(source),
                 fixture,
-                false);
+                false,
+                network,
+                resolver);
+    }
+
+    // Network and Resolver Case grants: real loopback TCP on an automatically allocated port and
+    // resolution of the host-controlled local name; no public network is used.
+    private static final String NETWORK_SOURCE = "tests/NetworkCaseTest.protos";
+    private static final List<String> NETWORK_SIGNATURE =
+            List.of("grants", "exchange", "lookup", "fails", "abandon");
+    private static final String NETWORK_CASES =
+            """
+            TestValue: import("std:test/test")
+            IpAddress: import("std:network/ip_addresses").IpAddress
+            IpEndpoint: import("std:network/ip_endpoints").IpEndpoint
+
+            loopback: IpAddress(4, 2130706433)
+            declared: context.hasSlot("network") || context.hasSlot("resolver") ||
+                context.hasSlot("caseNetwork") || context.hasSlot("caseResolver")
+
+            report: (environment, text) => {
+                TextWriter(environment.stdout, Encoding.UTF8).writeLine(text).value()
+            }
+
+            flag: (value) => {
+                answer: "0"
+                if(value) { answer = "1" }
+                answer
+            }
+
+            listen: (network) => {
+                network.listenTcp(ipVersion: 4, address: loopback, port: null).value()
+            }
+
+            exchange: (network) => {
+                listener: listen(network)
+                accepting: listener.accept()
+                connection: network.connectTcp(IpEndpoint(loopback, listener.localPort())).value()
+                peer: accepting.value()
+                connection.write(Encoding.Latin1.encode("p")).value()
+                received: peer.read(1).value()
+                peer.close().value()
+                connection.close().value()
+                listener.close().value()
+                Encoding.Latin1.decode(received)
+            }
+
+            tests: Array(
+                TestValue("grants", (environment) => {
+                    report(environment, "grants " +
+                        flag(environment.hasSlot("network")) +
+                        flag(environment.hasSlot("resolver")) +
+                        flag(declared))
+                }),
+                TestValue("exchange", (environment) => {
+                    report(environment, "exchange " + exchange(environment.network))
+                }),
+                TestValue("lookup", (environment) => {
+                    addresses: environment.resolver.lookupAddresses("localhost").value()
+                    report(environment, "lookup " + flag(addresses.size() >= 1))
+                }),
+                TestValue("fails", (environment) => {
+                    listener: listen(environment.network)
+                    listener.accept()
+                    environment.resolver.lookupAddresses("localhost").value()
+                    Error().signal()
+                }),
+                TestValue("abandon", (environment) => {
+                    listener: listen(environment.network)
+                    listener.accept()
+                    pending: environment.network.connectTcp(
+                        IpEndpoint(loopback, listener.localPort()))
+                    pending.cancel()
+                    environment.resolver.lookupAddresses("localhost").cancel()
+                    report(environment, "abandoned")
+                })
+            )
+            tests.freeze()
+            """;
+
+    private static ProtosTestLogicalCaseAttemptBridge.Result networkCase(
+            ProtosTestLogicalCaseAttemptBridge bridge,
+            Path project,
+            ProtosPackageRunDriver.Prepared prepared,
+            String selector,
+            boolean network,
+            boolean resolver)
+            throws Exception {
+        return bridge.execute(
+                projectRequest(
+                        project, prepared, NETWORK_SOURCE, NETWORK_SIGNATURE, selector, null,
+                        network, resolver));
+    }
+
+    private static String stdout(ProtosTestLogicalCaseAttemptBridge.Result result) {
+        return new String(result.stdout(), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void networkAndResolverGrantsAreProvisionedIndependentlyPerCase(@TempDir Path root)
+            throws Exception {
+        Path project = root.resolve("project");
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            Files.writeString(project.resolve(NETWORK_SOURCE), NETWORK_CASES);
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+
+            // No grants: neither slot exists and the host provisions nothing.
+            assertEquals(
+                    "grants 000\n",
+                    stdout(networkCase(bridge, project, prepared, "grants", false, false)));
+            assertFalse(runtimeHost.networkHostInitializedForTesting());
+            assertEquals(0, runtimeHost.provisionedResolverCountForTesting());
+
+            // Resolver only never initializes the networking plane.
+            assertEquals(
+                    "grants 010\n",
+                    stdout(networkCase(bridge, project, prepared, "grants", false, true)));
+            assertEquals(
+                    "lookup 1\n",
+                    stdout(networkCase(bridge, project, prepared, "lookup", false, true)));
+            assertFalse(runtimeHost.networkHostInitializedForTesting());
+
+            // Network only: an authentic capability performs a real loopback exchange.
+            assertEquals(
+                    "grants 100\n",
+                    stdout(networkCase(bridge, project, prepared, "grants", true, false)));
+            assertEquals(
+                    "exchange p\n",
+                    stdout(networkCase(bridge, project, prepared, "exchange", true, false)));
+            assertTrue(runtimeHost.networkHostInitializedForTesting());
+
+            // Both, independently published; the declaration never observes either.
+            assertEquals(
+                    "grants 110\n",
+                    stdout(networkCase(bridge, project, prepared, "grants", true, true)));
+
+            // Each terminated Case retired its own Resolver: custody holds only the live one.
+            networkCase(bridge, project, prepared, "lookup", false, true);
+            assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        }
+    }
+
+    @Test
+    void networkSignatureMismatchNeverPublishesTheCaseAuthority(@TempDir Path root)
+            throws Exception {
+        Path project = root.resolve("project");
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            Files.writeString(project.resolve(NETWORK_SOURCE), NETWORK_CASES);
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+
+            ProtosTestLogicalCaseAttemptBridge.Result mismatch =
+                    bridge.execute(
+                            projectRequest(
+                                    project, prepared, NETWORK_SOURCE,
+                                    List.of("exchange", "grants", "lookup", "fails", "abandon"),
+                                    "exchange", null, true, true));
+            assertEquals(
+                    ProtosTestLogicalCaseAttemptBridge.Phase.REMATERIALIZATION_ERROR,
+                    mismatch.phase());
+            assertEquals(0, mismatch.stdout().length);
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            // The rejected attempt's Process retired its Resolver before the next one.
+            networkCase(bridge, project, prepared, "lookup", false, true);
+            assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
+        }
+    }
+
+    @Test
+    void failuresAfterAcquisitionRetireOnlyTheFailedCaseResources(@TempDir Path root)
+            throws Exception {
+        Path project = root.resolve("project");
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            Files.writeString(project.resolve(NETWORK_SOURCE), NETWORK_CASES);
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+
+            // An assertion failure after acquiring a listener, a pending accept and a lookup.
+            ProtosTestLogicalCaseAttemptBridge.Result failed =
+                    networkCase(bridge, project, prepared, "fails", true, true);
+            assertEquals(ProtosTestLogicalCaseAttemptBridge.Phase.CASE_EXECUTION, failed.phase());
+            assertEquals(ProtosExecutionOutcome.State.FAILED, failed.outcome().state());
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+
+            // Pending connect and lookup cancelled, listener and accept left live at termination.
+            assertEquals(
+                    "abandoned\n",
+                    stdout(networkCase(bridge, project, prepared, "abandon", true, true)));
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+
+            // Partial preparation failure: the authorized fixture root is replaced after both
+            // Network and Resolver grants were prepared, so provisioning the fixture fails.
+            ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture =
+                    ProtosTestToolFileSelectionFacility.resolveFixtureDirectory(
+                            project, "tests/fixtures");
+            Files.move(project.resolve("tests/fixtures"), project.resolve("tests/moved"));
+            symbolicLinkOrSkip(project.resolve("tests/fixtures"), project.resolve("tests/moved"));
+            ProtosTestLogicalCaseAttemptBridge.Request partial =
+                    projectRequest(
+                            project, prepared, NETWORK_SOURCE, NETWORK_SIGNATURE, "grants",
+                            fixture, true, true);
+            assertThrows(java.io.IOException.class, () -> bridge.execute(partial));
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+
+            // The shared host keeps serving later Cases; every earlier Resolver was retired.
+            assertEquals(
+                    "exchange p\n",
+                    stdout(networkCase(bridge, project, prepared, "exchange", true, true)));
+            networkCase(bridge, project, prepared, "lookup", false, true);
+            assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        }
+    }
+
+    @Test
+    void concurrentCasesKeepIndependentNetworkAndResolverCustody(@TempDir Path root)
+            throws Exception {
+        Path project = root.resolve("project");
+        try (ProtosPackageRunDriver.Prepared prepared = prepareProject(project);
+                ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            Files.writeString(project.resolve(NETWORK_SOURCE), NETWORK_CASES);
+            ProtosTestLogicalCaseAttemptBridge bridge =
+                    new ProtosTestLogicalCaseAttemptBridge(CORE, prepared.resolver(), runtimeHost);
+
+            ExecutorService executor = Executors.newFixedThreadPool(4);
+            try {
+                ArrayList<Future<ProtosTestLogicalCaseAttemptBridge.Result>> results =
+                        new ArrayList<>();
+                // Exchanging Cases run beside Cases that abandon or fail with live resources;
+                // terminating one never invalidates another Case's capabilities.
+                for (String selector :
+                        List.of("exchange", "abandon", "exchange", "fails", "exchange", "lookup")) {
+                    Callable<ProtosTestLogicalCaseAttemptBridge.Result> attempt =
+                            () -> networkCase(bridge, project, prepared, selector, true, true);
+                    results.add(executor.submit(attempt));
+                }
+                for (int index = 0; index < results.size(); index++) {
+                    ProtosTestLogicalCaseAttemptBridge.Result completed =
+                            results.get(index).get(60, TimeUnit.SECONDS);
+                    if (index == 3) {
+                        assertEquals(
+                                ProtosExecutionOutcome.State.FAILED, completed.outcome().state());
+                    } else {
+                        assertEquals(
+                                ProtosExecutionOutcome.State.COMPLETED,
+                                completed.outcome().state());
+                    }
+                }
+            } finally {
+                executor.shutdownNow();
+            }
+            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(
+                    "exchange p\n",
+                    stdout(networkCase(bridge, project, prepared, "exchange", true, false)));
+        }
+    }
+
+    @Test
+    void repositoryRequestsRejectProjectEnvironmentGrants() {
+        Path source = Path.of("suite.protos");
+        for (boolean[] grants : new boolean[][] {{true, false}, {false, true}}) {
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> new ProtosTestLogicalCaseAttemptBridge.Request(
+                            source, List.of("a"), "a", null, null, null, null, false,
+                            grants[0], grants[1]));
+        }
     }
 
     private static void symbolicLinkOrSkip(Path link, Path target) throws Exception {

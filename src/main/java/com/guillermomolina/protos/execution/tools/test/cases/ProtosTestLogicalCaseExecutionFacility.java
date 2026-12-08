@@ -59,12 +59,15 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
      * sources and prepared package resolver, plus the host-fixed Case environment grants. None of
      * it is ever supplied by a CaseRef or a source association. A fixture grant is the explicit
      * ordinary read-only authorization (selected base and provider), never a live backend: each
-     * selected Case provisions its own custody from it.
+     * selected Case provisions its own custody from it. The Timing, Network and Resolver grants are
+     * independent authorization flags; no live capability exists before a Case is admitted.
      */
     public record ProjectExecution(
             ProtosTestToolFileSelectionFacility.ProjectSources sources,
             ProtosNioReadOnlyTreeFilesystemBackend.OrdinaryReadOnlySelection fixture,
-            boolean timing) {
+            boolean timing,
+            boolean network,
+            boolean resolver) {
         public ProjectExecution {
             Objects.requireNonNull(sources, "sources");
         }
@@ -381,7 +384,9 @@ public final class ProtosTestLogicalCaseExecutionFacility implements AutoCloseab
                 selector.value(),
                 entry,
                 project.fixture(),
-                project.timing());
+                project.timing(),
+                project.network(),
+                project.resolver());
     }
 
     private ProtosFutureValue start(

@@ -15,6 +15,7 @@
 
 Test: import("std:test/test")
 Probe: import("../../support/Probe.protos")
+Loopback: import("../../support/Loopback.protos")
 
 // Recorded while the declaration is evaluated: identical in listing,
 // ungranted and granted runs, because declaration evaluation never receives a
@@ -31,7 +32,11 @@ declarationObserved: Array(
     context.hasSlot("caseStdout"),
     context.hasSlot("caseStderr"),
     context.hasSlot("caseTiming"),
-    context.hasSlot("caseFilesystem")
+    context.hasSlot("caseFilesystem"),
+    context.hasSlot("network"),
+    context.hasSlot("resolver"),
+    context.hasSlot("caseNetwork"),
+    context.hasSlot("caseResolver")
 )
 for(present in declarationObserved) {
     if(present) { Error().signal() }
@@ -44,11 +49,27 @@ tests: Array(
         writer.writeLine("helper " + Probe.observations()).value()
         writer.writeLine("body " + Probe.flags(Array(
             environment.hasSlot("timing"),
-            environment.hasSlot("filesystem")
+            environment.hasSlot("filesystem"),
+            environment.hasSlot("network"),
+            environment.hasSlot("resolver")
         ))).value()
         if(environment.hasSlot("timing")) {
             writer.writeLine("passed " + Probe.flags(Array(Probe.sample(environment.timing)))).value()
         }
+        // Authenticity is shown by real operations, not by slot presence.
+        if(environment.hasSlot("network")) {
+            writer.writeLine("network " + Probe.flags(Array(
+                Loopback.exchange(environment.network, "authority") == "authority"
+            ))).value()
+        }
+        if(environment.hasSlot("resolver")) {
+            writer.writeLine("resolver " + Probe.flags(Array(
+                Loopback.resolvesLocal(environment.resolver)
+            ))).value()
+        }
+        // An ordinary Actor never inherits a Case grant.
+        worker: Actor.spawn("../../support/ActorProbe.protos", "probe")
+        writer.writeLine("actor " + worker.request("observations").value()).value()
     })
 )
 tests.freeze()

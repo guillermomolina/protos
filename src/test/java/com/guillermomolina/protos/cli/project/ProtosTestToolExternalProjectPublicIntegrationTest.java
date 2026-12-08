@@ -71,7 +71,9 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
     private static final String EXTERNAL_MANIFEST =
             "manifest-version = 1\n\n[package]\nid = \"external-a\"\nversion = \"1.0.0\"\n\n"
                     + "[exports]\nApi = \"Api\"\n";
-    private static final String EXTERNAL_API = "this.value: \"external-module\"\n";
+    private static final String EXTERNAL_API =
+            "this.value: \"external-module\"\n"
+                    + "this.ambient: context.hasSlot(\"network\") || context.hasSlot(\"resolver\")\n";
     private static final String MIXED_ROOT_MANIFEST =
             "manifest-version = 1\n\n[package]\nid = \"root\"\nversion = \"1.0.0\"\n\n"
                     + "[dependencies.reg]\nauthority = \"public\"\npackage = \"pkg\"\n"
@@ -328,6 +330,19 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         Result listing =
                 run("--project", project.toString(), "--fixtures", "tests/fixtures", "--list-cases");
         assertEquals(withoutFixtures.stdout(), listing.stdout(), listing.diagnostics());
+        // Network and Resolver grants are inert authorization data while listing: the plan is
+        // identical and no Case executes, so no grant is ever provisioned.
+        Result grantedListing =
+                run(
+                        "--project", project.toString(), "--allow-network", "--list-cases",
+                        "--allow-resolver");
+        assertEquals(0, grantedListing.code(), grantedListing.diagnostics());
+        assertEquals(withoutFixtures.stdout(), grantedListing.stdout(), grantedListing.diagnostics());
+        assertFalse(
+                grantedListing.stdout().contains("Protos test tool bootstrap"),
+                grantedListing.diagnostics());
+        assertFalse(grantedListing.stderr().contains("passed"), grantedListing.diagnostics());
+        requireNoProgressGroups(grantedListing);
 
         assertEquals(0, listing.code(), listing.diagnostics());
         String stdout = listing.stdout().strip();
@@ -741,6 +756,8 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         requireRejected(run("--project=" + root));
         requireRejected(run("--group", "default"));
         requireRejected(run("--allow-timing"));
+        requireRejected(run("--allow-network"));
+        requireRejected(run("--allow-resolver"));
         requireRejected(run("--fixtures", "tests/fixtures"));
 
         Path invalidDescriptor = materializeProject("invalid-descriptor");
@@ -808,10 +825,13 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                 Api: import("dep:reg/Api")
 
                 declarationHadTiming: context.hasSlot("timing") || context.hasSlot("environment")
+                declarationHadNetwork: context.hasSlot("network") || context.hasSlot("resolver")
 
                 tests: Array(
                     Test("reads the verified external dependency", () => {
                         Assertions.require(Api.value == "external-module")
+                        Assertions.require(Api.ambient == false)
+                        Assertions.require(declarationHadNetwork == false)
                     }),
                     Test("declaration and imports receive no Timing", (environment) => {
                         Assertions.require(declarationHadTiming == false)
@@ -849,6 +869,12 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         Result ungranted = run(cli, "--project", project.toString());
         assertEquals(1, ungranted.code(), ungranted.diagnostics());
         assertTrue(ungranted.stderr().contains("2 passed, 1 failed"), ungranted.diagnostics());
+        // Granted Network and Resolver reach no dependency module or declaration.
+        requirePassed(
+                run(
+                        cli, "--project", project.toString(), "--allow-timing",
+                        "--allow-network", "--allow-resolver"),
+                3);
 
         Files.writeString(
                 selectedRoot.resolve("Api/module.protos"), "this.value: \"tampered\"\n");
@@ -863,7 +889,8 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         Result listing =
                 run(
                         "--project", root, "--group", "authority", "--list-cases",
-                        "--allow-timing", "--fixtures", "tests/fixtures");
+                        "--allow-timing", "--fixtures", "tests/fixtures",
+                        "--allow-network", "--allow-resolver");
         assertEquals(0, listing.code(), listing.diagnostics());
         assertEquals(1, listing.refs().size(), listing.diagnostics());
 
@@ -874,17 +901,135 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                         "--project", root, "--group", "authority", "--show-output",
                         "--allow-timing", "--fixtures", "tests/fixtures");
         requirePassed(granted, 1);
+        Result networkOnly =
+                run("--project", root, "--group", "authority", "--show-output", "--allow-network");
+        requirePassed(networkOnly, 1);
+        Result resolverOnly =
+                run("--project", root, "--group", "authority", "--show-output", "--allow-resolver");
+        requirePassed(resolverOnly, 1);
+        Result everything =
+                run(
+                        "--project", root, "--group", "authority", "--show-output",
+                        "--allow-resolver", "--allow-timing", "--fixtures", "tests/fixtures",
+                        "--allow-network");
+        requirePassed(everything, 1);
 
-        for (Result result : List.of(ungranted, granted)) {
+        for (Result result : List.of(ungranted, granted, networkOnly, resolverOnly, everything)) {
             assertTrue(
-                    result.stdout().contains("| declaration 00000000000\\n"),
+                    result.stdout().contains("| declaration 000000000000000\\n"),
                     result.diagnostics());
-            assertTrue(result.stdout().contains("| helper 000000\\n"), result.diagnostics());
+            assertTrue(result.stdout().contains("| helper 0000000000\\n"), result.diagnostics());
+            assertTrue(result.stdout().contains("| actor 00000\\n"), result.diagnostics());
         }
-        assertTrue(ungranted.stdout().contains("| body 00\\n"), ungranted.diagnostics());
+        assertTrue(ungranted.stdout().contains("| body 0000\\n"), ungranted.diagnostics());
         assertFalse(ungranted.stdout().contains("| passed"), ungranted.diagnostics());
-        assertTrue(granted.stdout().contains("| body 11\\n"), granted.diagnostics());
+        assertFalse(ungranted.stdout().contains("| network"), ungranted.diagnostics());
+        assertFalse(ungranted.stdout().contains("| resolver"), ungranted.diagnostics());
+        assertTrue(granted.stdout().contains("| body 1100\\n"), granted.diagnostics());
         assertTrue(granted.stdout().contains("| passed 1\\n"), granted.diagnostics());
+        assertFalse(granted.stdout().contains("| network"), granted.diagnostics());
+
+        // Each grant is published alone and proven authentic by a real operation.
+        assertTrue(networkOnly.stdout().contains("| body 0010\\n"), networkOnly.diagnostics());
+        assertTrue(networkOnly.stdout().contains("| network 1\\n"), networkOnly.diagnostics());
+        assertFalse(networkOnly.stdout().contains("| resolver"), networkOnly.diagnostics());
+        assertTrue(resolverOnly.stdout().contains("| body 0001\\n"), resolverOnly.diagnostics());
+        assertTrue(resolverOnly.stdout().contains("| resolver 1\\n"), resolverOnly.diagnostics());
+        assertFalse(resolverOnly.stdout().contains("| network"), resolverOnly.diagnostics());
+        assertTrue(everything.stdout().contains("| body 1111\\n"), everything.diagnostics());
+        assertTrue(everything.stdout().contains("| network 1\\n"), everything.diagnostics());
+        assertTrue(everything.stdout().contains("| resolver 1\\n"), everything.diagnostics());
+    }
+
+    @Test
+    void networkAndResolverGrantsAreIndependentAndCaseLocal() throws Exception {
+        Path project = materializeProject("network");
+        String root = project.toString();
+
+        // No grants: every Case needing a capability fails; nothing is provisioned implicitly.
+        Result noNetwork = run("--project", root, "--group", "network");
+        assertEquals(1, noNetwork.code(), noNetwork.diagnostics());
+        assertTrue(noNetwork.stderr().contains("0 passed, 6 failed"), noNetwork.diagnostics());
+        Result noResolver = run("--project", root, "--group", "resolver");
+        assertEquals(1, noResolver.code(), noResolver.diagnostics());
+        assertTrue(noResolver.stderr().contains("0 passed, 4 failed"), noResolver.diagnostics());
+
+        // Network only: real loopback TCP, sequentially and with parallel Cases.
+        requirePassed(run("--project", root, "--group", "network", "--allow-network"), 6);
+        requirePassed(
+                run("--project", root, "--group", "network", "--allow-network", "--jobs", "4"), 6);
+        // The Network grant never implies a Resolver.
+        Result resolverWithNetwork =
+                run("--project", root, "--group", "resolver", "--allow-network");
+        assertEquals(1, resolverWithNetwork.code(), resolverWithNetwork.diagnostics());
+        assertTrue(
+                resolverWithNetwork.stderr().contains("0 passed, 4 failed"),
+                resolverWithNetwork.diagnostics());
+
+        // Resolver only: local resolution works without a Network grant.
+        requirePassed(run("--project", root, "--group", "resolver", "--allow-resolver"), 4);
+        Result networkWithResolver =
+                run("--project", root, "--group", "network", "--allow-resolver");
+        assertEquals(1, networkWithResolver.code(), networkWithResolver.diagnostics());
+        assertTrue(
+                networkWithResolver.stderr().contains("0 passed, 6 failed"),
+                networkWithResolver.diagnostics());
+
+        // Both: independent capabilities together, sequential and concurrent Cases, in either
+        // option order and composed with Timing.
+        requirePassed(
+                run(
+                        "--project", root, "--group", "network-resolver",
+                        "--allow-network", "--allow-resolver"),
+                4);
+        requirePassed(
+                run(
+                        "--allow-resolver", "--project", root, "--group", "network-resolver",
+                        "--allow-network", "--allow-timing", "--jobs", "4"),
+                4);
+        Result partial =
+                run("--project", root, "--group", "network-resolver", "--allow-network");
+        assertEquals(1, partial.code(), partial.diagnostics());
+        assertTrue(partial.stderr().contains("0 passed, 4 failed"), partial.diagnostics());
+
+        // A failed assertion after acquiring resources fails only its own Case; the shared host
+        // keeps serving the next Case.
+        for (String jobs : List.of("1", "2")) {
+            Result failing =
+                    run(
+                            "--project", root, "--group", "network-failing", "--jobs", jobs,
+                            "--allow-network", "--allow-resolver");
+            assertEquals(1, failing.code(), failing.diagnostics());
+            assertTrue(failing.stderr().contains("1 passed, 1 failed"), failing.diagnostics());
+        }
+
+        // The same CLI instance keeps working after Cases terminated with live resources.
+        ProtosCli cli = new ProtosCli();
+        requirePassed(run(cli, "--project", root, "--group", "network", "--allow-network"), 6);
+        requirePassed(run(cli, "--project", root, "--group", "network", "--allow-network"), 6);
+
+        // Grant spellings consumed as literal selected values never grant and never select the
+        // repository.
+        for (String[] arguments :
+                List.of(
+                        new String[] {"--project", "--allow-network"},
+                        new String[] {"--project", "--allow-resolver"},
+                        new String[] {"--project", "--allow-network=yes"},
+                        new String[] {"--project", "--allow-resolver=yes"},
+                        new String[] {"--project", root, "--group", "--allow-network"},
+                        new String[] {"--project", root, "--fixtures", "--allow-resolver"})) {
+            Result result = run(arguments);
+            requireRejected(result);
+            assertFalse(result.stdout().contains("protos/corpus/"), result.diagnostics());
+        }
+        Result literalFile =
+                run(
+                        "--project", root, "--file", "--allow-network", "--group", "network",
+                        "--list-cases");
+        assertFalse(literalFile.stdout().contains("protos/corpus/"), literalFile.diagnostics());
+        assertFalse(
+                literalFile.stdout().contains("Protos test tool bootstrap"),
+                literalFile.diagnostics());
     }
 
     @Test
@@ -1095,6 +1240,19 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
         assertTrue(emptyShard.stderr().contains("0 passed, 0 failed"), emptyShard.diagnostics());
         requireNoProgressGroups(emptyShard);
         assertTrue(emptyShard.stdout().contains("Protos test tool bootstrap"), emptyShard.diagnostics());
+
+        // A valid empty shard with Network and Resolver grants succeeds without executing (and
+        // therefore without provisioning) any Case.
+        Result grantedEmptyShard =
+                run("--project", root, "--group", "timing", "--allow-network", "--allow-resolver",
+                        "--shard-count", "8", "--shard-run", emptyRun);
+        assertEquals(0, grantedEmptyShard.code(), grantedEmptyShard.diagnostics());
+        assertTrue(
+                grantedEmptyShard.stderr().contains("0 passed, 0 failed"),
+                grantedEmptyShard.diagnostics());
+        requireNoProgressGroups(grantedEmptyShard);
+        requireRejected(
+                run("--project", root, "--group", "empty", "--allow-network", "--allow-resolver"));
     }
 
     @Test
@@ -1114,7 +1272,18 @@ final class ProtosTestToolExternalProjectPublicIntegrationTest {
                         new String[] {"--show-output=yes"},
                         new String[] {"--group", "default", "--list-cases"},
                         new String[] {"--allow-timing", "--list-cases"},
-                        new String[] {"--fixtures", "tests/fixtures", "--list-cases"})) {
+                        new String[] {"--fixtures", "tests/fixtures", "--list-cases"},
+                        new String[] {"--allow-network", "--list-cases"},
+                        new String[] {"--allow-resolver", "--list-cases"},
+                        new String[] {"--allow-network", "--allow-resolver"},
+                        new String[] {"--project", root, "--allow-network=yes"},
+                        new String[] {"--project", root, "--allow-network="},
+                        new String[] {"--project", root, "--allow-resolver=yes"},
+                        new String[] {"--project", root, "--allow-resolver="},
+                        new String[] {"--project", root, "--allow-network", "--allow-network"},
+                        new String[] {"--project", root, "--allow-resolver", "--allow-resolver"},
+                        new String[] {"--allow-network=", "--list-cases"},
+                        new String[] {"--allow-resolver=yes", "--list-cases"})) {
             Result result = run(arguments);
             requireRejected(result);
             assertFalse(result.stdout().contains("protos/corpus/"), result.diagnostics());

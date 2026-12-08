@@ -47,6 +47,10 @@ tests: Array(
     }),
     Test("public dependency exports remain importable", () => {
         Assertions.require(import("dep:local/Public").value == 42)
+        // An imported module never carries ambient Network or Resolver slots.
+        Assertions.require(import("dep:local/Public").hasSlot("network") == false)
+        Assertions.require(import("dep:local/Public").hasSlot("resolver") == false)
+        Assertions.require(import("../support/Loopback.protos").ambientAuthority() == false)
     })
 )
 tests.freeze()

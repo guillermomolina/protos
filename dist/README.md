@@ -563,7 +563,9 @@ package project in a separate temporary directory from the repository fixtures
 `src/test/resources/tool017-external-project`), and drives only the extracted
 `bin/protos`: listing, default-group execution from outside the project,
 invocation-relative `--file`, shards whose listed references must form a
-complete, disjoint and repeatable partition, explicit Timing, the offline
+complete, disjoint and repeatable partition, explicit Timing, explicit
+independent Network and Resolver Case grants over real loopback TCP and local
+name resolution (sequential and with parallel Cases), the offline
 Markdown rendering performance workload with `--fixtures` and `--show-output`,
 guest failure classification and invalid project selection.
 

@@ -180,6 +180,33 @@ cmp -s "$tmp/union.sorted" "$tmp/all.refs" || fail "shards are not a complete pa
 run "$project" 0 --project . --group timing --allow-timing
 run "$project" 1 --project . --group timing
 
+# Explicit Network and Resolver Case grants: real loopback TCP on automatic
+# ports and resolution of the host-controlled local name, sequentially and with
+# parallel Cases; each grant is independent and absent without its option.
+run "$project" 0 --project . --group network --allow-network
+run "$project" 0 --project . --group network --allow-network --jobs 4
+run "$project" 1 --project . --group network
+run "$project" 1 --project . --group network --allow-resolver
+run "$project" 0 --project . --group resolver --allow-resolver
+run "$project" 1 --project . --group resolver --allow-network
+run "$project" 0 --project . --group network-resolver --allow-network --allow-resolver
+run "$project" 0 --project . --group network-resolver --allow-resolver --allow-network --jobs 4
+run "$project" 1 --project . --group network-failing --allow-network --allow-resolver
+require_stderr '1 passed, 1 failed'
+run "$project" 0 --project . --group authority --show-output --allow-network --allow-resolver
+require_stdout '| body 0011\n'
+require_stdout '| network 1\n'
+require_stdout '| resolver 1\n'
+run "$project" 0 --project . --group authority --show-output
+require_stdout '| body 0000\n'
+run "$project" 0 --project . --list-cases --allow-network --allow-resolver
+if grep -F 'Protos test tool bootstrap' "$stdout_file" >/dev/null; then
+    fail "granted listing executed Cases"
+fi
+run "$project" 1 --allow-network --list-cases
+run "$project" 1 --project . --allow-network=yes
+run "$project" 1 --project . --allow-resolver --allow-resolver
+
 # The motivating offline rendering workload.
 run "$project" 0 --project . \
     --group performance \

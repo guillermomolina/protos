@@ -33,10 +33,10 @@ rejects: (arguments) => {
     failed
 }
 
-// Absent project options keep the eight existing positions and append the
-// five new defaults.
+// Absent project options keep the eight existing positions, the five project
+// positions and append the Network and Resolver grant defaults.
 absent: Options.parse(Array("test"))
-Assertions.require(absent.size() == 13)
+Assertions.require(absent.size() == 15)
 Assertions.require(absent[0] == 1)
 Assertions.require(absent[1] === null)
 Assertions.require(absent[8] === null)
@@ -44,11 +44,15 @@ Assertions.require(absent[9] == "default")
 Assertions.require(absent[10] == false)
 Assertions.require(absent[11] === null)
 Assertions.require(absent[12] == false)
+Assertions.require(absent[13] == false)
+Assertions.require(absent[14] == false)
 Assertions.require(Options.projectPath(Array("test")) === null)
 Assertions.require(Options.group(Array("test")) == "default")
 Assertions.require(Options.allowTiming(Array("test")) == false)
 Assertions.require(Options.fixturesPath(Array("test")) === null)
 Assertions.require(Options.showOutput(Array("test")) == false)
+Assertions.require(Options.allowNetwork(Array("test")) == false)
+Assertions.require(Options.allowResolver(Array("test")) == false)
 
 // Complete project selection with every grant and existing selectors.
 selected: Options.parse(Array(
@@ -72,11 +76,114 @@ Assertions.require(selected[9] == "performance")
 Assertions.require(selected[10] == true)
 Assertions.require(selected[11] == "tests/fixtures")
 Assertions.require(selected[12] == true)
+Assertions.require(selected[13] == false)
+Assertions.require(selected[14] == false)
 
 // Values are consumed literally as separate tokens.
 literal: Options.parse(Array("test", "--project", "--group"))
 Assertions.require(literal[8] == "--group")
 Assertions.require(literal[9] == "default")
+
+// Explicit Network and Resolver grants are independent, valueless and
+// default-off; positions 0-12 are unchanged by them.
+networkOnly: Options.parse(Array("test", "--project", ".", "--allow-network"))
+Assertions.require(networkOnly.size() == 15)
+Assertions.require(networkOnly[8] == ".")
+Assertions.require(networkOnly[10] == false)
+Assertions.require(networkOnly[13] == true)
+Assertions.require(networkOnly[14] == false)
+Assertions.require(Options.allowNetwork(Array("test", "--project", ".", "--allow-network")) == true)
+Assertions.require(Options.allowResolver(Array("test", "--project", ".", "--allow-network")) == false)
+
+resolverOnly: Options.parse(Array("test", "--project", ".", "--allow-resolver"))
+Assertions.require(resolverOnly[13] == false)
+Assertions.require(resolverOnly[14] == true)
+Assertions.require(Options.allowResolver(Array("test", "--project", ".", "--allow-resolver")) == true)
+
+both: Options.parse(Array("test", "--project", ".", "--allow-network", "--allow-resolver"))
+Assertions.require(both[13] == true)
+Assertions.require(both[14] == true)
+
+neither: Options.parse(Array("test", "--project", "."))
+Assertions.require(neither[13] == false)
+Assertions.require(neither[14] == false)
+
+reversed: Options.parse(Array("test", "--project", ".", "--allow-resolver", "--allow-network"))
+Assertions.require(reversed[13] == true)
+Assertions.require(reversed[14] == true)
+
+// Grants may appear before or after the explicit project selector.
+before: Options.parse(Array("test", "--allow-network", "--allow-resolver", "--project", "p"))
+Assertions.require(before[8] == "p")
+Assertions.require(before[13] == true)
+Assertions.require(before[14] == true)
+around: Options.parse(Array("test", "--allow-resolver", "--project", "p", "--allow-network"))
+Assertions.require(around[8] == "p")
+Assertions.require(around[13] == true)
+Assertions.require(around[14] == true)
+
+// Composition with every other project option and existing selector.
+composed: Options.parse(Array(
+    "test",
+    "--allow-network",
+    "--project", ".",
+    "--group", "network-resolver",
+    "--allow-timing",
+    "--fixtures", "tests/fixtures",
+    "--allow-resolver",
+    "--file", "tests/network/CombinedAuthorityTest.protos",
+    "--case", "x",
+    "--jobs", "4",
+    "--shard-count", "2",
+    "--shard-run", "1",
+    "--show-output"
+))
+Assertions.require(composed[0] == 4)
+Assertions.require(composed[2][0] == "tests/network/CombinedAuthorityTest.protos")
+Assertions.require(composed[5][0] == "x")
+Assertions.require(composed[6] == 2)
+Assertions.require(composed[7] == 1)
+Assertions.require(composed[8] == ".")
+Assertions.require(composed[9] == "network-resolver")
+Assertions.require(composed[10] == true)
+Assertions.require(composed[11] == "tests/fixtures")
+Assertions.require(composed[12] == true)
+Assertions.require(composed[13] == true)
+Assertions.require(composed[14] == true)
+
+// A selected option value is consumed literally: a grant spelling there is
+// the project locator (or other value), never a grant.
+literalNetwork: Options.parse(Array("test", "--project", "--allow-network"))
+Assertions.require(literalNetwork[8] == "--allow-network")
+Assertions.require(literalNetwork[13] == false)
+Assertions.require(literalNetwork[14] == false)
+literalResolver: Options.parse(Array("test", "--project", "--allow-resolver"))
+Assertions.require(literalResolver[8] == "--allow-resolver")
+Assertions.require(literalResolver[13] == false)
+Assertions.require(literalResolver[14] == false)
+literalAttachedNetwork: Options.parse(Array("test", "--project", "--allow-network=yes"))
+Assertions.require(literalAttachedNetwork[8] == "--allow-network=yes")
+Assertions.require(literalAttachedNetwork[13] == false)
+literalAttachedResolver: Options.parse(Array("test", "--project", "--allow-resolver=yes"))
+Assertions.require(literalAttachedResolver[8] == "--allow-resolver=yes")
+Assertions.require(literalAttachedResolver[14] == false)
+literalGroup: Options.parse(Array("test", "--project", ".", "--group", "--allow-network"))
+Assertions.require(literalGroup[9] == "--allow-network")
+Assertions.require(literalGroup[13] == false)
+literalFixtures: Options.parse(Array("test", "--project", ".", "--fixtures", "--allow-resolver"))
+Assertions.require(literalFixtures[11] == "--allow-resolver")
+Assertions.require(literalFixtures[14] == false)
+literalFile: Options.parse(Array("test", "--project", ".", "--file", "--allow-network=x"))
+Assertions.require(literalFile[2][0] == "--allow-network=x")
+Assertions.require(literalFile[13] == false)
+literalCase: Options.parse(Array("test", "--project", ".", "--case", "--allow-resolver=x"))
+Assertions.require(literalCase[5][0] == "--allow-resolver=x")
+Assertions.require(literalCase[14] == false)
+
+// Unknown tokens remain ignored, including other application permissions.
+unknown: Options.parse(Array("test", "--project", ".", "--allow-entropy", "--", "--allow-networks"))
+Assertions.require(unknown[13] == false)
+Assertions.require(unknown[14] == false)
 
 // --show-output is presentation only and valid in repository mode.
 Assertions.require(Options.parse(Array("test", "--show-output"))[12] == true)
@@ -98,10 +205,30 @@ Assertions.require(rejects(Array("test", "--project", "a", "--group=default")))
 Assertions.require(rejects(Array("test", "--project", "a", "--fixtures=x")))
 Assertions.require(rejects(Array("test", "--project", "a", "--allow-timing=yes")))
 Assertions.require(rejects(Array("test", "--show-output=yes")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-network", "--allow-network")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-resolver", "--allow-resolver")))
+Assertions.require(rejects(Array("test", "--allow-network", "--project", "a", "--allow-network")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-network=yes")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-network=")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-resolver=yes")))
+Assertions.require(rejects(Array("test", "--project", "a", "--allow-resolver=")))
+Assertions.require(rejects(Array("test", "--allow-network=")))
+Assertions.require(rejects(Array("test", "--allow-resolver=")))
 
 // Project-only options never authorize repository execution.
 Assertions.require(rejects(Array("test", "--group", "default")))
 Assertions.require(rejects(Array("test", "--allow-timing")))
+Assertions.require(rejects(Array("test", "--allow-network")))
+Assertions.require(rejects(Array("test", "--allow-resolver")))
+Assertions.require(rejects(Array("test", "--allow-network", "--allow-resolver")))
+Assertions.require(rejects(Array("test", "--list-cases", "--allow-network")))
+
+// Invalid project selection with grants fails instead of selecting the
+// repository corpus.
+Assertions.require(rejects(Array("test", "--project", "", "--allow-network")))
+Assertions.require(rejects(Array("test", "--project", "--allow-resolver", "--project", "b")))
+Assertions.require(rejects(Array("test", "--project=.", "--allow-network")))
+Assertions.require(rejects(Array("test", "--allow-resolver", "--project")))
 Assertions.require(rejects(Array("test", "--fixtures", "tests/fixtures")))
 
 // The repository resource catalog is never activated in project mode.
