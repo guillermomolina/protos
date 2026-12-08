@@ -37,7 +37,8 @@ A Screen answered by `openControlling()` supports exactly:
 ```protos
 screen.size()
 screen.clear()
-screen.put(row, column, text, foreground: "default")
+screen.put(row, column, text, foreground: "default",
+    background: "default", reverse: false)
 screen.present()
 screen.nextEvent(timeoutMs)
 screen.close()
@@ -136,19 +137,23 @@ receiver. It does not publish physical output.
 
 ### 4.2 put
 
-`put(row, column, text, foreground: "default")` writes `text` into the pending
-logical image starting at `(row, column)` and answers the receiver. It does
-not publish physical output.
+`put(row, column, text, foreground: "default", background: "default", reverse: false)`
+writes `text` into the pending logical image starting at `(row, column)` and
+answers the receiver. It does not publish physical output.
 
 Admission validates the complete argument domain before any logical mutation:
 
 - `row` is an exact Integer with `0 <= row < rows`;
 - `column` is an exact Integer with `0 <= column < columns`;
 - `text` is a String admitted by §5 in its entirety;
-- `foreground` is a String admitted by §6.
+- `foreground` and `background` are independently Strings admitted by §6;
+- `reverse` is exactly Boolean `true` or `false`.
 
 Any violation signals an ordinary `Error` and leaves the pending image
-unchanged.
+unchanged. Admission includes all style arguments even for empty text or a
+suffix that will be clipped. No coercion or normalization is performed.
+Existing closed-Screen and broken-Screen error precedence is unchanged.
+The fourth positional argument remains the foreground.
 
 Graphemes are placed left to right, each occupying its cell width (§5). There
 is no wrapping and no scrolling. A grapheme that would extend past the right
@@ -156,8 +161,8 @@ boundary is not placed, and no later grapheme of the same text is placed: a
 two-column grapheme is never partially placed. Empty text changes nothing.
 
 Placing a grapheme over either cell of a previous two-column grapheme clears
-the complete footprint of that previous grapheme. No half grapheme and no
-continuation cell without its leading cell remains.
+the complete footprint and style of that previous grapheme. No half grapheme
+and no continuation cell without its leading cell remains.
 
 ### 4.3 present
 
@@ -216,9 +221,10 @@ Text is never normalized, truncated or replaced, and no grapheme is silently
 substituted. Identical visual rendering across terminal emulators is not
 promised.
 
-## 6. Foreground
+## 6. Per-grapheme styling
 
-The optional `foreground` argument is exactly one of the Strings:
+The optional `foreground` and `background` arguments each independently admit
+exactly one of the Strings:
 
 ```text
 default
@@ -232,9 +238,45 @@ cyan
 white
 ```
 
-`"default"` is the terminal's default appearance. A monochrome terminal may
-render every foreground with the default appearance. There are no background
-colors, truecolor values, styles or styled-text arguments.
+The defaults are independent: `foreground: "default"` denotes the terminal's
+default foreground, and `background: "default"` its default background.
+`reverse` admits exactly Boolean `true` or `false`, defaults to `false`, and
+requests inversion of the complete foreground/background appearance, including
+terminal defaults. Reverse is a requested appearance whose absence or
+approximation may depend on the backend; it is never a toggle.
+
+Every newly written grapheme has the complete style specified by that write.
+Omitted style arguments select their defaults; there is no inheritance from
+previous contents or writes, persistent drawing style, transparency, coercion
+or normalization. Explicitly written spaces occupy cells with their own complete
+style. Empty cells have default appearance. A two-column grapheme has one
+style shared by its complete footprint, with no independent continuation style.
+
+Overwrite removes the previous footprint's contents and style (§4.2). Clipping
+never partially places a grapheme or its style. Empty text creates no styled
+cells. Clear and resize discard contents and styles; subsequent default writes
+inherit nothing. Presentation preserves the complete pending image and its
+styles, and no drawing or input operation implicitly presents it (§4.3).
+
+On monochrome terminals both colors may render as their respective terminal
+defaults; reverse is requested independently of color availability. On color
+terminals, starting color support, enabling terminal defaults and establishing
+the existing eight explicit foregrounds over the default background remain
+mandatory: an unsuccessful native status in this mandatory setup signals
+`ScreenError` with kind `"unsupported"` during acquisition.
+
+Additional foreground/background combinations may be unavailable. Availability
+is established during acquisition and remains stable for that Screen. When an
+additional combination cannot be represented, presentation uses the requested
+foreground over the default background, or both terminal defaults when the
+requested foreground is default, and still independently requests reverse.
+This bounded rendition degradation never changes the stored logical style and
+does not fail acquisition. Availability and rendition never depend on drawing
+order. Foreign authorization, binding, invocation and other existing Error
+categories are preserved rather than downgraded to limited-color behavior.
+
+There are no extended palettes, RGB values, other attributes or styled-text
+arguments. D190/D191 `Style` and `StyledText` semantics are unaffected.
 
 ## 7. Input events
 

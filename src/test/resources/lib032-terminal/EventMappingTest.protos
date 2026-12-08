@@ -305,7 +305,7 @@ tests: [
             require(Support.entries(double, "refresh").size() == 0)
             Support.reset(double)
             screen.present()
-            require(Support.same(Support.writes(double), Array(Array("A", 0))))
+            require(Support.same(Support.writes(double), Array(Array("A", 0, false))))
         }
     }),
     Test("physical observation failure fabricates no event and preserves input priority", () => {
@@ -398,7 +398,7 @@ tests: [
     }),
     Test("resize answers the new geometry and discards the pending image", () => {
         (screen, double): scripted(Array(KEY_CODE_YES, 410))
-        screen.put(0, 0, "AB")
+        screen.put(0, 0, "AB", "white", "blue", true)
         double.state.rows = 5
         double.state.columns = 6
         event: screen.nextEvent(0)
@@ -408,13 +408,17 @@ tests: [
         size: screen.size()
         require((size.rows == 5) && (size.columns == 6))
         require(Support.entries(double, "refresh").size() == 0)
+        require(Support.entries(double, "initPair").size() == 0)
         Support.reset(double)
         screen.present()
         require(Support.same(Support.writes(double), Array()))
         screen.put(4, 5, "Z")
+        require(Support.entries(double, "initPair").size() == 0)
         Support.reset(double)
         screen.present()
-        require(Support.same(Support.writes(double), Array(Array("Z", 0))))
+        require(Support.same(Support.writes(double), Array(Array("Z", 0, false))))
+        require(Support.entries(double, "initPair").size() == 0)
+        require(Support.entries(double, "startColor").size() == 0)
         // A resize to an empty geometry is unsupported.
         (empty, emptyDouble): scripted(Array(KEY_CODE_YES, 410))
         emptyDouble.state.rows = 0

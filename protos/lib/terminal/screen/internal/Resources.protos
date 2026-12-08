@@ -27,9 +27,8 @@
 Unicode: import("./Unicode.protos")
 Cells: import("./Cells.protos")
 
-/// Admitted foreground names; the position is the curses color pair number,
-/// and the position minus one is the curses color number.
-FOREGROUNDS: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
+/// Shared exact color vocabulary; indexes are logical colors, not native pairs.
+COLORS: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
     "cyan", "white")
 
 /// Longest single native input wait between physical geometry observations.
@@ -38,13 +37,13 @@ POLL_SLICE: 50
 /// Unrecognized input consumed by one zero-budget call before it answers null.
 DRAIN_LIMIT: 64
 
-/// The color pair of an admitted foreground String, or null.
-foregroundPair: (value) => {
+/// The logical color index of an admitted String, or null.
+colorIndex: (value) => {
     answer: null
     if(String.recognizes(value)) {
         index: 0
-        while(index < FOREGROUNDS.size()) {
-            if(FOREGROUNDS[index] == value) { answer = index }
+        while(index < COLORS.size()) {
+            if(COLORS[index] == value) { answer = index }
             index = index + 1
         }
     }
@@ -136,7 +135,7 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
     // installed; it is then never freed (an explicitly reported leak).
     localePinned: false
     published: false
-    colors: false
+    pairs: null
     escapeDelay: 0
     image: null
     widths: Map()
@@ -172,21 +171,55 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         if(!widths.containsKey(scalar)) { widths[scalar] = abi.width(scalar) }
         widths[scalar]
     }
-    // A monochrome backend uses pair zero for every foreground. A color
-    // backend must start colors, keep the default background and initialize
-    // all eight foreground pairs; anything less is unsupported.
+    // Null denotes monochrome. Otherwise the fixed table records the actual
+    // native status of each pair for this Screen's lifetime. Additional pair
+    // rejection degrades rendition only; invocation Errors keep their identity.
     setupColors: () => {
-        answer: false
+        answer: null
         if(abi.hasColors()) {
             unsupported: () => failure("openControlling", "unsupported").signal()
             if(abi.startColor() != abi.OK) { unsupported() }
             if(abi.useDefaultColors() != abi.OK) { unsupported() }
+            answer = Unicode.filled(81, false)
+            answer[0] = true
             pair: 1
-            while(pair < FOREGROUNDS.size()) {
+            while(pair < COLORS.size()) {
                 if(abi.initPair(pair, pair - 1, -1) != abi.OK) { unsupported() }
+                answer[pair] = true
                 pair = pair + 1
             }
-            answer = true
+            background: 1
+            while(background < COLORS.size()) {
+                pair = 8 + background
+                answer[pair] = abi.initPair(pair, -1, background - 1) == abi.OK
+                background = background + 1
+            }
+            foreground: 1
+            while(foreground < COLORS.size()) {
+                background = 1
+                while(background < COLORS.size()) {
+                    pair = 17 + (foreground - 1) * 8 + (background - 1)
+                    answer[pair] = abi.initPair(pair, foreground - 1, background - 1) == abi.OK
+                    background = background + 1
+                }
+                foreground = foreground + 1
+            }
+            answer = answer.freeze()
+        }
+        answer
+    }
+    // Stable foreground-only fallback; drawing never allocates native pairs.
+    renditionPair: (foreground, background) => {
+        answer: 0
+        if(pairs !== null) {
+            f: colorIndex(foreground)
+            b: colorIndex(background)
+            answer = f
+            if(b > 0) {
+                requested: 8 + b
+                if(f > 0) { requested = 17 + (f - 1) * 8 + (b - 1) }
+                if(pairs[requested]) { answer = requested }
+            }
         }
         answer
     }
@@ -325,7 +358,7 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                 failure("openControlling", "unsupported").signal()
             }
             // 7. Color pairs.
-            colors = setupColors()
+            pairs = setupColors()
             escapeDelay = abi.getEscdelay()
             // 8. One coherent initial geometry and 9. its logical image.
             size: geometry("openControlling")
@@ -370,10 +403,9 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                             lead: line[column]
                             advance: 1
                             if((lead !== null) && (lead !== Cells.continuation)) {
-                                pair: 0
-                                if(colors) { pair = foregroundPair(lead.foreground) }
+                                pair: renditionPair(lead.foreground, lead.background)
                                 check(abi.move(window, row, column))
-                                check(abi.writeCell(window, cell, characters, lead.scalars, pair))
+                                check(abi.writeCell(window, cell, characters, lead.scalars, pair, lead.reverse))
                                 advance = lead.width
                             }
                             column = column + advance
@@ -540,15 +572,18 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
             }
             /// Writes admitted graphemes into the pending logical image from
             /// (row, column), clipped at the right; no physical output.
-            put: (row, column, text, foreground: "default") => {
+            put: (row, column, text, foreground: "default",
+                    background: "default", reverse: false) => {
                 requireDrawable("put")
                 requireInteger(row, 0, image.rows - 1)
                 requireInteger(column, 0, image.columns - 1)
                 String.recognizes(text).ifFalse(() => Error().signal())
-                pair: foregroundPair(foreground)
-                if(pair === null) { Error().signal() }
+                f: colorIndex(foreground)
+                b: colorIndex(background)
+                if((f === null) || (b === null)) { Error().signal() }
+                if((reverse !== true) && (reverse !== false)) { Error().signal() }
                 clusters: withLocale("put", () => unicode.clusters(text, width))
-                Cells.place(image, row, column, clusters, FOREGROUNDS[pair])
+                Cells.place(image, row, column, clusters, COLORS[f], COLORS[b], reverse)
                 screen
             }
             /// Publishes the pending logical image to the terminal.

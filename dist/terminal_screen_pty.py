@@ -60,6 +60,7 @@ import argparse
 import errno
 import fcntl
 import os
+import re
 from pathlib import Path
 import selectors
 import signal
@@ -97,13 +98,20 @@ PRESENTATIONS = {
     "corner-marks": (b"QRSTUVWX", "è́̂̃".encode()),
     "corner-wide": (b"abcdefgh", "界".encode()),
     "corner-overwrite": ("Ø".encode(),),
+    "styles": (b"STY-COLOR-2A", b"STY-BACK-3B", b"STY-REV-4C", b"STY-MIX-5D",
+               b"STY-SPACE-DM", b"STY-END-EN", b"STY-PLAIN-7F"),
+    "style-overwrite": (b"STY-RESET-8G",),
+    "style-clear": (b"STY-CLEAR-9H",),
+    "style-unicode": ("STY-WIDE-AJ界́".encode(), "STY-COMB-BKé".encode(),
+                      b"STY-CORNER-CL", "ô".encode()),
     "resized": (b"RESIZED-MARK-30x100",),
     "physical-resized": (b"PHYSICAL-MARK-28x90",),
     "returned": (b"RETURNED-MARK-30x100",),
 }
 PRESENTATION_ORDER = ("pending", "unicode", "hangul", "hangul-corner", "hangul-overwrite",
                       "corner-combining", "corner-wide-combining",
-                      "corner-marks", "corner-wide", "corner-overwrite")
+                      "corner-marks", "corner-wide", "corner-overwrite",
+                      "styles", "style-overwrite", "style-clear", "style-unicode")
 EXPECTED_STAGES = (
     "start", "pending-drawn",
     *(f"{edge} {name}" for name in PRESENTATION_ORDER for edge in ("before", "after")),
@@ -112,6 +120,101 @@ EXPECTED_STAGES = (
     "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
     "return-wait", "before returned", "after returned", "closed",
 )
+# xterm-256color observations only: (foreground, background, reverse), where
+# -1 denotes the respective terminal default and 0..7 the basic ANSI colors.
+RENDITIONS = {
+    "pending": {b"PENDING-MARK-7Q": (2, -1, False)},
+    "styles": {
+        b"STY-COLOR-2A": (1, 4, False),
+        b"STY-BACK-3B": (-1, 2, False),
+        b"STY-REV-4C": (-1, -1, True),
+        b"STY-MIX-5D": (7, 4, True),
+        b"STY-SPACE-DM": (7, 5, True),
+        b"STY-END-EN": (7, 5, True),
+        b"STY-PLAIN-7F": (-1, -1, False),
+    },
+    "style-overwrite": {b"STY-RESET-8G": (-1, -1, False)},
+    "style-clear": {b"STY-CLEAR-9H": (-1, -1, False)},
+    "style-unicode": {
+        "STY-WIDE-AJ界́".encode(): (6, 1, True),
+        "STY-COMB-BKé".encode(): (2, 4, True),
+        b"STY-CORNER-CL": (7, 1, True),
+        "ô".encode(): (7, 1, True),
+    },
+}
+
+# Consume control sequences, including cursor movement and charset selection,
+# without mistaking their parameter/final bytes for marker text. This is a
+# rendition observer, not a cursor/cell emulator. OSC is irrelevant to style.
+_CONTROL = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|(?![\[\]])[ -/]*[0-~])")
+
+
+def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], list[int]]:
+    """Printable bytes with their SGR state and original stream offsets.
+
+    Replay the entire preceding stream: ncurses can keep a rendition active
+    across observation offsets. Only xterm basic/indexed colors and reverse
+    affect these witnesses; unrelated attributes never satisfy a witness.
+    """
+    foreground, background, reverse = -1, -1, False
+    text = bytearray()
+    styles: list[tuple[int, int, bool]] = []
+    offsets: list[int] = []
+    position = 0
+    while position < len(screen):
+        if screen[position] == 27:
+            control = _CONTROL.match(screen, position)
+            if control is None:
+                # Output may still end in a partial escape sequence.
+                break
+            sequence = control.group()
+            if sequence.startswith(b"\x1b[") and sequence.endswith(b"m"):
+                parameters = sequence[2:-1]
+                if all(value in b"0123456789;:" for value in parameters):
+                    values = [int(value or b"0")
+                              for value in parameters.replace(b":", b";").split(b";")]
+                    index = 0
+                    while index < len(values):
+                        value = values[index]
+                        if value == 0:
+                            foreground, background, reverse = -1, -1, False
+                        elif value == 7:
+                            reverse = True
+                        elif value == 27:
+                            reverse = False
+                        elif value == 39:
+                            foreground = -1
+                        elif value == 49:
+                            background = -1
+                        elif 30 <= value <= 37:
+                            foreground = value - 30
+                        elif 40 <= value <= 47:
+                            background = value - 40
+                        elif 90 <= value <= 97:
+                            foreground = value - 90 + 8
+                        elif 100 <= value <= 107:
+                            background = value - 100 + 8
+                        elif (value in (38, 48) and index + 2 < len(values)
+                              and values[index + 1] == 5):
+                            if value == 38:
+                                foreground = values[index + 2]
+                            else:
+                                background = values[index + 2]
+                            index += 2
+                        index += 1
+            elif sequence == b"\x1bc":
+                foreground, background, reverse = -1, -1, False
+            position = control.end()
+            continue
+        value = screen[position]
+        if value >= 32 and value != 127:
+            text.append(value)
+            styles.append((foreground, background, reverse))
+            offsets.append(position)
+        position += 1
+    return bytes(text), styles, offsets
+
+
 # Typed keys, in the order terminal-screen.protos expects them. xterm keypad
 # (application) mode spells F1 ESC O P (unrecognized, skipped) and up ESC O A.
 KEYS = (b"a", b"\x1bOP", b"\x1bOA", b"\r", b"\x1b", b"\t", b"\x7f", "é".encode("utf-8"))
@@ -189,7 +292,24 @@ class Observations:
         if name not in self.marks:
             raise ValueError("presentation observed before it was granted: " + name)
         observed = screen[self.marks[name]:]
-        return [sequence for sequence in PRESENTATIONS[name] if sequence not in observed]
+        expected = RENDITIONS.get(name, {})
+        missing = [sequence for sequence in PRESENTATIONS[name]
+                   if sequence not in expected and sequence not in observed]
+        if expected:
+            text, styles, offsets = rendition_bytes(screen)
+            for marker, rendition in expected.items():
+                start = text.find(marker)
+                found = False
+                while start >= 0:
+                    end = start + len(marker)
+                    if (offsets[start] >= self.marks[name]
+                            and all(style == rendition for style in styles[start:end])):
+                        found = True
+                        break
+                    start = text.find(marker, start + 1)
+                if not found and marker not in missing:
+                    missing.append(marker)
+        return missing
 
 
 def set_size(fd: int, rows: int, columns: int) -> None:

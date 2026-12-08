@@ -27,13 +27,15 @@ Screen: import("std:terminal/screen")
 compose: (screen, last) => {
     size: screen.size()
     // Coordinates must lie inside the current geometry; text clips on the right.
-    show: (row, column, text, color) => {
+    show: (row, column, text, foreground: "default",
+            background: "default", reverse: false) => {
         if((row >= 0) && (row < size.rows) && (column < size.columns)) {
-            screen.put(row, column, text, color)
+            screen.put(row, column, text, foreground, background, reverse)
         }
     }
     screen.clear()
-    show(0, 0, "std:terminal/screen demo", "cyan")
+    show(0, 0, "std:terminal/screen demo", "white", "blue")
+    show(1, 0, "                        ", background: "blue")
     show(2, 2, "Colors:", "default")
     column: 10
     for(color in Array("red", "green", "yellow", "blue", "magenta", "white")) {
@@ -45,7 +47,7 @@ compose: (screen, last) => {
     // Typed text may not be drawable on its own (a lone combining mark, say).
     Error.handle(() => show(6, 2, "Last event: " + last, "yellow"),
         (error) => show(6, 2, "Last event: (not drawable)", "yellow"))
-    show(size.rows - 1, 0, "Escape exits; resize to recompose", "green")
+    show(size.rows - 1, 0, "Escape exits; resize to recompose", "green", reverse: true)
     screen.present()
 }
 

@@ -16,8 +16,9 @@
 //! Private pending logical image of std:terminal/screen. It enforces the
 //! Protos cell semantics only; native and physical screen differencing belong
 //! to the curses backend. A cell is null (empty), a frozen leading record
-//! { text, scalars, width, foreground }, or the shared continuation marker of
-//! a two-column grapheme, always immediately right of its leading cell.
+//! { text, scalars, width, foreground, background, reverse }, or the shared
+//! continuation marker of a two-column grapheme, always immediately right of
+//! its leading cell.
 Unicode: import("./Unicode.protos")
 
 /// The continuation marker of every two-column grapheme.
@@ -68,8 +69,9 @@ vacate: (line, columns, column) => {
 /// Places already admitted frozen cluster records from (row, column), left to
 /// right, without wrapping or scrolling. The first cluster that would cross
 /// the right boundary, and every later one, is clipped entirely. Answers the
-/// number of clusters placed.
-place: (image, row, column, clusters, foreground) => {
+/// number of clusters placed. Each footprint shares one complete style;
+/// continuation cells carry no independent style or native rendition data.
+place: (image, row, column, clusters, foreground, background, reverse) => {
     line: image.lines[row]
     position: column
     placed: 0
@@ -84,6 +86,8 @@ place: (image, row, column, clusters, foreground) => {
                 scalars: cluster.scalars
                 width: cluster.width
                 foreground: foreground
+                background: background
+                reverse: reverse
             }.freeze()
             if(cluster.width == 2) { line[position + 1] = continuation }
             position = position + cluster.width

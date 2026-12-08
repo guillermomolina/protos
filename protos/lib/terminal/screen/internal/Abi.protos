@@ -34,6 +34,8 @@ KEY_RIGHT: 261
 KEY_BACKSPACE: 263
 KEY_ENTER: 343
 KEY_RESIZE: 410
+// ncurses bit 10 shifted by NCURSES_ATTR_SHIFT (8), Linux x86-64 ABI.
+A_REVERSE: 262144
 // glibc: LC_CTYPE is category 0, so LC_CTYPE_MASK is 1; CLOCK_MONOTONIC is 1.
 LC_CTYPE_MASK: 1
 CLOCK_MONOTONIC: 1
@@ -213,10 +215,10 @@ newCharacters: () => FFI.allocate(Characters)
 /// Reusable owned storage for exactly one native complex cell.
 newCell: () => FFI.allocate(ComplexCell)
 /// Writes one admitted grapheme (one to five scalars) at the cursor as one
-/// complex cell with attributes zero and the given color pair. Answers OK
+/// complex cell with independent reverse and the given color pair. Answers OK
 /// only when setcchar and wadd_wchnstr both answer OK; otherwise the first
 /// non-OK status.
-writeCell: (target, cell, characters, scalars, pair) => {
+writeCell: (target, cell, characters, scalars, pair, reverse) => {
     index: 0
     while(index <= CELL_SCALARS) {
         value: 0
@@ -224,7 +226,9 @@ writeCell: (target, cell, characters, scalars, pair) => {
         characters[index] = value
         index = index + 1
     }
-    status: setcchar(FFI.addressOf(cell), FFI.addressOf(characters), 0, pair, null)
+    attributes: 0
+    if(reverse) { attributes = A_REVERSE }
+    status: setcchar(FFI.addressOf(cell), FFI.addressOf(characters), attributes, pair, null)
     if(status == OK) { status = waddWchnstr(target, FFI.addressOf(cell), 1) }
     status
 }

@@ -159,29 +159,31 @@ class GuestJitEvidenceTest(unittest.TestCase):
         )
 
     def test_compilation_invalidation_is_expected_stderr(self) -> None:
-        invalidation = (
-            "[engine] opt inval. engine=2  id=372   "
-            "ProtosBuiltinCallRootNode@581b4ed7 "
-            "|UTC 2026-12-08T03:22:53.562"
-            "|Src n/a|Reason Profiled Argument Types\n"
-        )
-        self.assertEqual(
-            "",
-            unexpected_guest_jit_stderr(GOOD_TRACE + invalidation),
-        )
-        observed = count_guest_jit_evidence(GOOD_TRACE + invalidation)
-        self.assertEqual(evidence(), observed)
-        self.assertIsNone(guest_jit_failure(observed))
-        self.assertIsNotNone(
-            guest_jit_failure(count_guest_jit_evidence(invalidation))
-        )
+        for spacing in (" ", "  "):
+            invalidation = (
+                "[engine] opt inval. engine=2" + spacing + "id=372 "
+                "ProtosBuiltinCallRootNode@581b4ed7 "
+                "|UTC 2026-12-08T03:22:53.562"
+                "|Src n/a|Reason Profiled Argument Types\n"
+            )
+            with self.subTest(spacing=spacing):
+                self.assertEqual(
+                    "", unexpected_guest_jit_stderr(GOOD_TRACE + invalidation))
+                observed = count_guest_jit_evidence(GOOD_TRACE + invalidation)
+                self.assertEqual(evidence(), observed)
+                self.assertIsNone(guest_jit_failure(observed))
+                self.assertIsNotNone(
+                    guest_jit_failure(count_guest_jit_evidence(invalidation)))
 
-    def test_invalid_invalidation_prefix_is_rejected(self) -> None:
-        diagnostic = "[engine] opt inval.fake diagnostic\n"
-        self.assertEqual(
-            diagnostic,
-            unexpected_guest_jit_stderr(GOOD_TRACE + diagnostic),
-        )
+    def test_invalid_invalidation_prefix_and_unknown_events_are_rejected(self) -> None:
+        for event in ("inval.fake diagnostic", "inval.unexpected diagnostic",
+                      "inval", "inval.", "unknown diagnostic"):
+            diagnostic = "[engine] opt " + event + "\n"
+            with self.subTest(event=event):
+                self.assertEqual(
+                    diagnostic,
+                    unexpected_guest_jit_stderr(GOOD_TRACE + diagnostic),
+                )
 
     def test_exact_log_hint_is_expected(self) -> None:
         self.assertEqual(
