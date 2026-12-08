@@ -395,7 +395,7 @@ tests: [
         require(screen.textWidth("A") == 1)
         screen.present()
         require(Support.same(Support.writes(double),
-            Array(Array("K", 0), Array("E", 0), Array("E", 0), Array("P", 0))))
+            Array(Array("K", 0, false), Array("E", 0, false), Array("E", 0, false), Array("P", 0, false))))
         screen.put(1, 0, "A")
         require(screen.present() === screen)
         require(screen.close().state == "resolved")
@@ -442,7 +442,7 @@ tests: [
         require(screen.textWidth("Z") == 1)
         screen.put(0, 0, "Z")
         require(screen.present() === screen)
-        require(Support.same(Support.writes(double), Array(Array("Z", 0))))
+        require(Support.same(Support.writes(double), Array(Array("Z", 0, false))))
         require(double.state.localeDepth == 0)
         require(screen.close().state == "resolved")
         require(counts.released == 1)

@@ -499,7 +499,7 @@ tests: [
             double.state.widthOverrides[945] = 3 - width
             require(screen.textWidth("\u{3B1}") == width)
             screen.put(0, 0, "\u{3B1}X")
-            require(Support.same(presented(screen, double), Array(Array("\u{3B1}", 0), Array("X", 0))))
+            require(Support.same(presented(screen, double), Array(Array("\u{3B1}", 0, false), Array("X", 0, false))))
             require(Support.same(moves(double), Array(Array(0, 0), Array(0, width))))
             // Observation through drawing first populates the same cache.
             other: Support.abi()
@@ -508,7 +508,7 @@ tests: [
             drawn.put(0, 0, "\u{3B1}X")
             other.state.widthOverrides[945] = 3 - width
             require(drawn.textWidth("\u{3B1}") == width)
-            require(Support.same(presented(drawn, other), Array(Array("\u{3B1}", 0), Array("X", 0))))
+            require(Support.same(presented(drawn, other), Array(Array("\u{3B1}", 0, false), Array("X", 0, false))))
             require(Support.same(moves(other), Array(Array(0, 0), Array(0, width))))
         }
     }),
@@ -524,7 +524,7 @@ tests: [
             drawn: Assertions.signals(Error, () => screen.put(0, 0, text))
             require((measured.parent() === Error) && (drawn.parent() === Error))
             require(Support.same(presented(screen, double),
-                Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+                Array(Array("S", 2, false), Array("A", 2, false), Array("F", 2, false), Array("E", 2, false))))
         }
         require(screen.textWidth("e\u{301}") == 1)
         // A backend-unrepresentable scalar is rejected by both operations.
@@ -532,7 +532,7 @@ tests: [
         require(Assertions.signals(Error, () => screen.textWidth("\u{3B2}")).parent() === Error)
         require(Assertions.signals(Error, () => screen.put(0, 0, "\u{3B2}")).parent() === Error)
         require(Support.same(presented(screen, double),
-            Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+            Array(Array("S", 2, false), Array("A", 2, false), Array("F", 2, false), Array("E", 2, false))))
     }),
     Test("measurement is independent of geometry and clipping", () => {
         (screen, double, counts): fresh()
@@ -543,7 +543,7 @@ tests: [
         screen.put(1, 1, text)
         require(screen.textWidth(text) == 6)
         require(Support.same(presented(screen, double),
-            Array(Array("A", 0), Array("B", 0), Array("\u{4E2D}", 0), Array("A", 0), Array("B", 0))))
+            Array(Array("A", 0, false), Array("B", 0, false), Array("\u{4E2D}", 0, false), Array("A", 0, false), Array("B", 0, false))))
         require(Support.same(moves(double),
             Array(Array(0, 0), Array(0, 1), Array(0, 2), Array(1, 1), Array(1, 2))))
         long: ""
@@ -560,12 +560,12 @@ tests: [
         require(screen.textWidth(text) == 4)
         screen.put(0, 0, text)
         require(Support.same(presented(screen, double),
-            Array(Array("A", 0), Array("\u{4E2D}", 0), Array("e\u{301}", 0))))
+            Array(Array("A", 0, false), Array("\u{4E2D}", 0, false), Array("e\u{301}", 0, false))))
         require(Support.same(moves(double), Array(Array(0, 0), Array(0, 1), Array(0, 3))))
         screen.put(0, 2, "Z")
         require(screen.textWidth(text) == 4)
         require(Support.same(presented(screen, double),
-            Array(Array("A", 0), Array("Z", 0), Array("e\u{301}", 0))))
+            Array(Array("A", 0, false), Array("Z", 0, false), Array("e\u{301}", 0, false))))
         require(Support.same(moves(double), Array(Array(0, 0), Array(0, 2), Array(0, 3))))
         // A larger geometry has room for a separate marker at the measured end.
         larger: Support.abi()
@@ -575,7 +575,7 @@ tests: [
         roomy.put(0, 0, text)
         roomy.put(0, width, "!")
         require(Support.same(presented(roomy, larger),
-            Array(Array("A", 0), Array("\u{4E2D}", 0), Array("e\u{301}", 0), Array("!", 0))))
+            Array(Array("A", 0, false), Array("\u{4E2D}", 0, false), Array("e\u{301}", 0, false), Array("!", 0, false))))
         require(Support.same(moves(larger), Array(Array(0, 0), Array(0, 1), Array(0, 3), Array(0, 4))))
     }),
     Test("measurement leaves pending output geometry and queued input untouched", () => {
@@ -597,7 +597,7 @@ tests: [
         require(double.state.localeDepth == 0)
         event: screen.nextEvent(0)
         require((event.kind == "text") && (event.text == "Q"))
-        require(Support.same(presented(screen, double), Array(Array("O", 3), Array("K", 3))))
+        require(Support.same(presented(screen, double), Array(Array("O", 3, false), Array("K", 3, false))))
         require(Support.same(moves(double), Array(Array(1, 1), Array(1, 2))))
     })
 ]
