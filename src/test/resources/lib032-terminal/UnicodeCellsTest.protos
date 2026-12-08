@@ -128,10 +128,10 @@ tests: [
             rejected(text)
         }
         // Standalone combining marks, emoji sequences, ZWJ, variation and
-        // regional indicators, conjoining jamo and Indic conjuncts.
+        // regional indicators and Indic conjuncts.
         for(text in Array("\u{301}", "a\u{200D}", "\u{1F468}\u{200D}\u{1F469}",
                 "\u{1F468}\u{1F3FB}", "\u{2764}\u{FE0F}", "a\u{FE00}", "\u{1F1FA}\u{1F1F8}",
-                "\u{1F1FA}", "\u{1100}\u{1161}", "\u{915}\u{94D}\u{937}", "\u{915}\u{93E}",
+                "\u{1F1FA}", "\u{915}\u{94D}\u{937}", "\u{915}\u{93E}",
                 "\u{600}a", "e\u{301}\u{301}\u{301}\u{301}\u{301}")) {
             rejected(text)
         }
@@ -153,5 +153,80 @@ tests: [
         require(Support.queryCount() == loaded)
         Assertions.signals(Error, () => Unicode.create({ ranges: (property, value) => null })
             .clusters("a", Support.columnWidth))
+    }),
+    Test("all modern Hangul syllable forms preserve exact scalars", () => {
+        instance: Unicode.create(Support.facility)
+        observe: (values) => {
+            text: Support.text(values)
+            result: instance.clusters(text, Support.columnWidth)
+            Assertions.require(result.size() == 1)
+            Assertions.require(result[0].text == text)
+            Assertions.require(Support.same(result[0].scalars, values))
+            Assertions.require(result[0].width == 2)
+        }
+        leading: 4352
+        while(leading <= 4370) {
+            medial: 4449
+            while(medial <= 4469) {
+                observe(Array(leading, medial))
+                trailing: 4520
+                while(trailing <= 4546) {
+                    observe(Array(leading, medial, trailing))
+                    trailing = trailing + 1
+                }
+                medial = medial + 1
+            }
+            leading = leading + 1
+        }
+        for(lv in Array(44032, 49604, 55176)) {
+            for(trailing in Array(4520, 4533, 4546)) { observe(Array(lv, trailing)) }
+        }
+        observe(Array(4352, 4449, 4520))
+        observe(Array(44032, 4520))
+        observe(Array(44033))
+        observe(Array(55203))
+        // Existing single-base combining admission must remain independent.
+        observe(Array(4352, 769))
+        observe(Array(44032, 769))
+    }),
+    Test("nonselected Hangul forms remain rejected", () => {
+        instance: Unicode.create(Support.facility)
+        for(values in Array(
+                Array(4371, 4449), Array(4447, 4449), Array(4352, 4448),
+                Array(4352, 4470), Array(4352, 4449, 4547),
+                Array(4352, 4353, 4449), Array(4352, 4449, 4450),
+                Array(4352, 4449, 4520, 4521), Array(44033, 4520),
+                Array(44032, 4449), Array(4352, 44032),
+                Array(4352, 4449, 769), Array(4352, 4449, 4520, 769),
+                Array(44032, 4520, 769), Array(4352, 4449, 65039),
+                Array(4352, 4449, 4520, 8205), Array(44032, 4520, 65039),
+                Array(4449), Array(4520))) {
+            Assertions.require(Support.same(instance.segment(values), Array(Array(0, values.size()))))
+            error: Assertions.signals(Error, () => instance.clusters(Support.text(values), Support.columnWidth))
+            Assertions.require(error.parent() === Error)
+        }
+    }),
+    Test("modern Hangul admission requires exact native widths", () => {
+        instance: Unicode.create(Support.facility)
+        for(values in Array(Array(4352, 4449), Array(4370, 4469, 4546), Array(55176, 4520))) {
+            text: Support.text(values)
+            Assertions.require(instance.clusters(text, Support.columnWidth)[0].width == 2)
+            index: 0
+            while(index < values.size()) {
+                bad: values[index]
+                widths: Array(-1, 1, 2)
+                if(index == 0) { widths = Array(-1, 0, 1) }
+                for(observed in widths) {
+                    width: (scalar) => {
+                        answer: Support.columnWidth(scalar)
+                        if(scalar == bad) { answer = observed }
+                        answer
+                    }
+                    error: Assertions.signals(Error, () => instance.clusters(text, width))
+                    Assertions.require(error.parent() === Error)
+                }
+                index = index + 1
+            }
+        }
     })
 ]

@@ -97,6 +97,17 @@ combining marks, emoji sequences joined with ZWJ or modifiers, flags and
 similar clusters are rejected with an ordinary `Error`, and the whole call
 then changes nothing. Text is never normalized or replaced.
 
+The bounded modern Hangul forms L+V (`"\u{1100}\u{1161}"`), L+V+T
+(`"\u{1112}\u{1161}\u{11AB}"`) and LV+T (`"\u{D558}\u{11AB}"`) may
+occupy two columns when the backend supports their exact scalar sequences.
+L is U+1100–U+1112, V is U+1161–U+1175, T is U+11A8–U+11C2, and LV is a
+precomposed syllable in U+AC00–U+D7A3 with offset from U+AC00 divisible by 28.
+The first scalar must have native width two and the others width zero, with
+all scalars preserved in one cell occupant. Additional marks are not admitted
+through this extension. The original String remains unchanged; unsupported
+sequences still reject the complete `put` operation. This does not promise
+general Korean-script coverage or identical rendering in every emulator.
+
 ## Reading events
 
 `nextEvent(timeoutMs)` waits synchronously for at most `timeoutMs`

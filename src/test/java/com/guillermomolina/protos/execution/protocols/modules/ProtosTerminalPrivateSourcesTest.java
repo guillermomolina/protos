@@ -115,12 +115,12 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void logicalCells() throws Exception {
-        verify("LogicalCellsTest.protos", 11L);
+        verify("LogicalCellsTest.protos", 14L);
     }
 
     @Test
     void unicodeCells() throws Exception {
-        verify("UnicodeCellsTest.protos", 11L);
+        verify("UnicodeCellsTest.protos", 14L);
     }
 
     @Test
