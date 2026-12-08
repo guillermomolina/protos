@@ -167,6 +167,31 @@ tests: [
         link.children[0].value = "y"
         Assertions.require(b.children[0].children[1].children[0].value == "www.e.org")
         Assertions.require(b.children[0].children[1].hasSlot("extra") === false)
+    }),
+
+    Test("unchanged Strings and deferred references never share mutable results", () => {
+        for(source in ["\u{feff}ordinary  text\t😀", "a&amp;b", "[r] [r]\n\n[r]: /&copy;", "www.e.org"]) {
+            a: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+            b: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions", positions: true)
+            Assertions.require(a !== b)
+            Assertions.require(a.children !== b.children)
+            Assertions.require(a.children[0] !== b.children[0])
+            Assertions.require(a.children[0].children !== b.children[0].children)
+            first: a.children[0].children[0]
+            other: b.children[0].children[0]
+            Assertions.require(first !== other)
+            if(first.kind == "text") { first.value = "changed" } else { first.destination = "changed" }
+            first.extra: true
+            Assertions.require(other.hasSlot("extra") === false)
+            c: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions")
+            if(other.kind == "text") { Assertions.require(c.children[0].children[0].value == other.value) } else {
+                Assertions.require(c.children[0].children[0].destination == other.destination)
+            }
+        }
+        Assertions.require(Markdown.parse("[r]\n\n[r]: /first").children[0].children[0].destination == "/first")
+        Assertions.require(Markdown.parse("[r]\n\n[r]: /second").children[0].children[0].destination == "/second")
+        Assertions.require(Markdown.parse("www.e.org").children[0].children[0].kind == "text")
+        Assertions.require(Markdown.parse("no candidates", profile: "commonmark-0.31.2-gfm-extensions").children[0].children.size() == 1)
     })
 ]
 tests.freeze()

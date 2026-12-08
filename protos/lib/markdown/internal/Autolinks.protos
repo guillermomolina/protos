@@ -36,11 +36,7 @@ xmppPrefix: Encoding.UTF8.encode("xmpp:")
 
 // Every prefix scalar must be an original character, never a transformed one.
 rawPrefix: (s, start, expected) => {
-    if(Source.matchesAscii(s, start, expected) === false) { ^false }
-    i: 0
-    length: expected.size()
-    while(i < length) { if(Source.fresh(s, start + i) === false) { ^false }; i = i + 1 }
-    true
+    Source.matchesAscii(s, start, expected, true)
 }
 
 angleEmailEnd: (s, start) => {
@@ -50,11 +46,13 @@ angleEmailEnd: (s, start) => {
     i = i + 1
     while(true) {
         begin: i
-        if((Characters.alpha(Source.at(s, i)) === false) && (Characters.digit(Source.at(s, i)) === false)) { ^null }
+        c: Source.at(s, i)
+        if((Characters.alpha(c) === false) && (Characters.digit(c) === false)) { ^null }
         i = i + 1
-        while(Characters.alpha(Source.at(s, i)) || Characters.digit(Source.at(s, i)) || (Source.at(s, i) == 45)) { i = i + 1 }
+        c = Source.at(s, i)
+        while(Characters.alpha(c) || Characters.digit(c) || (c == 45)) { i = i + 1; c = Source.at(s, i) }
         if((i - begin > 63) || (Source.at(s, i - 1) == 45)) { ^null }
-        if(Source.at(s, i) != 46) { ^i }
+        if(c != 46) { ^i }
         i = i + 1
     }
 }
@@ -65,15 +63,17 @@ angle: (s, start) => {
     i: begin
     if(Characters.alpha(Source.at(s, i))) {
         i = i + 1
-        while(Characters.alpha(Source.at(s, i)) || Characters.digit(Source.at(s, i)) || (Source.at(s, i) == 43) || (Source.at(s, i) == 45) || (Source.at(s, i) == 46)) { i = i + 1 }
-        if((i - begin >= 2) && (i - begin <= 32) && (Source.at(s, i) == 58)) {
+        c: Source.at(s, i)
+        while((i - begin <= 32) && (Characters.alpha(c) || Characters.digit(c) || (c == 43) || (c == 45) || (c == 46))) { i = i + 1; c = Source.at(s, i) }
+        if((i - begin >= 2) && (i - begin <= 32) && (c == 58)) {
             i = i + 1
-            while((i < Source.size(s)) && (Source.at(s, i) != 62)) {
-                c: Source.at(s, i)
+            c = Source.at(s, i)
+            while((i < Source.size(s)) && (c != 62)) {
                 if((c <= 32) || (c == 127) || (c == 60)) { ^null }
                 i = i + 1
+                c = Source.at(s, i)
             }
-            if(Source.at(s, i) == 62) { ^{ end: i + 1; displayStart: begin; displayEnd: i; destination: Source.value(s, begin, i) } }
+            if(c == 62) { ^{ end: i + 1; displayStart: begin; displayEnd: i; destination: Source.value(s, begin, i) } }
         }
     }
     emailEnd: angleEmailEnd(s, begin)
@@ -216,7 +216,8 @@ extended: (s, start, initial, before, state) => {
         if(xmpp && (Source.at(s, end) == 47)) {
             resource: end + 1
             i: resource
-            while(Characters.alpha(Source.at(s, i)) || Characters.digit(Source.at(s, i)) || (Source.at(s, i) == 64) || (Source.at(s, i) == 46)) { i = i + 1 }
+            c: Source.at(s, i)
+            while(Characters.alpha(c) || Characters.digit(c) || (c == 64) || (c == 46)) { i = i + 1; c = Source.at(s, i) }
             while(Source.at(s, i - 1) == 46) { i = i - 1 }
             if(i > resource) { end = i }
         }
@@ -231,10 +232,12 @@ extended: (s, start, initial, before, state) => {
         end: domainEnd
         length: Source.size(s)
         balance: 0
-        while((end < length) && (Characters.whitespace(Source.at(s, end)) === false) && (Source.at(s, end) != 60)) {
-            if(Source.at(s, end) == 40) { balance = balance + 1 }
-            if(Source.at(s, end) == 41) { balance = balance - 1 }
+        current: Source.at(s, end)
+        while((end < length) && (Characters.whitespace(current) === false) && (current != 60)) {
+            if(current == 40) { balance = balance + 1 }
+            if(current == 41) { balance = balance - 1 }
             end = end + 1
+            current = Source.at(s, end)
         }
         trimming: true
         while((end > domainEnd) && trimming) {
@@ -254,7 +257,6 @@ extended: (s, start, initial, before, state) => {
         ^{ end: end; prefix: prefix }
     }
     if((state.mail === false) || mailLocal(before) || (before == 64)) { ^null }
-    if(mailLocal(initial) === false) { ^null }
     end: mailEnd(s, start, state)
     if(end === null) { ^null }
     { end: end; prefix: "mailto:" }

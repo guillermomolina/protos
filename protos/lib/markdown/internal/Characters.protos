@@ -33,11 +33,10 @@ inRanges: (ranges, c) => {
     while(low < high) {
         middle: (low + high).div(2)
         range: ranges[middle]
-        if(c < range[0]) { high = middle }
-        (c < range[0]).ifFalse(() => {
+        if(c < range[0]) { high = middle } else {
             if(c <= range[1]) { ^true }
             low = middle + 1
-        })
+        }
     }
     false
 }
@@ -70,8 +69,7 @@ mapping: (c) => {
         mid: (low + high).div(2)
         entry: Folding.entries[mid]
         if(c == entry[0]) { ^entry[1] }
-        if(c < entry[0]) { high = mid }
-        (c < entry[0]).ifFalse(() => { low = mid + 1 })
+        if(c < entry[0]) { high = mid } else { low = mid + 1 }
     }
     null
 }

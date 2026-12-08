@@ -72,16 +72,16 @@ finalize: (definitions, names: null) => {
     previous: null
     for(definition in sorted) {
         if((previous === null) || (compare(previous, definition.key) != 0)) {
-            committed: LinkSyntax.commit({ destinationRange: definition.destinationRange; titleRange: definition.titleRange; end: 0 }, names)
-            committed.key: definition.key
-            Builders.push(output, committed)
+            // Winning source ranges survive until their first actual use.
+            definition.committed: null
+            Builders.push(output, definition)
             previous = definition.key
         }
     }
     Builders.finish(output)
 }
 
-lookup: (definitions, label) => {
+lookup: (definitions, label, names: null) => {
     if(definitions.size() == 0) { ^null }
     normalized: key(label)
     low: 0
@@ -89,9 +89,14 @@ lookup: (definitions, label) => {
     while(low < high) {
         mid: (low + high).div(2)
         order: compare(normalized, definitions[mid].key)
-        if(order == 0) { ^definitions[mid] }
-        if(order < 0) { high = mid }
-        (order < 0).ifFalse(() => { low = mid + 1 })
+        if(order == 0) {
+            definition: definitions[mid]
+            if(definition.committed === null) {
+                definition.committed = LinkSyntax.commit({ destinationRange: definition.destinationRange; titleRange: definition.titleRange; end: 0 }, names)
+            }
+            ^definition.committed
+        }
+        if(order < 0) { high = mid } else { low = mid + 1 }
     }
     null
 }
@@ -100,33 +105,31 @@ lookup: (definitions, label) => {
 // Failure never moves the caller's cursor.
 prefix: (s, start, scan) => {
     i: start
-    while((i - start < 4) && (Source.at(s, i) == 32)) { i = i + 1 }
+    i = Source.runEnd(s, i, start + 4, 32)
     if(i - start > 3) { ^null }
     label: LinkSyntax.label(s, i)
     if(label === null) { ^null }
     if(Source.at(s, label.end) != 58) { ^null }
     i = label.end + 1
     breaks: 0
-    while(
-        (Source.at(s, i) == 32) ||
-        (Source.at(s, i) == 9) ||
-        (Source.at(s, i) == 10)
-    ) {
-        if(Source.at(s, i) == 10) { breaks = breaks + 1 }
+    c: Source.at(s, i)
+    while((c == 32) || (c == 9) || (c == 10)) {
+        if(c == 10) { breaks = breaks + 1 }
         if(breaks > 1) { ^null }
         i = i + 1
+        c = Source.at(s, i)
     }
     destination: LinkSyntax.destination(s, i, scan)
     if((destination === null) || (destination.end == i)) { ^null }
     after: destination.end
-    while((Source.at(s, after) == 32) || (Source.at(s, after) == 9)) { after = after + 1 }
+    after = Source.horizontalEnd(s, after, Source.size(s))
     lineEnd: after
     if(Source.at(s, lineEnd) == 10) { lineEnd = lineEnd + 1 }
     canEnd: (after == Source.size(s)) || (Source.at(s, after) == 10)
     titleStart: after
     if(Source.at(s, titleStart) == 10) {
         titleStart = titleStart + 1
-        while((Source.at(s, titleStart) == 32) || (Source.at(s, titleStart) == 9)) { titleStart = titleStart + 1 }
+        titleStart = Source.horizontalEnd(s, titleStart, Source.size(s))
     }
     caption: null
     end: lineEnd
@@ -134,7 +137,7 @@ prefix: (s, start, scan) => {
         candidate: LinkSyntax.title(s, titleStart, scan)
         if(candidate !== null) {
             trailing: candidate.end
-            while((Source.at(s, trailing) == 32) || (Source.at(s, trailing) == 9)) { trailing = trailing + 1 }
+            trailing = Source.horizontalEnd(s, trailing, Source.size(s))
             if((trailing == Source.size(s)) || (Source.at(s, trailing) == 10)) {
                 caption = candidate.subject
                 end = trailing
@@ -151,7 +154,7 @@ prefix: (s, start, scan) => {
 // otherwise the paragraph range is returned unchanged without scan state.
 possible: (s) => {
     i: 0
-    while((i < 4) && (Source.at(s, i) == 32)) { i = i + 1 }
+    i = Source.runEnd(s, i, 4, 32)
     (i <= 3) && (Source.at(s, i) == 91)
 }
 

@@ -39,8 +39,7 @@ label: (s, start) => {
         }
         if(c == 91) { ^null }
         if(c == 10) {
-            j: i + 1
-            while((Source.at(s, j) == 32) || (Source.at(s, j) == 9)) { j = j + 1 }
+            j: Source.horizontalEnd(s, i + 1, length)
             if(Source.at(s, j) == 10) { ^null }
         }
         if((c == 92) && Characters.escapable(Source.at(s, i + 1))) { i = i + 1; count = count + 1 }
@@ -58,7 +57,7 @@ state: () => { { bare: null; angles: null; titleFailures: null } }
 
 // Integer endpoints are shared by speculative candidates. Parentheses are
 // matched without recursion; no candidate decodes a destination before commit.
-indexDestinations: (s, state) => {
+indexBare: (s, state) => {
     end: Source.size(s)
     // pairs[i] is the matching closer of an opening parenthesis, or -1.
     pairs: Builders.sized(end + 2, -1)
@@ -81,24 +80,66 @@ indexDestinations: (s, state) => {
         })
     }
     bare: Builders.sized(end + 2, end)
-    angle: Builders.sized(end + 2, end)
     i = end - 1
     while(i >= 0) {
         c: Source.at(s, i)
         escaped: (c == 92) && Characters.escapable(Source.at(s, i + 1))
         bare[i] = bare[i + 1]
-        angle[i] = angle[i + 1]
         if((c <= 32) || (c == 127) || (c == 41)) { bare[i] = i }
         if(c == 40) {
             bare[i] = -1
             if(pairs[i] >= 0) { bare[i] = bare[pairs[i] + 1] }
         }
-        if((c == 10) || (c == 13) || (c == 60) || (c == 62)) { angle[i] = i }
-        if(escaped) { bare[i] = bare[i + 2]; angle[i] = angle[i + 2] }
+        if(escaped) { bare[i] = bare[i + 2] }
         i = i - 1
     }
     state.bare = bare
+}
+
+indexAngles: (s, state) => {
+    end: Source.size(s)
+    angle: Builders.sized(end + 2, end)
+    i: end - 1
+    while(i >= 0) {
+        c: Source.at(s, i)
+        angle[i] = angle[i + 1]
+        if((c == 10) || (c == 13) || (c == 60) || (c == 62)) { angle[i] = i }
+        if((c == 92) && Characters.escapable(Source.at(s, i + 1))) { angle[i] = angle[i + 2] }
+        i = i - 1
+    }
     state.angles = angle
+}
+
+// A bounded prefix of the same destination grammar avoids a whole-subject
+// index for short destinations. null means budget exhausted, not rejection;
+// a complete record may hold a null result for a definite grammar failure.
+localDestination: (s, start, angle) => {
+    begin: start
+    if(angle) { begin = begin + 1 }
+    i: begin
+    length: Source.size(s)
+    depth: 0
+    while((i < length) && (i - begin < 128)) {
+        c: Source.at(s, i)
+        if(angle) {
+            if(c == 62) { ^{ result: { subject: Source.slice(s, begin, i); end: i + 1 } } }
+            if((c == 60) || (c == 10) || (c == 13)) { ^{ result: null } }
+        } else {
+            if((c <= 32) || (c == 127) || ((c == 41) && (depth == 0))) {
+                if(depth > 0) { ^{ result: null } }
+                ^{ result: { subject: Source.slice(s, begin, i); end: i } }
+            }
+            if(c == 40) { depth = depth + 1 }
+            if(c == 41) { depth = depth - 1 }
+        }
+        if((c == 92) && Characters.escapable(Source.at(s, i + 1))) { i = i + 1 }
+        i = i + 1
+    }
+    if(i >= length) {
+        if(angle || (depth > 0)) { ^{ result: null } }
+        ^{ result: { subject: Source.slice(s, begin, i); end: i } }
+    }
+    null
 }
 
 destination: (s, start, scan) => {
@@ -107,8 +148,15 @@ destination: (s, start, scan) => {
     first: Source.at(s, start)
     // An empty bare destination ends at its own terminator without an index.
     if((first <= 32) || (first == 127) || (first == 41)) { ^{ subject: Source.slice(s, start, start); end: start } }
-    if(scan.bare === null) { indexDestinations(s, scan) }
-    if(first == 60) {
+    angle: first == 60
+    indexed: scan.bare !== null
+    if(angle) { indexed = scan.angles !== null }
+    if(indexed === false) {
+        local: localDestination(s, start, angle)
+        if(local !== null) { ^local.result }
+        if(angle) { indexAngles(s, scan) } else { indexBare(s, scan) }
+    }
+    if(angle) {
         end: scan.angles[start + 1]
         if(Source.at(s, end) != 62) { ^null }
         ^{ subject: Source.slice(s, start + 1, end); end: end + 1 }
@@ -140,8 +188,7 @@ title: (s, start, scan) => {
         if(c == closer) { ^{ subject: Source.slice(s, start + 1, i); end: i + 1 } }
         if((opener == 40) && (c == 40)) { ^fail(i) }
         if(c == 10) {
-            j: i + 1
-            while((Source.at(s, j) == 32) || (Source.at(s, j) == 9)) { j = j + 1 }
+            j: Source.horizontalEnd(s, i + 1, length)
             if(Source.at(s, j) == 10) { ^fail(i) }
         }
         if((c == 92) && Characters.escapable(Source.at(s, i + 1))) { i = i + 1 }

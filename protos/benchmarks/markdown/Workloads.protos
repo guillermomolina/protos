@@ -66,6 +66,22 @@ make: (family, size) => {
     if(family == "mixed-domain-candidates") { ^Fixtures.repeat("x@y.z www.q_r.s a@b..c_www.e.org ", size) }
     if(family == "large-marker-free-groups") { ^Fixtures.repeat("ordinary words without any markers ", size) }
     if(family == "repeated-references") { ^"[r]: /u\n\n".concat(Fixtures.repeat("[x][r] [r][] [r] ", size)) }
+    if(family == "ordinary-horizontal-prose") { ^Fixtures.repeat("ordinary  prose\twith interior whitespace ", size).concat("end") }
+    if(family == "contiguous-lf-paragraphs") { ^Fixtures.repeat("ordinary  words\tand text\n", size) }
+    if(family == "composite-crlf-paragraphs") { ^Fixtures.repeat("ordinary  words\tand text\r\n", size) }
+    if(family == "nested-composite-paragraphs") { ^Fixtures.repeat("> - ordinary  text\n>   continuation\ttext\n\n", size) }
+    if(family == "sparse-short-links") { ^Fixtures.repeat(Fixtures.repeat("ordinary words ", 40).concat("[x](u) "), size) }
+    if(family == "unused-reference-definitions") {
+        output: Builders.text()
+        i: 0
+        while(i < size) {
+            Builders.append(output, "[r".concat(JSON.encode(JSON.number(i, 0)), "]: /&amp; \"unused\"\n"))
+            i = i + 1
+        }
+        ^Builders.string(output)
+    }
+    if(family == "single-line-code-spans") { ^Fixtures.repeat("`short code` ", size) }
+    if(family == "late-entity-transformation") { ^"[x](<".concat(Fixtures.repeat("invalid&bogus;\\q", size), "&amp;>)") }
     Error().signal()
 }
 

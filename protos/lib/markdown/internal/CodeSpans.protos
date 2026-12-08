@@ -23,7 +23,7 @@ index: (s) => {
     i: Source.find(s, 0, length, 96)
     while(i >= 0) {
         start: i
-        while(Source.at(s, i) == 96) { i = i + 1 }
+        i = Source.runEnd(s, i, length, 96)
         width: i - start
         if(grouped.containsKey(width) === false) { grouped[width] = Builders.array() }
         Builders.push(grouped[width], start)
@@ -41,8 +41,7 @@ space: (c) => { (c == 32) || (c == 10) || (c == 13) }
 // Only a whole physical run of exactly that width closes. Without a closer
 // the value is null and end is the end of the opening run.
 recognize: (s, start, runs) => {
-    begin: start
-    while(Source.at(s, begin) == 96) { begin = begin + 1 }
+    begin: Source.runEnd(s, start, Source.size(s), 96)
     width: begin - start
     none: { value: null; end: begin }
     if(runs.positions.containsKey(width) === false) { ^none }
@@ -51,8 +50,7 @@ recognize: (s, start, runs) => {
     high: candidates.size()
     while(low < high) {
         mid: (low + high).div(2)
-        if(candidates[mid] < begin) { low = mid + 1 }
-        (candidates[mid] < begin).ifFalse(() => { high = mid })
+        if(candidates[mid] < begin) { low = mid + 1 } else { high = mid }
     }
     if(low == candidates.size()) { ^none }
     end: candidates[low]
@@ -66,17 +64,15 @@ recognize: (s, start, runs) => {
         }
         if(allSpaces === false) { begin = begin + 1; finish = finish - 1 }
     }
+    i: Source.findEither(s, begin, finish, 10, 13)
+    if(i < 0) { ^{ value: Source.value(s, begin, finish); end: end + width } }
     output: Builders.text()
     copied: begin
-    i: begin
-    while(i < finish) {
-        c: Source.at(s, i)
-        if((c == 10) || (c == 13)) {
-            Source.appendRange(output, s, copied, i)
-            Builders.scalar(output, 32)
-            copied = i + 1
-        }
-        i = i + 1
+    while(i >= 0) {
+        Source.appendRange(output, s, copied, i)
+        Builders.scalar(output, 32)
+        copied = i + 1
+        i = Source.findEither(s, copied, finish, 10, 13)
     }
     Source.appendRange(output, s, copied, finish)
     { value: Builders.string(output); end: end + width }

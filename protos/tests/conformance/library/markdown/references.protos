@@ -170,6 +170,40 @@ tests: [
         Assertions.require(root.children.size() == 2)
         Assertions.require(root.children[0].children[0].value == "x [r]: /u")
         Assertions.require(root.children[1].children[0].destination == "/v")
+    }),
+
+    Test("unused definitions do not affect forward committed winners", () => {
+        unused: Fixtures.repeat("[unused]: /&amp; \"unused\"\n", 200)
+        source: "[r] [R][] [x][r]\n\n".concat(unused, "[r]: /&copy; \"\"\n[R]: /ignored \"later\"")
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 5)
+        for(i in [0, 2, 4]) {
+            Assertions.require(nodes[i].kind == "link")
+            Assertions.require(nodes[i].destination == "/©")
+            Assertions.require(nodes[i].title == "")
+        }
+        Assertions.require(nodes[0] !== nodes[2])
+    }),
+    Test("committed definitions resolve in nested containers with Unicode labels", () => {
+        source: "> [STRASSE]\n\n- [\u{feff}😀]\n\n[Straße]: /a\n[\u{feff}😀]: /b \"\""
+        root: Markdown.parse(source)
+        first: root.children[0].children[0].children[0]
+        second: root.children[1].children[0].children[0].children[0]
+        Assertions.require(first.kind == "link")
+        Assertions.require(first.destination == "/a")
+        Assertions.require(first.title === null)
+        Assertions.require(second.kind == "link")
+        Assertions.require(second.destination == "/b")
+        Assertions.require(second.title == "")
+    }),
+    Test("large committed reference destinations count once per use in public tree", () => {
+        destination: Fixtures.repeat("u", 600)
+        source: "[r] [r] [r]\n\n[r]: ".concat(destination)
+        root: Markdown.parse(source)
+        nodes: root.children[0].children
+        Assertions.require(nodes.size() == 5)
+        for(i in [0, 2, 4]) { Assertions.require(nodes[i].destination == destination) }
+        Assertions.require(Fixtures.measure(root, source).text == 1805)
     })
 ]
 tests.freeze()

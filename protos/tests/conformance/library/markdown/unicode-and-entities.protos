@@ -137,6 +137,31 @@ tests: [
         nodes: Markdown.parse("[ä]\n\n[a]: /u").children[0].children
         Assertions.require(nodes.size() == 1)
         Assertions.require(nodes[0].value == "[ä]")
+    }),
+
+    Test("late successful decoding preserves unchanged and invalid prefixes", () => {
+        prefix: Fixtures.repeat("😀\u{feff} &bogus; \\q ", 80)
+        for(tail in ["end", "&copy;", "&NotEqualTilde;"]) {
+            source: prefix.concat(tail)
+            node: Markdown.parse(source).children[0].children[0]
+            expected: tail
+            if(tail == "&copy;") { expected = "©" }
+            if(tail == "&NotEqualTilde;") { expected = "≂\u{338}" }
+            Assertions.require(node.kind == "text")
+            Assertions.require(node.value == prefix.concat(expected))
+            link: Markdown.parse("[x](<".concat(source, ">)")).children[0].children[0]
+            Assertions.require(link.kind == "link")
+            Assertions.require(link.destination == prefix.concat(expected))
+        }
+        null
+    }),
+    Test("adjacent valid invalid numeric and named replacements decode once", () => {
+        source: "\u{feff}&amp;&bad;&#0;&#xD7FF;&#xD800;&#xE000;&#x10FFFF;&#x110000;&NotEqualTilde;\u{0}\u{feff}😀"
+        expected: "\u{feff}&&bad;�\u{d7ff}�\u{e000}\u{10ffff}�≂\u{338}�\u{feff}😀"
+        nodes: Markdown.parse(source).children[0].children
+        Assertions.require(nodes.size() == 1)
+        Assertions.require(nodes[0].value == expected)
+        Assertions.require(Markdown.parse("[x](<".concat(source, ">)")).children[0].children[0].destination == expected)
     })
 ]
 tests.freeze()

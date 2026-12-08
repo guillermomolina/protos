@@ -293,6 +293,76 @@ tests: [
         Assertions.require(root.children[0].children.size() == 3)
         Assertions.require(root.children[1].kind == "table")
         Assertions.require(root.children[1].children.size() == 2)
+    }),
+
+    Test("empty ATX headings never consume their opening markers as closing hashes", () => {
+        for(prefix in ["", " ", "  ", "   "]) {
+            for(width in [1, 2, 3, 4, 5, 6]) {
+                marks: Fixtures.repeat("#", width)
+                for(suffix in ["", " ", "   ", " ###", " ###  "]) {
+                    source: prefix.concat(marks, suffix)
+                    root: Markdown.parse(source)
+                    Assertions.require(root.children.size() == 1)
+                    heading: root.children[0]
+                    Assertions.require(heading.kind == "heading")
+                    Assertions.require(heading.level == width)
+                    Assertions.require(heading.children.size() == 0)
+                }
+            }
+        }
+        null
+    }),
+
+    Test("lazy frame collections preserve empty leaves and container transitions", () => {
+        root: Markdown.parse(Fixtures.repeat("#\n\n***\n\np\n\n", 70))
+        Assertions.require(root.children.size() == 210)
+        for(i in [0, 63, 64, 69]) {
+            Assertions.require(root.children[i * 3].kind == "heading")
+            Assertions.require(root.children[i * 3].children.size() == 0)
+            Assertions.require(root.children[i * 3 + 1].kind == "thematicBreak")
+            Assertions.require(root.children[i * 3 + 2].children[0].value == "p")
+        }
+        heading: Markdown.parse("a\nb\n===").children[0]
+        Assertions.require(heading.kind == "heading")
+        Assertions.require(heading.children.size() == 3)
+        Assertions.require(heading.children[0].value == "a")
+        Assertions.require(heading.children[2].value == "b")
+        table: Markdown.parse("a|b\n-|-", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(table.kind == "table")
+        Assertions.require(table.children[0].children.size() == 2)
+    }),
+    Test("definition-only children stay structural but disappear from results", () => {
+        root: Markdown.parse("> [r]: /u\n\n- [s]: /v\n\n[r] [s]")
+        Assertions.require(root.children.size() == 3)
+        Assertions.require(root.children[0].kind == "blockquote")
+        Assertions.require(root.children[0].children.size() == 0)
+        Assertions.require(root.children[1].children[0].children.size() == 0)
+        Assertions.require(root.children[2].children.size() == 3)
+        Assertions.require(root.children[2].children[0].destination == "/u")
+        Assertions.require(root.children[2].children[2].destination == "/v")
+    }),
+    Test("retained indented code lines exclude only trailing blank content", () => {
+        content: Fixtures.repeat("    x\n", 100)
+        source: content.concat("    \n\t\n\n")
+        block: Markdown.parse(source).children[0]
+        Assertions.require(block.kind == "codeBlock")
+        Assertions.require(block.info === null)
+        Assertions.require(block.value == Fixtures.repeat("x\n", 100))
+        fenced: Markdown.parse("~~~\nx\n\n\n~~~").children[0]
+        Assertions.require(fenced.value == "x\n\n\n")
+        html: Markdown.parse("<div>\r\nx\ry\n</div>").children[0]
+        Assertions.require(html.kind == "htmlBlock")
+        Assertions.require(html.value == "<div>\nx\ny\n</div>")
+    }),
+    Test("nested list tightness and lazy continuation retain frame structure", () => {
+        tight: Markdown.parse("- a\n  - b\n    c\n- d").children[0]
+        Assertions.require(tight.tight)
+        Assertions.require(tight.children.size() == 2)
+        nested: tight.children[0].children[1]
+        Assertions.require(nested.kind == "list")
+        Assertions.require(nested.children[0].children[0].children.size() == 3)
+        loose: Markdown.parse("- a\n\n  - b\n\n- c").children[0]
+        Assertions.require(loose.tight === false)
     })
 ]
 tests.freeze()

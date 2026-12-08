@@ -37,33 +37,31 @@ blank: sized(capacity)
 blank.freeze()
 
 // size and last are read by other modules. The first value lives in a slot
-// until a second one arrives; the first chunk is a direct reference and only
+// until a third one arrives; the first chunk is a direct reference and only
 // later chunks are keyed by their ordinal in a lazily created Map.
 array: () => { { size: 0; last: null; first: null; head: null; chunks: null; active: null; cursor: 0 } }
 
 push: (builder, value) => {
     count: builder.size
-    if(count == 0) {
-        builder.first = value
-    } else {
-        if(count == 1) {
+    if(count == 0) { builder.first = value }
+    if(count == 2) {
+        chunk: Array(...blank)
+        chunk[0] = builder.first
+        chunk[1] = builder.last
+        builder.head = chunk
+        builder.active = chunk
+        builder.cursor = 2
+    }
+    if(count >= 2) {
+        if(builder.cursor == capacity) {
             chunk: Array(...blank)
-            chunk[0] = builder.first
-            chunk[1] = value
-            builder.head = chunk
+            if(builder.chunks === null) { builder.chunks = Map() }
+            builder.chunks[count.div(capacity)] = chunk
             builder.active = chunk
-            builder.cursor = 2
-        } else {
-            if(builder.cursor == capacity) {
-                chunk: Array(...blank)
-                if(builder.chunks === null) { builder.chunks = Map() }
-                builder.chunks[count.div(capacity)] = chunk
-                builder.active = chunk
-                builder.cursor = 0
-            }
-            builder.active[builder.cursor] = value
-            builder.cursor = builder.cursor + 1
+            builder.cursor = 0
         }
+        builder.active[builder.cursor] = value
+        builder.cursor = builder.cursor + 1
     }
     builder.size = count + 1
     builder.last = value
@@ -75,6 +73,7 @@ finish: (builder) => {
     count: builder.size
     if(count == 0) { ^[] }
     if(count == 1) { ^[builder.first] }
+    if(count == 2) { ^[builder.first, builder.last] }
     result: sized(count, builder.first)
     chunk: builder.head
     ordinal: 0

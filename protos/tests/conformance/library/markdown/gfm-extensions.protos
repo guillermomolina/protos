@@ -461,6 +461,72 @@ tests: [
         Assertions.require(nodes[1].destination == "http://www.e.org")
         Assertions.require(nodes[2].value == " & ")
         Assertions.require(nodes[3].destination == "mailto:a@e.org")
+    }),
+
+    Test("ordinary admission preserves marker-free false and mixed groups", () => {
+        prose: Fixtures.repeat("plain  words\twithout syntax ", 100)
+        for(source in [prose.concat("end"), prose.concat("@ www.x http:/ a@b end")]) {
+            nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].value == source)
+        }
+        nodes: Markdown.parse(prose.concat("www.e.org &amp; a@e.org"), profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 4)
+        Assertions.require(nodes[0].value == prose)
+        Assertions.require(nodes[1].destination == "http://www.e.org")
+        Assertions.require(nodes[2].value == " & ")
+        Assertions.require(nodes[3].destination == "mailto:a@e.org")
+    }),
+    Test("admitted links survive delimiters image descriptions and transformed context", () => {
+        for(source in ["*www.e.org*", "~~www.e.org~~"]) {
+            node: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0]
+            Assertions.require(node.children.size() == 1)
+            Assertions.require(node.children[0].kind == "link")
+            Assertions.require(node.children[0].destination == "http://www.e.org")
+        }
+        image: Markdown.parse("![www.e.org](/i)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0]
+        Assertions.require(image.kind == "image")
+        Assertions.require(image.children.size() == 1)
+        Assertions.require(image.children[0].kind == "text")
+        Assertions.require(image.children[0].value == "www.e.org")
+
+        image = Markdown.parse("![a www.e.org](/i)", profile: "commonmark-0.31.2-gfm-extensions").children[0].children[0]
+        Assertions.require(image.kind == "image")
+        Assertions.require(image.children.size() == 2)
+        Assertions.require(image.children[0].kind == "text")
+        Assertions.require(image.children[0].value == "a ")
+        Assertions.require(image.children[1].kind == "link")
+        Assertions.require(image.children[1].destination == "http://www.e.org")
+        for(source in ["&#119;ww.e.org", "w&#119;w.e.org", "www&#46;e.org", "a&#64;e.org"]) {
+            nodes: Markdown.parse(source, profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+            Assertions.require(nodes.size() == 1)
+            Assertions.require(nodes[0].kind == "text")
+        }
+        nodes: Markdown.parse("*www.e.org", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(nodes.size() == 2)
+        Assertions.require(nodes[0].value == "*")
+        Assertions.require(nodes[1].kind == "link")
+        excluded: Markdown.parse("[www.e.org](/u) `www.e.org`", profile: "commonmark-0.31.2-gfm-extensions").children[0].children
+        Assertions.require(excluded.size() == 3)
+        Assertions.require(excluded[0].children[0].kind == "text")
+        Assertions.require(excluded[2].kind == "codeSpan")
+    }),
+    Test("sequential alignment grammar rejects malformed cells at every position", () => {
+        for(row in ["x|-|-", "-|x|-", "-|-|x", ":|-|-", "-||-", "-|-|-:"] ) {
+            root: Markdown.parse("a|b|c\n".concat(row), profile: "commonmark-0.31.2-gfm-extensions")
+            if(row == "-|-|-:") {
+                Assertions.require(root.children[0].kind == "table")
+                Assertions.require(root.children[0].alignments[2] == "right")
+            } else { Assertions.require(root.children[0].kind == "paragraph") }
+        }
+        table: Markdown.parse("|a|b|c|\n| \t:- \t| -: | :-: |\n|x|\n|a\\|b|c|d|extra|", profile: "commonmark-0.31.2-gfm-extensions").children[0]
+        Assertions.require(table.kind == "table")
+        Assertions.require(table.alignments[0] == "left")
+        Assertions.require(table.alignments[1] == "right")
+        Assertions.require(table.alignments[2] == "center")
+        Assertions.require(table.children[1].children[2].children.size() == 0)
+        Assertions.require(table.children[2].children.size() == 3)
+        Assertions.require(table.children[2].children[0].children[0].value == "a|b")
     })
 ]
 tests.freeze()

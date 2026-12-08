@@ -82,7 +82,8 @@ recognize: (s, start, names: null) => {
         i = i + 1
         base: 10
         maximum: 7
-        if((Source.at(s, i) == 120) || (Source.at(s, i) == 88)) { base = 16; maximum = 6; i = i + 1 }
+        initial: Source.at(s, i)
+        if((initial == 120) || (initial == 88)) { base = 16; maximum = 6; i = i + 1 }
         digits: 0
         value: 0
         scanning: true
@@ -99,10 +100,12 @@ recognize: (s, start, names: null) => {
         if((value == 0) || ((value >= 55296) && (value <= 57343)) || (value > 1114111)) { value = 65533 }
         ^{ end: i + 1; value: Characters.string(value) }
     }
-    while(Characters.alpha(Source.at(s, i)) || Characters.digit(Source.at(s, i))) {
+    c: Source.at(s, i)
+    while(Characters.alpha(c) || Characters.digit(c)) {
         i = i + 1
         // HTML5's longest semicolon-terminated name has 31 characters.
         if(i - start > 32) { ^null }
+        c = Source.at(s, i)
     }
     if(Source.at(s, i) != 59) { ^null }
     result: named(s, start + 1, i, names)
@@ -114,43 +117,32 @@ recognize: (s, start, names: null) => {
 // recognition. A range without either is returned as its plain value.
 decode: (s, names: null) => {
     length: Source.size(s)
-    slash: Source.find(s, 0, length, 92)
-    amp: Source.find(s, 0, length, 38)
-    if((slash < 0) && (amp < 0)) { ^Source.value(s, 0, length) }
-    output: Builders.text()
+    output: null
     copied: 0
     i: 0
-    scanning: true
-    while(scanning) {
-        if((slash >= 0) && (slash < i)) { slash = Source.find(s, i, length, 92) }
-        if((amp >= 0) && (amp < i)) { amp = Source.find(s, i, length, 38) }
-        p: slash
-        if((p < 0) || ((amp >= 0) && (amp < p))) { p = amp }
-        if(p < 0) { scanning = false }
-        if(p >= 0) {
-            if(p == slash) {
+    while(i < length) {
+        p: Source.findEither(s, i, length, 92, 38)
+        if(p < 0) { i = length } else {
+            replacement: null
+            scalar: -1
+            end: p + 1
+            if(Source.at(s, p) == 92) {
                 after: Source.at(s, p + 1)
-                if(Characters.escapable(after)) {
-                    Source.appendRange(output, s, copied, p)
-                    Builders.scalar(output, after)
-                    i = p + 2
-                    copied = i
-                } else {
-                    i = p + 1
-                }
+                if(Characters.escapable(after)) { scalar = after; end = p + 2 }
             } else {
                 entity: recognize(s, p, names)
-                if(entity !== null) {
-                    Source.appendRange(output, s, copied, p)
-                    Builders.append(output, entity.value)
-                    i = entity.end
-                    copied = i
-                } else {
-                    i = p + 1
-                }
+                if(entity !== null) { replacement = entity.value; end = entity.end }
             }
+            if((scalar >= 0) || (replacement !== null)) {
+                if(output === null) { output = Builders.text() }
+                Source.appendRange(output, s, copied, p)
+                if(scalar >= 0) { Builders.scalar(output, scalar) } else { Builders.append(output, replacement) }
+                copied = end
+            }
+            i = end
         }
     }
+    if(output === null) { ^Source.value(s, 0, length) }
     Source.appendRange(output, s, copied, length)
     Builders.string(output)
 }
