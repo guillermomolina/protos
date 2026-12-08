@@ -1,0 +1,486 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Production parser and resource lifecycle exercised through scripted native observations.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Arrays: import("std:collections/array")
+Support: import("./Support.protos")
+Mouse: import("terminal-test:Mouse.protos")
+Unicode: import("terminal-test:Unicode.protos")
+Resources: import("terminal-test:Resources.protos")
+require: (condition) => Assertions.require(condition)
+
+payload: (text) => Arrays.map(Unicode.scalars(text), (scalar) => Array(0, scalar))
+report: (text) => Arrays.concat(Array(Array(256, 1024)), payload(text))
+feed: (parser, text, rows: 300, columns: 400) => {
+    result: null
+    for(scalar in Unicode.scalars(text)) {
+        event: parser.accept(scalar, rows, columns)
+        if(event !== null) { result = event }
+    }
+    result
+}
+parse: (text, rows: 300, columns: 400) => {
+    parser: Mouse.create()
+    parser.begin()
+    feed(parser, text, rows, columns)
+}
+opened: (inputs) => {
+    double: Support.abi()
+    mouse: Support.mouseAbi(double)
+    (screen, ignored, counts): Support.open(double, mouse)
+    double.state.inputs = inputs
+    Support.reset(double)
+    Array(screen, double, mouse, counts)
+}
+mouseEvent: (event, action, button, row: 1, column: 2,
+        shift: false, alt: false, ctrl: false) => {
+    require(event !== null)
+    require((event.kind == "mouse") && (event.action == action))
+    require(event.button === button)
+    require((event.row == row) && (event.column == column))
+    require(Integer.recognizes(event.row) && Integer.recognizes(event.column))
+    require((event.shift === shift) && (event.alt === alt) && (event.ctrl === ctrl))
+    require(event.slotNames().size() == 8)
+    Assertions.signals(Error, () => { event.extra: true })
+}
+unsupported: (double, mouse, owner) => {
+    error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+        Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+    require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+    require(error.operation == "openControlling")
+    error
+}
+
+tests: [
+    Test("ordinary button presses and releases are independent reports", () => {
+        for(entry in Array(Array("0", "left"), Array("1", "middle"), Array("2", "right"))) {
+            mouseEvent(parse(entry[0] + ";3;2M"), "press", entry[1])
+            mouseEvent(parse(entry[0] + ";3;2m"), "release", entry[1])
+        }
+        mouseEvent(parse("3;3;2m"), "release", null)
+    }),
+    Test("vertical wheel directions carry no button", () => {
+        mouseEvent(parse("64;3;2M"), "scrollUp", null)
+        mouseEvent(parse("65;3;2M"), "scrollDown", null)
+    }),
+    Test("per report modifiers include independent flags and wheel flags", () => {
+        for(entry in Array(Array("4", true, false, false), Array("8", false, true, false),
+                Array("16", false, false, true), Array("28", true, true, true))) {
+            mouseEvent(parse(entry[0] + ";3;2M"), "press", "left", 1, 2,
+                entry[1], entry[2], entry[3])
+        }
+        mouseEvent(parse("92;3;2M"), "scrollUp", null, 1, 2, true, true, true)
+        mouseEvent(parse("93;3;2M"), "scrollDown", null, 1, 2, true, true, true)
+    }),
+    Test("events are fresh frozen exact ordinary data", () => {
+        first: parse("0;3;2M")
+        second: parse("0;3;2M")
+        mouseEvent(first, "press", "left")
+        mouseEvent(second, "press", "left")
+        require(first !== second)
+        require(first.parent() === Object)
+        require(String.recognizes(first.kind) && String.recognizes(first.action))
+        require(String.recognizes(first.button))
+        Assertions.signals(Error, () => { first.row = 2 })
+    }),
+    Test("first last and large cell coordinates retain exact values", () => {
+        mouseEvent(parse("0;1;1M"), "press", "left", 0, 0)
+        mouseEvent(parse("0;400;300M"), "press", "left", 299, 399)
+    }),
+    Test("large logical Screen coordinates are not restricted to legacy byte ranges", () => {
+        for(size in Array(Array(1, 400, "0;400;1M"), Array(300, 1, "0;1;300M"))) {
+            double: Support.abi()
+            double.state.rows = size[0]
+            double.state.columns = size[1]
+            mouse: Support.mouseAbi(double)
+            (screen, ignored, counts): Support.open(double, mouse)
+            double.state.inputs = report(size[2])
+            mouseEvent(screen.nextEvent(0), "press", "left", size[0] - 1, size[1] - 1)
+            require(screen.close().state == "resolved")
+        }
+    }),
+    Test("coordinates must be positive and within logical geometry", () => {
+        for(text in Array("0;0;2M", "0;3;0M", "0;401;2M", "0;3;301M")) {
+            require(parse(text) === null)
+        }
+    }),
+    Test("missing empty excess and nondecimal fields are rejected", () => {
+        for(text in Array(";3;2M", "0;;2M", "0;3;M", "0M", "0;3M", "0;3;2;1M",
+                "-1;3;2M", "0;-3;2M", "0;3;-2M", "0:3;2M", "0;3;2.0M")) {
+            require(parse(text) === null)
+        }
+    }),
+    Test("unsupported final terminates the payload without an event", () => {
+        parser: Mouse.create()
+        parser.begin()
+        require(feed(parser, "0;3;2Z") === null)
+        require(!parser.active())
+    }),
+    Test("bounded decimal accumulation rejects overflow and excessive digits", () => {
+        for(text in Array("2147483648;3;2M", "0;2147483648;2M", "0;3;2147483648M",
+                "00000000000;3;2M")) { require(parse(text) === null) }
+        parser: Mouse.create()
+        parser.begin()
+        index: 0
+        while(index < 10000) {
+            require(parser.accept(57, 300, 400) === null)
+            index = index + 1
+        }
+        require(feed(parser, ";3;2M") === null)
+        require(!parser.active())
+    }),
+    Test("unsupported mouse combinations never become elementary events", () => {
+        for(text in Array("32;3;2M", "35;3;2M", "66;3;2M", "67;3;2M",
+                "128;3;2M", "64;3;2m", "65;3;2m", "3;3;2M", "96;3;2M")) {
+            require(parse(text) === null)
+        }
+    }),
+    Test("parser instances and explicit resets have independent state", () => {
+        first: Mouse.create()
+        second: Mouse.create()
+        first.begin()
+        feed(first, "0;3;")
+        require(!second.active())
+        second.begin()
+        mouseEvent(feed(second, "1;3;2m"), "release", "middle")
+        mouseEvent(feed(first, "2M"), "press", "left")
+        first.begin()
+        feed(first, "0;3;")
+        first.reset()
+        require(!first.active())
+        require(feed(first, "2M") === null)
+    }),
+    Test("complete reports share the ordinary input event return path", () => {
+        (screen, double, mouse, counts): opened(report("0;3;2M"))
+        mouseEvent(screen.nextEvent(0), "press", "left")
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "poll").size() == 0)
+        require(double.state.localeDepth == 0)
+    }),
+    Test("every payload split survives zero and positive timeout calls", () => {
+        text: "28;3;2M"
+        scalars: payload(text)
+        split: 0
+        while(split < scalars.size()) {
+            for(timeout in Array(0, 100)) {
+                prefix: Array(Array(256, 1024))
+                suffix: Array()
+                index: 0
+                while(index < scalars.size()) {
+                    if(index < split) { prefix = Arrays.append(prefix, scalars[index]) } else { suffix = Arrays.append(suffix, scalars[index]) }
+                    index = index + 1
+                }
+                (screen, double, mouse, counts): opened(prefix)
+                require(screen.nextEvent(timeout) === null)
+                require(double.state.now == timeout)
+                double.state.inputs = suffix
+                double.state.inputIndex = 0
+                mouseEvent(screen.nextEvent(0), "press", "left", 1, 2, true, true, true)
+                require(screen.nextEvent(0) === null)
+            }
+            split = split + 1
+        }
+    }),
+    Test("rapid consecutive press release wheel and keyboard preserve order", () => {
+        inputs: Arrays.concat(report("0;3;2M"), report("0;3;2m"))
+        inputs = Arrays.concat(inputs, report("64;3;2M"))
+        inputs = Arrays.concat(inputs, Array(Array(0, 65), Array(256, 259)))
+        (screen, double, mouse, counts): opened(inputs)
+        mouseEvent(screen.nextEvent(0), "press", "left")
+        mouseEvent(screen.nextEvent(0), "release", "left")
+        mouseEvent(screen.nextEvent(0), "scrollUp", null)
+        require(screen.nextEvent(0).text == "A")
+        require(screen.nextEvent(0).key == "up")
+    }),
+    Test("resize preserves partial input and geometry is checked at completion", () => {
+        (screen, double, mouse, counts): opened(report("0;6;"))
+        require(screen.nextEvent(0) === null)
+        double.state.rows = 5
+        double.state.columns = 6
+        double.state.inputs = Array(Array(256, 410))
+        double.state.inputIndex = 0
+        require(screen.nextEvent(0).kind == "resize")
+        require(screen.size().columns == 6)
+        double.state.inputs = payload("5M")
+        double.state.inputIndex = 0
+        mouseEvent(screen.nextEvent(0), "press", "left", 4, 5)
+        require(Support.entries(double, "refresh").size() == 0)
+    }),
+    Test("mouse delivery uses old logical geometry until resize delivery", () => {
+        (screen, double, mouse, counts): opened(report("0;4;3M"))
+        double.state.rows = 1
+        double.state.columns = 1
+        // The size changes only after the last partial-byte observation. A
+        // completed mouse event wins before the next physical observation.
+        double.state.physicalSizes = Array(Array(3, 4), Array(3, 4), Array(3, 4),
+            Array(3, 4), Array(3, 4), Array(3, 4))
+        mouseEvent(screen.nextEvent(0), "press", "left", 2, 3)
+        require(screen.size().rows == 3)
+        require(screen.nextEvent(0).kind == "resize")
+        double.state.inputs = report("0;4;3M")
+        double.state.inputIndex = 0
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("mouse input never publishes pending image or changes cursor contents", () => {
+        (screen, double, mouse, counts): opened(report("0;3;2M"))
+        screen.put(0, 0, "A")
+        mouseEvent(screen.nextEvent(0), "press", "left")
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.entries(double, "cell").size() == 0)
+        screen.present()
+        require(Support.same(Support.writes(double), Array(Array("A", 0, false))))
+    }),
+    Test("malformed report suffix is consumed before a new valid report", () => {
+        inputs: Arrays.concat(report("0;;2M"), report("2;3;2M"))
+        (screen, double, mouse, counts): opened(inputs)
+        mouseEvent(screen.nextEvent(0), "press", "right")
+        require(screen.nextEvent(0) === null)
+    }),
+    Test("recognized key interrupts a partial report without being lost", () => {
+        inputs: Arrays.concat(report("0;3;"), Array(Array(256, 259), Array(0, 65)))
+        (screen, double, mouse, counts): opened(inputs)
+        require(screen.nextEvent(0).key == "up")
+        require(screen.nextEvent(0).text == "A")
+    }),
+    Test("another recognized prefix restarts an incomplete report", () => {
+        (screen, double, mouse, counts): opened(Arrays.concat(report("999;"), report("1;3;2M")))
+        mouseEvent(screen.nextEvent(0), "press", "middle")
+    }),
+    Test("Escape and non CSI scalars interrupt and use character mapping", () => {
+        for(scalar in Array(27, 233)) {
+            inputs: Arrays.concat(report("0;3;"), Array(Array(0, scalar)))
+            (screen, double, mouse, counts): opened(inputs)
+            event: screen.nextEvent(0)
+            if(scalar == 27) { require(event.key == "escape") } else { require(event.text == "\u{E9}") }
+        }
+    }),
+    Test("unknown native keys do not fabricate events or discard payload", () => {
+        inputs: Arrays.concat(report("0;"), Array(Array(256, 999)))
+        inputs = Arrays.concat(inputs, payload("3;2M"))
+        (screen, double, mouse, counts): opened(inputs)
+        mouseEvent(screen.nextEvent(0), "press", "left")
+    }),
+    Test("one positive deadline is not renewed by payload bytes", () => {
+        (screen, double, mouse, counts): opened(report("0;3;2M"))
+        double.state.tick = 2
+        require(screen.nextEvent(6) === null)
+        require(double.state.now == 6)
+        mouseEvent(screen.nextEvent(0), "press", "left")
+    }),
+    Test("zero polling bounds even a permanently malformed digit stream", () => {
+        inputs: Array(Array(256, 1024))
+        index: 0
+        while(index < 200) {
+            inputs = Arrays.append(inputs, Array(0, 57))
+            index = index + 1
+        }
+        (screen, double, mouse, counts): opened(inputs)
+        require(screen.nextEvent(0) === null)
+        require(double.state.inputIndex == 64)
+        require(Support.entries(double, "poll").size() == 0)
+        require(screen.nextEvent(0) === null)
+        require(double.state.inputIndex == 128)
+    }),
+    Test("incomplete input is not a failure but demonstrable hangup remains one", () => {
+        (screen, double, mouse, counts): opened(report("0;"))
+        require(screen.nextEvent(0) === null)
+        double.state.polls = Array(Array(1, 16))
+        error: Assertions.signals(Error, () => screen.nextEvent(100))
+        require((error.parent() === Support.TestScreenError) && (error.kind == "input"))
+        require(double.state.localeDepth == 0)
+    }),
+    Test("unsupported capabilities collisions and conflicting prefixes precede mutation", () => {
+        for(reason in Array("capability", "collision", "prefix")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            if(reason == "capability") { mouse.state.supported = false }
+            if(reason == "collision") { mouse.state.collision = true }
+            if(reason == "prefix") { mouse.state.definition = 777 }
+            owner: Support.ownership()
+            unsupported(double, mouse, owner)
+            require(Support.entries(double, "mouseMask").size() == 0)
+            require(owner.counts.released == 0)
+            require(owner.counts.stranded == 0)
+        }
+    }),
+    Test("native admission errors retain identity before mouse mutation", () => {
+        for(operation in Array("supports", "hasKey", "definition")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            marker: Error()
+            mouse.state.signals[operation] = marker
+            require(Assertions.signals(Error, () => Support.open(double, mouse)) === marker)
+            require(Support.entries(double, "mouseMask").size() == 0)
+        }
+    }),
+    Test("partial accepted masks fail and restore activation", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        mouse.state.accepted = 2
+        owner: Support.ownership()
+        unsupported(double, mouse, owner)
+        require(mouse.state.mask == 0)
+        require(Support.entries(double, "mouseMask").size() == 2)
+        require(owner.counts.stranded == 0)
+    }),
+    Test("legacy routes and missing active SGR mappings reject acquisition", () => {
+        for(legacy in Array(false, true)) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            if(legacy) { mouse.state.legacy = true } else { mouse.state.activateDefinition = 0 }
+            owner: Support.ownership()
+            unsupported(double, mouse, owner)
+            require(mouse.state.mask == 0)
+            require(Support.entries(double, "mouseDefine").size() == 0)
+        }
+    }),
+    Test("replacement status failure still restores mapping then activation", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        mouse.state.statuses["replace"] = -1
+        owner: Support.ownership()
+        unsupported(double, mouse, owner)
+        require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+        definitions: Support.entries(double, "mouseDefine")
+        require((definitions.size() == 2) && (definitions[1][2] == 409))
+    }),
+    Test("throwing mutators preserve exact primary errors and cleanup obligations", () => {
+        for(operation in Array("activate", "replace")) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            marker: Error()
+            mouse.state.signals[operation] = marker
+            owner: Support.ownership()
+            error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+                Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+            require(error === marker)
+            require(mouse.state.mask == 0)
+            require(owner.counts.stranded == 0)
+        }
+    }),
+    Test("unproven mapping changes and lingering native routes are rejected", () => {
+        for(lingering in Array(false, true)) {
+            double: Support.abi()
+            mouse: Support.mouseAbi(double)
+            if(lingering) { mouse.state.lingering = true } else { mouse.state.replacementApplies = false }
+            unsupported(double, mouse, Support.ownership())
+            require(mouse.state.mask == 0)
+        }
+    }),
+    Test("late acquisition error restores both mouse mutations", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        marker: Error()
+        double.state.signals["startColor"] = marker
+        error: Assertions.signals(Error, () => Support.open(double, mouse))
+        require(error === marker)
+        require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+        require(Support.entries(double, "mouseDefine").size() == 2)
+    }),
+    Test("successful close restores in order before native retirement exactly once", () => {
+        (screen, double, mouse, counts): opened(report("0;"))
+        require(screen.nextEvent(0) === null)
+        Support.reset(double)
+        first: screen.close()
+        require((first.state == "resolved") && (first.value === screen))
+        require(counts.released == 1)
+        require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+        require(double.state.log[0][0] == "mouseDefine")
+        require(double.state.log[0][2] == 409)
+        require(double.state.log[1][0] == "mouseDefinition")
+        require(double.state.log[2][0] == "mouseMask")
+        require(double.state.log[3][0] == "release")
+        length: double.state.log.size()
+        second: screen.close()
+        require((first !== second) && (second.value === screen))
+        require(double.state.log.size() == length)
+        require(counts.released == 1)
+        (fresh, ignored, freshCounts): Support.open(double, mouse)
+        require(fresh !== screen)
+        require(fresh.close().state == "resolved")
+    }),
+    Test("both restorations are attempted and first close error identity is retained", () => {
+        (screen, double, mouse, counts): opened(Array())
+        marker: Error()
+        later: Error()
+        mouse.state.signals["restoreDefinition"] = marker
+        mouse.state.signals["restoreMask"] = later
+        first: screen.close()
+        require((first.state == "failed") && (first.error === marker))
+        require(counts.released == 0)
+        require(mouse.state.mask == 0)
+        require(Support.entries(double, "endwin").size() == 1)
+        length: mouse.state.log.size()
+        second: screen.close()
+        require((first !== second) && (second.error === marker))
+        require(mouse.state.log.size() == length)
+    }),
+    Test("observable restoration mismatches make terminal ownership uncertain", () => {
+        for(operation in Array("definition", "mask")) {
+            (screen, double, mouse, counts): opened(Array())
+            if(operation == "definition") { mouse.state.restoreApplies = false } else { mouse.state.restoreAccepted = 2 }
+            result: screen.close()
+            require((result.state == "failed") && (result.error.kind == "restore"))
+            require(counts.released == 0)
+            require(Support.entries(double, "mouseMask").size() == 1)
+            require(Support.entries(double, "endwin").size() == 1)
+        }
+    }),
+    Test("failed acquisition preserves primary failure and strands uncertain restoration", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        marker: Error()
+        double.state.signals["startColor"] = marker
+        mouse.state.signals["restoreDefinition"] = Error()
+        owner: Support.ownership()
+        error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+            Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+        require(error === marker)
+        require(owner.counts.stranded == 1)
+        require(mouse.state.mask == 0)
+    }),
+    Test("unexpected prior activation is rejected without guessing restoration certainty", () => {
+        double: Support.abi()
+        mouse: Support.mouseAbi(double)
+        mouse.state.mask = 2
+        owner: Support.ownership()
+        unsupported(double, mouse, owner)
+        require(owner.counts.stranded == 1)
+        masks: Support.entries(double, "mouseMask")
+        require((masks.size() == 2) && (masks[1][1] == 2))
+    }),
+    Test("locale failure after known mouse restoration remains auxiliary", () => {
+        (screen, double, mouse, counts): opened(Array())
+        double.state.restoreFails = true
+        result: screen.close()
+        require((result.state == "failed") && (result.error.kind == "restore"))
+        require((mouse.state.mask == 0) && (mouse.state.definition == 0))
+        require(counts.released == 1)
+        require(Support.entries(double, "endwin").size() == 1)
+        require(!double.state.releases.containsKey("locale"))
+    }),
+    Test("disabled acquisition and input never invoke a mouse adapter", () => {
+        double: Support.abi()
+        unused: Support.mouseAbi(double)
+        (screen, ignored, counts): Support.open(double)
+        double.state.inputs = Array(Array(0, 65))
+        require(screen.nextEvent(0).text == "A")
+        screen.present()
+        require(screen.close().state == "resolved")
+        require(unused.state.log.size() == 0)
+    })
+]

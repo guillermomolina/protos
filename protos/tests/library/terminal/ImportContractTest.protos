@@ -32,7 +32,8 @@ tests: [
         Assertions.require(Arrays.contains(names, "openControlling"))
         Assertions.require(Arrays.contains(names, "ScreenError"))
         for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility", "terminal",
-                "unicodeData", "unicode", "active", "Resources", "UnicodeSource", "ABI")) {
+                "unicodeData", "unicode", "active", "Resources", "UnicodeSource", "ABI",
+                "Mouse", "MouseAbi", "mouseAdapter")) {
             Assertions.require(Screen.hasSlot(name) === false)
         }
         // Importing granted no native authority.
@@ -49,6 +50,26 @@ tests: [
         caught: Assertions.signals(Screen.ScreenError, () => error.signal())
         Assertions.require(caught === error)
         Assertions.require((caught.operation == "present") && (caught.kind == "render"))
+    }),
+    Test("invalid mouse modes fail as ordinary errors before native authorization", () => {
+        Screen: import("std:terminal/screen")
+        for(mode in Array("", "all", "BUTTONS", null, true, false, 0, 1, 1.0, {}, Array())) {
+            error: Assertions.signals(Error, () => Screen.openControlling(mouse: mode))
+            Assertions.require(error.parent() === Error)
+        }
+        for(mode in Array("none", "buttons")) {
+            error: Assertions.signals(Error, () => Screen.openControlling(mouse: mode))
+            Assertions.require(error.parent() !== Screen.ScreenError)
+        }
+        null
+    }),
+    Test("mouse sources are private and cannot be imported as public modules", () => {
+        for(name in Array("std:terminal/screen/internal/Mouse.protos",
+                "std:terminal/screen/internal/MouseAbi.protos", "std:terminal/Mouse", "std:terminal/MouseAbi",
+                "std:terminal/screen/internal/mouse", "std:terminal/screen/internal/mouse_abi")) {
+            Assertions.signals(Error, () => import(name))
+        }
+        null
     }),
     Test("unauthorized acquisition keeps foreign errors and leaves no active Screen", () => {
         Screen: import("std:terminal/screen")

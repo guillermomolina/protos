@@ -336,16 +336,119 @@ stage("closed")
 acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
 (() => {
     check("reopening authorized", acknowledgement.readLine().value() == "reopen")
+
+    // Mouse mode uses the same independent worker and diagnostic channel.
+    stage("mouse-open")
+    check("mouse acquisition authorized", acknowledgement.readLine().value() == "mouse-open")
+    mouseScreen: Screen.openControlling(mouse: "buttons")
+    (() => {
+        mouseScreen.put(0, 0, "MOUSE-HIDDEN-6V")
+        expectMouse: (action, button, shift: false, alt: false, ctrl: false,
+                row: 5, column: 12) => {
+            event: mouseScreen.nextEvent(2000)
+            check("mouse event exists", event !== null)
+            check("mouse event shape", (event.kind == "mouse") && (event.slotNames().size() == 8))
+            check("mouse action and button", (event.action == action) && (event.button === button))
+            check("Screen coordinates", (event.row == row) && (event.column == column))
+            check("Integer coordinates", Integer.recognizes(event.row) && Integer.recognizes(event.column))
+            check("mouse modifiers", (event.shift === shift) && (event.alt === alt) && (event.ctrl === ctrl))
+            check("mouse is frozen", caught(Error, () => { event.extra: true }) !== null)
+            echoed: worker.request("echo", event).value()
+            check("mouse transfers as ordinary data", (echoed !== event) &&
+                (echoed.kind == "mouse") && (echoed.row == row) && (echoed.button === button))
+            event
+        }
+        stage("mouse-events")
+        firstMouse: expectMouse("press", "left")
+        check("identical mouse reports are fresh", expectMouse("press", "left") !== firstMouse)
+        expectMouse("release", "left")
+        expectMouse("press", "middle")
+        expectMouse("release", "middle")
+        expectMouse("press", "right")
+        expectMouse("release", "right")
+        expectMouse("release", null)
+        expectMouse("scrollUp", null)
+        expectMouse("scrollDown", null)
+        expectMouse("press", "left", true)
+        expectMouse("press", "left", false, true)
+        expectMouse("press", "left", false, false, true)
+        expectMouse("press", "left", true, true, true)
+        expectMouse("scrollUp", null, true, true, true)
+        text: mouseScreen.nextEvent(2000)
+        check("interleaved mouse text", (text.kind == "text") && (text.text == "x"))
+        key: mouseScreen.nextEvent(2000)
+        check("interleaved mouse key", (key.kind == "key") && (key.key == "up"))
+        expectMouse("press", "right")
+        check("mouse payload never leaks as text", mouseScreen.nextEvent(0) === null)
+        stage("mouse-events-done")
+
+        // The harness sends each prefix and acknowledges on standard input.
+        // It withholds the suffix until the explicit timeout-completed stage.
+        for(budgetEntry in Array(Array(100, "100"), Array(0, "0"))) {
+            budget: budgetEntry[0]
+            for(cut in Array("0", "1", "2", "6")) {
+                label: "mouse-fragment-" + budgetEntry[1] + "-" + cut
+                stage(label)
+                check("fragment queued", acknowledgement.readLine().value() == "queued")
+                check("partial mouse returns within budget", mouseScreen.nextEvent(budget) === null)
+                stage(label + "-done")
+                expectMouse("press", "left")
+            }
+        }
+
+        // A recognized key interrupts a partial report; a new prefix restarts it.
+        stage("mouse-recovery")
+        key = mouseScreen.nextEvent(2000)
+        check("interrupted report preserves key", (key.kind == "key") && (key.key == "up"))
+        expectMouse("press", "middle")
+        stage("mouse-preprefix")
+        check("preprefix input queued", acknowledgement.readLine().value() == "queued")
+        escape: mouseScreen.nextEvent(100)
+        check("incomplete prefix preserves escape behavior", (escape.kind == "key") && (escape.key == "escape"))
+        text = mouseScreen.nextEvent(0)
+        check("unrecognized prefix remainder is ordinary text", (text.kind == "text") && (text.text == "["))
+        stage("mouse-preprefix-done")
+        expectMouse("press", "left")
+
+        // Rendering must retain the private input mapping.
+        presentation(mouseScreen, "mouse-render", () => {
+            mouseScreen.clear()
+            mouseScreen.put(0, 0, "MOUSE-VISIBLE-8W")
+        })
+        stage("mouse-after-render")
+        expectMouse("press", "left")
+        mouseScreen.put(1, 0, "MOUSE-HIDDEN-6V")
+        stage("mouse-resize-prefix")
+        check("resize prefix queued", acknowledgement.readLine().value() == "queued")
+        check("resize prefix remains partial", mouseScreen.nextEvent(0) === null)
+        stage("mouse-resize")
+        resized: mouseScreen.nextEvent(5000)
+        check("mouse resize event", (resized.kind == "resize") &&
+            (resized.rows == 32) && (resized.columns == 110))
+        check("mouse resize commits logical geometry", mouseScreen.size().columns == 110)
+        stage("mouse-resize-done")
+        expectMouse("press", "left", false, false, false, 31, 109)
+        stage("mouse-after-resize")
+        expectMouse("release", "left", false, false, false, 31, 109)
+        check("no leaked report bytes", mouseScreen.nextEvent(0) === null)
+    }).ensure(() => mouseScreen.close().value())
+    check("mouse close repeated Future", mouseScreen.close() !== mouseScreen.close())
+    check("mouse close observes receiver", mouseScreen.close().value() === mouseScreen)
+    stage("mouse-closed")
+    check("mouse terminal restored", acknowledgement.readLine().value() == "restored")
+
+    // A fresh default Screen must retain ordinary input after mouse retirement.
+    again: Screen.openControlling()
+    (() => {
+        check("fresh Screen identity", again !== first)
+        check("reopened geometry", again.size().rows == 32)
+        check("reopened measurement", again.textWidth("A\u{4E2D}e\u{301}") == 4)
+        stage("mouse-default-input")
+        event: again.nextEvent(2000)
+        check("default input after mouse close", (event.kind == "text") && (event.text == "z"))
+    }).ensure(() => again.close().value())
+    check("reopened Screen closed", caught(IOLifecycleError, () => again.size()) !== null)
 }).ensure(() => acknowledgement.close().value())
 
-// ---- a fresh Screen after a successful close
-again: Screen.openControlling()
-(() => {
-    check("fresh Screen identity", again !== first)
-    check("reopened geometry", again.size().rows == 30)
-    check("reopened measurement", again.textWidth("A\u{4E2D}e\u{301}") == 4)
-}).ensure(() => again.close().value())
-check("reopened Screen closed", caught(IOLifecycleError, () => again.size()) !== null)
-
-// Standard output still works after both Screens closed.
+// Standard output still works after all Screens closed.
 print("TERMINAL-SCREEN-PASS")

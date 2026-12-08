@@ -413,10 +413,10 @@ ownership: () => {
 }
 
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
-open: (double) => {
+open: (double, mouse: null) => {
     owner: ownership()
     unicode: Unicode.create(facility)
-    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner)
+    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse)
     Array(screen, double, owner.counts)
 }
 
@@ -427,4 +427,94 @@ writes: (double) => Arrays.map(entries(double, "cell"), (entry) => Array(entry[1
 reset: (double) => {
     double.state.log = Array()
     null
+}
+
+/// Mouse-only native double. Mutations can signal after changing state;
+/// both its own log and the shared ABI log retain the exact cleanup order.
+mouseAbi: (double) => {
+    state: {
+        log: Array()
+        supported: true
+        mask: 0
+        accepted: 237046883
+        definition: 0
+        collision: false
+        legacy: false
+        lingering: false
+        activateDefinition: 409
+        replacementApplies: true
+        restoreApplies: true
+        restoreAccepted: 0
+        signals: Map()
+        statuses: Map()
+    }
+    record: (...entry) => {
+        state.log = Arrays.append(state.log, entry)
+        double.state.log = Arrays.append(double.state.log, entry)
+    }
+    status: (name) => {
+        if(state.signals.containsKey(name)) { state.signals[name].signal() }
+        answer: 0
+        if(state.statuses.containsKey(name)) { answer = state.statuses[name] }
+        answer
+    }
+    {
+        state: state
+        KEY_MOUSE: 409
+        PRIVATE_MOUSE_PREFIX: 1024
+        REQUESTED_MOUSE_MASK: 237046883
+        SGR_PREFIX: "\u{1B}[<"
+        X10_PREFIX: "\u{1B}[M"
+        supportsSgr: () => {
+            record("mouseSupports")
+            status("supports")
+            state.supported
+        }
+        hasKey: (code) => {
+            record("mouseHasKey", code)
+            status("hasKey")
+            answer: state.collision
+            if(code == 409) {
+                answer = (state.definition == 409) || state.legacy || state.lingering
+            }
+            answer
+        }
+        definition: (prefix) => {
+            record("mouseDefinition", prefix)
+            status("definition")
+            answer: state.definition
+            if(prefix == "\u{1B}[M") {
+                answer = 0
+                if(state.legacy) { answer = 409 }
+            }
+            answer
+        }
+        setMask: (mask) => {
+            record("mouseMask", mask)
+            previous: state.mask
+            accepted: state.accepted
+            if(mask == 0) {
+                state.mask = 0
+                if(state.definition == 409) { state.definition = 0 }
+                accepted = state.restoreAccepted
+                status("restoreMask")
+            } else {
+                state.mask = mask
+                state.definition = state.activateDefinition
+                status("activate")
+            }
+            Array(accepted, previous)
+        }
+        define: (prefix, code) => {
+            record("mouseDefine", prefix, code)
+            name: "replace"
+            applies: state.replacementApplies
+            if(code != 1024) {
+                name = "restoreDefinition"
+                applies = state.restoreApplies
+            }
+            if(applies) { state.definition = code }
+            status(name)
+        }
+    }
 }

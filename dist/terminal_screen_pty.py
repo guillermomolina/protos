@@ -107,6 +107,7 @@ PRESENTATIONS = {
     "resized": (b"RESIZED-MARK-30x100",),
     "physical-resized": (b"PHYSICAL-MARK-28x90",),
     "returned": (b"RETURNED-MARK-30x100",),
+    "mouse-render": (b"MOUSE-VISIBLE-8W",),
 }
 PRESENTATION_ORDER = ("pending", "unicode", "hangul", "hangul-corner", "hangul-overwrite",
                       "corner-combining", "corner-wide-combining",
@@ -119,6 +120,13 @@ EXPECTED_STAGES = (
     "resize", "before resized", "after resized", "physical-wait",
     "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
     "return-wait", "before returned", "after returned", "closed",
+    "mouse-open", "mouse-events", "mouse-events-done",
+    *(f"mouse-fragment-{budget}-{cut}{edge}" for budget in (100, 0)
+      for cut in (0, 1, 2, 6) for edge in ("", "-done")),
+    "mouse-recovery", "mouse-preprefix", "mouse-preprefix-done",
+    "before mouse-render", "after mouse-render", "mouse-after-render",
+    "mouse-resize-prefix", "mouse-resize", "mouse-resize-done", "mouse-after-resize",
+    "mouse-closed", "mouse-default-input",
 )
 # xterm-256color observations only: (foreground, background, reverse), where
 # -1 denotes the respective terminal default and 0..7 the basic ANSI colors.
@@ -322,13 +330,21 @@ def attributes(fd: int) -> list:
     return [iflag, oflag, cflag, lflag, list(cc)]
 
 
+def mouse_enabled(output: bytes) -> bool:
+    """Whether physical output ever enabled either requested reporting mode."""
+    return any({b"1000", b"1006"}.intersection(match[1].split(b";"))
+               for match in re.finditer(rb"\x1b\[\?([0-9;]+)h", output))
+
+
 def restored(before: list, after: list) -> bool:
     return before == after
 
 
 class _Session:
-    def __init__(self, result: Result, timeout: float, ignore_winch: bool = False) -> None:
+    def __init__(self, result: Result, timeout: float, ignore_winch: bool = False,
+                 marker: str | None = PASS_MARKER) -> None:
         self.result = result
+        self.marker = marker
         self.deadline = time.monotonic() + timeout
         self.master: int | None = None
         self.slave: int | None = None
@@ -341,13 +357,16 @@ class _Session:
         self.observations = Observations()
         self.timestamps: dict[str, float] = {}
         self.ignore_winch = ignore_winch
+        self.mouse_deadline: float | None = None
+        self.mouse_close_offset: int | None = None
 
-    def start(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+    def start(self, command: list[str], cwd: Path, env: dict[str, str],
+              term: str = "xterm-256color") -> None:
         self.master, self.slave = os.openpty()
         set_size(self.slave, *INITIAL_SIZE)
         self.before = attributes(self.slave)
         child_env = dict(env)
-        child_env["TERM"] = "xterm-256color"
+        child_env["TERM"] = term
         # The Screen must observe physical dimensions, never these overrides.
         child_env["LINES"] = "5"
         child_env["COLUMNS"] = "7"
@@ -369,7 +388,10 @@ class _Session:
         self.result.problems.append(text)
 
     def expired(self) -> bool:
-        return time.monotonic() >= self.deadline
+        limit = self.deadline
+        if self.mouse_deadline is not None:
+            limit = min(limit, self.mouse_deadline)
+        return time.monotonic() >= limit
 
     def pump(self, wait: float) -> None:
         """Drain whatever is readable within wait seconds."""
@@ -421,6 +443,27 @@ class _Session:
     def send(self, data: bytes) -> None:
         os.write(self.master, data)
 
+    def acknowledge(self, text: bytes = b"queued\n") -> None:
+        self.process.stdin.write(text)
+        self.process.stdin.flush()
+
+    def reporting(self) -> dict[int, bool]:
+        """Interpret physical private-mode output, including combined 1006;1000."""
+        states: dict[int, bool] = {}
+        for match in re.finditer(rb"\x1b\[\?([0-9;]+)([hl])", self.result.screen):
+            for value in match[1].split(b";"):
+                if value in (b"1000", b"1006"):
+                    states[int(value)] = match[2] == b"h"
+        return states
+
+    def require_reporting(self, enabled: bool) -> None:
+        end = min(self.deadline, time.monotonic() + 3.0)
+        while any(self.reporting().get(mode) is not enabled for mode in (1000, 1006)):
+            if time.monotonic() >= end or self.exited():
+                self.problem(f"physical mouse reporting is not {enabled}: {self.reporting()}")
+                return
+            self.pump(0.05)
+
     def wait_for_input_poll(self) -> bool:
         """Witness an already entered bounded libc poll, without a keyboard wakeup.
 
@@ -446,7 +489,76 @@ class _Session:
 
     def stage(self, name: str) -> None:
         self.timestamps[name] = time.monotonic()
-        if name == "pending-drawn":
+        if name.startswith("mouse-fragment-"):
+            completed = name.endswith("-done")
+            start = name[:-5] if completed else name
+            cut = int(start.rsplit("-", 1)[1])
+            payload = b"0;13;6M"
+            if completed:
+                elapsed = self.timestamps[name] - self.timestamps.get(start, 0.0)
+                if elapsed > 5.0:
+                    self.problem(f"{start} exceeded bounded return: {elapsed:.3f}s")
+                self.mouse_deadline = None
+                # Never release the suffix merely because time elapsed. Only
+                # this explicit guest completion permits the next native read.
+                self.send(payload[cut:])
+            else:
+                self.mouse_deadline = time.monotonic() + 5.0
+                self.send(b"\x1b[<" + payload[:cut])
+                self.acknowledge()
+        elif name == "mouse-open":
+            self.pump(0)
+            if mouse_enabled(self.result.screen):
+                self.problem("default acquisition enabled mouse reporting")
+            self.acknowledge(b"mouse-open\n")
+        elif name == "mouse-events":
+            self.require_reporting(True)
+            reports = (b"0;13;6M", b"0;13;6M", b"0;13;6m", b"1;13;6M", b"1;13;6m",
+                       b"2;13;6M", b"2;13;6m", b"3;13;6m", b"64;13;6M", b"65;13;6M",
+                       b"4;13;6M", b"8;13;6M", b"16;13;6M", b"28;13;6M", b"92;13;6M")
+            self.send(b"".join(b"\x1b[<" + report for report in reports)
+                      + b"x\x1bOA\x1b[<0;;6M\x1b[<2;13;6M")
+        elif name == "mouse-events-done":
+            self.pump(0)
+            if b"MOUSE-HIDDEN-6V" in self.result.screen:
+                self.problem("mouse input presented pending contents")
+        elif name == "mouse-recovery":
+            self.send(b"\x1b[<0;\x1bOA\x1b[<999;\x1b[<1;13;6M")
+        elif name == "mouse-preprefix":
+            self.mouse_deadline = time.monotonic() + 5.0
+            self.send(b"\x1b[")
+            self.acknowledge()
+        elif name == "mouse-preprefix-done":
+            self.mouse_deadline = None
+            self.send(b"\x1b[<0;13;6M")
+        elif name == "mouse-after-render":
+            self.require_reporting(True)
+            self.send(b"\x1b[<0;13;6M")
+        elif name == "mouse-resize-prefix":
+            self.send(b"\x1b[<0;110;")
+            self.acknowledge()
+        elif name == "mouse-resize":
+            if self.wait_for_input_poll():
+                set_size(self.master, 32, 110)
+        elif name == "mouse-resize-done":
+            self.require_reporting(True)
+            self.send(b"32M")
+        elif name == "mouse-after-resize":
+            self.send(b"\x1b[<0;110;32m")
+        elif name == "mouse-closed":
+            self.require_reporting(False)
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem(f"terminal attributes not restored after mouse close: {after}")
+            self.mouse_close_offset = len(self.result.screen)
+            self.acknowledge(b"restored\n")
+        elif name == "mouse-default-input":
+            self.send(b"z")
+        elif name == "mouse-unsupported-closed":
+            self.pump(0)
+            if mouse_enabled(self.result.screen):
+                self.problem("unsupported acquisition enabled mouse reporting")
+        elif name == "pending-drawn":
             self.settle(0.3)
             if PRESENTATIONS["pending"][0] in self.result.screen:
                 self.problem("pending content appeared before present")
@@ -508,12 +620,13 @@ class _Session:
                     name = line[len("STAGE "):]
                     self.result.stages.append(name)
                     self.stage(name)
-                elif line != PASS_MARKER:
+                elif line != self.marker:
                     self.problem("unexpected standard output line " + repr(line))
             if self.exited():
                 break
             if self.expired():
-                self.problem("timed out")
+                self.problem("mouse input failed to return before withheld suffix"
+                             if self.mouse_deadline is not None else "timed out")
                 break
             self.pump(0.2)
         # Final terminal output still buffered in the master.
@@ -554,12 +667,13 @@ class _Session:
 
 def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
                timeout: float = 180, expected_stages: tuple[str, ...] | None = EXPECTED_STAGES,
-               marker: str | None = PASS_MARKER, ignore_winch: bool = False) -> Result:
+               marker: str | None = PASS_MARKER, ignore_winch: bool = False,
+               term: str = "xterm-256color") -> Result:
     """Run the real Screen program under an isolated controlling pseudoterminal."""
     result = Result()
-    session = _Session(result, timeout, ignore_winch)
+    session = _Session(result, timeout, ignore_winch, marker)
     try:
-        session.start([*launcher, *grant_options(), str(program)], cwd, env)
+        session.start([*launcher, *grant_options(), str(program)], cwd, env, term)
         session.run()
     except Exception as error:  # noqa: BLE001 - every failure is reported, then cleaned up.
         result.problems.append(f"harness failure: {error!r}")
@@ -570,13 +684,27 @@ def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str
         result.problems.append("terminal control output reached standard output")
     if b"HIDDEN-BEFORE-RESIZE" in result.screen:
         result.problems.append("resize published the discarded pending image")
+    if b"MOUSE-HIDDEN-6V" in result.screen:
+        result.problems.append("mouse input published pending content")
+    if session.mouse_close_offset is not None:
+        if mouse_enabled(result.screen[session.mouse_close_offset:]):
+            result.problems.append("subsequent default acquisition enabled mouse reporting")
     if result.returncode != 0:
         result.problems.append(f"exit {result.returncode}")
+    if term == "vt100" and mouse_enabled(result.screen):
+        result.problems.append("unsupported acquisition enabled mouse reporting")
     if marker is not None and marker not in stdout.splitlines():
         result.problems.append("missing " + marker)
     if expected_stages is not None and tuple(result.stages) != expected_stages:
         result.problems.append(f"stages {result.stages} != {list(expected_stages)}")
     return result
+
+
+def run_unsupported(launcher: list[str], program: Path, cwd: Path,
+                    env: dict[str, str]) -> Result:
+    return run_screen(launcher, program, cwd, env, term="vt100",
+                      expected_stages=("mouse-unsupported-closed",),
+                      marker="TERMINAL-SCREEN-UNSUPPORTED-PASS")
 
 
 def run_without_terminal(launcher: list[str], program: Path, marker: str, cwd: Path,
