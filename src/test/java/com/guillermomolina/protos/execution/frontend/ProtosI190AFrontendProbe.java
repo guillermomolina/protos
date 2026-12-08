@@ -19,7 +19,6 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.execution.bootstrap.generated.GeneratedFrontendSeed;
 import com.guillermomolina.protos.lexer.LexicalError;
-import com.guillermomolina.protos.parser.HandwrittenParserOracle;
 import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.parser.ast.SurfaceSequence;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
@@ -64,8 +63,8 @@ import com.oracle.truffle.api.debug.SuspensionFilter;
  * {@code isolation}, {@code regenerate <repository>}, {@code maintenance <repository>},
  * {@code close-idle}, {@code cancel-parse}, {@code cancel-init} (fresh process),
  * {@code root <scenario>} (fresh process) and {@code absence}. Every Context uses the implicit
- * Polyglot Engine, exactly as an ordinary embedding. The handwritten Java recognizer is used only
- * by {@code parity}, as the temporary test-only differential oracle.
+ * Polyglot Engine, exactly as an ordinary embedding. The {@code parity} phase uses inert typed
+ * canonical expectations captured independently before the Java recognizer was retired.
  *
  * <p>Overlap and cancellation witnesses stop an actual recognition at a selected guest root with
  * a Truffle {@link DebuggerSession} armed for one thread; every wait is bounded and every
@@ -113,7 +112,7 @@ public final class ProtosI190AFrontendProbe {
 
     /** The acceptance contract this probe implements; the launcher rejects any other. */
     static final String CONTRACT =
-            "protos-frontend-acceptance-2 production-route execution-gate-1 std-source-layout-1";
+            "protos-frontend-acceptance-3 production-route execution-gate-1 std-source-layout-1 historical-reference-1";
     /** Bound of every wait inside an overlap or cancellation witness. */
     static final long WAIT_SECONDS = 120;
 
@@ -525,16 +524,6 @@ public final class ProtosI190AFrontendProbe {
 
     private record Outcome(String status, Object canonical) {}
 
-    private static Outcome oracle(String text) {
-        try {
-            return new Outcome("OK", canonical(new HandwrittenParserOracle(text).parseProgram()));
-        } catch (LexicalError lexical) {
-            return new Outcome("LEXICAL", lexical.offset());
-        } catch (ParseError syntax) {
-            return new Outcome("SYNTAX", syntax.span());
-        }
-    }
-
     private static Outcome production(ProtosFrontendTestOwner owner, String text) {
         try {
             return new Outcome("OK", canonical(owner.recognize(text)));
@@ -551,8 +540,16 @@ public final class ProtosI190AFrontendProbe {
 
     private void parity() {
         try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open()) {
-            for (String text : PARITY_SOURCES) {
-                Outcome expected = oracle(text);
+            check(PARITY_SOURCES.size() == ProtosI190CanonicalReferences.COUNT,
+                    "all 25 independent canonical cases are selected");
+            for (int i = 0; i < PARITY_SOURCES.size(); i++) {
+                String text = PARITY_SOURCES.get(i);
+                ProtosI190CanonicalReferences.Expected captured = ProtosI190CanonicalReferences.at(i);
+                if (!captured.source().equals(text)) {
+                    fail("canonical reference source binding " + i);
+                    continue;
+                }
+                Outcome expected = new Outcome(captured.status(), captured.canonical());
                 Outcome actual = production(owner, text);
                 check(expected.equals(actual), "parity " + text.replace('\n', ' ')
                         + " oracle=" + expected.status() + " production=" + actual.status());

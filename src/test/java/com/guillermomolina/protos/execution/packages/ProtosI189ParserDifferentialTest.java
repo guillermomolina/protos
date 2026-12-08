@@ -33,7 +33,7 @@ import org.junit.jupiter.api.function.Executable;
 
 /**
  * Differential tests of the Protos-native parser of the source-analysis Standard Library against the
- * existing Java tooling parser, used only as a test oracle through {@link SurfaceParserOracle}.
+ * independent expectations captured from the former Java tooling parser before its retirement.
  *
  * <p>The guest parser runs through the hosted direct-file route in the independent fixture's
  * {@code parse} modes; many sources are batched into one hosted direct-file execution. Accepted
@@ -128,8 +128,8 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
             "return * 2\nobject.return(x)\n(return)(x)\nreturn[0] = x\nreturn[0].name = x",
             "return[0].name: x\nreturn // c\nx\nreturn %{ a: 1 }\nreturn.foo()",
             // Normative mutation exclusion applies to all structural member
-            // suffixes. Keep these visible: the existing Java cursor currently
-            // handles only an immediately following IDENTIFIER after DOT.
+            // suffixes. Keep these visible: the former Java cursor
+            // handled only an immediately following IDENTIFIER after DOT.
             "return[0].true = x",
             "return[0].\nname = x",
             "return[0].this = x\nreturn[0].context = x\nreturn[0].super = x",
@@ -187,6 +187,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
         // Aggregate each fixture independently so an earlier known mismatch
         // cannot prevent either return counterexample from being compared.
         assertAll(
+                group("CANONICAL_REFERENCE_DATA", HistoricalFrontendReferences::verifyCanonicalReferences),
                 group("VALID", () -> assertAll(java.util.stream.IntStream.range(0, validEnd)
                         .mapToObj(i -> (Executable) () ->
                                 verify("VALID " + i, sources.get(i), outcomes.get(i), Expect.VALID)))),
@@ -199,6 +200,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
                             String[] entry = NORMATIVE.get(i - invalidEnd);
                             assertEquals(entry[1], outcomes.get(i), "NORMATIVE " + (i - invalidEnd)
                                     + " " + entry[0]);
+                            verify("NORMATIVE " + (i - invalidEnd), entry[0], outcomes.get(i), Expect.EITHER);
                         }))));
     }
 
@@ -251,7 +253,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
     /**
      * Explicit acceptance gate: every applicable repository {@code .protos} file, including the
      * parser's and lexer's own sources, and every {@code protos} fenced block found by the
-     * Standard Library CommonMark parser, compared with the Java oracle. Enable with
+     * Standard Library CommonMark parser, compared with source-bound historical captures. Enable with
      * {@code -Dprotos.sourceParser.exhaustive=true}.
      */
     @Test
@@ -282,6 +284,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
         }
         Path project = stageDependentProject("parser-exhaustive");
         List<String> failures = new ArrayList<>();
+        HistoricalFrontendReferences.Coverage coverage = new HistoricalFrontendReferences.Coverage();
         long ownExpected = corpus.stream()
                 .filter(ProtosI189ParserDifferentialTest::requiresValidOwnSource).count();
         int ownAccepted = 0;
@@ -302,6 +305,7 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
             }
             List<String> outcomes = parseInGuest(project, sources);
             for (int i = 0; i < batch.size(); i++) {
+                coverage.source("file:" + batch.get(i).toString().replace('\\', '/'), sources.get(i));
                 try {
                     boolean ownSource = requiresValidOwnSource(batch.get(i));
                     verify(batch.get(i).toString(), sources.get(i), outcomes.get(i),
@@ -344,7 +348,11 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
                 texts.add(exactUtf8(file));
                 bytes += Files.size(file);
             }
+            int[] documentBlocks = new int[batch.size()];
             for (ParsedBlock block : parseMarkdownInGuest(project, texts)) {
+                documentBlocks[block.document()]++;
+                coverage.source("markdown:" + batch.get(block.document()).toString().replace('\\', '/')
+                        + "#" + block.ordinal(), block.source());
                 String label = batch.get(block.document()) + " protos fragment " + block.ordinal();
                 try {
                     verify(label, block.source(), block.outcome(), Expect.EITHER);
@@ -356,7 +364,11 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
                 }
                 blocks++;
             }
+            for (int document = 0; document < batch.size(); document++) {
+                coverage.document(batch.get(document), documentBlocks[document]);
+            }
         }
+        coverage.finish();
         System.out.println("I189 parser corpus: compared=" + compared + " accepted=" + accepted
                 + " rejected=" + rejected + " ownAccepted=" + ownAccepted + " ownExpected=" + ownExpected
                 + " documents=" + documents.size() + " blocks=" + blocks
@@ -514,32 +526,51 @@ final class ProtosI189ParserDifferentialTest extends ProtosI185SourceLexerTestSu
     // Verification ------------------------------------------------------------------------------
 
     /**
-     * Checks one guest outcome against the oracle and the intended classification. Accepted
+     * Checks one guest outcome against its independent capture and intended classification. Accepted
      * sources must match the complete projection; a mismatch names the input, the enclosing
      * record kind, the field and the projection position.
      */
     static void verify(String label, String source, String guest, Expect expect) {
-        label = label + " source=" + abbreviate(source.replace("\r", "\\r").replace("\n", "\\n"));
-        SurfaceParserOracle.Outcome oracle = SurfaceParserOracle.parse(source);
-        if (expect == Expect.VALID) {
-            assertEquals(SurfaceParserOracle.Status.OK, oracle.status(),
-                    label + ": fixture labelled VALID is rejected by the Java parser");
-        } else if (expect == Expect.INVALID) {
-            assertEquals(SurfaceParserOracle.Status.SYNTAX, oracle.status(),
-                    label + ": fixture labelled INVALID is not a Java syntax rejection");
+        HistoricalFrontendReferences.Baseline bounded = HistoricalFrontendReferences.find("parser", source);
+        HistoricalFrontendReferences.Corpus corpus = HistoricalFrontendReferences.corpus(
+                HistoricalFrontendReferences.label(label), source);
+        if (label.startsWith("VALID ") || label.startsWith("INVALID ") || label.startsWith("NORMATIVE ")) {
+            assertTrue(bounded != null, label + ": missing independent bounded expectation");
         }
-        switch (oracle.status()) {
-            case OK -> {
-                String expected = oracle.line();
-                if (!expected.equals(guest)) {
-                    fail(mismatch(label, expected, guest));
+        String expected = bounded != null ? HistoricalFrontendReferences.parserLine(source) : null;
+        String status = expected != null ? expected.split(" ", 3)[1]
+                : corpus != null ? corpus.parserStatus() : null;
+        if (status == null) HistoricalFrontendReferences.unreferenced(label, source);
+        label = label + " source=" + abbreviate(source.replace("\r", "\\r").replace("\n", "\\n"));
+        assertTrue(!guest.startsWith("PARSE LIMIT "), label + ": LIMIT is not a syntax rejection");
+        if (guest.startsWith("PARSE LEXICAL ") || guest.startsWith("PARSE SYNTAX ")) {
+            String[] fields = guest.split(" ", -1);
+            long start = Long.parseLong(fields[3]);
+            long end = Long.parseLong(fields[4]);
+            assertTrue(0 <= start && start <= end && end <= source.codePointCount(0, source.length()),
+                    label + ": diagnostic outside source");
+        }
+        if (expect == Expect.VALID) {
+            assertTrue(guest.startsWith("PARSE OK "), label + ": fixture labelled VALID was rejected");
+            if (status != null) assertEquals("OK", status, label + ": historical VALID classification");
+        } else if (expect == Expect.INVALID) {
+            assertTrue(guest.startsWith("PARSE SYNTAX "), label + ": fixture labelled INVALID needs syntax rejection");
+            if (status != null) assertEquals("SYNTAX", status, label + ": historical INVALID classification");
+        }
+        if (status == null) return;
+        switch (status) {
+            case "OK" -> {
+                assertTrue(guest.startsWith("PARSE OK "), label + ": historical accepted source was rejected");
+                if (expected != null && !expected.equals(guest)) fail(mismatch(label, expected, guest));
+                if (corpus != null) {
+                    assertEquals(corpus.parserDigest(),
+                            HistoricalFrontendReferences.hash(HistoricalFrontendReferences.observe(guest)),
+                            label + ": complete parser projection digest");
                 }
             }
-            case LEXICAL -> assertTrue(guest.startsWith("PARSE LEXICAL "),
-                    label + ": the Java lexer rejects the source but the guest answered " + guest);
-            case SYNTAX -> assertTrue(guest.startsWith("PARSE SYNTAX "),
-                    label + ": the Java parser rejects the source but the guest answered "
-                            + abbreviate(guest));
+            case "LEXICAL", "SYNTAX" -> assertTrue(guest.startsWith("PARSE " + status + " "),
+                    label + ": historical " + status + " rejection, guest answered " + abbreviate(guest));
+            default -> fail(label + ": unknown historical classification " + status);
         }
     }
 

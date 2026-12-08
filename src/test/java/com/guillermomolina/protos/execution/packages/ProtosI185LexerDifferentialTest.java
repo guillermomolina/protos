@@ -35,7 +35,8 @@ import org.junit.jupiter.api.function.Executable;
 
 /**
  * Differential I185 tests: the Protos-native lexer of the source-analysis Standard Library, executed
- * through the hosted direct-file route, against the existing Java lexer as an oracle.
+ * through the hosted direct-file route, against independent observations captured before the
+ * Java lexer was retired.
  *
  * <p>The ordinary test stages the independent application once and performs exactly one hosted run
  * over a bounded input set (labelled VALID and INVALID fixtures, independently specified
@@ -56,7 +57,7 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
             Path.of("protos", "examples"),
             Path.of("protos", "tools"),
             Path.of("protos", "tests"),
-            BENCHMARKS);
+            Path.of("protos", "benchmarks"));
     static final List<Path> MARKDOWN_ROOTS =
             List.of(Path.of("docs"), Path.of("spec"), Path.of("protos"));
     static final Path EXCLUDED_MARKDOWN = Path.of("protos", "tests", "conformance");
@@ -194,7 +195,7 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
     /**
      * Explicit acceptance gate: every applicable repository {@code .protos} file and every
      * {@code protos} fenced block found by the Standard Library CommonMark parser, compared
-     * with the Java oracle. Enable with {@code -Dprotos.sourceLexer.exhaustive=true}.
+     * with source-bound historical captures. Enable with {@code -Dprotos.sourceLexer.exhaustive=true}.
      */
     @Test
     @EnabledIfSystemProperty(named = EXHAUSTIVE, matches = "true")
@@ -208,6 +209,7 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
                 "the lexer's own sources are part of the corpus");
         Path project = stageDependentProject("exhaustive");
         List<String> failures = new ArrayList<>();
+        HistoricalFrontendReferences.Coverage coverage = new HistoricalFrontendReferences.Coverage();
         int compared = 0;
         int first = 0;
         while (first < corpus.size()) {
@@ -223,6 +225,7 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
             }
             List<Records> records = lexInGuest(project, sources);
             for (int i = 0; i < batch.size(); i++) {
+                coverage.source("file:" + batch.get(i).toString().replace('\\', '/'), sources.get(i));
                 try {
                     verify(batch.get(i).toString(), sources.get(i), records.get(i), Expect.EITHER);
                 } catch (AssertionError failure) {
@@ -254,7 +257,11 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
                 texts.add(exactUtf8(file));
                 bytes += Files.size(file);
             }
+            int[] documentBlocks = new int[batch.size()];
             for (Block block : markdownInGuest(project, texts)) {
+                documentBlocks[block.document()]++;
+                coverage.source("markdown:" + batch.get(block.document()).toString().replace('\\', '/')
+                        + "#" + block.ordinal(), block.source());
                 String label = batch.get(block.document()) + " protos block " + block.ordinal();
                 try {
                     verify(label, block.source(), block.records(), Expect.EITHER);
@@ -263,7 +270,11 @@ final class ProtosI185LexerDifferentialTest extends ProtosI185SourceLexerTestSup
                 }
                 blocks++;
             }
+            for (int document = 0; document < batch.size(); document++) {
+                coverage.document(batch.get(document), documentBlocks[document]);
+            }
         }
+        coverage.finish();
         assertTrue(compared == corpus.size() && compared > 0, "every corpus file was compared");
         assertTrue(blocks > 0, "no protos fenced code blocks were found");
         if (!failures.isEmpty()) {

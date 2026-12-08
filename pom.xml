@@ -773,7 +773,7 @@
             target/i190-a/native/protos-i190-a-probe whose main class is the maintenance and
             acceptance probe ProtosI190AFrontendProbe of the production Protos compiler frontend,
             built from the normal product classes and resources plus only the probe, its test
-            owner adapter and the temporary test-only differential oracle classes. The production
+            owner adapter and inert typed canonical reference fixtures. The production
             native profile, its artifact identity and its initialization policy are not affected;
             target/native/protos is never replaced. Build with: mvn -Pnative-i190-a -DskipTests package
 
@@ -813,12 +813,9 @@
                                         <copy todir="${protos.i190a.classes}">
                                             <fileset dir="${project.build.testOutputDirectory}">
                                                 <include name="com/guillermomolina/protos/execution/ProtosI190AFrontendProbe*.class"/>
+                                                <include name="com/guillermomolina/protos/execution/ProtosI190CanonicalReferences*.class"/>
                                                 <include name="com/guillermomolina/protos/execution/ProtosFrontendTestOwner*.class"/>
                                                 <include name="com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed*.class"/>
-                                                <include name="com/guillermomolina/protos/lexer/HandwrittenLexerOracle*.class"/>
-                                                <include name="com/guillermomolina/protos/lexer/Unicode*.class"/>
-                                                <include name="com/guillermomolina/protos/parser/HandwrittenParserOracle*.class"/>
-                                                <include name="com/guillermomolina/protos/parser/HandwrittenOracleTokenCursor*.class"/>
                                             </fileset>
                                         </copy>
                                         <mkdir dir="${protos.i190a.classes}/META-INF/native-image/com.guillermomolina/protos-i190-a"/>

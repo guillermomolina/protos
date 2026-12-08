@@ -137,7 +137,7 @@ REMOVED_RECOGNIZERS = ("com/guillermomolina/protos/lexer/ProtosLexer",
 BUILD_ONLY_CLASSES = ("com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed",
                       "com/guillermomolina/protos/execution/ProtosBootstrapArtifactGenerator")
 # The acceptance contract a probe executable must answer to `contract` before acceptance.
-PROBE_CONTRACT = "protos-frontend-acceptance-2 production-route execution-gate-1 std-source-layout-1"
+PROBE_CONTRACT = "protos-frontend-acceptance-3 production-route execution-gate-1 std-source-layout-1 historical-reference-1"
 
 # Mandatory cancellation witnesses of an actual recognition (active parse or initialization).
 CANCELLATION = ("the recognition reached the selected execution point",

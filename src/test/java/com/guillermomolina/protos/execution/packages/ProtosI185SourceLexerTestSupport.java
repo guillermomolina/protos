@@ -20,10 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
-import com.guillermomolina.protos.lexer.HandwrittenLexerOracle;
-import com.guillermomolina.protos.lexer.LexicalError;
-import com.guillermomolina.protos.lexer.TriviaOccurrence;
-import com.guillermomolina.protos.lexer.TokenOccurrence;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -34,7 +30,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.BitSet;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -93,15 +88,8 @@ abstract class ProtosI185SourceLexerTestSupport {
     /** One fenced block of a Markdown document, with its parser-extracted source. */
     record Block(int document, int ordinal, String source, Records records) {}
 
-    /** One oracle piece in Unicode scalar positions. */
+    /** Captured lexical observation shape; its historical record name is part of the encoding. */
     record OraclePiece(String kind, int start, int end, String raw, String lexeme) {}
-
-    /** Java oracle outcome: pieces when accepted, else the rejected scalar offset. */
-    record Oracle(List<OraclePiece> pieces, int rejectScalar) {
-        boolean accepted() {
-            return pieces != null;
-        }
-    }
 
     // Staging and execution --------------------------------------------------------------------
 
@@ -293,102 +281,70 @@ abstract class ProtosI185SourceLexerTestSupport {
         }
     }
 
-    // Oracle ----------------------------------------------------------------------------------
-
-    /** Scalar index of every UTF-16 offset 0..length (surrogate pairs count once). */
-    static int[] scalarIndex(String source) {
-        int[] index = new int[source.length() + 1];
-        int scalar = 0;
-        int offset = 0;
-        while (offset < source.length()) {
-            int width = Character.charCount(source.codePointAt(offset));
-            for (int i = 0; i < width; i++) {
-                index[offset + i] = scalar;
-            }
-            offset += width;
-            scalar++;
-        }
-        index[source.length()] = scalar;
-        return index;
-    }
-
-    /** Runs the existing Java lexer as an oracle, merging tokens and trivia in source order. */
-    static Oracle oracle(String source) {
-        int[] scalars = scalarIndex(source);
-        List<OraclePiece> pieces = new ArrayList<>();
-        List<TriviaOccurrence> trivia = new ArrayList<>();
-        List<TokenOccurrence> tokens;
-        try {
-            tokens = new HandwrittenLexerOracle(source).tokenizeOccurrencesWithTrivia(trivia::add);
-        } catch (LexicalError failure) {
-            int offset = failure.offset().orElseThrow();
-            return new Oracle(null, scalars[Math.min(offset, source.length())]);
-        }
-        for (TokenOccurrence token : tokens) {
-            int start = token.span().startOffset();
-            int end = token.span().endOffset();
-            pieces.add(new OraclePiece(
-                    token.token().type().name(), scalars[start], scalars[end],
-                    source.substring(start, end), token.token().lexeme()));
-        }
-        for (TriviaOccurrence occurrence : trivia) {
-            int start = occurrence.span().startOffset();
-            int end = occurrence.span().endOffset();
-            pieces.add(new OraclePiece(
-                    occurrence.kind().name(), scalars[start], scalars[end],
-                    source.substring(start, end), null));
-        }
-        pieces.sort(Comparator.comparingInt(OraclePiece::start)
-                .thenComparingInt(piece -> "EOF".equals(piece.kind()) ? 1 : 0));
-        return new Oracle(pieces, -1);
-    }
-
-    // Verification ----------------------------------------------------------------------------
+    // Historical reference verification --------------------------------------------------------
 
     /**
-     * Checks one record set: the intended classification, exact agreement with the Java oracle,
-     * strict/recovery agreement, the lossless partitions and the highlight contract. Failures
-     * name {@code label} and the offending region.
+     * Keeps the full lexer/recovery/highlight contract for every input. Historical comparisons
+     * are admitted only for exactly matching source text. The small bounded captures compare
+     * complete observations; exhaustive captures compare their complete normalized digests.
      */
     static void verify(String label, String source, Records records, Expect expect) {
-        Oracle oracle = oracle(source);
+        HistoricalFrontendReferences.Baseline bounded = HistoricalFrontendReferences.find("lexer", source);
+        HistoricalFrontendReferences.Corpus corpus = HistoricalFrontendReferences.corpus(
+                HistoricalFrontendReferences.label(label), source);
+        if (label.startsWith("VALID ") || label.startsWith("INVALID ") || label.startsWith("RECOVERY ")) {
+            assertTrue(bounded != null, label + ": missing independent bounded expectation");
+        }
+        Integer rejection = null;
+        if (bounded != null) {
+            rejection = HistoricalFrontendReferences.lexerRejection(bounded.projection());
+        } else if (corpus != null) {
+            rejection = corpus.rejectScalar();
+        }
+        if (rejection == null) {
+            HistoricalFrontendReferences.unreferenced(label, source);
+        } else {
+            assertEquals(rejection < 0, records.strictOk, label + ": historical lexical classification");
+        }
         int length = source.codePointCount(0, source.length());
         if (expect == Expect.VALID) {
-            assertTrue(oracle.accepted(), label + ": fixture labelled VALID is rejected by the Java lexer");
+            assertTrue(records.strictOk, label + ": fixture labelled VALID was rejected");
         } else if (expect == Expect.INVALID) {
-            assertTrue(!oracle.accepted(), label + ": fixture labelled INVALID is accepted by the Java lexer");
+            assertTrue(!records.strictOk, label + ": fixture labelled INVALID was accepted");
         }
         verifyPartition(label + " (recovery)", source, length, records.recovered, true);
-        if (oracle.accepted()) {
-            assertTrue(records.strictOk, label + ": guest rejected oracle-valid source at "
-                    + records.rejectCode + " [" + records.rejectStart + ", " + records.rejectEnd + ")");
+        if (records.strictOk) {
             verifyPartition(label + " (strict)", source, length, records.strict, true);
-            assertEquals(oracle.pieces().size(), records.strict.size(), label + ": piece count");
+            List<OraclePiece> normalized = new ArrayList<>();
             for (int i = 0; i < records.strict.size(); i++) {
-                OraclePiece expected = oracle.pieces().get(i);
                 Piece actual = records.strict.get(i);
-                String where = label + ": piece " + i + " " + expected;
-                assertEquals(expected.kind(), actual.kind(), where);
-                assertEquals(expected.start(), actual.start(), where);
-                assertEquals(expected.end(), actual.end(), where);
-                assertEquals(expected.raw(), actual.raw(), where);
-                assertEquals(expected.lexeme(), actual.lexeme(), where);
+                normalized.add(new OraclePiece(actual.kind(), actual.start(), actual.end(),
+                        actual.raw(), actual.lexeme()));
+                String where = label + ": piece " + i + " " + actual;
                 if ("STRING".equals(actual.kind())) {
                     verifyEscapeSpans(where, actual);
                 } else {
                     assertEquals("-", actual.escapes(), where);
                 }
             }
+            String observation = HistoricalFrontendReferences.observe(List.of(normalized, -1));
+            if (bounded != null) {
+                // Includes list length, order, every kind, spelling, lexeme and scalar span.
+                assertEquals(bounded.projection(), observation, label + ": complete lexical projection");
+            }
+            if (corpus != null) {
+                assertEquals("OK", corpus.lexicalStatus(), label + ": lexical classification");
+                assertEquals(corpus.lexicalDigest(), HistoricalFrontendReferences.hash(observation),
+                        label + ": complete lexical projection digest");
+            }
             assertTrue(records.diagnostics.isEmpty(), label + ": recovery diagnosed valid source");
             assertEquals(records.strict, records.recovered, label + ": strict and recovering results differ");
         } else {
-            assertTrue(!records.strictOk, label + ": guest accepted source the oracle rejects at scalar "
-                    + oracle.rejectScalar());
-            assertTrue(records.rejectStart <= oracle.rejectScalar()
-                            && oracle.rejectScalar() <= records.rejectEnd,
-                    label + ": oracle error scalar " + oracle.rejectScalar() + " outside guest region "
-                            + records.rejectCode + " [" + records.rejectStart + ", "
-                            + records.rejectEnd + ")");
+            if (rejection != null) {
+                assertTrue(records.rejectStart <= rejection && rejection <= records.rejectEnd,
+                        label + ": historical error scalar " + rejection + " outside guest region "
+                                + records.rejectCode + " [" + records.rejectStart + ", " + records.rejectEnd + ")");
+            }
             assertTrue(!records.diagnostics.isEmpty(), label + ": recovery lost the diagnostic");
             assertEquals(
                     new Piece(records.rejectCode, records.rejectStart, records.rejectEnd, null, null, "-"),

@@ -25,14 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.execution.ProtosGuestSurfaceProjection.ToolingProjection;
 import com.guillermomolina.protos.execution.bootstrap.generated.GeneratedFrontendSeed;
-import com.guillermomolina.protos.lexer.HandwrittenLexerOracle;
 import com.guillermomolina.protos.lexer.LexicalError;
 import com.guillermomolina.protos.lexer.TriviaKind;
 import com.guillermomolina.protos.lexer.TriviaOccurrence;
 import com.guillermomolina.protos.lexer.TokenOccurrence;
 import com.guillermomolina.protos.lexer.TokenType;
 import com.guillermomolina.protos.parser.ParseError;
-import com.guillermomolina.protos.parser.HandwrittenParserOracle;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts.ContextualElseOrigin;
 import com.guillermomolina.protos.parser.ProtosParserSourceFacts.ExpressionElement;
@@ -97,8 +95,8 @@ import org.junit.jupiter.params.provider.MethodSource;
  * <p>Both private sources are loaded and invoked inside the private compiler Context of the
  * production frontend owner of one ordinary Context; every guest answer is reduced to inert
  * observations (Strings, Booleans and projected Surface records) before the Context is left.
- * The handwritten Java recognizer appears here only as the temporary test-only differential
- * oracle of the existing comparisons; it is never the implementation under test.
+ * Independent former-recognizer captures supply the complete structural expectations;
+ * the retired recognizers are neither linked nor executed.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 final class ProtosPrivateFrontendTest {
@@ -477,24 +475,6 @@ final class ProtosPrivateFrontendTest {
     /** A supplementary identifier scalar (U+10428 DESERET SMALL LETTER LONG I). */
     static final String WIDE_LETTER = "\uD801\uDC28";
 
-    /**
-     * The temporary Java differential oracle: lexer with trivia, then the tooling parser with a
-     * fact builder. Used only as an expectation, never as a fallback of the projection.
-     */
-    record Oracle(
-            SurfaceSequence program,
-            List<TokenOccurrence> tokens,
-            List<TriviaOccurrence> trivia,
-            ProtosParserSourceFacts facts) {}
-
-    private static Oracle oracle(String text) {
-        List<TriviaOccurrence> trivia = new ArrayList<>();
-        List<TokenOccurrence> tokens = new HandwrittenLexerOracle(text).tokenizeOccurrencesWithTrivia(trivia::add);
-        HandwrittenParserOracle.SourceFactsBuilder builder = new HandwrittenParserOracle.SourceFactsBuilder();
-        SurfaceSequence program = HandwrittenParserOracle.forTooling(tokens, builder).parseProgram();
-        return new Oracle(program, tokens, trivia, builder.build());
-    }
-
     private ToolingProjection projectedTooling(String text) {
         return frontend().parseTooling(text);
     }
@@ -510,25 +490,18 @@ final class ProtosPrivateFrontendTest {
 
     /**
      * Projects {@code text} through the tooling entry point and requires the program, the tokens,
-     * the trivia and all five fact families to equal the oracle's, in order, and every fact to
-     * refer to instances of the projected program.
+     * the trivia and all five fact families to equal the independent capture, in order, and every
+     * fact to refer to instances of the projected program.
      */
     private ToolingProjection assertMatchesOracle(String text) {
-        Oracle expected = oracle(text);
         ToolingProjection actual = projectedTooling(text);
-        assertEquals(expected.tokens(), actual.tokens(), "tokens of " + text);
-        assertEquals(expected.trivia(), actual.trivia(), "trivia of " + text);
-        assertEquals(expected.program(), actual.program(), "program of " + text);
-        assertEquals(expected.facts().sequenceSeparators(), actual.sequenceSeparators(),
-                "separators of " + text);
-        assertEquals(expected.facts().singleParameterClosureForms(), actual.singleParameterClosureForms(),
-                "parameter forms of " + text);
-        assertEquals(expected.facts().trailingClosureOrigins(), actual.trailingClosureOrigins(),
-                "trailing origins of " + text);
-        assertEquals(expected.facts().contextualElseOrigins(), actual.contextualElseOrigins(),
-                "else origins of " + text);
-        assertEquals(expected.facts().contextualUntilOrigins(), actual.contextualUntilOrigins(),
-                "until origins of " + text);
+        assertEquals(HistoricalFrontendReferences.baseline("tooling", text),
+                HistoricalFrontendReferences.observe(List.of(
+                        actual.program(), actual.tokens(), actual.trivia(),
+                        actual.sequenceSeparators(), actual.singleParameterClosureForms(),
+                        actual.trailingClosureOrigins(), actual.contextualElseOrigins(),
+                        actual.contextualUntilOrigins())),
+                "complete tooling structure and all five ordered fact families of " + text);
         assertFactsReferToProgram(actual);
         return actual;
     }
@@ -683,14 +656,11 @@ final class ProtosPrivateFrontendTest {
     @Test
     void lexicalProjectionMatchesTheOracle() {
         for (String text : LEXICAL_SOURCES) {
-            Oracle expected = oracle(text);
-            ToolingProjection tooled = projectedTooling(text);
+            ToolingProjection tooled = assertMatchesOracle(text);
             ProtosGuestSurfaceProjection.LexicalProjection lexed = entered(() ->
                     ProtosGuestSurfaceProjection.projectLexical(slot(lex(text, false), "pieces"), text));
-            assertEquals(expected.tokens(), tooled.tokens(), "tooling tokens of " + text);
-            assertEquals(expected.trivia(), tooled.trivia(), "tooling trivia of " + text);
-            assertEquals(expected.tokens(), lexed.tokens(), "lexer tokens of " + text);
-            assertEquals(expected.trivia(), lexed.trivia(), "lexer trivia of " + text);
+            assertEquals(tooled.tokens(), lexed.tokens(), "lexer tokens of " + text);
+            assertEquals(tooled.trivia(), lexed.trivia(), "lexer trivia of " + text);
             TokenOccurrence eof = tooled.tokens().get(tooled.tokens().size() - 1);
             assertEquals(TokenType.EOF, eof.token().type());
             assertEquals("", eof.token().lexeme());
@@ -1121,9 +1091,9 @@ final class ProtosPrivateFrontendTest {
         return cases;
     }
 
-    /** The first failure of the temporary Java oracle lexer for {@code text}. */
+    /** The captured first failure of the former Java lexer for {@code text}. */
     private static LexicalError oracleLexical(String text) {
-        return assertThrows(LexicalError.class, () -> new HandwrittenLexerOracle(text).tokenize(), text);
+        return HistoricalFrontendReferences.lexicalError(text);
     }
 
     /** Strict private lexing with host diagnostics, translated while the compiler is entered. */
@@ -1141,7 +1111,7 @@ final class ProtosPrivateFrontendTest {
     }
 
     /**
-     * Characterizes, against the temporary former recognizer, how host admission of malformed
+     * Characterizes, against independent historical observations, how host admission of malformed
      * UTF-16 differs from it: host admission rejects the first unpaired surrogate before any guest
      * recognition, wherever it occurs, while the former recognizer accepted one inside a comment,
      * reported its own message inside a literal or at top level, and reported an earlier lexical
@@ -1152,7 +1122,8 @@ final class ProtosPrivateFrontendTest {
         String admission = "Source contains an unpaired UTF-16 surrogate at UTF-16 source offset ";
         // Comments: accepted by the former recognizer, rejected by host admission.
         for (String text : List.of("x // \uD800", "x /* \uDC00 */", "/* \uD800\uD800 */ y")) {
-            new HandwrittenLexerOracle(text).tokenize();
+            assertEquals(HistoricalFrontendReferences.observe(List.of("OK")),
+                    HistoricalFrontendReferences.baseline("lexical-diagnostic", text), text);
             int unpaired = 0;
             while (!Character.isSurrogate(text.charAt(unpaired))) {
                 unpaired++;
@@ -1198,20 +1169,20 @@ final class ProtosPrivateFrontendTest {
     void privateSyntaxDiagnosticsNameTheActualToken() {
         for (String prefix : List.of("", WIDE_PREFIX)) {
             String rparen = prefix + "1 + )";
-            ParseError expected = assertThrows(ParseError.class, () -> new HandwrittenParserOracle(rparen).parseProgram());
             ParseError actual = assertThrows(ParseError.class, () -> projectedTooling(rparen));
             assertTrue(actual.getMessage().contains("RPAREN"), actual.getMessage());
-            assertEquals(expected.span(), actual.span(), rparen);
+            assertEquals(HistoricalFrontendReferences.baseline("syntax-diagnostic", rparen),
+                    HistoricalFrontendReferences.observe(List.of("SYNTAX", actual.span(),
+                            actual.isUnexpectedEndOfSource())), rparen);
             assertFalse(actual.isUnexpectedEndOfSource());
 
             String incomplete = prefix + "f(1, ";
-            ParseError expectedEof =
-                    assertThrows(ParseError.class, () -> new HandwrittenParserOracle(incomplete).parseProgram());
             ParseError eof = assertThrows(ParseError.class, () -> projectedTooling(incomplete));
             assertTrue(eof.getMessage().contains("EOF"), eof.getMessage());
-            assertEquals(expectedEof.span(), eof.span(), incomplete);
+            assertEquals(HistoricalFrontendReferences.baseline("syntax-diagnostic", incomplete),
+                    HistoricalFrontendReferences.observe(List.of("SYNTAX", eof.span(),
+                            eof.isUnexpectedEndOfSource())), incomplete);
             assertTrue(eof.isUnexpectedEndOfSource());
-            assertEquals(expectedEof.isUnexpectedEndOfSource(), eof.isUnexpectedEndOfSource());
         }
         ParseError expected = assertThrows(ParseError.class, () -> projectedTooling("(a b"));
         assertTrue(expected.getMessage().contains("but found IDENTIFIER"), expected.getMessage());
