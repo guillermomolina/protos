@@ -175,7 +175,7 @@ first: screen
     check("Escape key", (escape.kind == "key") && (escape.key == "escape"))
     stage("escape-deadline-done")
 
-    // ---- resize through the backend's window-size notification
+    // ---- ordinary resize, including a backend window-size notification
     stage("resize")
     resized: null
     polls = 0
@@ -199,9 +199,41 @@ first: screen
     check("resize event transfers", worker.request("echo", resized).value().rows == 30)
     size: screen.size()
     check("logical geometry follows", (size.rows == 30) && (size.columns == 100))
+    check("no stale initial resize", screen.nextEvent(100) === null)
     presentation(screen, "resized", () => {
         screen.put(29, 0, "RESIZED-MARK-30x100")
         screen.put(29, 99, "E")
+    })
+
+    // ---- physical resize after entry into a bounded input wait, with no
+    // keyboard wakeup. The harness independently witnesses the native poll.
+    screen.put(0, 0, "HIDDEN-BEFORE-RESIZE")
+    stage("physical-wait")
+    physical: screen.nextEvent(5000)
+    check("physical resize arrived within the budget", physical !== null)
+    check("physical resize event", physical.kind == "resize")
+    check("physical resize dimensions", (physical.rows == 28) && (physical.columns == 90))
+    check("physical logical agreement", (screen.size().rows == 28) && (screen.size().columns == 90))
+    check("no physical resize duplicate", screen.nextEvent(100) === null)
+    screen.put(27, 0, "PHYSICAL-MARK-28x90")
+    screen.put(27, 89, "P")
+    stage("resize-unchanged")
+    check("unchanged physical size has no event", screen.nextEvent(200) === null)
+    stage("resize-unchanged-done")
+    presentation(screen, "physical-resized", () => null)
+
+    // Distinct successive resizes remain observable; ordinary keyboard gates
+    // still work after both of them, including with SIGWINCH ignored.
+    stage("return-wait")
+    returned: screen.nextEvent(5000)
+    check("return resize arrived", returned !== null)
+    check("return resize kind", returned.kind == "resize")
+    check("return resize dimensions", (returned.rows == 30) && (returned.columns == 100))
+    check("return logical agreement", (screen.size().rows == 30) && (screen.size().columns == 100))
+    check("no return resize duplicate", screen.nextEvent(100) === null)
+    presentation(screen, "returned", () => {
+        screen.put(29, 0, "RETURNED-MARK-30x100")
+        screen.put(29, 99, "R")
     })
 }).ensure(() => screen.close().value())
 

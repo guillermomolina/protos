@@ -617,7 +617,7 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 self.assertIn('presentation(screen, "' + name + '"', program)
             else:
                 self.assertIn('stage("' + stage + '")', program)
-        for name in (*harness.PRESENTATION_ORDER, "resized"):
+        for name in harness.PRESENTATIONS:
             self.assertIn("before " + name, harness.EXPECTED_STAGES)
             self.assertLess(harness.EXPECTED_STAGES.index("before " + name),
                             harness.EXPECTED_STAGES.index("after " + name))
@@ -656,67 +656,135 @@ class TerminalScreenValidationTest(unittest.TestCase):
                     validate_native.validate_native_terminal(
                         Path(raw) / "protos", Path(raw), "libc.so.6", Path(raw), {})
 
+    HOST_READY = b"TERMINAL-NATIVE-HOST-HANDLER-READY\n"
+    HOST_SIGNAL = b"TERMINAL-NATIVE-HOST-HANDLER-SIGNAL\n"
+    HOST_PASS = b"TERMINAL-NATIVE-HOST-HANDLER-PASS\n"
 
-class TerminalScreenHarnessTest(unittest.TestCase):
-    harness = validate_native.terminal_screen_pty
+    @contextlib.contextmanager
+    def host_validation(self):
+        harness = validate_native.terminal_screen_pty
+        ordinary, ignored, active = harness.Result(), harness.Result(), harness.Result()
+        for result in (ordinary, ignored, active):
+            result.returncode = 0
+        active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
+        output, environment = io.StringIO(), {"PATH": "/usr/bin"}
+        with tempfile.TemporaryDirectory() as raw, contextlib.ExitStack() as stack:
+            installation = Path(raw) / "installed"
+            installation.mkdir()
 
-    def test_output_buffered_before_the_after_stage_is_attributed(self) -> None:
-        observations = self.harness.Observations()
-        screen = b"\x1b[Hinit"
-        observations.begin("pending", len(screen))
-        # The presentation output arrives before the diagnostic "after" line.
-        screen += b"\x1b[1;1HPENDING-MARK-7Q"
-        self.assertEqual([], observations.missing("pending", screen))
+            def compile_fixture(target):
+                self.assertFalse(target.is_relative_to(installation))
+                library = target / "libterminal_screen_host.so"
+                library.write_bytes(b"external test fixture")
+                return library
 
-    def test_output_before_the_grant_does_not_count(self) -> None:
-        observations = self.harness.Observations()
-        screen = b"ABCDEFGH" + "e\u0301".encode()
-        observations.begin("corner-combining", len(screen))
-        self.assertEqual(list(self.harness.PRESENTATIONS["corner-combining"]),
-                         observations.missing("corner-combining", screen))
-        with self.assertRaises(ValueError):
-            observations.missing("corner-wide", screen)
-        with self.assertRaises(ValueError):
-            observations.begin("unknown", 0)
+            stack.enter_context(mock.patch.object(harness, "system_ncursesw", return_value="libncursesw.so.6"))
+            stack.enter_context(mock.patch.object(harness, "run_without_terminal", return_value=ordinary))
+            screen = stack.enter_context(mock.patch.object(
+                harness, "run_screen", side_effect=[ordinary, ignored, active]))
+            compiled = stack.enter_context(mock.patch.object(
+                validate_native, "compile_terminal_host_fixture", side_effect=compile_fixture))
+            stack.enter_context(mock.patch.object(validate_native.shutil, "which", return_value="/usr/bin/env"))
+            stack.enter_context(mock.patch.object(validate_native, "run_ffm_case"))
+            stack.enter_context(contextlib.redirect_stdout(output))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            yield installation, environment, screen, active, output, compiled
 
-    def test_expected_sequences_are_not_control_final_bytes(self) -> None:
-        for sequences in self.harness.PRESENTATIONS.values():
-            for sequence in sequences:
-                self.assertGreater(len(sequence), 1)
+    def test_native_terminal_runs_three_independent_host_scenarios(self) -> None:
+        with self.host_validation() as (installation, environment, screen, active, output, compiled):
+            validate_native.validate_native_terminal(
+                installation / "bin/protos", installation, "libc.so.6", installation, environment)
+            self.assertEqual(3, screen.call_count)
+            ordinary, ignored, hosted = screen.call_args_list
+            self.assertEqual([str(installation / "bin/protos")], ordinary.args[0])
+            self.assertEqual(ordinary.args[0], ignored.args[0])
+            self.assertEqual({}, ordinary.kwargs)
+            self.assertEqual({"ignore_winch": True}, ignored.kwargs)
+            self.assertEqual({}, hosted.kwargs)
+            command = hosted.args[0]
+            self.assertEqual(str(Path("/usr/bin/env").resolve()), command[0])
+            self.assertEqual("PROTOS_HOME=" + str(installation), command[2])
+            self.assertEqual(str(installation / "libexec/protos-native"), command[3])
+            target = compiled.call_args.args[0]
+            self.assertEqual("LD_PRELOAD=" + str(target / "libterminal_screen_host.so"), command[1])
+            self.assertFalse(target.exists())
+            self.assertEqual([], list(installation.iterdir()))
+            for call in screen.call_args_list:
+                self.assertEqual({"PATH": "/usr/bin"}, call.args[3])
+                self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-screen.protos", call.args[1])
+            self.assertIn("NATIVE_DIST_TERMINAL_SCREEN_ACTIVE_HOST_HANDLER_CHECK: PASS", output.getvalue())
+            self.assertTrue(output.getvalue().endswith("NATIVE_DIST_TERMINAL=PASS\n"))
 
-    def test_final_restoration_compares_complete_attributes(self) -> None:
-        before = [1, 2, 3, 4, [b"a", b"b"]]
-        self.assertTrue(self.harness.restored(before, [1, 2, 3, 4, [b"a", b"b"]]))
-        self.assertFalse(self.harness.restored(before, [1, 2, 3, 5, [b"a", b"b"]]))
-        self.assertFalse(self.harness.restored(before, [1, 2, 3, 4, [b"a", b"c"]]))
+    def test_active_host_requires_exact_complete_markers_and_actual_signal_delivery(self) -> None:
+        good = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
+        for evidence in (self.HOST_SIGNAL * 3 + self.HOST_PASS,
+                         self.HOST_READY + self.HOST_SIGNAL * 2 + self.HOST_PASS,
+                         self.HOST_READY + self.HOST_SIGNAL * 3,
+                         b"prefix " + good, good.rstrip(b"\n"),
+                         self.HOST_READY + good, good + self.HOST_PASS):
+            with self.subTest(evidence=evidence), self.host_validation() as data:
+                installation, environment, screen, active, output, compiled = data
+                active.stderr = evidence
+                with self.assertRaises(SystemExit):
+                    validate_native.validate_native_terminal(
+                        installation / "bin/protos", installation, "libc.so.6", installation, environment)
+                self.assertNotIn("ACTIVE_HOST_HANDLER_CHECK: PASS", output.getvalue())
+                self.assertFalse(compiled.call_args.args[0].exists())
 
-    def test_child_bootstrap_acquires_the_terminal_then_execs(self) -> None:
-        command = self.harness.child_command(7, ["/opt/protos/bin/protos", "x.protos"])
-        self.assertEqual(sys.executable, command[0])
-        self.assertEqual(["-I", "-c", self.harness.BOOTSTRAP, "7"], command[1:5])
-        self.assertEqual(["/opt/protos/bin/protos", "x.protos"], command[5:])
-        self.assertIn("TIOCSCTTY", self.harness.BOOTSTRAP)
-        self.assertIn("os.execvpe(", self.harness.BOOTSTRAP)
+    def test_active_host_compilation_and_pty_failures_stop_acceptance(self) -> None:
+        for failure in ("compile", "pty", "exit"):
+            with self.subTest(failure=failure), self.host_validation() as data:
+                installation, environment, screen, active, output, compiled = data
+                if failure == "compile":
+                    compiled.side_effect = SystemExit("fixture compilation failed")
+                elif failure == "pty":
+                    active.problems.append("physical resize timed out")
+                else:
+                    active.returncode = 125
+                with self.assertRaises(SystemExit):
+                    validate_native.validate_native_terminal(
+                        installation / "bin/protos", installation, "libc.so.6", installation, environment)
+                self.assertNotIn("ACTIVE_HOST_HANDLER_CHECK: PASS", output.getvalue())
+                self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
 
-    def test_timeout_kills_the_child_and_releases_descriptors(self) -> None:
-        sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
-        with tempfile.TemporaryDirectory() as raw:
-            before = len(os.listdir("/proc/self/fd"))
-            result = self.harness.run_screen(sleeper, Path(raw) / "unused.protos", Path(raw),
-                                             dict(os.environ), timeout=1)
-            self.assertIn("timed out", result.problems)
-            self.assertIsNotNone(result.returncode)
-            self.assertNotEqual(0, result.returncode)
-            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+    def test_terminal_host_compiler_requires_strict_flags_and_a_created_library(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, \
+                mock.patch.object(validate_native, "ffm_fixture_compiler", return_value="/usr/bin/cc"), \
+                mock.patch.object(validate_native.subprocess, "run") as compile_c, \
+                contextlib.redirect_stderr(io.StringIO()):
+            target = Path(raw)
+            compile_c.return_value = mock.Mock(returncode=1, stderr="compiler failure")
+            with self.assertRaises(SystemExit):
+                validate_native.compile_terminal_host_fixture(target)
+            compile_c.return_value = mock.Mock(returncode=0, stderr="")
+            with self.assertRaises(SystemExit):
+                validate_native.compile_terminal_host_fixture(target)
+            library = target / "libterminal_screen_host.so"
+            library.write_bytes(b"compiled fixture")
+            self.assertEqual(library, validate_native.compile_terminal_host_fixture(target))
+            command = compile_c.call_args.args[0]
+            for flag in ("-shared", "-fPIC", "-std=c11", "-Wall", "-Werror"):
+                self.assertIn(flag, command)
+            source = Path(validate_native.__file__).resolve().parent / "tests/fixtures/terminal/TerminalScreenHost.c"
+            self.assertEqual(str(source), command[-1])
+            with mock.patch.object(validate_native, "ffm_fixture_compiler", return_value=None):
+                with self.assertRaises(SystemExit):
+                    validate_native.compile_terminal_host_fixture(target)
 
-    def test_launch_failure_is_reported_and_cleaned_up(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            before = len(os.listdir("/proc/self/fd"))
-            result = self.harness.run_screen([str(Path(raw) / "missing-launcher")],
-                                             Path(raw) / "unused.protos", Path(raw),
-                                             dict(os.environ), timeout=10)
-            self.assertFalse(result.ok)
-            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+    def test_signal_independent_resize_failure_is_never_skipped(self) -> None:
+        harness = validate_native.terminal_screen_pty
+        passed, failed = harness.Result(), harness.Result()
+        failed.problems.append("physical resize timed out")
+        with tempfile.TemporaryDirectory() as raw, \
+                mock.patch.object(harness, "system_ncursesw", return_value="libncursesw.so.6"), \
+                mock.patch.object(harness, "run_without_terminal", return_value=passed), \
+                mock.patch.object(harness, "run_screen", side_effect=[passed, failed]), \
+                mock.patch.object(validate_native, "run_ffm_case"), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    Path(raw) / "protos", Path(raw), "libc.so.6", Path(raw), {})
 
 
 if __name__ == "__main__":

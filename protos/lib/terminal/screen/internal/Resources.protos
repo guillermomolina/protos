@@ -32,8 +32,7 @@ Cells: import("./Cells.protos")
 FOREGROUNDS: Array("default", "black", "red", "green", "yellow", "blue", "magenta",
     "cyan", "white")
 
-/// Longest single native input wait; resize notifications queued by the
-/// backend are observed at least this often while waiting.
+/// Longest single native input wait between physical geometry observations.
 POLL_SLICE: 50
 
 /// Unrecognized input consumed by one zero-budget call before it answers null.
@@ -127,6 +126,7 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
     locale: null
     clock: null
     poller: null
+    winsize: null
     native: null
     window: null
     pad: null
@@ -190,11 +190,31 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         }
         answer
     }
-    geometry: (operation, kind) => {
-        rows: abi.maxRows(window)
-        columns: abi.maxColumns(window)
-        if((rows < 1) || (columns < 1)) { failure(operation, kind).signal() }
-        Array(rows, columns)
+    geometry: (operation) => {
+        size: abi.physicalSize(input, winsize)
+        if(size === null) {
+            if(operation == "openControlling") {
+                failure(operation, "unsupported").signal()
+            } else {
+                if(!abi.isTerminal(input)) { failure(operation, "input").signal() }
+            }
+        } else {
+            if((size[0] < 1) || (size[1] < 1)) { failure(operation, "unsupported").signal() }
+        }
+        size
+    }
+    // Both dimensions come from one physical observation. Native window
+    // reconciliation never publishes pending content, even for an unchanged
+    // logical size or a stale native resize notification.
+    reconcile: (operation, size) => {
+        matches: () => (abi.maxRows(window) == size[0]) && (abi.maxColumns(window) == size[1])
+        if(!matches()) {
+            if(abi.resizeTerminal(size[0], size[1]) != abi.OK) {
+                failure(operation, "unsupported").signal()
+            }
+            if(!matches()) { failure(operation, "unsupported").signal() }
+        }
+        null
     }
 
     // Retires every remaining resource once, in reverse dependency order.
@@ -250,6 +270,9 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         retiredInput: input
         input = null
         retire(retiredInput, true)
+        retiredWinsize: winsize
+        winsize = null
+        retire(retiredWinsize, false)
         retiredPoller: poller
         poller = null
         retire(retiredPoller, false)
@@ -281,6 +304,8 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         if(locale === null) { failure("openControlling", "unsupported").signal() }
         clock = abi.newClock()
         poller = abi.newPoll(input)
+        winsize = abi.newWinsize()
+        if(winsize === null) { failure("openControlling", "unsupported").signal() }
         withLocale("openControlling", () => {
             // 2. curses on exactly those streams.
             native = abi.newterm(output, input)
@@ -303,7 +328,8 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
             colors = setupColors()
             escapeDelay = abi.getEscdelay()
             // 8. One coherent initial geometry and 9. its logical image.
-            size: geometry("openControlling", "unsupported")
+            size: geometry("openControlling")
+            reconcile("openControlling", size)
             image = Cells.create(size[0], size[1])
         })
 
@@ -375,9 +401,15 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
         }
 
         resize: () => {
-            size: geometry("nextEvent", "unsupported")
-            image = Cells.create(size[0], size[1])
-            resizeEvent(size[0], size[1])
+            event: null
+            size: geometry("nextEvent")
+            if(size !== null) {
+                reconcile("nextEvent", size)
+                if((size[0] != image.rows) || (size[1] != image.columns)) {
+                    event = resizeEvent(size[0], size[1])
+                }
+            }
+            event
         }
 
         // One absolute monotonic deadline for a positive budget. The pad reads
@@ -399,6 +431,7 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                 left
             }
             event: null
+            replacement: null
             withLocale("nextEvent", () => {
                 (() => {
                     abi.timeout(pad, 0)
@@ -415,20 +448,29 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                             event = characterEvent(answer[1])
                         } else {
                             if(status == abi.KEY_CODE_YES) {
-                                if(answer[1] == abi.KEY_RESIZE) {
-                                    event = resize()
-                                } else {
+                                if(answer[1] != abi.KEY_RESIZE) {
                                     event = nativeKeyEvent(abi, answer[1])
                                 }
                             }
                         }
+                        // Buffered recognized text/keys win over a subsequent
+                        // observation failure. Every other read, including a
+                        // KEY_RESIZE or skipped input, observes exactly once.
+                        if(event === null) { event = resize() }
                         if(event !== null) {
+                            if(event.kind == "resize") {
+                                replacement = Cells.create(event.rows, event.columns)
+                            }
                             done = true
                         } else {
                             if((status == abi.OK) || (status == abi.KEY_CODE_YES)) {
                                 // Unrecognized input: skipped, never an invented event.
                                 skipped = skipped + 1
-                                if((remaining() == 0) && (skipped >= DRAIN_LIMIT)) { done = true }
+                                if(remaining() == 0) {
+                                    // Only a zero-timeout call drains a bounded
+                                    // queue after its budget is exhausted.
+                                    if((deadline !== null) || (skipped >= DRAIN_LIMIT)) { done = true }
+                                }
                             } else {
                                 // Nothing queued: wait for descriptor input or answer null.
                                 left = remaining()
@@ -457,6 +499,9 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                     }
                 }).ensure(() => abi.setEscdelay(escapeDelay))
             })
+            // Commit only after native reconciliation and locale cleanup have
+            // succeeded, immediately before answering the resize event.
+            if(replacement !== null) { image = replacement }
             event
         }
 

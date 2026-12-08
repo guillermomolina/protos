@@ -193,6 +193,52 @@ tests: [
         screen.put(2, 3, "e\u{300}\u{301}\u{302}\u{303}")
         require(Support.same(presented(screen, double), Array(Array("e\u{300}\u{301}\u{302}\u{303}", 0))))
     }),
+    Test("unchanged and duplicate resize observations preserve pending cells", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "KEEP")
+        Support.reset(double)
+        require(screen.nextEvent(0) === null)
+        double.state.inputs = Array(Array(double.KEY_CODE_YES, double.KEY_RESIZE),
+            Array(double.KEY_CODE_YES, double.KEY_RESIZE))
+        require(screen.nextEvent(0) === null)
+        // Even a native-only repair leaves the same pending logical cells.
+        double.state.windowRows = 1
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.entries(double, "cell").size() == 0)
+        require(Support.same(presented(screen, double),
+            Array(Array("K", 0), Array("E", 0), Array("E", 0), Array("P", 0))))
+    }),
+    Test("actual resize replaces pending cells and admits drawing at the new bounds", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "OLD")
+        double.state.rows = 5
+        double.state.columns = 6
+        Support.reset(double)
+        require(screen.size().rows == 3)
+        require(Support.entries(double, "physicalSize").size() == 0)
+        event: screen.nextEvent(0)
+        require((event.kind == "resize") && (event.rows == 5) && (event.columns == 6))
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(presented(screen, double), Array()))
+        screen.put(4, 5, "Z")
+        Assertions.signals(Error, () => screen.put(5, 0, "X"))
+        Assertions.signals(Error, () => screen.put(0, 6, "X"))
+        require(Support.same(presented(screen, double), Array(Array("Z", 0))))
+        require(Support.same(moves(double), Array(Array(4, 5))))
+    }),
+    Test("stale notifications after physical resize retain the recomposed image", () => {
+        (screen, double, counts): fresh()
+        double.state.rows = 2
+        double.state.columns = 3
+        require(screen.nextEvent(0).kind == "resize")
+        screen.put(1, 2, "N")
+        Support.reset(double)
+        double.state.inputs = Array(Array(double.KEY_CODE_YES, double.KEY_RESIZE))
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(presented(screen, double), Array(Array("N", 0))))
+    }),
     Test("cell storage never leaves half graphemes", () => {
         image: Cells.create(1, 4)
         wide: { text: "W"; scalars: Array(87); width: 2 }.freeze()
