@@ -376,6 +376,78 @@ tests: [
         Assertions.require(Html.render(node) == "<meta content=\"https://example.com/a.png\" property=\"og:image\">")
         Assertions.signals(Error, () => { node.attributes["content"] = "x" })
         Assertions.signals(Error, () => { node.attributes["extra"] = "x" })
+    }),
+    Test("PERF077: very long canonical dimensions and late rejections", () => {
+        digits: "1".concat(repeat("0", 5000))
+        for(selector in Array("og:image:width", "og:image:height")) {
+            admitsMeta(property(selector, digits), "<meta content=\"".concat(digits, "\" property=\"", selector, "\">"))
+            for(bad in Array(
+                digits.concat("x"), digits.concat("\u{661}"), "1".concat(repeat("0", 4999), "a0"),
+                "0".concat(digits), "0", "01", "00", "\u{661}", "1\u{ff10}", "\u{ff11}", "+1", "1.0", " 1", "1 ", ""
+            )) {
+                rejectsMeta(property(selector, bad))
+            }
+        }
+        true
+    }),
+    Test("PERF077: every selector form with global and false Boolean attributes", () => {
+        for(entry in everySelector()) {
+            attributes: Map()
+            attributes[entry[0]] = entry[1]
+            attributes["content"] = entry[2]
+            attributes["hidden"] = false
+            attributes["id"] = "m"
+            expected: "<meta content=\"".concat(Html.escapeAttribute(entry[2]), "\" id=\"m\" ", entry[0], "=\"", entry[1], "\">")
+            admitsMeta(attributes, expected)
+        }
+        admitsMeta(%{"hidden": false; "charset": "utf-8"; "lang": "en"}, "<meta charset=\"utf-8\" lang=\"en\">")
+        admitsMeta(%{"hidden": true; "name": "author"; "content": "a"}, "<meta content=\"a\" hidden name=\"author\">")
+        true
+    }),
+    Test("PERF077: empty and invalid metadata combinations", () => {
+        for(attributes in Array(
+            %{},
+            %{"hidden": false},
+            %{"id": "m"},
+            %{"property": "og:title"},
+            %{"content": "c"; "hidden": true},
+            %{"name": "author"; "property": "og:title"; "content": "c"},
+            %{"charset": "utf-8"; "content": "c"},
+            %{"charset": "utf-8"; "property": "og:title"},
+            %{"name": "og:title"; "content": "c"},
+            %{"property": "twitter:card"; "content": "summary"},
+            %{"property": "og:video"; "content": "c"},
+            %{"name": "twitter:player"; "content": "c"}
+        )) {
+            rejectsMeta(attributes)
+        }
+        true
+    }),
+    Test("PERF077: mixed-case URL schemes in social metadata", () => {
+        admitsMeta(property("og:url", "HtTp://example.com/a"), "<meta content=\"HtTp://example.com/a\" property=\"og:url\">")
+        admitsMeta(property("og:image", "hTTpS://example.com/i.png"), "<meta content=\"hTTpS://example.com/i.png\" property=\"og:image\">")
+        admitsMeta(named("twitter:image", "HTTPS://example.com/i.png"), "<meta content=\"HTTPS://example.com/i.png\" name=\"twitter:image\">")
+        rejectsMeta(named("twitter:image", "HTTP://example.com/i.png"))
+        rejectsMeta(property("og:url", "HTTPX://example.com/"))
+    }),
+    Test("PERF077: metadata mutated between renders is revalidated", () => {
+        attributes: property("og:type", "website")
+        node: Html.meta(attributes)
+        record: structural(attributes)
+        Assertions.require(Html.render(record) == "<meta content=\"website\" property=\"og:type\">")
+        attributes["content"] = "video"
+        ordinary(() => { Html.render(record) })
+        Assertions.require(Html.render(node) == "<meta content=\"website\" property=\"og:type\">")
+        attributes["content"] = "article"
+        Assertions.require(Html.render(record) == "<meta content=\"article\" property=\"og:type\">")
+        attributes["name"] = "author"
+        ordinary(() => { Html.render(record) })
+        attributes.remove("name")
+        attributes["property"] = "og:image:width"
+        attributes["content"] = "0"
+        ordinary(() => { Html.render(record) })
+        attributes["content"] = "640"
+        Assertions.require(Html.render(record) == "<meta content=\"640\" property=\"og:image:width\">")
     })
 ]
 tests.freeze()

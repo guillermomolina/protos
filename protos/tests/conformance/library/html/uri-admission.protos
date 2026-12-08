@@ -327,6 +327,59 @@ tests: [
             socialRejected(uriContext, overLimit)
         }
         true
+    }),
+    Test("PERF077: mixed-case schemes keep their spelling", () => {
+        for(uri in Array("HtTp://example.com/a", "hTTP://example.com/")) { socialHttp(uri) }
+        for(uri in Array("HtTpS://example.com/a", "httPS://example.com/")) { socialHttps(uri) }
+        for(uri in Array("HTTPX://example.com/", "htt://example.com/", "httpss://example.com/", "hxxp://example.com/")) { rejected(uri) }
+        Assertions.require(Html.render(Html.a(%{"href": "HtTpS://Example.com/"})) == "<a href=\"HtTpS://Example.com/\"></a>")
+    }),
+    Test("PERF077: references without percent encoding", () => {
+        for(uri in Array("docs/a.html", "/a/b/c", "a", "?q=1", "#f", "./x", "../y")) { relativeOnly(uri) }
+        socialHttps("https://example.com/a/b?c=d#e")
+        socialHttp("http://example.com/a/b")
+    }),
+    Test("PERF077: percent encoding only in query or fragment", () => {
+        for(uri in Array("/a?x=%2f", "/a#%2e", "/a?%25", "?q=%5C", "#%2F")) { relativeOnly(uri) }
+        socialHttps("https://example.com/?q=%25#%2e")
+        for(uri in Array("/a%2Eb", "/a%25", "a%5cb", "https://example.com/%2F?q=1")) { rejected(uri) }
+        true
+    }),
+    Test("PERF077: numeric and hexadecimal final host labels", () => {
+        for(uri in Array(
+            "https://example.0x/", "https://example.0X/", "https://example.0xABC/",
+            "https://example.0Xff/", "https://a.b.12345/", "https://0/"
+        )) { rejected(uri) }
+        for(uri in Array(
+            "https://example.0xg/", "https://example.0x1g/", "https://example.0y1/",
+            "https://0x.example/", "https://example.1x/", "https://example.x0/"
+        )) { socialHttps(uri) }
+        true
+    }),
+    Test("PERF077: long DNS labels", () => {
+        label: repeat("a", 200)
+        socialHttps("https://".concat(label, ".com/"))
+        socialHttps("https://".concat(label, ".", label, ".example/"))
+        rejected("https://".concat(label, "-.com/"))
+        rejected("https://".concat(label, ".", repeat("9", 100), "/"))
+    }),
+    Test("PERF077: port representations and boundaries", () => {
+        for(uri in Array("https://example.com:1/", "https://example.com:65535/", "https://example.com:01/", "https://example.com:000065535/", "http://example.com:0080")) {
+            admitted(uri)
+        }
+        for(uri in Array("https://example.com:0/", "https://example.com:00/", "https://example.com:65536/", "https://example.com:065536/")) {
+            rejected(uri)
+        }
+        Assertions.require(Html.render(Html.a(%{"href": "https://example.com:000080/"})) == "<a href=\"https://example.com:000080/\"></a>")
+    }),
+    Test("PERF077: length boundary and exact spelling after rendering", () => {
+        atLimit: "/".concat(repeat("a", 2047))
+        overLimit: "/".concat(repeat("a", 2048))
+        Assertions.require(atLimit.size() == 2048)
+        relativeOnly(atLimit)
+        rejected(overLimit)
+        exact: "HTTPS://Example.COM:0443/A/./b/../c%20d?Q=%7e&r=1#F"
+        Assertions.require(Html.render(Html.a(%{"href": exact}, "x")) == "<a href=\"HTTPS://Example.COM:0443/A/./b/../c%20d?Q=%7e&amp;r=1#F\">x</a>")
     })
 ]
 tests.freeze()

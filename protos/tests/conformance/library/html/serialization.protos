@@ -179,6 +179,182 @@ tests: [
         expected: """<head><meta content="https://example.com/a.png" property="og:image"><meta content="A" property="og:image:alt"><meta content="https://example.com/b.png" property="og:image"><meta content="2" property="og:image:height"><meta content="1" property="og:image:width"><meta content="T" property="og:title"><meta content="T" property="og:title"><meta content="T" property="og:title"><meta content="U" property="og:title"></head>"""
         Assertions.require(Html.render(node) == expected)
         Assertions.require(Html.render(node) == expected)
+    }),
+    Test("PERF077: empty and single-fragment output", () => {
+        Assertions.require(Html.render(Html.fragment()) == "")
+        Assertions.require(Html.render(Html.fragment("only")) == "only")
+        Assertions.require(Html.render(Html.fragment(Html.fragment("a"))) == "a")
+        Assertions.require(Html.render(Html.fragment("", Html.fragment(), "")) == "")
+    }),
+    Test("PERF077: many small markup fragments", () => {
+        items: Array()
+        expected: ""
+        while(items.size() < 300) {
+            items = Array(...items, "a", Html.b("b"))
+            expected = expected.concat("a<b>b</b>")
+        }
+        Assertions.require(Html.render(Html.p(...items)) == "<p>".concat(expected, "</p>"))
+    }),
+    Test("PERF077: ascending, descending and mixed attribute insertion", () => {
+        expected: "<p class=\"1\" id=\"2\" title=\"3\"></p>"
+        Assertions.require(Html.render(Html.p(%{"class": "1"; "id": "2"; "title": "3"})) == expected)
+        Assertions.require(Html.render(Html.p(%{"title": "3"; "id": "2"; "class": "1"})) == expected)
+        Assertions.require(Html.render(Html.p(%{"id": "2"; "title": "3"; "class": "1"})) == expected)
+        Assertions.require(Html.render(Html.p(%{"id": "2"; "class": "1"; "title": "3"})) == expected)
+    }),
+    Test("PERF077: zero, one and two emitting attributes", () => {
+        Assertions.require(Html.render(Html.p(%{})) == "<p></p>")
+        Assertions.require(Html.render(Html.p(%{"id": "x"})) == "<p id=\"x\"></p>")
+        Assertions.require(Html.render(Html.p(%{"hidden": true})) == "<p hidden></p>")
+        Assertions.require(Html.render(Html.p(%{"title": "t"; "id": "i"})) == "<p id=\"i\" title=\"t\"></p>")
+        Assertions.require(Html.render(Html.p(%{"id": "i"; "title": "t"})) == "<p id=\"i\" title=\"t\"></p>")
+        Assertions.require(Html.render(Html.p(%{"lang": "en"; "hidden": true})) == "<p hidden lang=\"en\"></p>")
+    }),
+    Test("PERF077: false Boolean attributes mixed with String attributes", () => {
+        Assertions.require(Html.render(Html.ol(%{"type": "a"; "reversed": false; "start": "2"; "hidden": false})) == "<ol start=\"2\" type=\"a\"></ol>")
+        Assertions.require(Html.render(Html.ol(%{"type": "a"; "reversed": true; "start": "2"; "hidden": false})) == "<ol reversed start=\"2\" type=\"a\"></ol>")
+        Assertions.require(Html.render(Html.ol(%{"reversed": false; "hidden": false})) == "<ol></ol>")
+        Assertions.require(Html.render(Html.ol(%{"reversed": false; "hidden": true})) == "<ol hidden></ol>")
+    }),
+    Test("PERF077: long common attribute-name prefixes", () => {
+        stem: "data-common-prefix-"
+        attributes: Map()
+        attributes[stem.concat("bb")] = "3"
+        attributes[stem.concat("b")] = "2"
+        attributes[stem.concat("a")] = "1"
+        attributes["data-common"] = "0"
+        node: Html.span(attributes)
+        Assertions.require(Html.render(node) == "<span data-common=\"0\" data-common-prefix-a=\"1\" data-common-prefix-b=\"2\" data-common-prefix-bb=\"3\"></span>")
+    }),
+    Test("PERF077: nested fragments and consecutive pre elements", () => {
+        Assertions.require(Html.render(Html.pre(Html.fragment(Html.fragment(""), Html.fragment(Html.fragment("\nx"))))) == "<pre>\n\nx</pre>")
+        Assertions.require(Html.render(Html.fragment(Html.pre("\na"), Html.pre("\nb"))) == "<pre>\n\na</pre><pre>\n\nb</pre>")
+        Assertions.require(Html.render(Html.fragment(Html.pre("a"), Html.pre("\nb"))) == "<pre>a</pre><pre>\n\nb</pre>")
+        Assertions.require(Html.render(Html.pre(Html.code(), "\nx")) == "<pre><code></code>\nx</pre>")
+        Assertions.require(Html.render(Html.pre(Html.br(), "\nx")) == "<pre><br>\nx</pre>")
+        Assertions.require(Html.render(Html.pre("<", "\nx")) == "<pre>&lt;\nx</pre>")
+    }),
+    Test("PERF077: empty pre followed by a newline outside it", () => {
+        Assertions.require(Html.render(Html.fragment(Html.pre(), "\nx")) == "<pre></pre>\nx")
+        Assertions.require(Html.render(Html.fragment(Html.pre(Html.fragment()), "\n")) == "<pre></pre>\n")
+        Assertions.require(Html.render(Html.div(Html.pre(""), "\n")) == "<div><pre></pre>\n</div>")
+    }),
+    Test("PERF077: repeated shared subtrees at several depths", () => {
+        shared: Html.li(Html.em("e"), "t")
+        list: Html.ul(shared, shared)
+        node: Html.div(list, Html.fragment(list, shared), list)
+        one: "<li><em>e</em>t</li>"
+        listMarkup: "<ul>".concat(one, one, "</ul>")
+        Assertions.require(Html.render(node) == "<div>".concat(listMarkup, listMarkup, one, listMarkup, "</div>"))
+    }),
+    Test("PERF077: mutable structural records render repeatedly", () => {
+        children: Array("a")
+        record: { kind: "element"; name: "p"; attributes: %{"id": "m"}; children: children }
+        Assertions.require(Html.render(record) == "<p id=\"m\">a</p>")
+        children[0] = Html.b("b")
+        Assertions.require(Html.render(record) == "<p id=\"m\"><b>b</b></p>")
+        record.children = Array()
+        Assertions.require(Html.render(record) == "<p id=\"m\"></p>")
+        record.children = Array("c", "d")
+        Assertions.require(Html.render(Html.fragment(record, record)) == "<p id=\"m\">cd</p><p id=\"m\">cd</p>")
+    }),
+    Test("PERF077: siblings of different shapes reuse traversal depths", () => {
+        node: Html.div(
+            Html.ul(Html.li("a"), Html.li()),
+            Html.fragment(),
+            Html.p(Html.em("x")),
+            Html.fragment(Html.span("y"), ""),
+            Html.br(),
+            "z",
+            Html.section(Html.fragment(Html.fragment(Html.b("deep"))))
+        )
+        Assertions.require(Html.render(node) == "<div><ul><li>a</li><li></li></ul><p><em>x</em></p><span>y</span><br>z<section><b>deep</b></section></div>")
+    }),
+    Test("PERF077: wide and deep structures with different node kinds", () => {
+        node: "leaf"
+        expectedOpen: ""
+        expectedClose: ""
+        level: 0
+        while(level < 30) {
+            if((level % 2) == 0) {
+                node = Html.div(%{"class": "l"}, "a", node, Html.br())
+                expectedOpen = "<div class=\"l\">a".concat(expectedOpen)
+                expectedClose = expectedClose.concat("<br></div>")
+            } else {
+                node = Html.fragment(Html.hr(), node, "b")
+                expectedOpen = "<hr>".concat(expectedOpen)
+                expectedClose = expectedClose.concat("b")
+            }
+            level = level + 1
+        }
+        expected: expectedOpen.concat("leaf", expectedClose)
+        Assertions.require(Html.render(node) == expected)
+        Assertions.require(Html.render(Html.fragment(node, node)) == expected.concat(expected))
+    }),
+    // Reflection is selected on a delegation ancestor, so the node keeps
+    // exactly its four local slots. Per element occurrence the renderer
+    // observes the name in structural admission, on entry and in the opening tag.
+    Test("PERF077: element name observations through selected slotValue", () => {
+        log: { names: 0 }
+        Observed: {
+            slotValue: (name) => {
+                if(name == "name") { log.names = log.names + 1 }
+                super.slotValue(name)
+            }
+        }
+        node: Observed { kind: "element"; name: "em"; attributes: %{"id": "o"}; children: Array("x") }
+        Assertions.require(node.slotNames().size() == 4)
+        Assertions.require(Html.render(node) == "<em id=\"o\">x</em>")
+        Assertions.require(log.names == 3)
+        log.names = 0
+        Assertions.require(Html.render({ kind: "fragment"; children: Array(node, node) }) == "<em id=\"o\">x</em><em id=\"o\">x</em>")
+        Assertions.require(log.names == 6)
+    }),
+    // One element occurrence: hasSlot kind, name, attributes and children;
+    // one slotNames; slotValue kind, name, attributes and children during
+    // admission, children and name on entry, name and attributes in the tag.
+    Test("PERF077: complete reflective observation sequence of one element", () => {
+        log: { has: 0; names: 0; values: 0 }
+        Observed: {
+            hasSlot: (name) => {
+                log.has = log.has + 1
+                super.hasSlot(name)
+            }
+            slotNames: () => {
+                log.names = log.names + 1
+                super.slotNames()
+            }
+            slotValue: (name) => {
+                log.values = log.values + 1
+                super.slotValue(name)
+            }
+        }
+        node: Observed { kind: "element"; name: "p"; attributes: %{}; children: Array() }
+        Assertions.require(Html.render(node) == "<p></p>")
+        Assertions.require(log.has == 4)
+        Assertions.require(log.names == 1)
+        Assertions.require(log.values == 8)
+    }),
+    // The traversal loop observes the child count once per child and once
+    // more when the container is exhausted; nothing else observes it.
+    Test("PERF077: child Array size observations", () => {
+        log: { sizes: 0 }
+        Counted: Array {
+            size: () => {
+                log.sizes = log.sizes + 1
+                super.size()
+            }
+        }
+        full: { kind: "element"; name: "div"; attributes: %{}; children: Counted("a", "b") }
+        Assertions.require(Html.render(full) == "<div>ab</div>")
+        Assertions.require(log.sizes == 3)
+        log.sizes = 0
+        empty: { kind: "fragment"; children: Counted() }
+        Assertions.require(Html.render(empty) == "")
+        Assertions.require(log.sizes == 1)
+        log.sizes = 0
+        Assertions.require(Html.render({ kind: "element"; name: "span"; attributes: %{}; children: Counted() }) == "<span></span>")
+        Assertions.require(log.sizes == 1)
     })
 ]
 tests.freeze()

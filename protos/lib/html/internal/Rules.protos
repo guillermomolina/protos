@@ -20,6 +20,75 @@ Links: import("./Links.protos")
 Limits: import("./Limits.protos")
 Arrays: import("std:collections/array")
 
+absent: () => { null }
+
+// Attribute kinds.
+textual: 1
+flag: 2
+reference: 3
+
+// Cross-attribute restriction classes of an element.
+unrestricted: 0
+metadataElement: 1
+linkElement: 2
+inputElement: 3
+
+// Every element admits the global attributes; elements without specific
+// attributes share this one frozen table.
+globalAttributes: %{
+    "id": textual
+    "class": textual
+    "title": textual
+    "lang": textual
+    "dir": textual
+    "role": textual
+    "hidden": flag
+}
+globalAttributes.freeze()
+
+// A fresh frozen table: the global attributes plus groups [kind, ...names].
+attributeTable: (...groups) => {
+    table: Map()
+    globalAttributes.each((name, kind) => { table[name] = kind })
+    for(group in groups) {
+        kind: group[0]
+        size: group.size()
+        index: 1
+        while(index < size) {
+            table[group[index]] = kind
+            index = index + 1
+        }
+    }
+    table.freeze()
+}
+
+specificAttributes: %{
+    "meta": attributeTable(Array(textual, "charset", "name", "content", "property"))
+    "link": attributeTable(Array(textual, "rel", "type", "media"), Array(reference, "href"))
+    "a": attributeTable(Array(textual, "rel", "hreflang", "type"), Array(reference, "href"))
+    "img": attributeTable(Array(textual, "alt", "width", "height", "loading"), Array(reference, "src"))
+    "ol": attributeTable(Array(textual, "start", "type"), Array(flag, "reversed"))
+    "li": attributeTable(Array(textual, "value"))
+    "th": attributeTable(Array(textual, "colspan", "rowspan", "scope", "headers", "align"))
+    "td": attributeTable(Array(textual, "colspan", "rowspan", "headers", "align"))
+    "label": attributeTable(Array(textual, "for"))
+    "input": attributeTable(Array(textual, "type"), Array(flag, "checked", "disabled"))
+    "details": attributeTable(Array(flag, "open"))
+    "blockquote": attributeTable(Array(reference, "cite"))
+    "del": attributeTable(Array(reference, "cite"))
+}
+specificAttributes.freeze()
+
+restrictions: %{
+    "meta": metadataElement
+    "link": linkElement
+    "input": inputElement
+}
+restrictions.freeze()
+
+voidNames: %{ "br": true; "hr": true; "img": true; "input": true; "link": true; "meta": true; "wbr": true }
+voidNames.freeze()
+
 elementNames: Array(
     "html", "head", "body", "title", "meta", "link",
     "header", "footer", "main", "nav", "section", "article", "aside",
@@ -36,98 +105,136 @@ elementNames: Array(
 )
 elementNames.freeze()
 
-lookup: (...names) => {
+globalPolicy: () => { globalAttributes }
+noRestriction: () => { unrestricted }
+
+// The single private element authority: admitted name -> frozen descriptor
+// with its attribute policy, context flags and prepared ASCII markup. The
+// descriptors are never stored in nodes.
+prepareElements: () => {
     result: Map()
-    for(name in names) { result[name] = true }
+    for(name in elementNames) {
+        opening: "<".concat(name)
+        bareOpening: opening.concat(">")
+        closing: "</".concat(name, ">")
+        descriptor: {
+            name: name
+            nameSize: name.size()
+            voidElement: voidNames.containsKey(name)
+            titleElement: name == "title"
+            preElement: name == "pre"
+            table: specificAttributes.atIfAbsent(name, globalPolicy)
+            restriction: restrictions.atIfAbsent(name, noRestriction)
+            opening: opening
+            openingSize: opening.size()
+            bareOpening: bareOpening
+            bareOpeningSize: bareOpening.size()
+            closing: closing
+            closingSize: closing.size()
+        }
+        descriptor.freeze()
+        result[name] = descriptor
+    }
     result.freeze()
 }
+elements: prepareElements()
 
-elements: lookup(...elementNames)
-voids: lookup("br", "hr", "img", "input", "link", "meta", "wbr")
-globalNames: Array("id", "class", "title", "lang", "dir", "role")
-globalNames.freeze()
-
-// element -> attribute -> "string", "boolean" or "uri".
-kinds: Map()
-for(name in elementNames) {
-    table: Map()
-    for(attribute in globalNames) { table[attribute] = "string" }
-    table["hidden"] = "boolean"
-    kinds[name] = table
+// Answers the descriptor of an admitted element name, or null.
+describe: (name) => {
+    if(String.recognizes(name)) { ^elements.atIfAbsent(name, absent) }
+    null
 }
-add: (element, kind, ...names) => {
-    for(name in names) { kinds[element][name] = kind }
+
+isElement: (name) => { describe(name) !== null }
+
+// Metadata content policies.
+anyContent: 0
+cardContent: 1
+secureContent: 2
+absoluteContent: 3
+typeContent: 4
+dimensionContent: 5
+
+metaNames: %{
+    "description": anyContent
+    "author": anyContent
+    "viewport": anyContent
+    "robots": anyContent
+    "keywords": anyContent
+    "theme-color": anyContent
+    "twitter:title": anyContent
+    "twitter:description": anyContent
+    "twitter:image:alt": anyContent
+    "twitter:card": cardContent
+    "twitter:image": secureContent
 }
-add("meta", "string", "charset", "name", "content", "property")
-add("link", "string", "rel", "type", "media")
-add("link", "uri", "href")
-add("a", "string", "rel", "hreflang", "type")
-add("a", "uri", "href")
-add("img", "string", "alt", "width", "height", "loading")
-add("img", "uri", "src")
-add("ol", "string", "start", "type")
-add("ol", "boolean", "reversed")
-add("li", "string", "value")
-add("th", "string", "colspan", "rowspan", "scope", "headers", "align")
-add("td", "string", "colspan", "rowspan", "headers", "align")
-add("label", "string", "for")
-add("input", "string", "type")
-add("input", "boolean", "checked", "disabled")
-add("details", "boolean", "open")
-add("blockquote", "uri", "cite")
-add("del", "uri", "cite")
-for(name in elementNames) { kinds[name].freeze() }
-kinds.freeze()
+metaNames.freeze()
+metaProperties: %{
+    "og:title": anyContent
+    "og:description": anyContent
+    "og:site_name": anyContent
+    "og:image:alt": anyContent
+    "og:type": typeContent
+    "og:url": absoluteContent
+    "og:image": absoluteContent
+    "og:image:width": dimensionContent
+    "og:image:height": dimensionContent
+}
+metaProperties.freeze()
+openGraphTypes: %{ "website": true; "article": true }
+openGraphTypes.freeze()
+twitterCards: %{ "summary": true; "summary_large_image": true }
+twitterCards.freeze()
+linkRelations: %{ "stylesheet": true; "canonical": true; "alternate": true }
+linkRelations.freeze()
+alignments: %{ "left": true; "center": true; "right": true }
+alignments.freeze()
 
-metaNames: lookup(
-    "description", "author", "viewport", "robots", "keywords", "theme-color",
-    "twitter:title", "twitter:description", "twitter:image:alt", "twitter:card", "twitter:image"
-)
-metaProperties: lookup(
-    "og:title", "og:description", "og:site_name", "og:image:alt", "og:type",
-    "og:url", "og:image", "og:image:width", "og:image:height"
-)
-openGraphTypes: lookup("website", "article")
-twitterCards: lookup("summary", "summary_large_image")
-decimalDigits: lookup("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
-linkRelations: lookup("stylesheet", "canonical", "alternate")
-alignments: lookup("left", "center", "right")
-
-isElement: (name) => { String.recognizes(name) && elements.containsKey(name) }
-isVoid: (name) => { voids.containsKey(name) }
-
-// data-* and aria-* names: the prefix and one or more of [a-z0-9-].
+// data-* and aria-* names: the prefix and one or more of [a-z0-9-]. Answers
+// the encoded admitted name, reused as its ordering key, or null.
 extension: (name) => {
+    if(name.size() <= 5) { ^null }
     source: Encoding.UTF8.encode(name)
-    if(source.size() <= 5) { ^false }
-    if(source[4] != 45) { ^false }
-    data: (source[0] == 100) && (source[1] == 97) && (source[2] == 116) && (source[3] == 97)
-    aria: (source[0] == 97) && (source[1] == 114) && (source[2] == 105) && (source[3] == 97)
-    if((data || aria) == false) { ^false }
-    index: 5
-    while(index < source.size()) {
-        octet: source[index]
-        allowed: ((octet >= 97) && (octet <= 122)) || ((octet >= 48) && (octet <= 57)) || (octet == 45)
-        if(allowed == false) { ^false }
-        index = index + 1
+    count: source.size()
+    if(source[4] != 45) { ^null }
+    first: source[0]
+    if(first == 100) {
+        if((source[1] != 97) || (source[2] != 116) || (source[3] != 97)) { ^null }
+    } else {
+        if((first != 97) || (source[1] != 114) || (source[2] != 105) || (source[3] != 97)) { ^null }
     }
-    true
+    index: 5
+    while(index < count) {
+        octet: source[index]
+        if(((octet >= 97) && (octet <= 122)) || ((octet >= 48) && (octet <= 57)) || (octet == 45)) {
+            index = index + 1
+        } else {
+            ^null
+        }
+    }
+    source
 }
 
 // A canonical positive ASCII decimal String: [1-9][0-9]*, with no numeric
 // conversion and no bound on its length.
 dimension: (text) => {
-    if(text.size() == 0) { fail() }
-    leading: true
-    text.each((scalar) => {
-        decimalDigits.containsKey(scalar).ifFalse(() => { fail() })
-        if(leading && (scalar == "0")) { fail() }
-        leading = false
-    })
+    source: Encoding.UTF8.encode(text)
+    count: source.size()
+    if(count == 0) { fail() }
+    leading: source[0]
+    if((leading < 49) || (leading > 57)) { fail() }
+    index: 1
+    while(index < count) {
+        octet: source[index]
+        if((octet < 48) || (octet > 57)) { fail() }
+        index = index + 1
+    }
 }
 
 // Exactly one metadata form: charset alone, name with content, or property
-// with content. Social content restrictions depend on the selector.
+// with content. Presence is decided by the attribute entry; every present
+// entry was already admitted as a String. Social content restrictions depend
+// on the selector.
 metadata: (attributes) => {
     has: (key) => { attributes.containsKey(key) }
     charset: has("charset")
@@ -141,101 +248,194 @@ metadata: (attributes) => {
     }
     (content && (named != described)).ifFalse(() => { fail() })
     value: attributes["content"]
+    policy: null
     if(named) {
-        selected: attributes["name"]
-        metaNames.containsKey(selected).ifFalse(() => { fail() })
-        if(selected == "twitter:card") { twitterCards.containsKey(value).ifFalse(() => { fail() }) }
-        if(selected == "twitter:image") { Links.admitHttps(value) }
-        ^null
+        policy = metaNames.atIfAbsent(attributes["name"], absent)
+    } else {
+        policy = metaProperties.atIfAbsent(attributes["property"], absent)
     }
-    selector: attributes["property"]
-    metaProperties.containsKey(selector).ifFalse(() => { fail() })
-    if(selector == "og:type") { openGraphTypes.containsKey(value).ifFalse(() => { fail() }) }
-    if((selector == "og:url") || (selector == "og:image")) { Links.admitAbsolute(value) }
-    if((selector == "og:image:width") || (selector == "og:image:height")) { dimension(value) }
+    if(policy === null) { fail() }
+    if(policy == cardContent) { twitterCards.containsKey(value).ifFalse(() => { fail() }) }
+    if(policy == secureContent) { Links.admitHttps(value) }
+    if(policy == absoluteContent) { Links.admitAbsolute(value) }
+    if(policy == typeContent) { openGraphTypes.containsKey(value).ifFalse(() => { fail() }) }
+    if(policy == dimensionContent) { dimension(value) }
     null
 }
 
-kindOf: (element, name) => {
-    String.recognizes(name).ifFalse(() => { fail() })
-    table: kinds[element]
-    if(table.containsKey(name)) { ^table[name] }
-    if(extension(name)) { ^"string" }
-    fail()
-}
-
-// An ordinary Array of `count` null placeholders, built by doubling.
-sized: null
-sized = (count) => {
-    result: Array()
-    if(count > 0) {
-        half: sized(count.div(2))
-        result = Array(...half, ...half)
-        if((count % 2) == 1) {
-            result = Array(...result, null)
-        }
-    }
-    result
-}
-
-// ASCII ordering over prepared Bytes keys; an exact prefix orders first.
-precedes: (left, right) => {
-    index: 0
-    while((index < left.size()) && (index < right.size())) {
-        if(left[index] != right[index]) { ^(left[index] < right[index]) }
-        index = index + 1
-    }
-    left.size() < right.size()
-}
-
-// The single attribute admission traversal. Every entry is checked against the
-// vocabulary and its value rules, then handed to `visit(name, kind, value)`;
-// the cross-attribute element restrictions are checked last. Signals an
-// ordinary Error for any non-admitted name, value, or combination.
-traverse: (element, attributes, visit) => {
-    attributes.each((name, value) => {
-        kind: kindOf(element, name)
-        if(kind == "boolean") {
-            ((value === true) || (value === false)).ifFalse(() => { fail() })
-        }
-        if(kind == "string") { String.recognizes(value).ifFalse(() => { fail() }) }
-        if(kind == "uri") { Links.admit(value) }
-        visit(name, kind, value)
-    })
+// The cross-attribute element restrictions over the complete Map, observed
+// through its ordinary presence checks and indexed reads.
+restrict: (restriction, attributes) => {
     has: (name) => { attributes.containsKey(name) }
-    if(element == "meta") { metadata(attributes) }
-    if((element == "link") && has("rel")) {
+    if(restriction == metadataElement) { metadata(attributes) }
+    if((restriction == linkElement) && has("rel")) {
         linkRelations.containsKey(attributes["rel"]).ifFalse(() => { fail() })
     }
-    if(element == "input") {
+    if(restriction == inputElement) {
         (has("type") && (attributes["type"] == "checkbox")).ifFalse(() => { fail() })
         (has("disabled") && (attributes["disabled"] === true)).ifFalse(() => { fail() })
     }
     if(has("align")) { alignments.containsKey(attributes["align"]).ifFalse(() => { fail() }) }
+    null
 }
 
-// Construction-time admission: validation only, nothing collected or sorted.
-validate: (element, attributes) => {
-    traverse(element, attributes, (name, kind, value) => { null })
+// An ordinary Array of `count` null placeholders, built by iterative doubling.
+sized: (count) => {
+    if(count <= 0) { ^Array() }
+    if(count == 1) { ^Array(null) }
+    if(count == 2) { ^Array(null, null) }
+    bit: 1
+    while(bit * 2 <= count) { bit = bit * 2 }
+    result: Array(null)
+    bit = bit.div(2)
+    while(bit > 0) {
+        result = Array(...result, ...result)
+        if((count.div(bit) % 2) == 1) { result = Array(...result, null) }
+        bit = bit.div(2)
+    }
+    result
+}
+
+// ASCII ordering over encoded names; an exact prefix orders first.
+precedes: (left, right) => {
+    leftSize: left.size()
+    rightSize: right.size()
+    bound: leftSize
+    if(rightSize < bound) { bound = rightSize }
+    index: 0
+    while(index < bound) {
+        leftOctet: left[index]
+        rightOctet: right[index]
+        if(leftOctet != rightOctet) { ^(leftOctet < rightOctet) }
+        index = index + 1
+    }
+    leftSize < rightSize
+}
+
+// The ordering key of a prepared entry [key, name, value], encoded on demand.
+keyOf: (entry) => {
+    key: entry[0]
+    if(key === null) {
+        key = Encoding.UTF8.encode(entry[1])
+        entry[0] = key
+    }
+    key
+}
+
+noEntries: Array()
+noEntries.freeze()
+
+// The single attribute admission traversal. Every entry is checked against the
+// element's attribute policy and its value rules; the cross-attribute element
+// restrictions are checked last over the complete Map. Signals an ordinary
+// Error for any non-admitted name, value, or combination.
+//
+// With a render accounting `state`, each admitted entry is also charged (one
+// unit, its name scalars and, for a String value, its value scalars; a false
+// Boolean is charged although it emits nothing), and every emitting entry is
+// collected as [key, name, value]: `key` is the encoded name when admission
+// already produced it, and `value` is a String or true. Answers the emitting
+// entries in Map order, or null without a state.
+admit: (descriptor, attributes, state) => {
+    table: descriptor.table
+    preparing: state !== null
+    entries: null
+    emitting: 0
+    total: 0
+    if(preparing) {
+        total = attributes.size()
+        Limits.workRoom(state, total)
+        if(total > 0) { entries = sized(total) }
+    }
+    attributes.each((name, value) => {
+        String.recognizes(name).ifFalse(() => { fail() })
+        kind: table.atIfAbsent(name, absent)
+        key: null
+        if(kind === null) {
+            key = extension(name)
+            if(key === null) { fail() }
+            kind = textual
+        }
+        if(kind == flag) {
+            ((value === true) || (value === false)).ifFalse(() => { fail() })
+        } else {
+            if(kind == reference) { Links.admit(value) } else { String.recognizes(value).ifFalse(() => { fail() }) }
+        }
+        if(preparing) {
+            units: 1 + name.size()
+            if(kind != flag) { units = units + value.size() }
+            Limits.work(state, units)
+            if(value !== false) {
+                entries[emitting] = Array(key, name, value)
+                emitting = emitting + 1
+            }
+        }
+    })
+    restrict(descriptor.restriction, attributes)
+    if(preparing == false) { ^null }
+    if(emitting == 0) { ^noEntries }
+    if(emitting == total) { ^entries }
+    if(emitting == 1) { ^Array(entries[0]) }
+    compact: sized(emitting)
+    index: 0
+    while(index < emitting) {
+        compact[index] = entries[index]
+        index = index + 1
+    }
+    compact
+}
+
+// Construction-time admission: validation only, nothing collected or charged.
+validate: (descriptor, attributes) => {
+    admit(descriptor, attributes, null)
     attributes
 }
 
-// Render-time preparation. Each admitted entry is charged to the render
-// accounting `state` (one unit, its name scalars and, for a String value, its
-// value scalars; a false Boolean is charged although it emits nothing) before
-// its ordering key is encoded. Answers entries [key, name, kind, value]
-// ordered by ASCII name.
-prepare: (element, attributes, state) => {
-    count: attributes.size()
-    Limits.workRoom(state, count)
-    result: sized(count)
-    index: 0
-    traverse(element, attributes, (name, kind, value) => {
-        units: 1 + name.size()
-        if(kind != "boolean") { units = units + value.size() }
-        Limits.work(state, units)
-        result[index] = Array(Encoding.UTF8.encode(name), name, kind, value)
+// Render-time preparation: admission and charging, then ASCII name ordering of
+// the emitting entries only. Answers private entries [key, name, value].
+prepare: (descriptor, attributes, state) => {
+    entries: admit(descriptor, attributes, state)
+    count: entries.size()
+    if(count <= 1) { ^entries }
+    if(count == 2) {
+        if(precedes(keyOf(entries[1]), keyOf(entries[0]))) { ^Array(entries[1], entries[0]) }
+        ^entries
+    }
+    previous: keyOf(entries[0])
+    current: keyOf(entries[1])
+    descending: precedes(current, previous)
+    monotonic: true
+    previous = current
+    index: 2
+    while(index < count) {
+        current = keyOf(entries[index])
+        if(monotonic) {
+            if(descending) {
+                if(precedes(current, previous) == false) {
+                    monotonic = false
+                }
+            } else {
+                if(precedes(current, previous)) {
+                    monotonic = false
+                }
+            }
+        }
+        previous = current
         index = index + 1
-    })
-    Arrays.sort(result, (left, right) => precedes(left[0], right[0]))
+    }
+    if(monotonic) {
+        if(descending) {
+            left: 0
+            right: count - 1
+            while(left < right) {
+                saved: entries[left]
+                entries[left] = entries[right]
+                entries[right] = saved
+                left = left + 1
+                right = right - 1
+            }
+        }
+        ^entries
+    }
+    Arrays.sort(entries, (left, right) => precedes(left[0], right[0]))
 }

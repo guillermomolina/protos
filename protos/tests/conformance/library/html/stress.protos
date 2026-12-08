@@ -58,6 +58,26 @@ nested: (levels) => {
     node
 }
 
+// A fixed-width decimal, so ASCII order equals numeric order.
+pad: (value) => {
+    text: decimal(value)
+    while(text.size() < 4) { text = "0".concat(text) }
+    text
+}
+
+// An Array of `count` copies of `text`, built by doubling.
+strings: (text, count) => {
+    result: Array()
+    chunk: Array(text)
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = Array(...result, ...chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = Array(...chunk, ...chunk) }
+    }
+    result
+}
+
 tests: [
     Test("deep structures up to the default depth", () => {
         expected: repeat("<div>", 128).concat("x", repeat("</div>", 128))
@@ -173,6 +193,96 @@ tests: [
             Assertions.require(Html.render(node, limits: %{"maxOutputBytes": expected.size(); "maxWork": 131072}) == expected)
         }
         true
+    }),
+    Test("PERF077: alternating empty and nonempty fragments", () => {
+        items: Array(Html.fragment(), Html.fragment("a"))
+        while(items.size() < 2048) { items = Array(...items, ...items) }
+        Assertions.require(Html.render(Html.fragment(...items)) == repeat("a", 1024))
+        Assertions.require(Html.render(Html.div(...items)) == "<div>".concat(repeat("a", 1024), "</div>"))
+    }),
+    Test("PERF077: maximum admitted depth with alternating node kinds", () => {
+        node: "x"
+        open: ""
+        close: ""
+        level: 0
+        while(level < 128) {
+            if((level % 2) == 0) {
+                node = Html.fragment(node)
+            } else {
+                node = Html.span(node)
+                open = "<span>".concat(open)
+                close = close.concat("</span>")
+            }
+            level = level + 1
+        }
+        Assertions.require(Html.render(node) == open.concat("x", close))
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(Html.fragment(node)) })
+        Assertions.require(Html.render(node) == open.concat("x", close))
+    }),
+    Test("PERF077: traversal depths are reused across branches", () => {
+        branch: nested(20)
+        markup: repeat("<div>", 20).concat("x", repeat("</div>", 20))
+        items: Array(branch, Html.p("y"), Html.fragment(branch, ""), Html.ul(Html.li(branch)))
+        node: Html.section(...items, ...items)
+        one: markup.concat("<p>y</p>", markup, "<ul><li>", markup, "</li></ul>")
+        Assertions.require(Html.render(node) == "<section>".concat(one, one, "</section>"))
+    }),
+    Test("PERF077: large sparsely and densely escaped text", () => {
+        run: repeat("a", 999)
+        sparse: repeat(run.concat("<"), 64)
+        Assertions.require(Html.render(Html.p(sparse)) == "<p>".concat(repeat(run.concat("&lt;"), 64), "</p>"))
+        dense: repeat("<&", 16384)
+        Assertions.require(Html.render(dense) == repeat("&lt;&amp;", 16384))
+        unicode: repeat(repeat("\u{e9}", 500).concat("&"), 32)
+        Assertions.require(Html.escapeText(unicode) == repeat(repeat("\u{e9}", 500).concat("&amp;"), 32))
+        Assertions.require(Html.render(unicode) == Html.escapeText(unicode))
+    }),
+    Test("PERF077: already ordered and reverse ordered attribute names", () => {
+        ascending: Map()
+        descending: Map()
+        expected: "<div"
+        index: 0
+        while(index < 1000) {
+            ascending["data-k".concat(pad(index))] = "v"
+            descending["data-k".concat(pad(999 - index))] = "v"
+            expected = expected.concat(" data-k", pad(index), "=\"v\"")
+            index = index + 1
+        }
+        expected = expected.concat("></div>")
+        Assertions.require(Html.render(Html.div(ascending)) == expected)
+        Assertions.require(Html.render(Html.div(descending)) == expected)
+    }),
+    Test("PERF077: many attribute names with a long common prefix", () => {
+        stem: "data-".concat(repeat("p", 300), "-")
+        attributes: Map()
+        expected: "<div"
+        index: 0
+        while(index < 200) {
+            attributes[stem.concat(pad(199 - index))] = "v"
+            expected = expected.concat(" ", stem, pad(index), "=\"v\"")
+            index = index + 1
+        }
+        expected = expected.concat("></div>")
+        Assertions.require(Html.render(Html.div(attributes)) == expected)
+    }),
+    Test("PERF077: output chunk boundaries and completed chunks", () => {
+        for(count in Array(63, 64, 65, 4095, 4096, 4097)) {
+            items: strings("ab", count)
+            Assertions.require(items.size() == count)
+            expected: repeat("ab", count)
+            Assertions.require(Html.render(Html.fragment(...items)) == expected)
+            Assertions.require(Html.render(Html.p(...items)) == "<p>".concat(expected, "</p>"))
+        }
+        true
+    }),
+    Test("PERF077: failure followed by independent successful renders", () => {
+        node: Html.fragment(...strings("ab", 5000))
+        expected: repeat("ab", 5000)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxOutputBytes": 9999}) })
+        Assertions.require(Html.render(node, limits: %{"maxOutputBytes": 10000}) == expected)
+        Assertions.signals(Html.HtmlLimitError, () => { Html.render(node, limits: %{"maxNodes": 5000}) })
+        Assertions.require(Html.render(node, limits: %{"maxNodes": 5001}) == expected)
+        Assertions.require(Html.render(node) == expected)
     })
 ]
 tests.freeze()

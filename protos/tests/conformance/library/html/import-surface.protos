@@ -82,6 +82,29 @@ tests: [
         Assertions.signals(SlotNotFound, () => { HtmlLimitError })
         Assertions.signals(SlotNotFound, () => { escapeText })
         Assertions.signals(SlotNotFound, () => { doctype })
+    }),
+    Test("PERF077: optimization components and policy descriptors stay private", () => {
+        for(name in Array(
+            "Output", "Nodes", "Rules", "Links", "Escape", "Limits", "Serializer",
+            "elements", "describe", "globalAttributes", "specificAttributes", "metaNames",
+            "metaProperties", "defaults", "ranges", "capture", "prepare", "admit",
+            "scan", "measure", "materialize", "kindOf", "sized", "noLimits"
+        )) {
+            Assertions.require(Html.hasSlot(name) == false)
+        }
+        Assertions.require(Html.slotNames().size() == operations.size() + tags.size())
+    }),
+    Test("PERF077: extracted operations keep ordinary argument behavior", () => {
+        div: Html.div
+        fragment: Html.fragment
+        render: Html.render
+        children: Array("a", "b")
+        Assertions.require(render(div(...children)) == "<div>ab</div>")
+        Assertions.require(render(fragment(...children, "c")) == "abc")
+        Assertions.require(render(div(%{"id": "x"}, ...children)) == "<div id=\"x\">ab</div>")
+        Assertions.require(render(Html.p("x"), limits: %{"maxNodes": 2}) == "<p>x</p>")
+        Assertions.signals(Html.HtmlLimitError, () => { render(Html.p("x"), limits: %{"maxNodes": 1}) })
+        Assertions.require(render(Html.p("x")) == "<p>x</p>")
     })
 ]
 tests.freeze()

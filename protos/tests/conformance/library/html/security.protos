@@ -28,6 +28,18 @@ rejectsAttribute: (element, name, value) => {
     })
 }
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
 tests: [
     Test("hostile HTML-looking Strings remain escaped text", () => {
         hostile: "<script>alert(1)</script><img src=x onerror=y>"
@@ -162,6 +174,150 @@ tests: [
         Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "p"; attributes: { id: "x" }; children: Array() }) })
         Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "p"; attributes: %{}; children: Array(1) }) })
         Assertions.signals(Error, () => { Html.render({ kind: "text"; value: "x" }) })
+    }),
+    Test("PERF077: compatible records use ordinary reflection", () => {
+        record: { kind: "element"; name: "span"; attributes: %{"id": "r"}; children: Array("t") }
+        Assertions.require(Html.render(record) == "<span id=\"r\">t</span>")
+        Assertions.require(Html.render(Html.fragment(record, record)) == "<span id=\"r\">t</span><span id=\"r\">t</span>")
+        record.name = "script"
+        Assertions.signals(Error, () => { Html.render(record) })
+        record.name = "b"
+        Assertions.require(Html.render(record) == "<b id=\"r\">t</b>")
+    }),
+    Test("PERF077: malformed slot sets are rejected", () => {
+        for(record in Array(
+            { kind: "element"; name: "p"; attributes: %{}; child: Array() },
+            { kind: "element"; name: "p"; attribute: %{}; children: Array() },
+            { kind: "element"; label: "p"; attributes: %{}; children: Array() },
+            { kind: "fragment"; items: Array() },
+            { kind: "fragment"; children: Array(); name: "p" },
+            { kind: "doctype"; children: Array() },
+            { kind: "element"; name: "br"; attributes: %{}; children: Array(Html.fragment()) }
+        )) {
+            Assertions.signals(Error, () => { Html.render(record) })
+            Assertions.signals(Error, () => { Html.render(Html.fragment(record)) })
+        }
+        true
+    }),
+    Test("PERF077: descendants mutated after construction are revalidated", () => {
+        record: { kind: "fragment"; children: Array("a") }
+        node: Html.div(record)
+        Assertions.require(Html.render(node) == "<div>a</div>")
+        record.children = Array(1)
+        Assertions.signals(Error, () => { Html.render(node) })
+        record.children = Array(Html.doctype())
+        Assertions.signals(Error, () => { Html.render(node) })
+        record.kind = "comment"
+        Assertions.signals(Error, () => { Html.render(node) })
+        record.kind = "fragment"
+        record.children = Array("b")
+        Assertions.require(Html.render(node) == "<div>b</div>")
+    }),
+    Test("PERF077: invalid attributes introduced between renders", () => {
+        attributes: %{"id": "x"}
+        record: { kind: "element"; name: "p"; attributes: attributes; children: Array() }
+        Assertions.require(Html.render(record) == "<p id=\"x\"></p>")
+        attributes["onclick"] = "y"
+        Assertions.signals(Error, () => { Html.render(record) })
+        attributes.remove("onclick")
+        attributes["hidden"] = "true"
+        Assertions.signals(Error, () => { Html.render(record) })
+        attributes["hidden"] = false
+        Assertions.require(Html.render(record) == "<p id=\"x\"></p>")
+    }),
+    Test("PERF077: empty meta and input, and false disabled, are rejected", () => {
+        for(name in Array("meta", "input")) {
+            Assertions.signals(Error, () => { Html.element(name) })
+            Assertions.signals(Error, () => { Html.element(name, %{}) })
+            Assertions.signals(Error, () => { Html.element(name, %{"hidden": false}) })
+            Assertions.signals(Error, () => { Html.render({ kind: "element"; name: name; attributes: %{}; children: Array() }) })
+        }
+        disabled: %{"type": "checkbox"; "disabled": false}
+        Assertions.signals(Error, () => { Html.input(disabled) })
+        Assertions.signals(Error, () => { Html.render({ kind: "element"; name: "input"; attributes: disabled; children: Array() }) })
+        true
+    }),
+    Test("PERF077: long shared ASCII prefixes in attribute names", () => {
+        stem: "data-".concat(repeat("a", 500))
+        attributes: Map()
+        attributes[stem.concat("c")] = "3"
+        attributes[stem.concat("b")] = "2"
+        attributes[stem] = "1"
+        node: Html.div(attributes)
+        Assertions.require(Html.render(node) == "<div ".concat(stem, "=\"1\" ", stem, "b=\"2\" ", stem, "c=\"3\"></div>"))
+        for(suffix in Array("A", "_", " ", "\u{e9}", ".")) {
+            rejectsAttribute("div", stem.concat(suffix), "v")
+            rejectsAttribute("div", "aria-".concat(repeat("b", 500), suffix), "v")
+        }
+        rejectsAttribute("div", "datA-".concat(repeat("a", 500)), "v")
+        rejectsAttribute("div", "aria_".concat(repeat("a", 500)), "v")
+        true
+    }),
+    Test("PERF077: cycles through fragments and elements", () => {
+        element: { kind: "element"; name: "p"; attributes: %{}; children: Array() }
+        fragment: { kind: "fragment"; children: Array("x", element) }
+        wrapper: { kind: "element"; name: "div"; attributes: %{}; children: Array(fragment) }
+        element.children = Array(Html.b("y"), wrapper)
+        Assertions.signals(Error, () => { Html.render(wrapper) })
+        Assertions.signals(Error, () => { Html.render(Html.fragment(Html.em("z"), fragment)) })
+        element.children = Array(Html.b("y"))
+        Assertions.require(Html.render(wrapper) == "<div>x<p><b>y</b></p></div>")
+    }),
+    Test("PERF077: shared nodes at several depths are not cycles", () => {
+        leaf: Html.b("x")
+        empty: Html.fragment()
+        branch: Html.p(leaf, empty, Html.fragment(leaf, empty))
+        node: Html.div(leaf, branch, branch, empty)
+        Assertions.require(Html.render(node) == "<div><b>x</b><p><b>x</b><b>x</b></p><p><b>x</b><b>x</b></p></div>")
+        Assertions.require(Html.render(node) == Html.render(node))
+    }),
+    // Rendering observes a caller-supplied structural attribute Map through its
+    // ordinary presence checks and indexed reads; the final align presence
+    // check applies to every element.
+    Test("PERF077: structural attribute Maps keep ordinary observations", () => {
+        log: { present: 0; reads: 0 }
+        Logged: Map {
+            containsKey: (key) => {
+                log.present = log.present + 1
+                super.containsKey(key)
+            }
+            at: (key) => {
+                log.reads = log.reads + 1
+                super.at(key)
+            }
+        }
+        record: (name, entries) => {
+            attributes: Logged()
+            entries.each((key, value) => { attributes[key] = value })
+            { kind: "element"; name: name; attributes: attributes; children: Array() }
+        }
+        observe: (name, entries, expected, present, reads) => {
+            log.present = 0
+            log.reads = 0
+            Assertions.require(Html.render(record(name, entries)) == expected)
+            Assertions.require(log.present == present)
+            Assertions.require(log.reads == reads)
+        }
+        observe("meta", %{"name": "author"; "content": "a"}, "<meta content=\"a\" name=\"author\">", 5, 2)
+        observe("meta", %{"property": "og:type"; "content": "article"}, "<meta content=\"article\" property=\"og:type\">", 5, 2)
+        observe("meta", %{"charset": "utf-8"}, "<meta charset=\"utf-8\">", 5, 1)
+        observe("link", %{"rel": "canonical"; "href": "/c"}, "<link href=\"/c\" rel=\"canonical\">", 2, 1)
+        observe("link", %{"href": "/c"}, "<link href=\"/c\">", 2, 0)
+        observe("input", %{"type": "checkbox"; "disabled": true}, "<input disabled type=\"checkbox\">", 3, 2)
+        observe("td", %{"align": "left"}, "<td align=\"left\"></td>", 1, 1)
+        observe("p", %{"id": "x"}, "<p id=\"x\"></p>", 1, 0)
+        for(entries in Array(
+            %{"name": "author"},
+            %{"name": "Author"; "content": "a"},
+            %{"charset": "UTF-8"}
+        )) {
+            Assertions.signals(Error, () => { Html.render(record("meta", entries)) })
+        }
+        Assertions.signals(Error, () => { Html.render(record("link", %{"rel": "icon"})) })
+        Assertions.signals(Error, () => { Html.render(record("input", %{"type": "checkbox"; "disabled": false})) })
+        Assertions.signals(Error, () => { Html.render(record("input", %{"type": "checkbox"})) })
+        Assertions.signals(Error, () => { Html.render(record("th", %{"align": "justify"})) })
+        true
     })
 ]
 tests.freeze()

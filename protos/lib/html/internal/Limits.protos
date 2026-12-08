@@ -17,72 +17,104 @@
 //! Counts are mathematical Integers; no time, instruction, or runtime counter
 //! participates.
 
-// name -> [default, minimum, maximum]; every default is also the maximum.
+// The complete default configuration; every default is also the maximum.
+defaults: {
+    maxOutputBytes: 8388608
+    maxDepth: 128
+    maxNodes: 262144
+    maxWork: 33554432
+}
+defaults.freeze()
+
+// name -> [minimum, maximum]
 ranges: %{
-    "maxOutputBytes": Array(8388608, 0, 8388608)
-    "maxDepth": Array(128, 0, 128)
-    "maxNodes": Array(262144, 1, 262144)
-    "maxWork": Array(33554432, 1, 33554432)
+    "maxOutputBytes": Array(0, 8388608)
+    "maxDepth": Array(0, 128)
+    "maxNodes": Array(1, 262144)
+    "maxWork": Array(1, 33554432)
 }
 ranges.freeze()
+
+absent: () => { null }
 
 // An empty matcher Map recognizes exactly normal standard Maps without
 // invoking any behavior of the candidate.
 mapMatcher: %{}
 
-// Validates the complete configuration and answers a private frozen snapshot.
+// Validates the complete configuration and answers a private frozen snapshot;
+// a configuration equal to every default answers the shared frozen defaults.
 capture: (limits) => {
     (mapMatcher.match(limits) === true).ifFalse(() => { fail() })
     limits.each((name, value) => {
-        (String.recognizes(name) && ranges.containsKey(name)).ifFalse(() => { fail() })
+        String.recognizes(name).ifFalse(() => { fail() })
+        range: ranges.atIfAbsent(name, absent)
+        if(range === null) { fail() }
         Integer.recognizes(value).ifFalse(() => { fail() })
-        range: ranges[name]
-        if((value < range[1]) || (value > range[2])) { fail() }
+        if((value < range[0]) || (value > range[1])) { fail() }
     })
-    pick: (name) => {
-        chosen: ranges[name][0]
+    pick: (name, fallback) => {
+        chosen: fallback
         if(limits.containsKey(name)) { chosen = limits[name] }
         chosen
     }
+    maxOutputBytes: pick("maxOutputBytes", defaults.maxOutputBytes)
+    maxDepth: pick("maxDepth", defaults.maxDepth)
+    maxNodes: pick("maxNodes", defaults.maxNodes)
+    maxWork: pick("maxWork", defaults.maxWork)
+    if((maxOutputBytes == defaults.maxOutputBytes) && (maxDepth == defaults.maxDepth) &&
+        (maxNodes == defaults.maxNodes) && (maxWork == defaults.maxWork)) { ^defaults }
     captured: {
-        maxOutputBytes: pick("maxOutputBytes")
-        maxDepth: pick("maxDepth")
-        maxNodes: pick("maxNodes")
-        maxWork: pick("maxWork")
+        maxOutputBytes: maxOutputBytes
+        maxDepth: maxDepth
+        maxNodes: maxNodes
+        maxWork: maxWork
     }
     captured.freeze()
 }
 
-// One fresh accounting state per render invocation.
+// One fresh accounting state per render invocation, holding its bounds
+// directly.
 create: (limits, prototype) => {
-    { limits: limits; prototype: prototype; nodes: 0; work: 0; bytes: 0 }
+    {
+        prototype: prototype
+        nodes: 0
+        work: 0
+        bytes: 0
+        maxOutputBytes: limits.maxOutputBytes
+        maxDepth: limits.maxDepth
+        maxNodes: limits.maxNodes
+        maxWork: limits.maxWork
+    }
 }
 
 excess: (state) => { prototype: state.prototype; prototype().signal() }
 
 work: (state, units) => {
-    if(state.work + units > state.limits.maxWork) { excess(state) }
-    state.work = state.work + units
+    next: state.work + units
+    if(next > state.maxWork) { excess(state) }
+    state.work = next
 }
 
 node: (state, depth) => {
-    if(depth > state.limits.maxDepth) { excess(state) }
-    if(state.nodes + 1 > state.limits.maxNodes) { excess(state) }
-    state.nodes = state.nodes + 1
+    if(depth > state.maxDepth) { excess(state) }
+    nodes: state.nodes + 1
+    if(nodes > state.maxNodes) { excess(state) }
+    state.nodes = nodes
     work(state, 1)
 }
 
 // Non-consuming checks that a known inevitable minimum contribution still fits.
 workRoom: (state, units) => {
-    if(state.work + units > state.limits.maxWork) { excess(state) }
+    if(state.work + units > state.maxWork) { excess(state) }
 }
 outputRoom: (state, octets) => {
-    if(state.bytes + octets > state.limits.maxOutputBytes) { excess(state) }
+    if(state.bytes + octets > state.maxOutputBytes) { excess(state) }
 }
 
-// Capacity and work are both charged before any octet is appended.
+// Capacity and work are both charged before any octet is materialized.
 output: (state, octets) => {
-    if(state.bytes + octets > state.limits.maxOutputBytes) { excess(state) }
+    bytes: state.bytes + octets
+    if(bytes > state.maxOutputBytes) { excess(state) }
     work(state, octets)
-    state.bytes = state.bytes + octets
+    state.bytes = bytes
 }
