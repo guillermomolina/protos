@@ -218,6 +218,39 @@ tests: [
             Array(257, "54acfbfedc4d8da40f76f275e1a98f10af8ef1fb9fb39e5a67a00aabcbe6597c")
         ))
     }),
+    Test("high-bit binary padding and compression vectors", () => {
+        SHA256: import("std:crypto/sha256")
+
+        vectors: Array(
+            Array(55, "aadaed00a3c5fbb8072ae7f1984ba8199fbe5272de427d11eaf31583af37db51"),
+            Array(56, "528ff50ab05e77bbbd224a9ec86165dbb6824a9a9efb544be0a1d57d5b416457"),
+            Array(64, "8667e718294e9e0df1d30600ba3eeb201f764aad2dad72748643e4a285e1d1f7"),
+            Array(65, "855c9a28fff2bbbd71327165554a00c6fdd44d5d58c1f12b8fdff29b5d67f001"),
+            Array(128, "e9175db65a9789096ca9cb5524d3abc2107df03e3c9ba3af1aca628f9c5d3bd2"),
+            Array(4096, "f47a8ec3e9aff2318d896942282ad4fe37d6391c82914f54a5da8a37de1300c6")
+        )
+
+        for(vector in vectors) {
+            input: Encoding.UTF8.encode("")
+            index: 0
+
+            while(index < vector[0]) {
+                input.add(255)
+                index = index + 1
+            }
+
+            digest: SHA256.digest(input)
+
+            Assertions.require(digest.size() == 32)
+            Assertions.require(lowerHex(digest) == vector[1])
+            Assertions.require(input.size() == vector[0])
+
+            for(octet in input) {
+                Assertions.require(octet == 255)
+            }
+        }
+        null
+    }),
     Test("binary multi-block vectors", () => {
         requireDigests(Array(
             Array(4096, "c8f5d0341d54d951a71b136e6e2afcb14d11ed8489a7ae126a8fee0df6ecf193"),
