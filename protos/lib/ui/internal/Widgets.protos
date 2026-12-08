@@ -1,0 +1,200 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The seven ordinary common widget prototypes. Each delegates directly to
+//! Object; construction is the ordinary inherited call -> construct -> init.
+//! State lives in receiver-local slots created by the receiver's own init, so
+//! inherited methods on an uninitialized descendant signal an ordinary Error
+//! instead of reading or mutating another object's state. Widgets retain no
+//! Screen, presentation, focus or caret state.
+
+Domains: import("./Domains.protos")
+
+// Answers the receiver-local state slot `name`, or signals an ordinary Error
+// for a receiver whose own init never created it.
+local: (receiver, name) => {
+    receiver.hasSlot(name).ifFalse(() => Error().signal())
+    receiver.slotValue(name)
+}
+
+/// Static single-line text; the text may be empty.
+Label: {
+    init: (text) => {
+        this.labelText: Domains.text(text)
+    }
+    /// Answers "label".
+    role: () => "label"
+    /// Answers the current text.
+    text: () => local(this, "labelText")
+    /// Replaces the text after validating it; answers the receiver.
+    setText: (value) => {
+        local(this, "labelText")
+        admitted: Domains.text(value)
+        this.labelText = admitted
+        this
+    }
+}
+
+/// A captioned command whose action is the exact supplied invokable value.
+Button: {
+    init: (label, action) => {
+        caption: Domains.nonemptyText(label)
+        Domains.invokable(action)
+        this.buttonLabel: caption
+        this.buttonAction: action
+    }
+    /// Answers "button".
+    role: () => "button"
+    /// Answers the nonempty caption.
+    label: () => local(this, "buttonLabel")
+    /// Invokes the stored action locally with no arguments, without receiver
+    /// rebinding, and answers its exact normal result; nothing is awaited.
+    activate: () => {
+        action: local(this, "buttonAction")
+        action()
+    }
+}
+
+/// A labelled single-line text value; the common value is any admitted
+/// Unicode String, possibly empty.
+TextBox: {
+    init: (label, text: "") => {
+        caption: Domains.nonemptyText(label)
+        value: Domains.text(text)
+        this.textBoxLabel: caption
+        this.textBoxText: value
+    }
+    /// Answers "textBox".
+    role: () => "textBox"
+    /// Answers the nonempty label.
+    label: () => local(this, "textBoxLabel")
+    /// Answers the current text.
+    text: () => local(this, "textBoxText")
+    /// Replaces the text after validating it; answers the receiver.
+    setText: (value) => {
+        local(this, "textBoxText")
+        admitted: Domains.text(value)
+        this.textBoxText = admitted
+        this
+    }
+}
+
+/// A labelled canonical Boolean.
+CheckBox: {
+    init: (label, checked: false) => {
+        caption: Domains.nonemptyText(label)
+        state: Domains.boolean(checked)
+        this.checkBoxLabel: caption
+        this.checkBoxChecked: state
+    }
+    /// Answers "checkBox".
+    role: () => "checkBox"
+    /// Answers the nonempty label.
+    label: () => local(this, "checkBoxLabel")
+    /// Answers the current canonical Boolean.
+    checked: () => local(this, "checkBoxChecked")
+    /// Replaces the state with a canonical Boolean; answers the receiver.
+    setChecked: (value) => {
+        local(this, "checkBoxChecked")
+        admitted: Domains.boolean(value)
+        this.checkBoxChecked = admitted
+        this
+    }
+    /// Inverts the receiver's own state; answers the receiver.
+    toggle: () => {
+        current: local(this, "checkBoxChecked")
+        this.checkBoxChecked = !current
+        this
+    }
+}
+
+// Validates every container argument before creating receiver-local state.
+initContainer: (receiver, children, spacing, weights) => {
+    snapshot: Domains.children(children)
+    policy: Domains.spacing(spacing)
+    shares: Domains.weights(weights, snapshot.size())
+    receiver.containerChildren: snapshot
+    receiver.containerSpacing: policy
+    receiver.containerWeights: shares
+    null
+}
+
+/// A horizontal composition of an immutable ordered child snapshot. Visual
+/// containment is not delegation and attaches nothing to the children.
+Row: {
+    init: (children, spacing: "normal", weights: null) => {
+        initContainer(this, children, spacing, weights)
+    }
+    /// Answers "row".
+    role: () => "row"
+    /// Answers the frozen shallow child snapshot.
+    children: () => local(this, "containerChildren")
+    /// Answers "none" or "normal".
+    spacing: () => local(this, "containerSpacing")
+    /// Answers the frozen weight snapshot or null.
+    weights: () => local(this, "containerWeights")
+}
+
+/// A vertical composition of an immutable ordered child snapshot. Visual
+/// containment is not delegation and attaches nothing to the children.
+Column: {
+    init: (children, spacing: "normal", weights: null) => {
+        initContainer(this, children, spacing, weights)
+    }
+    /// Answers "column".
+    role: () => "column"
+    /// Answers the frozen shallow child snapshot.
+    children: () => local(this, "containerChildren")
+    /// Answers "none" or "normal".
+    spacing: () => local(this, "containerSpacing")
+    /// Answers the frozen weight snapshot or null.
+    weights: () => local(this, "containerWeights")
+}
+
+/// A titled modal composition with an optional validator and footer captions.
+Dialog: {
+    init: (title, body, validate: null, acceptLabel: "OK", cancelLabel: "Cancel") => {
+        heading: Domains.nonemptyText(title)
+        Domains.optionalInvokable(validate)
+        accept: Domains.nonemptyText(acceptLabel)
+        cancel: Domains.nonemptyText(cancelLabel)
+        this.dialogTitle: heading
+        this.dialogBody: body
+        this.dialogValidator: validate
+        this.dialogAcceptLabel: accept
+        this.dialogCancelLabel: cancel
+    }
+    /// Answers "dialog".
+    role: () => "dialog"
+    /// Answers the nonempty title.
+    title: () => local(this, "dialogTitle")
+    /// Answers the exact supplied body.
+    body: () => local(this, "dialogBody")
+    /// Invokes a supplied validator once with no arguments and answers null
+    /// (valid) or its nonempty single-line rejection message. Any other normal
+    /// result signals an Error; absent validation answers null.
+    validate: () => {
+        validator: local(this, "dialogValidator")
+        outcome: null
+        if(validator !== null) {
+            outcome = Domains.validation(validator())
+        }
+        outcome
+    }
+    /// Answers the nonempty accept caption.
+    acceptLabel: () => local(this, "dialogAcceptLabel")
+    /// Answers the nonempty cancel caption.
+    cancelLabel: () => local(this, "dialogCancelLabel")
+}

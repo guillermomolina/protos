@@ -1,0 +1,283 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Modal presentation lifecycle on a borrowed scripted Screen: acceptance and
+//! validation counts, Cancel and Escape, the explicit application commit
+//! boundary, draft state, borrowed custody, Error and non-local return
+//! propagation, the Actor-local presentation guard (including explicit
+//! callback suspension) and revalidation after callbacks.
+
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+
+Boom: Error {}
+
+tab: S.key("tab")
+enter: S.key("enter")
+escape: S.key("escape")
+
+counter: () => {
+    count: { value: 0 }
+    count
+}
+
+simple: () => Dialog("Simple", Label("body"))
+
+// Each establishes its own return home for the escaping callbacks.
+actionEscape: (fake) => {
+    Terminal.showOn(fake, Dialog("Leave", Button("Leave", () => { ^"escaped" })))
+    "normal"
+}
+
+validatorEscape: (fake) => {
+    Terminal.showOn(fake, Dialog("Leave", Label(""), validate: () => { ^"escaped" }))
+    "normal"
+}
+
+// The application model and its explicit commit after a true result.
+configure: (settings, events) => {
+    host: TextBox("Host", text: settings.host)
+    secure: CheckBox("Secure", checked: settings.secure)
+    dialog: Dialog("Server", Column(Array(host, secure)), validate: () => {
+        result: null
+        if(host.text() == "") { result = "Host is required" }
+        result
+    })
+    fake: S.screen(12, 60, events)
+    accepted: Terminal.showOn(fake, dialog)
+    if(accepted) {
+        settings.host = host.text()
+        settings.secure = secure.checked()
+    }
+    outcome: { accepted: accepted; host: host; secure: secure; fake: fake }
+    outcome
+}
+
+tests: [
+    Test("successful acceptance validates exactly once", () => {
+        calls: counter()
+        dialog: Dialog("Accept", Label("x"), validate: () => {
+            calls.value = calls.value + 1
+            null
+        })
+        fake: S.screen(12, 60, Array(enter))
+        Assertions.require(Terminal.showOn(fake, dialog) === true)
+        Assertions.require(calls.value == 1)
+        Assertions.require(fake.closes == 0)
+    }),
+    Test("failed validation followed by correction", () => {
+        settings: { host: "old"; secure: false }
+        events: Array(S.key("backspace"), S.key("backspace"), S.key("backspace"), enter,
+            S.text("n"), S.text("e"), S.text("w"), enter)
+        outcome: configure(settings, events)
+        Assertions.require(outcome.accepted === true)
+        Assertions.require(settings.host == "new")
+        Assertions.require(S.has(outcome.fake.frames[4][11], "Host is required"))
+    }),
+    Test("Cancel and Escape bypass validation and answer false", () => {
+        calls: counter()
+        make: () => Dialog("C", Label("x"), validate: () => {
+            calls.value = calls.value + 1
+            null
+        })
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(tab, enter)), make()) === false)
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(escape)), make()) === false)
+        Assertions.require(calls.value == 0)
+    }),
+    Test("the application commits only after a true result", () => {
+        settings: { host: "a"; secure: false }
+        cancelled: configure(settings, Array(S.text("b"), tab, S.text(" "), escape))
+        Assertions.require(cancelled.accepted === false)
+        Assertions.require(settings.host == "a")
+        Assertions.require(settings.secure === false)
+        // Draft widget state remains ordinary mutable state after cancel.
+        Assertions.require(cancelled.host.text() == "ab")
+        Assertions.require(cancelled.secure.checked() === true)
+        accepted: configure(settings, Array(S.text("c"), tab, S.text(" "), tab, enter))
+        Assertions.require(accepted.accepted === true)
+        Assertions.require(settings.host == "ac")
+        Assertions.require(settings.secure === true)
+    }),
+    Test("a borrowed Screen is never closed, even after failure", () => {
+        fake: S.screen(12, 60, Array(enter))
+        failing: Dialog("F", Label("x"), validate: () => Boom().signal())
+        Assertions.signals(Boom, () => Terminal.showOn(fake, failing))
+        Assertions.require(fake.closes == 0)
+        Assertions.require(fake.presents == 1)
+    }),
+    Test("validator and action Errors propagate with their identity", () => {
+        thrown: Boom {}
+        validating: Dialog("V", Label("x"), validate: () => thrown.signal())
+        Assertions.require(Assertions.signals(Boom, () => Terminal.showOn(S.screen(12, 60, Array(enter)), validating)) === thrown)
+        acting: Dialog("A", Button("Fail", () => thrown.signal()))
+        Assertions.require(Assertions.signals(Boom, () => Terminal.showOn(S.screen(12, 60, Array(enter)), acting)) === thrown)
+        invalid: Dialog("I", Label("x"), validate: () => true)
+        Assertions.signals(Error, () => Terminal.showOn(S.screen(12, 60, Array(enter)), invalid))
+    }),
+    Test("non-local returns from callbacks propagate", () => {
+        Assertions.require(actionEscape(S.screen(12, 60, Array(enter))) == "escaped")
+        Assertions.require(validatorEscape(S.screen(12, 60, Array(enter))) == "escaped")
+        // The guard was released by the unwinding.
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(escape)), simple()) === false)
+    }),
+    Test("nested presentations are rejected before acquisition or input", () => {
+        rejections: Array()
+        inner: S.screen(12, 60, Array(escape))
+        nest: Button("Nest", () => {
+            for(attempt in Array(
+                    () => Terminal.showOn(inner, simple()),
+                    () => Terminal.showModal(simple()),
+                    () => Terminal.confirm("Again?"),
+                    () => Terminal.message("Again"))) {
+                rejections = Arrays.append(rejections, Assertions.signals(Error, attempt))
+            }
+            null
+        })
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter, escape)), Dialog("Outer", nest)) === false)
+        Assertions.require(rejections.size() == 4)
+        for(rejection in rejections) { Assertions.require(rejection.parent() === Error) }
+        Assertions.require(inner.polls == 0)
+        Assertions.require(inner.presents == 0)
+    }),
+    Test("repeated presentation after normal and abnormal exits", () => {
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter)), simple()) === true)
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter)), simple()) === true)
+        Assertions.signals(Boom, () => Terminal.showOn(S.screen(12, 60, Array(enter)),
+            Dialog("B", Label("x"), validate: () => Boom().signal())))
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(escape)), simple()) === false)
+        exhausted: S.screen(12, 60, Array())
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(exhausted, simple()))
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter)), simple()) === true)
+    }),
+    Test("the guard is retained across explicit callback suspension", () => {
+        observed: { value: null }
+        suspend: Button("Suspend", () => {
+            attempt: (() => {
+                Error.handle(() => {
+                    Terminal.showOn(S.screen(12, 60, Array(escape)), simple())
+                    "entered"
+                }, (error) => "rejected")
+            }).future()
+            observed.value = attempt.value()
+            null
+        })
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter, escape)), Dialog("S", suspend)) === false)
+        Assertions.require(observed.value == "rejected")
+        // Released afterwards.
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(escape)), simple()) === false)
+    }),
+    Test("Button Future results are neither awaited nor adopted", () => {
+        holder: { future: null }
+        button: Button("Later", () => {
+            holder.future = (() => Boom().signal()).future()
+            holder.future
+        })
+        Assertions.require(Terminal.showOn(S.screen(12, 60, Array(enter, escape)), Dialog("F", button)) === false)
+        Assertions.signals(Boom, () => holder.future.value())
+    }),
+    Test("state is revalidated after callbacks and after validation", () => {
+        box: TextBox("T", text: "ascii")
+        spoiling: Dialog("V", box, validate: () => {
+            box.setText("ünicode")
+            null
+        })
+        Assertions.signals(Error, () => Terminal.showOn(S.screen(12, 60, Array(enter)), spoiling))
+        Assertions.require(box.text() == "ünicode")
+        parts: Array(Label("a"))
+        body: { role: () => "row"; children: () => parts; spacing: () => "none"; weights: () => null }
+        reshaping: Dialog("R", body, validate: () => {
+            parts = Arrays.append(parts, Label("b"))
+            null
+        })
+        Assertions.signals(Error, () => Terminal.showOn(S.screen(12, 60, Array(enter)), reshaping))
+    }),
+    Test("a validator making a Label Screen-inadmissible propagates the Screen Error", () => {
+        label: Label("ok")
+        calls: counter()
+        dialog: Dialog("V", label, validate: () => {
+            calls.value = calls.value + 1
+            // No known width answer exists for this String.
+            label.setText("界x")
+            null
+        })
+        fake: S.screen(12, 60, Array(enter, escape))
+        Assertions.signals(S.ScriptFailure, () => Terminal.showOn(fake, dialog))
+        Assertions.require(calls.value == 1)
+        Assertions.require(label.text() == "界x")
+        Assertions.require(fake.closes == 0)
+    }),
+    Test("a validator that makes the dialog too large keeps it active", () => {
+        label: Label("short")
+        calls: counter()
+        dialog: Dialog("V", label, validate: () => {
+            calls.value = calls.value + 1
+            label.setText("a label that is far too wide for thirty columns")
+            null
+        })
+        fake: S.screen(12, 30, Array(enter, escape))
+        Assertions.require(Terminal.showOn(fake, dialog) === false)
+        Assertions.require(calls.value == 1)
+        Assertions.require(S.has(S.frame(fake)[0], "! Terminal too small"))
+        Assertions.require(fake.presents == 2)
+    }),
+    Test("Escape cancels after entering insufficient-size mode", () => {
+        label: Label("x")
+        dialog: Dialog("V", label, validate: () => {
+            label.setText("a label that is far too wide for thirty columns")
+            null
+        })
+        fake: S.screen(12, 30, Array(enter, S.text(" "), enter, escape))
+        Assertions.require(Terminal.showOn(fake, dialog) === false)
+        for(index in Range(1, fake.frames.size())) {
+            Assertions.require(S.has(fake.frames[index][0], "! Terminal too small"))
+        }
+        true
+    }),
+    Test("resize restores the dialog and a new attempt validates exactly once more", () => {
+        label: Label("x")
+        calls: counter()
+        dialog: Dialog("V", label, validate: () => {
+            calls.value = calls.value + 1
+            if(calls.value == 1) { label.setText("a label that is far too wide for thirty columns") }
+            null
+        })
+        fake: S.screen(12, 30, Array(enter, S.resize(12, 60), enter))
+        Assertions.require(Terminal.showOn(fake, dialog) === true)
+        Assertions.require(calls.value == 2)
+        Assertions.require(S.has(fake.frames[1][0], "!"))
+        Assertions.require(S.has(fake.frames[2][1], "a label that is far too wide"))
+    }),
+    Test("no acceptance while undersized", () => {
+        calls: counter()
+        dialog: Dialog("Undersized dialog title", Label("x"), validate: () => {
+            calls.value = calls.value + 1
+            null
+        })
+        fake: S.screen(2, 4, Array(enter, S.text(" "), escape))
+        Assertions.require(Terminal.showOn(fake, dialog) === false)
+        Assertions.require(calls.value == 0)
+    })
+]
+tests.freeze()

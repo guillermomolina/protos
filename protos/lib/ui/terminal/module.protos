@@ -1,0 +1,85 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Keyboard-only modal presentation of `std:ui` widgets on a terminal Screen.
+//! Importing this module acquires no terminal, loads no native library and
+//! grants no authority. showModal, confirm and message own the Screen they
+//! acquire with Screen.openControlling() (RootActor and the host-authorized
+//! ncursesw and libc libraries) and always observe its close; showOn borrows a
+//! caller-supplied Screen and never closes it. One Actor-local guard rejects
+//! nested or reentrant presentations, including during explicit callback
+//! suspension. Polling is synchronous: no same-Actor progress is promised
+//! while a presentation waits for input.
+
+UI: import("std:ui")
+Label: UI.Label
+Dialog: UI.Dialog
+Screen: import("std:terminal/screen")
+Structure: import("./internal/Structure.protos")
+Modal: import("./internal/Modal.protos")
+
+// Actor-local presentation guard shared by every public function.
+presenting: false
+
+// Holds the guard across preflight, acquisition, presentation and cleanup;
+// the outer ensure releases it on every exit, after owned cleanup completed.
+guarded: (body) => {
+    if(presenting) { Error().signal() }
+    presenting = true
+    (() => body()).ensure(() => {
+        presenting = false
+    })
+}
+
+// Backend-independent preflight, then owned acquisition, then presentation.
+// Close is observed in cleanup; its Error is never wrapped or suppressed.
+owned: (root) => {
+    established: Structure.read(root)
+    screen: Screen.openControlling()
+    (() => Modal.run(screen, root, established)).ensure(() => {
+        screen.close().value()
+    })
+}
+
+dialogRoot: (dialog) => {
+    root: { message: false; dialog: dialog }
+    root
+}
+
+/// Presents `dialog` on a freshly acquired controlling-terminal Screen and
+/// answers true after successful validated acceptance or false after Cancel
+/// or Escape. The Screen is closed and its close observed before returning.
+this.showModal: (dialog) => guarded(() => owned(dialogRoot(dialog)))
+
+/// Presents `dialog` on the borrowed operational `screen`, which is never
+/// acquired, closed or restored, and answers like showModal.
+this.showOn: (screen, dialog) => guarded(() => {
+    root: dialogRoot(dialog)
+    established: Structure.read(root)
+    Modal.run(screen, root, established)
+})
+
+/// Presents a Dialog whose body is a Label of `text` on an owned Screen and
+/// answers true when accepted, false when cancelled.
+this.confirm: (text, title: "Confirm") => guarded(() => {
+    owned(dialogRoot(Dialog(title, Label(text))))
+})
+
+/// Presents `text` under `title` with one acknowledgement target on an owned
+/// Screen and answers null after acknowledgement or Escape.
+this.message: (text, title: "Message") => guarded(() => {
+    root: { message: true; title: title; body: Label(text) }
+    owned(root)
+})

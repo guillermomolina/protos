@@ -42,6 +42,12 @@ logical cells, explicit presentation and synchronous input events) is
 normatively owned by [`io/TERMINAL.md`](io/TERMINAL.md); it introduces neither
 a Core type nor a Prelude binding nor ambient terminal authority.
 
+The ordinary Standard Library MODULEs `std:ui` (minimal semantic widget
+prototypes) and `std:ui/terminal` (keyboard-only modal presentation of those
+widgets on a terminal Screen) are normatively owned by
+[`ui/WIDGETS.md`](ui/WIDGETS.md); they introduce neither a Core type nor a
+Prelude binding nor ambient terminal authority.
+
 Normative concurrency-domain semantics are defined by the modular specifications
 under `concurrency/`. Non-normative unresolved concurrency design notes live in
 `../docs/design/CONCURRENCY_DESIGN.md` and are not a source of observable behavior.

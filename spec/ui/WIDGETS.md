@@ -1,0 +1,481 @@
+# Protos Semantic Widgets and Terminal Presentation v0.1
+
+Language version: 0.1
+Status: Draft
+Last updated: 2026-12-08
+
+This document is the single normative owner of the ordinary Standard Library
+MODULEs `std:ui` and `std:ui/terminal` (D290-C1-R1). `std:ui` defines seven
+minimal semantic widget prototypes. `std:ui/terminal` presents a widget
+composition as a keyboard-only modal dialog on a terminal Screen
+(`../io/TERMINAL.md`).
+
+Neither MODULE adds a Core type, a Prelude binding, a terminal control
+protocol, a Screen operation or native authority. Existing contracts are not
+redefined here: object construction and invocation (`../semantics/CALLABLES.md`),
+the object model and reflection (`../semantics/OBJECT_MODEL.md`), Strings,
+Arrays, IdentityMap and equality (`../semantics/VALUES_AND_COLLECTIONS.md`),
+Errors and `ensure` (`../semantics/ERRORS.md`,
+`../semantics/EXECUTION_AND_CONTROL.md`), Futures and suspension
+(`../concurrency/FUTURES_AND_TASKS.md`), Actors (`../concurrency/ACTORS.md`),
+and the Screen, its acquisition, events, measurement, clipping and close
+(`../io/TERMINAL.md`).
+
+Sections marked *Presentation policy* describe private choices of the
+terminal presentation that conforming programs must not depend on.
+
+---
+
+## 1. Module surfaces
+
+```protos
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+```
+
+`std:ui` exports exactly:
+
+```text
+Label  Button  TextBox  CheckBox  Row  Column  Dialog
+```
+
+`std:ui/terminal` exports exactly:
+
+```text
+confirm(text, title: "Confirm")  -> Boolean
+message(text, title: "Message")  -> null
+showModal(dialog)                -> Boolean
+showOn(screen, dialog)           -> Boolean
+```
+
+No other public member exists. Importing either MODULE is admitted in every
+Actor, is cached under the ordinary MODULE rules (`../semantics/MODULES.md`),
+loads no native library, acquires no terminal and grants no authority.
+`std:ui` does not depend on `std:ui/terminal` or on `std:terminal/screen`.
+
+Prototype extraction is ordinary slot access:
+
+```protos
+Label: UI.Label
+label: Label("Hello")
+```
+
+## 2. Common domains
+
+All domain violations signal an ordinary `Error`. No value is normalized,
+trimmed, converted or replaced.
+
+- **Text.** A text value is a semantic String (`String.recognizes`) containing
+  no scalar in U+0000–U+001F, U+007F–U+009F, U+2028 or U+2029. Where this
+  document says *nonempty text*, the empty String is also rejected.
+- **Boolean.** Exactly canonical `true` or canonical `false`; truthiness is
+  never consulted.
+- **Children.** A genuine standard Array (`Array.recognizes`).
+- **Spacing.** Exactly `"none"` or `"normal"`.
+- **Weights.** Canonical `null`, or a genuine Array with exactly one
+  nonnegative exact Integer (`Integer.recognizes`) per child. Integers are
+  unbounded; no host width limit applies.
+- **Callbacks.** A value accepted by the ordinary structural invokability
+  validation of the standard Array traversal (`../semantics/VALUES_AND_COLLECTIONS.md`,
+  Standard Array iteration). Admission never invokes the callback and performs
+  no arity check.
+
+## 3. Widget prototypes
+
+Each prototype's immediate delegation parent is `Object`. Construction is the
+ordinary inherited invocation `call` → `construct` → `init`
+(`../semantics/CALLABLES.md`) with ordinary positional, named and default
+parameter semantics. Every argument is validated before any receiver-local
+state is created or updated.
+
+State is receiver-local. An inherited accessor or mutator invoked on a
+receiver whose own `init` did not establish that state (the prototype itself,
+an object-body descendant, or a descendant of an initialized instance) signals
+an ordinary `Error`; it never reads or mutates another object's state. Object
+bodies do not implicitly invoke `init`. Reflection, overriding, delegation and
+aliasing remain ordinary.
+
+There is no common widget superclass, registry or privileged category.
+Widgets retain no Screen, presentation, focus, caret or viewport state.
+
+### 3.1 Label
+
+```text
+Label(text)            text: text, possibly empty
+role()        -> "label"
+text()        -> String
+setText(value) -> receiver
+```
+
+### 3.2 Button
+
+```text
+Button(label, action)  label: nonempty text; action: callback, not null
+role()        -> "button"
+label()       -> String
+activate()    -> exact normal result of action
+```
+
+The exact supplied `action` value is stored. `activate()` retrieves it
+without receiver rebinding and invokes it locally with zero supplied
+arguments; it is not invoked as a widget method. The normal result is
+answered unchanged: it is not wrapped, interpreted, awaited or adopted, even
+when it is a Future. Errors and non-local returns propagate unchanged.
+
+### 3.3 TextBox
+
+```text
+TextBox(label, text: "")   label: nonempty text; text: text, possibly empty
+role()        -> "textBox"
+label()       -> String
+text()        -> String
+setText(value) -> receiver
+```
+
+The common TextBox stores any admitted Unicode text. The printable-ASCII
+restriction of §7.4 belongs only to the terminal presentation.
+
+### 3.4 CheckBox
+
+```text
+CheckBox(label, checked: false)   label: nonempty text; checked: Boolean
+role()          -> "checkBox"
+label()         -> String
+checked()       -> Boolean
+setChecked(value) -> receiver
+toggle()        -> receiver
+```
+
+`toggle()` changes only the receiver's own state.
+
+### 3.5 Row and Column
+
+```text
+Row(children, spacing: "normal", weights: null)
+Column(children, spacing: "normal", weights: null)
+role()      -> "row" | "column"
+children()  -> frozen Array
+spacing()   -> String
+weights()   -> frozen Array or null
+```
+
+Construction creates a fresh, independently frozen shallow snapshot of the
+children, preserving each exact child identity; later changes to the supplied
+Array do not affect it. Weights are snapshotted independently in the same way.
+Freezing applies to the snapshot Arrays only, never to the children. Empty
+containers are admitted.
+
+There is no attachment, detachment, parent, replacement or structural
+mutation operation. Visual containment is not delegation and creates no
+relation observable on a child.
+
+### 3.6 Dialog
+
+```text
+Dialog(title, body, validate: null, acceptLabel: "OK", cancelLabel: "Cancel")
+role()         -> "dialog"
+title()        -> String        nonempty text
+body()         -> exact supplied body
+validate()     -> null or nonempty text
+acceptLabel()  -> String        nonempty text
+cancelLabel()  -> String        nonempty text
+```
+
+`validate` is `null` (absent) or a callback stored by exact reference.
+`body` is stored unchanged; its structure is validated by a presentation.
+
+`validate()` answers `null` when no validator is present. Otherwise it
+invokes the validator once, locally, with zero supplied arguments and without
+receiver rebinding, and admits only these normal results:
+
+- `null`: valid;
+- nonempty text: invalid, with that rejection message.
+
+Every other normal result signals an ordinary `Error`, including Booleans,
+the empty String, multi-line Strings and Futures; nothing is awaited. Errors
+and non-local returns propagate unchanged. `validate()` adds no transaction,
+rollback or persistence.
+
+## 4. Presentation protocol
+
+A presentation accepts any ordinary object whose `role()` answers a
+recognized role and which implements that role's queries; prototype identity
+is never consulted. Recognized roles are exactly `label`, `button`,
+`textBox`, `checkBox`, `row`, `column` and `dialog`.
+
+| Role | Queries used | Interaction messages used |
+|---|---|---|
+| `label` | `text()` | — |
+| `button` | `label()` | `activate()` |
+| `textBox` | `label()`, `text()` | `setText(value)` |
+| `checkBox` | `label()`, `checked()` | `toggle()` |
+| `row`, `column` | `children()`, `spacing()`, `weights()` | — |
+| `dialog` | `title()`, `body()`, `acceptLabel()`, `cancelLabel()` | `validate()` |
+
+Query answers must satisfy the domains of §2–§3. Queries must be
+non-suspending and structurally stable during a presentation; this is a
+requirement on the objects, not a runtime-enforced guarantee.
+
+## 5. Structural validation
+
+The presentation root must answer role `dialog`; `dialog` is permitted only as
+the root. Before anything is drawn the presentation validates the complete
+composition and signals an ordinary `Error` for:
+
+- a missing or invalid `role()` answer, or an unknown role;
+- a nested `dialog`;
+- a repeated object identity anywhere in the composition, including cycles
+  and the same object in different branches;
+- invalid children, spacing or weights;
+- any query answer outside its domain.
+
+Repeated identity is decided by object identity (IdentityMap), never by
+customizable equality: distinct objects that are `==` are distinct widgets.
+
+The presentation establishes a private snapshot of identities, roles,
+depth-first composition order and container structure. Whenever it re-reads
+state (§7.6) it verifies the observed composition against that snapshot and
+signals an ordinary `Error` on any difference; it never silently rebuilds,
+clones or reparents widgets.
+
+## 6. Terminal layout
+
+The unit is one logical Screen cell. All dimensions and coordinates are exact
+Integers.
+
+### 6.1 Measurement
+
+Measurement is bottom-up. Every fixed displayed String (titles, labels,
+captions, check-box labels and state indicators, together with any adjacent
+decoration they can interact with) is measured as the complete drawable String
+with the public `screen.textWidth(text)`; String size is never used as visual
+width and Unicode widths are never assumed additive. Fixed strings must fit
+intact.
+
+A TextBox measures as its visible label and decoration plus a horizontally
+shrinkable viewport whose natural width does not depend on the current text;
+its minimum admits at least one editable position and a visible insertion
+indicator. Space for a visible, color-independent focus indication is
+reserved for every focusable control.
+
+*Presentation policy:* the decorations, focus and caret glyphs and the
+natural viewport width are not standardized.
+
+For a Row the main axis is horizontal; for a Column it is vertical. The
+main-axis minimum (natural) extent is the sum of the children's minimum
+(natural) main extents plus gaps; the cross-axis extent is the maximum of the
+children's cross extents. Spacing `"none"` places no gap and `"normal"` one
+cell between adjacent children. An empty container contributes no extent and
+no gaps.
+
+### 6.2 Allocation
+
+Allocation is top-down. For a container whose available main-axis extent,
+after gaps, is `A`, and whose children have minimum extents `m_i` and natural
+extents `n_i`:
+
+1. If `A < Σm_i`, the layout does not fit.
+2. If `Σm_i ≤ A < Σn_i`, each child receives `m_i` plus its share of
+   `S = A − Σm_i` in proportion to its capacity `c_i = n_i − m_i`.
+3. If `A ≥ Σn_i`, each child receives `n_i` plus its share of
+   `S = A − Σn_i` in proportion to its explicit weight. Absent weights, or
+   weights that are all zero, leave the surplus unused.
+
+Shares in proportion to nonnegative quantities `q_i` with positive total `Q`
+are the differences of consecutive cumulative quotients, where `C_k` is the
+sum of `q_1 … q_k` in child order and `C_0 = 0`:
+
+```text
+share_k = floor(S × C_k / Q) − floor(S × C_(k−1) / Q)
+```
+
+computed in exact Integer arithmetic. A child with zero capacity or weight
+receives no share. Children are placed in order from the leading edge,
+separated by the gaps; cross-axis alignment starts at the leading edge and a
+child may use the container's available cross extent. Every child rectangle
+lies inside its parent's rectangle. There is no general Unicode fitting,
+clipping inside a child rectangle, scrolling container or word wrapping.
+
+### 6.3 Dialog geometry
+
+The dialog occupies the Screen from its top-left cell: a title row, the body,
+a footer row holding the Accept and Cancel targets, and one status row
+spanning the complete physical width at the last Screen row. The footer row is
+immediately before the status row, and the body is allocated every row between
+the title and the footer, so root and nested Columns distribute vertical
+surplus by their weights (§6.2). The title and
+footer captions must fit intact. When any required minimum cannot fit, the
+dialog is *undersized* (§7.7).
+
+## 7. Terminal presentation
+
+### 7.1 Rendering
+
+The presentation draws only through `size()`, `textWidth(text)`, `clear()`,
+`put(row, column, text)` and `present()` of the Screen it was given. It
+recomposes the complete pending image from validated current state, then calls
+`present()`. Fixed controls never draw outside their allocated rectangles;
+`Screen.put` alone clips at the physical right edge. Focus, the TextBox caret
+and both check-box states are visible on a monochrome terminal. A non-null
+status message is admitted whole with `textWidth` before the pending image is
+cleared or modified, never by its visible prefix only; an inadmissible message
+propagates the Screen's Error and is never substituted. The presentation does not depend on colors or reverse video.
+
+### 7.2 Focus
+
+Focus targets are, in order, the body's `button`, `textBox` and `checkBox`
+widgets in depth-first child order, followed by the built-in Accept and Cancel
+targets. The acknowledgement-only `message` presentation has the body targets
+followed by one acknowledgement target. Labels and containers are never focus
+targets. Initial focus is the first target, and navigation wraps in both
+directions. Focus, caret and viewport state are presentation-local.
+
+### 7.3 Events and keys
+
+The presentation consumes exactly the existing Screen events
+(`../io/TERMINAL.md` §7); `null` means no recognized event. It recognizes:
+
+| Input | Effect |
+|---|---|
+| `tab`, `down` | next focus target |
+| `up` | previous focus target |
+| `left`, `right` | move the focused TextBox caret, clamped; no effect elsewhere |
+| `backspace` | delete the scalar before the focused TextBox caret; nothing at the start |
+| `escape` | Cancel (dialog) or dismiss (message) |
+| text `" "` | insert a space in a TextBox; toggle a CheckBox; activate a Button or footer target |
+| `enter` | activate a Button or footer target; toggle a CheckBox; attempt acceptance from a TextBox |
+| other text | insert into a focused TextBox (§7.4); otherwise no effect |
+
+Activating a custom Button invokes `activate()` and ignores its normal result,
+including a Future; it never accepts or closes the dialog. Other event
+categories have no effect.
+
+### 7.4 Terminal editing
+
+The terminal editing domain is exactly printable ASCII U+0020–U+007E; the
+empty String is admitted. A TextBox whose current text is outside that domain,
+initially or after any programmatic change, makes the presentation signal an
+ordinary `Error` when it is read; the text is never removed, replaced or
+normalized. A text event outside the domain on a focused TextBox leaves its
+text and caret unchanged and shows a fixed ASCII unsupported-input status.
+
+The caret starts at the end of the text, is clamped to the current length
+after any external replacement, and is kept visible by moving a horizontal
+viewport. Editing is exact scalar insertion and removal through `setText`.
+Complete Unicode editing is not provided.
+
+### 7.5 Validation and acceptance
+
+Each acceptance attempt invokes `validate()` exactly once. A `null` result
+permits acceptance; the presentation then re-reads all state, verifies the
+structure and editing domain (§7.6), recomputes the geometry with
+`textWidth` (propagating any domain or Screen Error) and answers `true` only
+when the dialog still fits. Otherwise the presentation remains active in
+insufficient-size mode (§7.7); that attempt does not validate again, and a
+later acceptance attempt validates once more. A nonempty
+text result rejects acceptance and is shown on the status row. Cancel and
+Escape never invoke `validate()` and answer `false`. A status remains until
+the next acceptance attempt or data-editing action (insertion, deletion or
+check-box toggle).
+
+The presentation never commits, copies or rolls back application data: widget
+state edited during a presentation is ordinary mutable state, including after
+Cancel. Application commit is the caller's explicit action after a `true`
+result.
+
+### 7.6 Refresh
+
+Current state is re-read and the structure verified before each recognized
+event is processed, before each composition and before success is answered.
+The presentation recomposes initially and after each recognized event or
+normal completion of an application callback. It registers no observers,
+intercepts no slots and does not redraw when polling times out.
+
+### 7.7 Insufficient size
+
+While the dialog is undersized the presentation clears the image, draws a
+fixed ASCII warning whose first cell is an ASCII marker (visible even on a
+1×1 Screen), presents it, draws no control at invalid coordinates and shows no
+active Accept target. Only Escape and resize events have an effect; no
+application callback is invoked. A resize event re-reads the Screen size and
+recomposes; the native geometry is never queried independently.
+
+### 7.8 Event loop
+
+Each wait is one bounded synchronous `screen.nextEvent(timeoutMs)` call
+(*Presentation policy:* 500 ms). The presentation uses no timing facility,
+thread, Task or Actor. Polling occupies the current Actor execution segment
+(`../io/TERMINAL.md` §7.1): no same-Actor progress is promised while a
+presentation waits for input, and no cancellation point is introduced.
+Explicit suspension performed by an application callback keeps its existing
+semantics. Callback Futures are never implicitly awaited.
+
+## 8. Public functions
+
+### 8.1 Presentation guard
+
+One Actor-local guard is shared by all four functions. A call while another
+presentation of the same Actor is active, including during explicit callback
+suspension, signals an ordinary `Error` before any acquisition or input. The
+guard covers backend-independent preflight, acquisition, backend-dependent
+validation, the presentation and owned cleanup, and is released on every exit
+(normal result, Error, non-local return, acquisition failure or cleanup
+failure) only after owned cleanup completed.
+
+### 8.2 showModal, confirm and message
+
+```protos
+Terminal.showModal(dialog)
+Terminal.confirm(text, title: "Confirm")
+Terminal.message(text, title: "Message")
+```
+
+These own their Screen. Each performs the complete backend-independent
+preflight (argument domains and §5), then acquires a Screen with
+`Screen.openControlling()`, presents, and in cleanup observes
+`screen.close().value()`. Acquisition errors, restrictions and authority
+(`../io/TERMINAL.md` §2) are unchanged and propagate unwrapped. A normal result
+is answered only after close was observed successfully. A close Error is not
+wrapped, suppressed, retried or replaced by a result; ordinary `ensure`
+precedence applies between a presentation failure and a close failure.
+Restoration after forced termination that prevents guest execution is not
+promised.
+
+- `showModal(dialog)` answers `true` after successful acceptance and `false`
+  after Cancel or Escape.
+- `confirm(text, title:)` presents `Dialog(title, Label(text))` and answers
+  like `showModal`.
+- `message(text, title:)` presents `text` under `title` with one
+  acknowledgement target and answers `null` after acknowledgement or Escape.
+  It introduces no widget role or Dialog parameter.
+
+### 8.3 showOn
+
+```protos
+Terminal.showOn(screen, dialog)
+```
+
+`showOn` borrows the caller's operational Screen: it neither acquires nor
+closes it, including after failure, and does not restore its previous image.
+The caller keeps resource custody and must not perform competing Screen
+operations during the presentation. There is no Screen recognizer: `screen`
+is used only through the operations of §7.1 and `nextEvent`.
+
+### 8.4 Errors
+
+Errors and non-local returns of callbacks propagate unchanged through every
+public function; none is converted to `false` or `null`. Structural and domain
+violations are ordinary `Error`s.
+
+## 9. Authority, transfer and portability
+
+Imports confer no authority. Owned presentation uses the existing RootActor
+Screen acquisition restrictions and host library authorization; no operation
+transfers or delegates live Screen authority. Common widgets are ordinary
+objects: Actor and isolated-parallel transfer rules apply to widget graphs and
+callback captures unchanged (`../concurrency/ACTORS.md`,
+`../concurrency/PARALLEL_EXECUTION.md`).
+
+The common widget contract does not anticipate other backends; browser or GUI
+presentation, mouse input, scrolling, multiline editing and full grapheme
+editing are outside this version.

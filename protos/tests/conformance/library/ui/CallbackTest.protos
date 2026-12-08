@@ -1,0 +1,145 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Button actions and Dialog validators: admission without invocation, exact
+//! stored references, zero-argument local invocation, exact normal results,
+//! validator result domain, Error and non-local return propagation, and no
+//! implicit Future adoption.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+Dialog: UI.Dialog
+
+Boom: Error {}
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+// Each establishes its own return home; the stored callback escapes to it.
+actionEscape: () => {
+    button: Button("Leave", () => { ^"escaped" })
+    button.activate()
+    "normal"
+}
+
+validatorEscape: () => {
+    dialog: Dialog("Leave", Label(""), validate: () => { ^"escaped" })
+    dialog.validate()
+    "normal"
+}
+
+tests: [
+    Test("constructor admission never invokes callbacks", () => {
+        calls: { count: 0 }
+        callback: () => {
+            calls.count = calls.count + 1
+            null
+        }
+        Button("Go", callback)
+        Dialog("T", Label(""), validate: callback)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("non-invokable and null callbacks are rejected", () => {
+        // Structural callability: `call` must select a Closure.
+        for(value in Array({ call: 5 }, { call: null }, { call: "text" })) {
+            rejects(() => Button("Go", value))
+            rejects(() => Dialog("T", Label(""), validate: value))
+        }
+        rejects(() => Button("Go", null))
+        Assertions.require(Dialog("T", Label(""), validate: null).validate() === null)
+    }),
+    Test("receiver-bound callbacks keep their receiver", () => {
+        holder: {
+            value: 3
+            read: () => this.value
+        }
+        button: Button("Read", holder.read)
+        Assertions.require(button.activate() == 3)
+        dialog: Dialog("T", Label(""), validate: holder.read)
+        // 3 is not an admitted validator result.
+        rejects(() => dialog.validate())
+    }),
+    Test("ordinary invokable objects are admitted and invoked with no arguments", () => {
+        calls: { count: 0 }
+        invokable: {
+            call: (...arguments) => {
+                calls.count = calls.count + 1
+                arguments.size()
+            }
+        }
+        button: Button("Call", invokable)
+        Assertions.require(button.activate() == 0)
+        Assertions.require(calls.count == 1)
+        validator: {
+            call: () => "Rejected by object"
+        }
+        Assertions.require(Dialog("T", Label(""), validate: validator).validate() == "Rejected by object")
+    }),
+    Test("Button answers the exact normal callback result", () => {
+        result: { marker: true }
+        Assertions.require(Button("Go", () => result).activate() === result)
+        Assertions.require(Button("Go", () => null).activate() === null)
+        Assertions.require(Button("Go", () => false).activate() === false)
+    }),
+    Test("Button does not adopt or await a Future result", () => {
+        future: (() => 41).future()
+        Assertions.require(Button("Go", () => future).activate() === future)
+        Assertions.require(future.value() == 41)
+    }),
+    Test("each validation invokes the validator exactly once", () => {
+        calls: { count: 0 }
+        dialog: Dialog("T", Label(""), validate: () => {
+            calls.count = calls.count + 1
+            null
+        })
+        Assertions.require(dialog.validate() === null)
+        Assertions.require(calls.count == 1)
+        dialog.validate()
+        Assertions.require(calls.count == 2)
+    }),
+    Test("null is valid and a nonempty single-line String rejects", () => {
+        Assertions.require(Dialog("T", Label(""), validate: () => null).validate() === null)
+        message: "Port must be a number"
+        Assertions.require(Dialog("T", Label(""), validate: () => message).validate() == message)
+        Assertions.require(Dialog("T", Label(""), validate: () => "界").validate() == "界")
+    }),
+    Test("every other validator result signals an Error", () => {
+        future: (() => "later").future()
+        for(value in Array("", true, false, 0, 1.5, "two\nlines", "sep\u{2028}", future, Label("x"), Array())) {
+            rejects(() => Dialog("T", Label(""), validate: () => value).validate())
+        }
+        Assertions.require(future.value() == "later")
+    }),
+    Test("callback Errors propagate with their exact identity", () => {
+        thrown: Boom {}
+        caught: Assertions.signals(Boom, () => Button("Go", () => thrown.signal()).activate())
+        Assertions.require(caught === thrown)
+        failure: Boom {}
+        observed: Assertions.signals(Boom, () => {
+            Dialog("T", Label(""), validate: () => failure.signal()).validate()
+        })
+        Assertions.require(observed === failure)
+    }),
+    Test("callback non-local returns propagate to their home", () => {
+        Assertions.require(actionEscape() == "escaped")
+        Assertions.require(validatorEscape() == "escaped")
+    })
+]
+tests.freeze()

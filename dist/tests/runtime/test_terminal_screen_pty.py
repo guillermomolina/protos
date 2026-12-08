@@ -47,7 +47,7 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                                   return_value=result) as screen, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            self.assertEqual(5, len(plan))
+            self.assertEqual(7, len(plan))
             plan[-2]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
             plan[-1]()
@@ -242,6 +242,206 @@ class TerminalScreenHarnessTest(unittest.TestCase):
             result = self.harness.run_screen([str(Path(raw) / "missing-launcher")],
                                              Path(raw) / "unused.protos", Path(raw),
                                              dict(os.environ), timeout=10)
+            self.assertFalse(result.ok)
+            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+
+
+class TerminalUiProviderPlanTest(unittest.TestCase):
+    def test_jvm_plan_registers_the_ui_acceptance_case(self) -> None:
+        provider_tests = test_external_foreign_providers
+        runner = mock.MagicMock()
+        runner.tool.return_value = "java"
+        runner.environment.return_value = {}
+        result = validate_native.terminal_screen_pty.Result()
+        result.returncode = 0
+        plan = []
+        with mock.patch.object(provider_tests.terminal_screen_pty, "system_ncursesw",
+                               return_value="libncursesw.so.6"), \
+                mock.patch.object(provider_tests.terminal_screen_pty, "run_ui",
+                                  return_value=result) as ui, \
+                mock.patch.object(provider_tests, "report"):
+            provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
+            plan[4]()
+        ui.assert_called_once()
+        self.assertEqual(provider_tests.CASES / "terminal/terminal-ui.protos", ui.call_args.args[1])
+        self.assertIn("--foreign-provider-path", ui.call_args.args[0])
+        runner.record.assert_called_with("I201_UI_PTY", provider_tests.PASS, None)
+        self.assertIn("I201_UI_PTY", provider_tests.RESULT_KEYS)
+        self.assertIn("I201_UI_PTY", provider_tests.native_keys())
+
+    def test_missing_system_ncursesw_makes_the_ui_case_unsupported(self) -> None:
+        provider_tests = test_external_foreign_providers
+        runner = mock.MagicMock()
+        plan = []
+        with mock.patch.object(provider_tests.terminal_screen_pty, "system_ncursesw",
+                               return_value=None):
+            provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
+        unsupported = [call.args[0] for call in runner.record.call_args_list
+                       if call.args[1] == provider_tests.UNSUPPORTED]
+        self.assertIn("I201_UI_PTY", unsupported)
+
+
+class TerminalUiHarnessTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def session(self) -> object:
+        session = self.harness._UiSession(self.harness.Result(), 10)
+        session.process = mock.Mock(pid=123)
+        session.master = 9
+        session.slave = 8
+        session.before = ["modes"]
+        return session
+
+    def test_stages_follow_the_acceptance_program_order(self) -> None:
+        program = (Path(__file__).resolve().parents[3]
+                   / "protos/tests/foreign-provider/terminal/terminal-ui.protos")
+        text = program.read_text(encoding="utf-8")
+        stages = []
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith('stage("'):
+                stages.append(line[len('stage("'):line.index('")')])
+        self.assertEqual(list(self.harness.UI_STAGES), stages)
+        self.assertIn('print("' + self.harness.UI_PASS_MARKER + '")', text)
+        for name in self.harness.UI_STAGES:
+            if name.endswith("-closed"):
+                self.assertEqual((("restored",),), self.harness.UI_SCRIPT[name])
+                self.assertIn(
+                    'stage("' + name + '")\nawaitRestored()',
+                    text)
+
+    def test_markers_contain_no_repeated_adjacent_characters(self) -> None:
+        for steps in self.harness.UI_SCRIPT.values():
+            for step in steps:
+                if step[0] == "wait":
+                    marker = step[1]
+                    self.assertTrue(all(marker[i] != marker[i + 1] for i in range(len(marker) - 1)),
+                                    marker)
+
+    def test_input_waits_for_the_physical_marker(self) -> None:
+        session = self.session()
+        events = []
+        chunks = [b"\x1b[Hunrelated", b"UI-CONFIRM-YES-7K"]
+
+        def pump(wait):
+            events.append("pump")
+            if chunks:
+                session.result.screen += chunks.pop(0)
+
+        with mock.patch.object(session, "pump", side_effect=pump), \
+                mock.patch.object(session, "settle"), \
+                mock.patch.object(session, "exited", return_value=False), \
+                mock.patch.object(session, "send", side_effect=lambda data: events.append(data)):
+            session.stage("confirm-yes")
+        self.assertEqual(["pump", "pump", b"\r"], events)
+        self.assertEqual(len(session.result.screen), session.offset)
+
+    def test_a_marker_before_the_offset_does_not_count(self) -> None:
+        session = self.session()
+        session.result.screen = b"UI-NOTICE-5M"
+        session.offset = len(session.result.screen)
+        session.deadline = 0
+        with mock.patch.object(session, "send") as send, \
+                mock.patch.object(session, "exited", return_value=False):
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage("notice")
+            send.assert_not_called()
+        self.assertIn("marker b'UI-NOTICE-5M' never appeared", session.result.problems)
+
+    def test_missing_marker_fails_without_input_when_the_child_exits(self) -> None:
+        session = self.session()
+        with mock.patch.object(session, "send") as send, \
+                mock.patch.object(session, "exited", return_value=True):
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage("form")
+            send.assert_not_called()
+        self.assertFalse(session.result.ok)
+
+    def test_unexpected_stage_is_a_failure(self) -> None:
+        session = self.session()
+        with self.assertRaises(self.harness.UiStepFailure):
+            session.stage("surprise")
+        self.assertIn("unexpected stage surprise", session.result.problems)
+
+    def test_resize_recovery_observes_warning_then_restored_dialog(self) -> None:
+        session = self.session()
+        sizes = []
+        sent = []
+        title = b"UI-RESIZE-TITLE-6R"
+
+        def resize(fd, rows, columns):
+            sizes.append((rows, columns))
+            # Physical output after each resize: the warning, then the dialog.
+            session.result.screen += self.harness.UI_WARNING if len(sizes) == 1 else title
+
+        session.result.screen = title
+        with mock.patch.object(self.harness, "set_size", side_effect=resize), \
+                mock.patch.object(session, "pump"), \
+                mock.patch.object(session, "settle"), \
+                mock.patch.object(session, "exited", return_value=False), \
+                mock.patch.object(session, "send", side_effect=sent.append):
+            session.stage("resize")
+        self.assertEqual([self.harness.UI_SMALL, self.harness.INITIAL_SIZE], sizes)
+        self.assertEqual([b"\r", b"\r"], sent)
+        self.assertTrue(session.result.ok)
+
+    def test_resize_recovery_requires_a_fresh_dialog_after_the_resize(self) -> None:
+        session = self.session()
+        session.deadline = 0
+
+        def resize(fd, rows, columns):
+            if rows == self.harness.UI_SMALL[0]:
+                session.result.screen += self.harness.UI_WARNING
+
+        session.result.screen = b"UI-RESIZE-TITLE-6R"
+        with mock.patch.object(self.harness, "set_size", side_effect=resize), \
+                mock.patch.object(session, "pump"), \
+                mock.patch.object(session, "settle"), \
+                mock.patch.object(session, "exited", return_value=False), \
+                mock.patch.object(session, "send"):
+            with self.assertRaises(self.harness.UiStepFailure):
+                session.stage("resize")
+        self.assertIn("marker b'UI-RESIZE-TITLE-6R' never appeared", session.result.problems)
+
+    def test_closed_stages_compare_complete_attributes(self) -> None:
+        session = self.session()
+        observations = []
+
+        def observe(fd):
+            observations.append("attributes")
+            return ["modes"]
+
+        with mock.patch.object(self.harness, "attributes", side_effect=observe), \
+                mock.patch.object(session, "acknowledge",
+                                  side_effect=lambda data: observations.append(data)):
+            session.stage("form-closed")
+        self.assertTrue(session.result.ok)
+        self.assertEqual(["attributes", b"restored\n"], observations)
+
+        with mock.patch.object(self.harness, "attributes", return_value=["changed"]), \
+                mock.patch.object(session, "acknowledge") as acknowledge:
+            session.stage("error-closed")
+        self.assertFalse(session.result.ok)
+        self.assertIn("error-closed", session.result.problems[0])
+        acknowledge.assert_called_once_with(b"restored\n")
+
+    def test_ui_timeout_kills_the_child_and_releases_descriptors(self) -> None:
+        sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+        with tempfile.TemporaryDirectory() as raw:
+            before = len(os.listdir("/proc/self/fd"))
+            result = self.harness.run_ui(sleeper, Path(raw) / "unused.protos", Path(raw),
+                                         dict(os.environ), timeout=1)
+            self.assertIn("timed out", result.problems)
+            self.assertIn("missing " + self.harness.UI_PASS_MARKER, result.problems)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+
+    def test_ui_launch_failure_is_reported_and_cleaned_up(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            before = len(os.listdir("/proc/self/fd"))
+            result = self.harness.run_ui([str(Path(raw) / "missing-launcher")],
+                                         Path(raw) / "unused.protos", Path(raw),
+                                         dict(os.environ), timeout=10)
             self.assertFalse(result.ok)
             self.assertEqual(before, len(os.listdir("/proc/self/fd")))
 

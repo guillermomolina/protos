@@ -232,6 +232,7 @@ RESULT_KEYS = (
     "LIB032_SCREEN_MOUSE_UNSUPPORTED",
     "LIB034_SCREEN_IGNORED_WINCH",
     "LIB034_SCREEN_HOST_HANDLER",
+    "I201_UI_PTY",
     *(key for key, _, _ in LIB029_CASES),
     *(key for key, _, _ in LIB030_CASES),
     *(key for key, _ in LIB031_CASES),
@@ -619,7 +620,7 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_", "LIB034_"))
+                                "LIB032_", "LIB034_", "I201_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
 
@@ -733,14 +734,16 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
 def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> None:
     """std:terminal/screen over the system ncursesw and libc through the FFM provider.
 
-    Denial needs no terminal library. The no-terminal and pseudoterminal cases
-    need the system libncursesw.so.6; without it they are UNSUPPORTED, never PASS.
+    Denial needs no terminal library. The no-terminal and pseudoterminal cases,
+    including the std:ui/terminal acceptance scenario, need the system
+    libncursesw.so.6; without it they are UNSUPPORTED, never PASS.
     """
     plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
                   "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
-                    "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER"):
+                    "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
+                    "I201_UI_PTY"):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -768,6 +771,9 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
                   lambda: terminal_screen_pty.run_unsupported(
                       launcher, CASES / "terminal/terminal-screen-unsupported.protos",
                       CASES / "terminal", runner.environment())))
+    plan.append(lambda: screen_case("I201_UI_PTY",
+                  lambda: terminal_screen_pty.run_ui(
+                      launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment())))
     plan.append(lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal",

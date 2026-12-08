@@ -224,6 +224,9 @@ Domain owners:
   interactive Screen: explicit controlling-terminal acquisition, RootActor
   ownership and exclusivity, logical cells, Unicode admission, explicit
   presentation, synchronous input events and Closable close (D260-B1).
+- spec/ui/WIDGETS.md — ordinary std:ui and std:ui/terminal Standard Library
+  semantic widget prototypes and keyboard-only modal terminal presentation
+  (D290-C1-R1).
 - spec/io/TIMING.md — independently granted monotonic Timing capability,
   one-shot timers, Future deadline observation, lifecycle and delegation.
 - spec/io/NETWORK.md — network I/O semantics.

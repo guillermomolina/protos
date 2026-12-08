@@ -27,6 +27,11 @@ screen: Screen.openControlling()
 The complete interactive demonstration is
 [`protos/examples/terminal/screen.protos`](../../../protos/examples/terminal/screen.protos).
 
+For dialogs and forms (confirmations, messages, text fields, check boxes and
+validation) built from semantic widgets instead of individual cells, use the
+higher-level [`std:ui` and `std:ui/terminal`](ui.md) library, which presents
+on this Screen.
+
 ## Acquiring the terminal
 
 Importing the module does nothing: it loads no native library and changes no

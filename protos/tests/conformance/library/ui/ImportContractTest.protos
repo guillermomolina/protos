@@ -1,0 +1,123 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Exact public surfaces of std:ui and std:ui/terminal: inert cached imports,
+//! no private exports, common widgets without terminal authority, and owned
+//! acquisition failure that preserves the Screen's Error and releases the
+//! presentation guard.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Support: import("./Support.protos")
+
+common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column", "Dialog")
+terminal: Array("confirm", "message", "showModal", "showOn")
+
+exactly: (module, names) => {
+    Assertions.require(module.slotNames().size() == names.size())
+    for(name in names) { Assertions.require(module.hasSlot(name)) }
+    true
+}
+
+// Answers the Error signaled by `body`, or signals when none is signaled.
+errorOf: (body) => Assertions.signals(Error, body)
+
+tests: [
+    Test("common import is cached and exports exactly the seven widgets", () => {
+        first: import("std:ui")
+        second: import("std:ui")
+        Assertions.require(first === second)
+        exactly(first, common)
+        Assertions.require(first.Label === second.Label)
+    }),
+    Test("terminal import is cached and exports exactly four functions", () => {
+        first: import("std:ui/terminal")
+        second: import("std:ui/terminal")
+        Assertions.require(first === second)
+        exactly(first, terminal)
+        Assertions.require(first.slotValue("showOn") === second.slotValue("showOn"))
+        // Ordinary extraction answers a fresh receiver-bound Closure.
+        Assertions.require(first.showOn !== second.showOn)
+    }),
+    Test("private implementation state is not exported", () => {
+        UI: import("std:ui")
+        Terminal: import("std:ui/terminal")
+        for(name in Array("Widgets", "Domains", "local", "initContainer")) {
+            Assertions.require(UI.hasSlot(name) == false)
+        }
+        for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
+                "owned", "dialogRoot", "Layout", "Rendering", "Interaction")) {
+            Assertions.require(Terminal.hasSlot(name) == false)
+        }
+        true
+    }),
+    Test("the common module has no Screen or presentation dependency in its surface", () => {
+        UI: import("std:ui")
+        for(name in UI.slotNames()) {
+            value: UI.slotValue(name)
+            Assertions.require(value.hasSlot("openControlling") == false)
+            Assertions.require(value.hasSlot("showOn") == false)
+        }
+        true
+    }),
+    Test("common widgets are usable without terminal authority", () => {
+        UI: import("std:ui")
+        Label: UI.Label
+        label: Label("Hello")
+        Dialog: UI.Dialog
+        Column: UI.Column
+        CheckBox: UI.CheckBox
+        dialog: Dialog("Title", Column(Array(label, CheckBox("Agree"))))
+        Assertions.require(label.text() == "Hello")
+        Assertions.require(dialog.validate() === null)
+        Assertions.require(dialog.body().children()[0] === label)
+    }),
+    Test("no global UI Prelude binding", () => {
+        Assertions.signals(SlotNotFound, () => { showModal })
+        Assertions.signals(SlotNotFound, () => { TextBox })
+        Assertions.signals(SlotNotFound, () => { CheckBox })
+    }),
+    Test("failed owned acquisition preserves the Screen Error and releases the guard", () => {
+        UI: import("std:ui")
+        Terminal: import("std:ui/terminal")
+        Screen: import("std:terminal/screen")
+        direct: errorOf(() => Screen.openControlling())
+        Dialog: UI.Dialog
+        Label: UI.Label
+        dialog: Dialog("Owned", Label("body"))
+        owned: errorOf(() => Terminal.showModal(dialog))
+        Assertions.require(owned.parent() === direct.parent())
+        Assertions.require(errorOf(() => Terminal.confirm("Sure?")).parent() === direct.parent())
+        Assertions.require(errorOf(() => Terminal.message("Done")).parent() === direct.parent())
+        // The guard was released: a borrowed presentation proceeds normally.
+        fake: Support.screen(10, 40, Array(Support.key("escape")))
+        Assertions.require(Terminal.showOn(fake, dialog) == false)
+        Assertions.require(fake.closes == 0)
+    }),
+    Test("owned preflight rejects an invalid dialog before acquisition", () => {
+        Terminal: import("std:ui/terminal")
+        bogus: { role: () => "label" }
+        UI: import("std:ui")
+        // Ordinary structural Errors whose immediate parent is Error.
+        Assertions.require(errorOf(() => Terminal.showModal(bogus)).parent() === Error)
+        Assertions.require(errorOf(() => Terminal.confirm("Sure?", title: "")).parent() === Error)
+        Assertions.require(errorOf(() => Terminal.message("line\nbreak")).parent() === Error)
+        fake: Support.screen(10, 40, Array(Support.key("escape")))
+        Dialog: UI.Dialog
+        Label: UI.Label
+        Assertions.require(Terminal.showOn(fake, Dialog("T", Label("x"))) == false)
+    })
+]
+tests.freeze()

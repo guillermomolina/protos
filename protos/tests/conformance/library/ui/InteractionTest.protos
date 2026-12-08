@@ -1,0 +1,273 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Keyboard interaction of the terminal presentation on a scripted Screen:
+//! focus order and wrapping, ASCII editing, caret and viewport, Enter and
+//! Space for every interactive role, unsupported input, validation status,
+//! monochrome indicators, insufficient geometry, resize recovery and idle
+//! polling without redraw.
+
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+
+tab: S.key("tab")
+enter: S.key("enter")
+escape: S.key("escape")
+space: S.text(" ")
+
+// Presents `dialog` with `events` on a rows x columns scripted Screen.
+run: (dialog, events, rows: 12, columns: 60) => {
+    fake: S.screen(rows, columns, events)
+    outcome: { result: Terminal.showOn(fake, dialog); fake: fake }
+    outcome
+}
+
+frameHas: (fake, index, part) => {
+    found: false
+    for(line in fake.frames[index]) { if(S.has(line, part)) { found = true } }
+    found
+}
+
+counter: () => {
+    count: { value: 0 }
+    count
+}
+
+tests: [
+    Test("initial focus is the first target and navigation wraps both ways", () => {
+        dialog: Dialog("Wrap", Column(Array(Button("A", () => null), CheckBox("B"))))
+        outcome: run(dialog, Array(S.key("up"), S.key("down"), S.key("down"), S.key("up"), tab, tab, escape))
+        frames: outcome.fake
+        Assertions.require(frameHas(frames, 0, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 1, ">[ Cancel ]<"))
+        Assertions.require(frameHas(frames, 2, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 3, ">[ ] B"))
+        Assertions.require(frameHas(frames, 4, ">[ A ]<"))
+        Assertions.require(frameHas(frames, 5, ">[ ] B"))
+        Assertions.require(frameHas(frames, 6, ">[ OK ]<"))
+    }),
+    Test("ASCII insertion and acceptance from a focused TextBox", () => {
+        box: TextBox("Host")
+        outcome: run(Dialog("Edit", box), S.script(S.typing("db-01.local"), Array(enter)))
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "db-01.local")
+    }),
+    Test("Space inserts, toggles, activates and selects footer targets", () => {
+        box: TextBox("T", text: "a")
+        check: CheckBox("C")
+        pressed: counter()
+        button: Button("B", () => {
+            pressed.value = pressed.value + 1
+            null
+        })
+        dialog: Dialog("Space", Column(Array(box, check, button)))
+        outcome: run(dialog, Array(space, tab, space, tab, space, tab, tab, space))
+        Assertions.require(box.text() == "a ")
+        Assertions.require(check.checked() === true)
+        Assertions.require(pressed.value == 1)
+        Assertions.require(outcome.result == false)
+        accepted: run(Dialog("Space", Label("x")), Array(space))
+        Assertions.require(accepted.result == true)
+    }),
+    Test("caret movement clamps and inserts at the caret", () => {
+        box: TextBox("T", text: "abc")
+        left: S.key("left")
+        right: S.key("right")
+        events: Array(left, left, S.text("X"))
+        for(index in Range(0, 10)) { events = Arrays.append(events, left) }
+        events = Arrays.append(events, S.text("Y"))
+        for(index in Range(0, 10)) { events = Arrays.append(events, right) }
+        events = Arrays.append(events, S.text("Z"))
+        events = Arrays.append(events, enter)
+        Assertions.require(run(Dialog("Caret", box), events).result == true)
+        Assertions.require(box.text() == "YaXbcZ")
+    }),
+    Test("Backspace deletes the preceding scalar and does nothing at the start", () => {
+        box: TextBox("T", text: "ab")
+        backspace: S.key("backspace")
+        events: Array(S.key("left"), S.key("left"), backspace, S.key("right"), backspace, enter)
+        Assertions.require(run(Dialog("Erase", box), events).result == true)
+        Assertions.require(box.text() == "b")
+    }),
+    Test("Left and Right do nothing on other controls", () => {
+        check: CheckBox("C")
+        outcome: run(Dialog("Keys", check), Array(S.key("left"), S.key("right"), escape))
+        Assertions.require(check.checked() === false)
+        Assertions.require(frameHas(outcome.fake, 2, ">[ ] C"))
+    }),
+    Test("the horizontal viewport keeps the caret visible", () => {
+        box: TextBox("H")
+        events: S.typing("abcdefghijkl")
+        for(index in Range(0, 12)) { events = Arrays.append(events, S.key("left")) }
+        events = Arrays.append(events, escape)
+        // 15 columns: prefix ">H [" (4), 10 viewport cells, "]".
+        outcome: run(Dialog("T", box, acceptLabel: "Y", cancelLabel: "N"), events, rows: 4, columns: 15)
+        Assertions.require(outcome.fake.frames[12][1] == ">H [defghijkl|]")
+        Assertions.require(outcome.fake.frames[24][1] == ">H [|abcdefghi]")
+        Assertions.require(box.text() == "abcdefghijkl")
+    }),
+    Test("each TextBox keeps its own caret", () => {
+        first: TextBox("A", text: "aa")
+        second: TextBox("B", text: "bb")
+        events: Array(S.key("left"), tab, S.text("X"), S.key("up"), S.text("Y"), escape)
+        run(Dialog("Two", Column(Array(first, second))), events)
+        Assertions.require(first.text() == "aYa")
+        Assertions.require(second.text() == "bbX")
+    }),
+    Test("programmatic replacement clamps the caret", () => {
+        box: TextBox("T", text: "abcdef")
+        reset: Button("Reset", () => box.setText("z"))
+        events: Array(tab, enter, S.key("up"), S.text("Q"), escape)
+        outcome: run(Dialog("Reset", Column(Array(box, reset))), events)
+        Assertions.require(box.text() == "zQ")
+        Assertions.require(outcome.result == false)
+    }),
+    Test("unsupported Unicode input leaves text and caret unchanged", () => {
+        box: TextBox("T", text: "ab")
+        events: Array(S.key("left"), S.text("é"), S.text("\u{301}"), S.text("界"), S.text("X"), enter)
+        outcome: run(Dialog("Ascii", box), events)
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "aXb")
+        Assertions.require(frameHas(outcome.fake, 2, "printable ASCII"))
+        Assertions.require(frameHas(outcome.fake, 4, "printable ASCII"))
+        // The following ASCII edit clears the status.
+        Assertions.require(!frameHas(outcome.fake, 5, "printable ASCII"))
+    }),
+    Test("incompatible programmatic values are rejected, never normalized", () => {
+        initial: S.screen(12, 60, Array(escape))
+        Assertions.signals(Error, () => Terminal.showOn(initial, Dialog("I", TextBox("T", text: "é"))))
+        Assertions.require(initial.presents == 0)
+        box: TextBox("T", text: "ok")
+        spoil: Button("Spoil", () => box.setText("naïve"))
+        later: S.screen(12, 60, Array(tab, enter, escape))
+        Assertions.signals(Error, () => Terminal.showOn(later, Dialog("L", Column(Array(box, spoil)))))
+        Assertions.require(box.text() == "naïve")
+    }),
+    Test("Enter for every interactive role", () => {
+        pressed: counter()
+        button: Button("B", () => {
+            pressed.value = pressed.value + 1
+            "ignored"
+        })
+        check: CheckBox("C")
+        box: TextBox("T")
+        dialog: Dialog("Enter", Column(Array(button, check, box)))
+        Assertions.require(run(dialog, Array(enter, enter, tab, enter, tab, enter)).result == true)
+        Assertions.require(pressed.value == 2)
+        Assertions.require(check.checked() === true)
+        cancelled: run(Dialog("Enter", Label("x")), Array(tab, enter))
+        Assertions.require(cancelled.result == false)
+    }),
+    Test("a custom Button never accepts or closes the dialog", () => {
+        pressed: counter()
+        button: Button("Apply", () => {
+            pressed.value = pressed.value + 1
+            true
+        })
+        outcome: run(Dialog("Apply", button), Array(enter, space, enter, escape))
+        Assertions.require(pressed.value == 3)
+        Assertions.require(outcome.result == false)
+        Assertions.require(outcome.fake.presents == 4)
+    }),
+    Test("validation status persists until another attempt or a data edit", () => {
+        calls: counter()
+        box: TextBox("Host")
+        validate: () => {
+            calls.value = calls.value + 1
+            result: null
+            if(box.text() == "") { result = "Host is required" }
+            result
+        }
+        events: Array(enter, tab, S.key("up"), S.text("h"), enter)
+        outcome: run(Dialog("Status", box, validate: validate), events)
+        Assertions.require(outcome.result == true)
+        Assertions.require(calls.value == 2)
+        Assertions.require(frameHas(outcome.fake, 1, "Host is required"))
+        Assertions.require(S.has(outcome.fake.frames[1][11], "Host is required"))
+        Assertions.require(frameHas(outcome.fake, 2, "Host is required"))
+        Assertions.require(frameHas(outcome.fake, 3, "Host is required"))
+        Assertions.require(!frameHas(outcome.fake, 4, "Host is required"))
+    }),
+    Test("focus, caret and check state are visible without color", () => {
+        dialog: Dialog("Mono", Column(Array(TextBox("T", text: "ab"), CheckBox("C", checked: true))))
+        outcome: run(dialog, Array(tab, escape))
+        Assertions.require(frameHas(outcome.fake, 0, ">T [ab|"))
+        Assertions.require(frameHas(outcome.fake, 0, " [x] C"))
+        Assertions.require(frameHas(outcome.fake, 1, " T [ab "))
+        Assertions.require(frameHas(outcome.fake, 1, ">[x] C"))
+        Assertions.require(!frameHas(outcome.fake, 1, "|"))
+    }),
+    Test("only Escape and resize act while the dialog does not fit", () => {
+        pressed: counter()
+        calls: counter()
+        box: TextBox("T", text: "keep")
+        button: Button("B", () => {
+            pressed.value = pressed.value + 1
+            null
+        })
+        dialog: Dialog("Small", Column(Array(button, box)), validate: () => {
+            calls.value = calls.value + 1
+            null
+        })
+        events: Array(enter, space, tab, S.text("x"), S.key("backspace"), enter, escape)
+        outcome: run(dialog, events, rows: 1, columns: 1)
+        Assertions.require(outcome.result == false)
+        Assertions.require(pressed.value == 0)
+        Assertions.require(calls.value == 0)
+        Assertions.require(box.text() == "keep")
+        for(image in outcome.fake.frames) { Assertions.require(image[0] == "!") }
+        true
+    }),
+    Test("resize recovers the dialog and never accepts while undersized", () => {
+        box: TextBox("T", text: "v")
+        events: Array(enter, S.resize(12, 60), S.text("w"), S.resize(2, 5), enter, S.resize(12, 60), enter)
+        outcome: run(Dialog("Resize", box), events, rows: 2, columns: 5)
+        Assertions.require(outcome.result == true)
+        Assertions.require(box.text() == "vw")
+        frames: outcome.fake.frames
+        Assertions.require(S.has(frames[0][0], "!"))
+        Assertions.require(frameHas(outcome.fake, 2, ">T [v|"))
+        Assertions.require(frameHas(outcome.fake, 3, ">T [vw|"))
+        Assertions.require(S.has(frames[4][0], "!"))
+        Assertions.require(frameHas(outcome.fake, 6, "Resize"))
+    }),
+    Test("an idle timeout neither redraws nor invokes callbacks", () => {
+        calls: counter()
+        dialog: Dialog("Idle", Label("x"), validate: () => {
+            calls.value = calls.value + 1
+            null
+        })
+        outcome: run(dialog, Array(null, null, null, escape))
+        Assertions.require(outcome.fake.presents == 1)
+        Assertions.require(outcome.fake.polls == 4)
+        Assertions.require(calls.value == 0)
+        for(timeout in outcome.fake.timeouts) {
+            Assertions.require(timeout == outcome.fake.timeouts[0])
+            Assertions.require((timeout > 0) && (timeout <= 1000))
+        }
+        true
+    })
+]
+tests.freeze()

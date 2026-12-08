@@ -1,0 +1,246 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The seven common widget prototypes: construction, roles, accessors, named
+//! and default arguments, receiver-local state, argument domains and frozen
+//! shallow container snapshots.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+noop: () => null
+
+// Boundary scalars of the forbidden single-line domain.
+forbidden: Array("\u{0}", "\u{1F}", "\u{7F}", "\u{80}", "\u{9F}", "\u{2028}", "\u{2029}", "\n", "\r", "\t")
+admitted: Array(" ", "~", "\u{A0}", "\u{2027}", "\u{202A}", "é", "界", "e\u{301}", "😀")
+
+tests: [
+    Test("every prototype delegates directly to Object and answers its role", () => {
+        for(prototype in Array(Label, Button, TextBox, CheckBox, Row, Column, Dialog)) {
+            Assertions.require(prototype.parent() === Object)
+        }
+        Assertions.require(Label("x").role() == "label")
+        Assertions.require(Button("Go", noop).role() == "button")
+        Assertions.require(TextBox("Name").role() == "textBox")
+        Assertions.require(CheckBox("On").role() == "checkBox")
+        Assertions.require(Row(Array()).role() == "row")
+        Assertions.require(Column(Array()).role() == "column")
+        Assertions.require(Dialog("T", Label("")).role() == "dialog")
+    }),
+    Test("Label text, empty text and setText identity", () => {
+        label: Label("")
+        Assertions.require(label.parent() === Label)
+        Assertions.require(label.text() == "")
+        Assertions.require(label.setText("Hello") === label)
+        Assertions.require(label.text() == "Hello")
+    }),
+    Test("Button caption and exact action storage", () => {
+        action: () => 7
+        button: Button("Run", action)
+        Assertions.require(button.label() == "Run")
+        Assertions.require(button.slotValue("buttonAction") === action)
+        Assertions.require(button.activate() == 7)
+        rejects(() => Button("", action))
+    }),
+    Test("TextBox defaults, named text and Unicode common storage", () => {
+        empty: TextBox("Name")
+        Assertions.require(empty.label() == "Name")
+        Assertions.require(empty.text() == "")
+        named: TextBox("City", text: "Zürich 東京 😀")
+        Assertions.require(named.text() == "Zürich 東京 😀")
+        Assertions.require(named.setText("e\u{301}") === named)
+        Assertions.require(named.text() == "e\u{301}")
+        Assertions.require(named.setText("") === named)
+        Assertions.require(TextBox("L", "positional").text() == "positional")
+        rejects(() => TextBox(""))
+    }),
+    Test("CheckBox defaults, setChecked, toggle and exact Boolean admission", () => {
+        box: CheckBox("Enabled")
+        Assertions.require(box.checked() === false)
+        Assertions.require(CheckBox("On", checked: true).checked() === true)
+        Assertions.require(box.setChecked(true) === box)
+        Assertions.require(box.checked() === true)
+        Assertions.require(box.toggle() === box)
+        Assertions.require(box.checked() === false)
+        for(value in Array(null, 0, 1, "true", Array(), 0.0)) {
+            rejects(() => CheckBox("X", checked: value))
+            rejects(() => box.setChecked(value))
+        }
+        Assertions.require(box.checked() === false)
+    }),
+    Test("toggle changes only its own receiver", () => {
+        first: CheckBox("A")
+        second: CheckBox("B")
+        first.toggle()
+        Assertions.require(first.checked() === true)
+        Assertions.require(second.checked() === false)
+    }),
+    Test("receiver-local state is independent", () => {
+        first: Label("one")
+        second: Label("two")
+        first.setText("changed")
+        Assertions.require(second.text() == "two")
+        Assertions.require(first.hasSlot("labelText"))
+        Assertions.require(Label.hasSlot("labelText") == false)
+    }),
+    Test("uninitialized prototypes and descendants signal instead of sharing state", () => {
+        rejects(() => Label.text())
+        rejects(() => Label.setText("x"))
+        rejects(() => Button.activate())
+        rejects(() => TextBox.text())
+        rejects(() => CheckBox.toggle())
+        rejects(() => Row.children())
+        rejects(() => Dialog.validate())
+        base: Label("base")
+        derived: base {}
+        rejects(() => derived.text())
+        rejects(() => derived.setText("stolen"))
+        Assertions.require(base.text() == "base")
+        box: CheckBox("Shared", checked: true)
+        child: box {}
+        rejects(() => child.toggle())
+        Assertions.require(box.checked() === true)
+        // Ordinary overriding remains available to descendants.
+        custom: Label { role: () => "label"; text: () => "custom" }
+        Assertions.require(custom.text() == "custom")
+    }),
+    Test("every forbidden control and separator boundary is rejected", () => {
+        for(scalar in forbidden) {
+            rejects(() => Label(scalar))
+            rejects(() => Label("a" + scalar + "b"))
+            rejects(() => TextBox("L", text: scalar))
+            rejects(() => Button(scalar, noop))
+            rejects(() => CheckBox(scalar))
+            rejects(() => Dialog(scalar, Label("")))
+        }
+        label: Label("keep")
+        rejects(() => label.setText("x\u{2029}"))
+        Assertions.require(label.text() == "keep")
+        true
+    }),
+    Test("admitted scalars around the forbidden ranges are preserved exactly", () => {
+        for(scalar in admitted) {
+            Assertions.require(Label(scalar).text() == scalar)
+            Assertions.require(TextBox("L", text: scalar).text() == scalar)
+            Assertions.require(Button(scalar, noop).label() == scalar)
+        }
+        true
+    }),
+    Test("non-String text values are rejected without conversion", () => {
+        for(value in Array(null, 1, true, 1.5, Array("a"), Label("x"))) {
+            rejects(() => Label(value))
+            rejects(() => TextBox("L", text: value))
+            rejects(() => TextBox(value))
+        }
+        true
+    }),
+    Test("Row and Column defaults, snapshots and preserved identities", () => {
+        a: Label("a")
+        b: CheckBox("b")
+        source: Array(a, b)
+        row: Row(source)
+        column: Column(source, spacing: "none", weights: Array(1, 2))
+        Assertions.require(row.spacing() == "normal")
+        Assertions.require(row.weights() === null)
+        Assertions.require(column.spacing() == "none")
+        children: row.children()
+        Assertions.require(children !== source)
+        Assertions.require(children[0] === a)
+        Assertions.require(children[1] === b)
+        // Replacing a supplied element does not reach either snapshot.
+        source[0] = Label("late")
+        Assertions.require(children[0] === a)
+        Assertions.require(column.children()[0] === a)
+        Assertions.require(children.size() == 2)
+        // Valid in-bounds replacement is rejected because the snapshots are frozen.
+        rejects(() => { children[0] = b })
+        Assertions.require(children[0] === a)
+        weights: column.weights()
+        Assertions.require((weights[0] == 1) && (weights[1] == 2))
+        rejects(() => { weights[0] = 3 })
+        Assertions.require(weights[0] == 1)
+        Assertions.require(column.children() !== row.children())
+    }),
+    Test("weights snapshots are independent of the supplied Array", () => {
+        supplied: Array(1, 0)
+        row: Row(Array(Label("a"), Label("b")), weights: supplied)
+        supplied[0] = 9
+        Assertions.require(row.weights()[0] == 1)
+        Assertions.require(row.weights() !== supplied)
+    }),
+    Test("empty containers are admitted", () => {
+        Assertions.require(Row(Array()).children().size() == 0)
+        Assertions.require(Column(Array(), weights: Array()).weights().size() == 0)
+    }),
+    Test("invalid children, spacing and weights are rejected", () => {
+        a: Label("a")
+        for(value in Array(null, a, "ab", %{"a": 1})) {
+            rejects(() => Row(value))
+            rejects(() => Column(value))
+        }
+        for(value in Array(null, "wide", "Normal", 1, true)) {
+            rejects(() => Row(Array(a), spacing: value))
+        }
+        for(value in Array(Array(), Array(1, 2), Array(-1), Array(1.0), Array("1"), Array(null), 3)) {
+            rejects(() => Row(Array(a), weights: value))
+            rejects(() => Column(Array(a), weights: value))
+        }
+        true
+    }),
+    Test("very large Integer weights are exact", () => {
+        huge: 340282366920938463463374607431768211456
+        row: Row(Array(Label("a"), Label("b")), weights: Array(huge, huge + 1))
+        Assertions.require(row.weights()[1] - row.weights()[0] == 1)
+    }),
+    Test("containment is not delegation", () => {
+        child: Label("child")
+        row: Row(Array(child))
+        Assertions.require(child.parent() === Label)
+        Assertions.require(row.parent() === Row)
+        Assertions.require(row.hasSlot("labelText") == false)
+        Assertions.require(child.slotNames().size() == 1)
+        Assertions.signals(SlotNotFound, () => row.text())
+    }),
+    Test("Dialog defaults, named captions and exact body", () => {
+        body: Column(Array())
+        dialog: Dialog("Settings", body)
+        Assertions.require(dialog.title() == "Settings")
+        Assertions.require(dialog.body() === body)
+        Assertions.require(dialog.acceptLabel() == "OK")
+        Assertions.require(dialog.cancelLabel() == "Cancel")
+        Assertions.require(dialog.validate() === null)
+        named: Dialog("Save", body, acceptLabel: "Save", cancelLabel: "Discard")
+        Assertions.require(named.acceptLabel() == "Save")
+        Assertions.require(named.cancelLabel() == "Discard")
+        rejects(() => Dialog("", body))
+        rejects(() => Dialog("T", body, acceptLabel: ""))
+        rejects(() => Dialog("T", body, cancelLabel: ""))
+    })
+]
+tests.freeze()
