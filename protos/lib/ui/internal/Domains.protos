@@ -1,0 +1,140 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private argument domains shared by the widget prototypes and the terminal
+//! presentation. Every check answers the exact admitted value or signals an
+//! ordinary Error; nothing is normalized, trimmed, converted or replaced.
+
+fail: () => {
+    Error().signal()
+}
+
+// Whether the strict UTF-8 encoding of `text` contains a scalar in
+// U+0000..U+001F, U+007F..U+009F, U+2028 or U+2029. A lead octet 0xC2 or 0xE2
+// never occurs as a continuation octet, so scanning every position is exact.
+hasForbidden: (text) => {
+    octets: Encoding.UTF8.encode(text)
+    count: octets.size()
+    found: false
+    index: 0
+    while(!found && (index < count)) {
+        octet: octets[index]
+        if((octet < 32) || (octet == 127)) { found = true }
+        if((octet == 194) && ((index + 1) < count)) {
+            next: octets[index + 1]
+            if((next >= 128) && (next <= 159)) { found = true }
+        }
+        if((octet == 226) && ((index + 2) < count)) {
+            if((octets[index + 1] == 128) &&
+                    ((octets[index + 2] == 168) || (octets[index + 2] == 169))) {
+                found = true
+            }
+        }
+        index = index + 1
+    }
+    found
+}
+
+/// Answers `value` when it is an admitted single-line String, possibly empty.
+text: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    if(hasForbidden(value)) { fail() }
+    value
+}
+
+/// Answers `value` when it is a nonempty admitted single-line String.
+nonemptyText: (value) => {
+    text(value)
+    if(value.size() == 0) { fail() }
+    value
+}
+
+/// Answers `value` when it is canonical `true` or canonical `false`.
+boolean: (value) => {
+    ((value === true) || (value === false)).ifFalse(() => fail())
+    value
+}
+
+/// Whether `value` is a String of printable ASCII scalars U+0020..U+007E only;
+/// the empty String qualifies.
+isEditable: (value) => {
+    admitted: String.recognizes(value)
+    if(admitted) {
+        for(octet in Encoding.UTF8.encode(value)) {
+            if((octet < 32) || (octet > 126)) { admitted = false }
+        }
+    }
+    admitted
+}
+
+/// Answers `value` when it is a terminal-editable printable ASCII String.
+editable: (value) => {
+    isEditable(value).ifFalse(() => fail())
+    value
+}
+
+/// Answers a fresh frozen shallow snapshot of the genuine standard Array
+/// `value`, preserving its exact element identities.
+children: (value) => {
+    Array.recognizes(value).ifFalse(() => fail())
+    snapshot: Array(...value)
+    snapshot.freeze()
+}
+
+/// Answers `value` when it is exactly "none" or "normal".
+spacing: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    ((value == "none") || (value == "normal")).ifFalse(() => fail())
+    value
+}
+
+/// Answers null for null, or a fresh frozen snapshot of a genuine Array of
+/// exactly `count` nonnegative exact Integers.
+weights: (value, count) => {
+    snapshot: null
+    if(value !== null) {
+        Array.recognizes(value).ifFalse(() => fail())
+        snapshot = Array(...value)
+        (snapshot.size() == count).ifFalse(() => fail())
+        for(weight in snapshot) {
+            Integer.recognizes(weight).ifFalse(() => fail())
+            (weight >= 0).ifFalse(() => fail())
+        }
+        snapshot.freeze()
+    }
+    snapshot
+}
+
+/// Answers `value` when it is a non-null ordinarily invokable value. Standard
+/// empty Array traversal validates invokability without invoking it.
+invokable: (value) => {
+    if(value === null) { fail() }
+    Array().each(value)
+    value
+}
+
+/// Answers null, or `value` when it is an ordinarily invokable value.
+optionalInvokable: (value) => {
+    if(value !== null) { invokable(value) }
+    value
+}
+
+/// Answers the admitted normal result of a validator: null means valid and a
+/// nonempty single-line String is the rejection message. Every other result,
+/// including a Boolean, the empty String or a Future, signals an Error.
+validation: (result) => {
+    if(result !== null) { nonemptyText(result) }
+    result
+}

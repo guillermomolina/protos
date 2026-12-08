@@ -1,0 +1,230 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Presentation preflight and structural snapshots through the public showOn:
+//! ordered traversal, identity-sensitive duplicate and cycle rejection, the
+//! role protocol for custom ordinary objects, nested dialogs, invalid
+//! protocol answers and observed composition changes across refresh.
+
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+
+noop: () => null
+escape: Array(S.key("escape"))
+
+// Presents `dialog` on a fresh 12 x 50 scripted Screen.
+present: (dialog, events) => {
+    fake: S.screen(12, 50, events)
+    result: Terminal.showOn(fake, dialog)
+    outcome: { result: result; fake: fake }
+    outcome
+}
+
+// Requires a structural Error before anything is drawn.
+rejected: (dialog) => {
+    fake: S.screen(12, 50, escape)
+    Assertions.signals(Error, () => Terminal.showOn(fake, dialog))
+    Assertions.require(fake.presents == 0)
+    Assertions.require(fake.polls == 0)
+    true
+}
+
+tests: [
+    Test("focus traversal follows depth-first child order then the footer", () => {
+        events: Array(S.key("tab"), S.key("tab"), S.key("tab"), S.key("tab"), S.key("tab"), S.key("escape"))
+        dialog: Dialog("Order", Column(Array(
+            Button("First", noop),
+            Row(Array(Label("label"), TextBox("Second"), CheckBox("Third"))),
+            Button("Fourth", noop))))
+        outcome: present(dialog, events)
+        frames: outcome.fake.frames
+        has: (index, part) => {
+            found: false
+            for(line in frames[index]) { if(S.has(line, part)) { found = true } }
+            found
+        }
+        Assertions.require(has(0, ">[ First ]<"))
+        Assertions.require(has(1, ">Second ["))
+        Assertions.require(has(2, ">[ ] Third"))
+        Assertions.require(has(3, ">[ Fourth ]<"))
+        Assertions.require(has(4, ">[ OK ]<"))
+        Assertions.require(has(5, ">[ Cancel ]<"))
+        Assertions.require(outcome.result == false)
+    }),
+    Test("empty containers are admitted", () => {
+        outcome: present(Dialog("Empty", Row(Array(Column(Array()), Row(Array())))), escape)
+        Assertions.require(outcome.result == false)
+        Assertions.require(outcome.fake.presents == 1)
+    }),
+    Test("a repeated identity in different branches is rejected", () => {
+        shared: Label("shared")
+        rejected(Dialog("Dup", Column(Array(Row(Array(shared)), Row(Array(shared))))))
+        rejected(Dialog("Dup", Row(Array(shared, shared))))
+    }),
+    Test("the dialog itself cannot reappear in its body", () => {
+        holder: { dialog: null }
+        body: {
+            role: () => "row"
+            children: () => Array(holder.dialog)
+            spacing: () => "none"
+            weights: () => null
+        }
+        holder.dialog = Dialog("Self", body)
+        rejected(holder.dialog)
+    }),
+    Test("cycles are rejected", () => {
+        cycle: {
+            role: () => "column"
+            children: () => Array(cycle)
+            spacing: () => "normal"
+            weights: () => null
+        }
+        rejected(Dialog("Cycle", cycle))
+    }),
+    Test("distinct objects with equal custom equality are not duplicates", () => {
+        equalLabel: (text) => {
+            label: {
+                role: () => "label"
+                text: () => text
+                hash: () => 0
+            }
+            label.createSlot("==", (other) => true)
+            label
+        }
+        first: equalLabel("same")
+        second: equalLabel("same")
+        Assertions.require(first !== second)
+        Assertions.require(first == second)
+        outcome: present(Dialog("Equal", Row(Array(first, second))), escape)
+        Assertions.require(outcome.result == false)
+    }),
+    Test("unknown roles, invalid roles and missing role behavior are rejected", () => {
+        for(role in Array("panel", "Label", "", 1, null, true)) {
+            unknown: { role: () => role }
+            rejected(Dialog("Role", unknown))
+        }
+        rejected(Dialog("Role", {}))
+        rejected(Dialog("Role", null))
+        rejected(Dialog("Role", "label"))
+        rejected(Dialog("Role", 42))
+    }),
+    Test("a nested dialog is rejected", () => {
+        inner: Dialog("Inner", Label("x"))
+        rejected(Dialog("Outer", inner))
+        rejected(Dialog("Outer", Column(Array(Label("a"), inner))))
+    }),
+    Test("a non-dialog root is rejected", () => {
+        fake: S.screen(12, 50, escape)
+        Assertions.signals(Error, () => Terminal.showOn(fake, Label("root")))
+        Assertions.signals(Error, () => Terminal.showOn(fake, Row(Array())))
+        Assertions.require(fake.presents == 0)
+    }),
+    Test("missing and invalid role-specific protocol answers are rejected", () => {
+        rejected(Dialog("P", { role: () => "checkBox"; label: () => "x" }))
+        rejected(Dialog("P", { role: () => "checkBox"; label: () => "x"; checked: () => "yes" }))
+        rejected(Dialog("P", { role: () => "button"; label: () => "" }))
+        rejected(Dialog("P", { role: () => "label"; text: () => "a\tb" }))
+        rejected(Dialog("P", { role: () => "textBox"; label: () => "L"; text: () => 7 }))
+        rejected(Dialog("P", { role: () => "row"; children: () => "ab"; spacing: () => "none"; weights: () => null }))
+        rejected(Dialog("P", { role: () => "row"; children: () => Array(); spacing: () => "wide"; weights: () => null }))
+        rejected(Dialog("P", { role: () => "column"; children: () => Array(); spacing: () => "none"; weights: () => Array(1) }))
+        rejected({ role: () => "dialog"; title: () => ""; body: () => Label(""); acceptLabel: () => "OK"; cancelLabel: () => "No" })
+        rejected({ role: () => "dialog"; title: () => "T"; body: () => Label(""); acceptLabel: () => 1; cancelLabel: () => "No" })
+    }),
+    Test("compatible custom ordinary objects are presented and edited", () => {
+        field: {
+            value: "ab"
+            role: () => "textBox"
+            label: () => "Custom"
+            text: () => field.value
+            setText: (text) => {
+                field.value = text
+                field
+            }
+        }
+        dialog: {
+            role: () => "dialog"
+            title: () => "Custom dialog"
+            body: () => field
+            acceptLabel: () => "Done"
+            cancelLabel: () => "Back"
+            validate: () => null
+        }
+        outcome: present(dialog, Array(S.text("c"), S.key("enter")))
+        Assertions.require(outcome.result == true)
+        Assertions.require(field.value == "abc")
+    }),
+    Test("observed composition changes across refresh are rejected", () => {
+        parts: Array()
+        body: {
+            role: () => "column"
+            children: () => parts
+            spacing: () => "none"
+            weights: () => null
+        }
+        grow: Button("Grow", () => {
+            parts = Arrays.append(parts, Label("two"))
+            null
+        })
+        parts = Arrays.append(parts, grow)
+        // Activation changes the observed composition; the refresh before
+        // the next composition rejects it instead of rebuilding silently.
+        fake: S.screen(12, 50, Array(S.key("enter"), S.key("escape")))
+        Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("Grow", body)))
+        Assertions.require(fake.presents == 1)
+        // The guard was released: another presentation proceeds.
+        Assertions.require(present(Dialog("Again", Label("x")), escape).result == false)
+    }),
+    Test("a changed spacing or body identity is an observed structural change", () => {
+        policy: { spacing: "none" }
+        body: {
+            role: () => "row"
+            children: () => Array()
+            spacing: () => policy.spacing
+            weights: () => null
+        }
+        fake: S.screen(12, 50, Array(S.step(() => {
+            policy.spacing = "normal"
+            S.key("tab")
+        }), S.key("escape")))
+        Assertions.signals(Error, () => Terminal.showOn(fake, Dialog("Spacing", body)))
+        current: { body: Label("a") }
+        swapping: {
+            role: () => "dialog"
+            title: () => "Swap"
+            body: () => current.body
+            acceptLabel: () => "OK"
+            cancelLabel: () => "Cancel"
+            validate: () => null
+        }
+        swap: S.screen(12, 50, Array(S.step(() => {
+            current.body = Label("a")
+            S.key("tab")
+        }), S.key("escape")))
+        Assertions.signals(Error, () => Terminal.showOn(swap, swapping))
+    })
+]
+tests.freeze()

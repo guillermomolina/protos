@@ -1,0 +1,66 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A small server configuration form with std:ui and std:ui/terminal. Run it in
+// a real terminal with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 \
+//          protos/examples/ui/server-configuration.protos
+//
+// Tab, Up and Down move the focus; Left, Right and Backspace edit the focused
+// field (printable ASCII only); Space toggles the check box; Enter accepts and
+// Escape cancels. The widgets are draft state: the application commits them
+// to its own configuration only after the dialog answers true.
+
+UI: import("std:ui")
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+
+configuration: { host: "localhost"; port: "8080"; secure: false }
+
+isPort: (text) => {
+    valid: text.size() > 0
+    for(octet in Encoding.UTF8.encode(text)) {
+        if((octet < 48) || (octet > 57)) { valid = false }
+    }
+    valid
+}
+
+host: TextBox("Host", text: configuration.host)
+port: TextBox("Port", text: configuration.port)
+secure: CheckBox("Use TLS", checked: configuration.secure)
+
+dialog: Dialog("Server", Column(Array(
+    Row(Array(host, port), weights: Array(3, 1)),
+    secure)), validate: () => {
+        problem: null
+        if(host.text() == "") { problem = "The host is required" }
+        if((problem === null) && !isPort(port.text())) { problem = "The port must be a number" }
+        problem
+    }, acceptLabel: "Save")
+
+if(Terminal.showModal(dialog)) {
+    configuration.host = host.text()
+    configuration.port = port.text()
+    configuration.secure = secure.checked()
+    Terminal.message("Saved " + configuration.host + ":" + configuration.port, title: "Saved")
+} else {
+    Terminal.message("Kept " + configuration.host + ":" + configuration.port, title: "Cancelled")
+}

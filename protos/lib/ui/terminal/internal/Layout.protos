@@ -1,0 +1,268 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private terminal layout over logical cells. Measurement is bottom-up
+//! (natural and minimum extents), allocation is top-down. Every fixed String is
+//! measured whole with the Screen's public textWidth, never with String.size.
+//! All dimensions are exact Integers; proportional shares are differences of
+//! consecutive cumulative floor quotients.
+
+Arrays: import("std:collections/array")
+
+// Presentation policy: the natural TextBox viewport, in cells, including the
+// cell reserved for the insertion-position indicator.
+NATURAL_FIELD: 24
+// The minimum viewport: one editable character and the indicator.
+MINIMUM_FIELD: 2
+
+larger: (left, right) => {
+    result: left
+    if(right > left) { result = right }
+    result
+}
+
+// Focus is marked with ASCII characters, so it is visible without color.
+/// The drawable String of a button or footer target.
+buttonText: (caption, focused) => {
+    result: " [ " + caption + " ] "
+    if(focused) { result = ">[ " + caption + " ]<" }
+    result
+}
+
+/// The drawable String of a check box.
+checkText: (label, checked, focused) => {
+    mark: " "
+    if(focused) { mark = ">" }
+    box: "[ ] "
+    if(checked) { box = "[x] " }
+    mark + box + label
+}
+
+/// The drawable label prefix of a text box, ending where its viewport starts.
+fieldPrefix: (label, focused) => {
+    mark: " "
+    if(focused) { mark = ">" }
+    mark + label + " ["
+}
+
+/// The width of the widest drawable form of a button caption.
+buttonWidth: (screen, caption) => {
+    larger(screen.textWidth(buttonText(caption, true)), screen.textWidth(buttonText(caption, false)))
+}
+
+define: (node, minWidth, naturalWidth, minHeight, naturalHeight) => {
+    node.minWidth: minWidth
+    node.naturalWidth: naturalWidth
+    node.minHeight: minHeight
+    node.naturalHeight: naturalHeight
+    node.rect: null
+    node
+}
+
+gapOf: (node) => {
+    gap: 0
+    if(node.spacing == "normal") { gap = 1 }
+    gap
+}
+
+/// Measures `node` and its descendants bottom-up.
+measure: (screen, node) => {
+    role: node.role
+    if(role == "label") {
+        width: screen.textWidth(node.text)
+        define(node, width, width, 1, 1)
+    }
+    if(role == "button") {
+        width: buttonWidth(screen, node.label)
+        define(node, width, width, 1, 1)
+    }
+    if(role == "checkBox") {
+        width: larger(screen.textWidth(checkText(node.label, true, true)),
+            screen.textWidth(checkText(node.label, false, false)))
+        define(node, width, width, 1, 1)
+    }
+    if(role == "textBox") {
+        prefix: larger(screen.textWidth(fieldPrefix(node.label, true)),
+            screen.textWidth(fieldPrefix(node.label, false)))
+        node.prefixWidth: prefix
+        // The viewport is followed by the closing "]".
+        define(node, prefix + MINIMUM_FIELD + 1, prefix + NATURAL_FIELD + 1, 1, 1)
+    }
+    if((role == "row") || (role == "column")) {
+        horizontal: role == "row"
+        mainMin: 0
+        mainNatural: 0
+        crossMin: 0
+        crossNatural: 0
+        for(child in node.children) {
+            measure(screen, child)
+            if(horizontal) {
+                mainMin = mainMin + child.minWidth
+                mainNatural = mainNatural + child.naturalWidth
+                crossMin = larger(crossMin, child.minHeight)
+                crossNatural = larger(crossNatural, child.naturalHeight)
+            } else {
+                mainMin = mainMin + child.minHeight
+                mainNatural = mainNatural + child.naturalHeight
+                crossMin = larger(crossMin, child.minWidth)
+                crossNatural = larger(crossNatural, child.naturalWidth)
+            }
+        }
+        count: node.children.size()
+        if(count > 0) {
+            gaps: gapOf(node) * (count - 1)
+            mainMin = mainMin + gaps
+            mainNatural = mainNatural + gaps
+        }
+        if(horizontal) {
+            define(node, mainMin, mainNatural, crossMin, crossNatural)
+        } else {
+            define(node, crossMin, crossNatural, mainMin, mainNatural)
+        }
+    }
+    node
+}
+
+// Answers the cumulative-quotient shares of `total` over `parts`, whose sum
+// `whole` is positive: share i = floor(total * c_i / whole) - floor(total *
+// c_(i-1) / whole) for the cumulative sums c_i in child order.
+shares: (total, parts, whole) => {
+    progress: { cumulative: 0; previous: 0 }
+    Arrays.map(parts, (part) => {
+        progress.cumulative = progress.cumulative + part
+        quotient: (total * progress.cumulative).div(whole)
+        share: quotient - progress.previous
+        progress.previous = quotient
+        share
+    })
+}
+
+// Answers the element-wise sums of two Arrays of equal size.
+sums: (left, right) => {
+    index: { value: 0 }
+    Arrays.map(left, (extent) => {
+        sum: extent + right[index.value]
+        index.value = index.value + 1
+        sum
+    })
+}
+
+total: (extents) => {
+    result: 0
+    for(extent in extents) { result = result + extent }
+    result
+}
+
+/// Answers the main-axis extents of children with minimum extents `minimums`,
+/// natural extents `naturals` and optional `weights`, for an available
+/// extent that already excludes gaps. Signals an Error when it cannot fit.
+distribute: (minimums, naturals, weights, available) => {
+    minimumTotal: total(minimums)
+    naturalTotal: total(naturals)
+    (available >= minimumTotal).ifFalse(() => Error().signal())
+    result: null
+    if(available < naturalTotal) {
+        index: { value: 0 }
+        capacities: Arrays.map(naturals, (natural) => {
+            capacity: natural - minimums[index.value]
+            index.value = index.value + 1
+            capacity
+        })
+        result = sums(minimums, shares(available - minimumTotal, capacities, naturalTotal - minimumTotal))
+    } else {
+        weightTotal: 0
+        if(weights !== null) { weightTotal = total(weights) }
+        if(weightTotal == 0) {
+            // Absent or all-zero weights leave the surplus unused.
+            result = Array(...naturals)
+        } else {
+            result = sums(naturals, shares(available - naturalTotal, weights, weightTotal))
+        }
+    }
+    result
+}
+
+/// Assigns `node` the rectangle (row, column, width, height) and allocates its
+/// descendants inside it, leading-edge aligned on the cross axis.
+allocate: (node, row, column, width, height) => {
+    node.rect = { row: row; column: column; width: width; height: height }
+    if((node.role == "row") || (node.role == "column")) {
+        children: node.children
+        count: children.size()
+        if(count > 0) {
+            horizontal: node.role == "row"
+            gap: gapOf(node)
+            minimums: Arrays.map(children, (child) => {
+                extent: child.minHeight
+                if(horizontal) { extent = child.minWidth }
+                extent
+            })
+            naturals: Arrays.map(children, (child) => {
+                extent: child.naturalHeight
+                if(horizontal) { extent = child.naturalWidth }
+                extent
+            })
+            extent: height
+            if(horizontal) { extent = width }
+            extents: distribute(minimums, naturals, node.weights, extent - (gap * (count - 1)))
+            position: row
+            if(horizontal) { position = column }
+            index: 0
+            while(index < count) {
+                child: children[index]
+                if(horizontal) {
+                    allocate(child, row, position, extents[index], height)
+                } else {
+                    allocate(child, position, column, width, extents[index])
+                }
+                position = position + extents[index] + gap
+                index = index + 1
+            }
+        }
+    }
+    node
+}
+
+/// Answers the private dialog geometry for the current Screen size: the
+/// title row, the body, the footer row and one status row spanning the
+/// physical width. `fits` is false when any required minimum cannot fit.
+compute: (screen, view) => {
+    size: screen.size()
+    measure(screen, view.body)
+    acceptWidth: buttonWidth(screen, view.acceptLabel)
+    footerWidth: acceptWidth
+    if(view.cancelLabel !== null) {
+        footerWidth = acceptWidth + 1 + buttonWidth(screen, view.cancelLabel)
+    }
+    requiredWidth: larger(larger(screen.textWidth(view.title), footerWidth), view.body.minWidth)
+    requiredHeight: view.body.minHeight + 3
+    layout: {
+        fits: (size.columns >= requiredWidth) && (size.rows >= requiredHeight)
+        rows: size.rows
+        columns: size.columns
+        footerRow: null
+        statusRow: size.rows - 1
+        acceptColumn: 0
+        cancelColumn: acceptWidth + 1
+    }
+    if(layout.fits) {
+        // The body receives all rows between the title and the footer; the
+        // footer sits immediately before the status row.
+        bodyHeight: size.rows - 3
+        allocate(view.body, 1, 0, size.columns, bodyHeight)
+        layout.footerRow = size.rows - 2
+    }
+    layout
+}

@@ -241,6 +241,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         paths.add("library/source/LexerContract.protos");
         paths.add("library/html/tool011.protos");
         paths.add("library/html/construction.protos");
+        paths.add("library/ui/tool011.protos");
         paths.addAll(REPRESENTATIVE_LIBRARY_GROUPS.keySet());
         int synthetic = paths.size();
 
@@ -723,6 +724,7 @@ final class ProtosTestToolTool011ProgressGroupingTest {
         groups.put("library/source/LexerContract.protos", "conformance/standard-library/source/LexerContract");
         groups.put("library/source/ParserGrammar.protos", "conformance/standard-library/source/ParserGrammar");
         groups.put("library/html/construction.protos", "conformance/standard-library/html");
+        groups.put("library/ui/WidgetsTest.protos", "conformance/standard-library/ui");
         groups.put("library/json/parser-positive.protos", "conformance/standard-library/json");
         groups.put("library/text/ansi.protos", "conformance/standard-library/text");
         groups.put("library/test/assertions-require.protos", "conformance/standard-library/test");

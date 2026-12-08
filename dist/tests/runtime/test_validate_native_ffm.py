@@ -611,10 +611,33 @@ class TerminalScreenValidationTest(unittest.TestCase):
         self.assertTrue((cases / "terminal-screen-worker.protos").is_file())
         harness = validate_native.terminal_screen_pty
         program = (cases / "terminal-screen.protos").read_text(encoding="utf-8")
+        fragment_stages = tuple(
+            f"mouse-fragment-{budget}-{cut}{edge}"
+            for budget in (100, 0)
+            for cut in (0, 1, 2, 6)
+            for edge in ("", "-done")
+        )
+        self.assertEqual(
+            fragment_stages,
+            tuple(stage for stage in harness.EXPECTED_STAGES
+                  if stage.startswith("mouse-fragment-")))
+        for source in (
+                'for(budgetEntry in Array(Array(100, "100"), Array(0, "0")))',
+                'for(cut in Array("0", "1", "2", "6"))',
+                'label: "mouse-fragment-" + budgetEntry[1] + "-" + cut',
+                'stage(label)',
+                'stage(label + "-done")'):
+            self.assertIn(source, program)
+
         for stage in harness.EXPECTED_STAGES:
+            if stage in fragment_stages:
+                continue
             edge, _, name = stage.partition(" ")
             if edge in ("before", "after"):
-                self.assertIn('presentation(screen, "' + name + '"', program)
+                receiver = "mouseScreen" if name == "mouse-render" else "screen"
+                self.assertIn(
+                    'presentation(' + receiver + ', "' + name + '"',
+                    program)
             else:
                 self.assertIn('stage("' + stage + '")', program)
         for name in harness.PRESENTATIONS:
@@ -664,7 +687,10 @@ class TerminalScreenValidationTest(unittest.TestCase):
     def host_validation(self):
         harness = validate_native.terminal_screen_pty
         ordinary, ignored, active = harness.Result(), harness.Result(), harness.Result()
-        for result in (ordinary, ignored, active):
+        self.ui_result = harness.Result()
+        self.unsupported_result = harness.Result()
+        for result in (ordinary, ignored, active, self.ui_result,
+                       self.unsupported_result):
             result.returncode = 0
         active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
         output, environment = io.StringIO(), {"PATH": "/usr/bin"}
@@ -682,6 +708,10 @@ class TerminalScreenValidationTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(harness, "run_without_terminal", return_value=ordinary))
             screen = stack.enter_context(mock.patch.object(
                 harness, "run_screen", side_effect=[ordinary, ignored, active]))
+            self.unsupported_run = stack.enter_context(mock.patch.object(
+                harness, "run_unsupported", return_value=self.unsupported_result))
+            self.ui_run = stack.enter_context(mock.patch.object(
+                harness, "run_ui", return_value=self.ui_result))
             compiled = stack.enter_context(mock.patch.object(
                 validate_native, "compile_terminal_host_fixture", side_effect=compile_fixture))
             stack.enter_context(mock.patch.object(validate_native.shutil, "which", return_value="/usr/bin/env"))
@@ -714,6 +744,43 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-screen.protos", call.args[1])
             self.assertIn("NATIVE_DIST_TERMINAL_SCREEN_ACTIVE_HOST_HANDLER_CHECK: PASS", output.getvalue())
             self.assertTrue(output.getvalue().endswith("NATIVE_DIST_TERMINAL=PASS\n"))
+            self.unsupported_run.assert_called_once()
+            unsupported = self.unsupported_run.call_args
+            self.assertEqual([str(installation / "bin/protos")], unsupported.args[0])
+            self.assertEqual(
+                validate_native.FFM_CASES / "terminal/terminal-screen-unsupported.protos",
+                unsupported.args[1])
+            self.assertIn("NATIVE_DIST_TERMINAL_SCREEN_UNSUPPORTED_CHECK: PASS",
+                          output.getvalue())
+            self.ui_run.assert_called_once()
+            ui = self.ui_run.call_args
+            self.assertEqual([str(installation / "bin/protos")], ui.args[0])
+            self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-ui.protos", ui.args[1])
+            self.assertEqual({"PATH": "/usr/bin"}, ui.args[3])
+            self.assertIn("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS", output.getvalue())
+
+    def test_native_unsupported_mouse_failure_stops_terminal_validation(self) -> None:
+        with self.host_validation() as data:
+            installation, environment, screen, active, output, compiled = data
+            self.unsupported_result.problems.append("unsupported mouse scenario failed")
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    installation / "bin/protos", installation, "libc.so.6",
+                    installation, environment)
+            self.ui_run.assert_not_called()
+            self.assertNotIn("NATIVE_DIST_TERMINAL_SCREEN_UNSUPPORTED_CHECK: PASS",
+                             output.getvalue())
+            self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
+
+    def test_native_ui_acceptance_failure_stops_terminal_validation(self) -> None:
+        with self.host_validation() as data:
+            installation, environment, screen, active, output, compiled = data
+            self.ui_result.problems.append("marker b'UI-FORM-TITLE-4F' never appeared")
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    installation / "bin/protos", installation, "libc.so.6", installation, environment)
+            self.assertNotIn("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS", output.getvalue())
+            self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
 
     def test_active_host_requires_exact_complete_markers_and_actual_signal_delivery(self) -> None:
         good = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
