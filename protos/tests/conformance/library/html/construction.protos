@@ -20,6 +20,18 @@ Test: import("std:test/test")
 Arrays: import("std:collections/array")
 Html: import("std:html")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
 tests: [
     Test("generic and tag-specific constructors agree", () => {
         generic: Html.element("p", %{"id": "x"}, "text")
@@ -144,6 +156,128 @@ tests: [
         Assertions.require(Html.render(list) == "<ol start=\"3\"><li>x</li><li>y</li><li>z</li></ol>")
         Assertions.require(Html.render(Html.fragment(...names)) == "xyz")
         Assertions.require(Html.render(Html.element("p", ...names)) == "<p>xyz</p>")
+    }),
+    Test("PERF077: empty containers are fresh for every invocation", () => {
+        first: Html.div()
+        second: Html.div()
+        Assertions.require(first.children !== second.children)
+        Assertions.require(first.attributes !== second.attributes)
+        Assertions.require(Html.fragment().children !== Html.fragment().children)
+        Assertions.require(Html.element("p").children !== Html.p().children)
+        empty: %{}
+        bagOnly: Html.div(empty)
+        again: Html.div(empty)
+        Assertions.require(bagOnly.attributes !== empty)
+        Assertions.require(bagOnly.attributes !== again.attributes)
+        Assertions.require(bagOnly.children !== again.children)
+        Assertions.require(bagOnly.attributes.size() == 0)
+        Assertions.require(bagOnly.children.size() == 0)
+        Assertions.require(Html.render(bagOnly) == "<div></div>")
+        empty["id"] = "later"
+        Assertions.require(bagOnly.attributes.size() == 0)
+        Assertions.signals(Error, () => { bagOnly.attributes["id"] = "x" })
+    }),
+    Test("PERF077: attribute bag followed by zero, one, two and many children", () => {
+        bag: %{"class": "c"}
+        for(count in Array(0, 1, 2, 3, 63, 64, 65)) {
+            items: Array()
+            while(items.size() < count) { items = Array(...items, Html.em("e")) }
+            specific: Html.p(bag, ...items)
+            generic: Html.element("p", bag, ...items)
+            Assertions.require(specific.children.size() == count)
+            Assertions.require(generic.children.size() == count)
+            Assertions.require(specific.children !== items)
+            Assertions.require(specific.children !== generic.children)
+            Assertions.require(specific.attributes !== bag)
+            Assertions.require(specific.attributes["class"] == "c")
+            index: 0
+            while(index < count) {
+                Assertions.require(specific.children[index] === items[index])
+                Assertions.require(generic.children[index] === items[index])
+                index = index + 1
+            }
+            expected: "<p class=\"c\">".concat(repeat("<em>e</em>", count), "</p>")
+            Assertions.require(Html.render(specific) == expected)
+            Assertions.require(Html.render(generic) == expected)
+            Assertions.signals(Error, () => { specific.children[0] = "x" })
+            Assertions.signals(Error, () => { specific.kind = "fragment" })
+            if(count > 0) {
+                items[0] = "changed"
+                Assertions.require(specific.children[0] !== items[0])
+                Assertions.require(Html.render(specific) == expected)
+            }
+        }
+        true
+    }),
+    Test("PERF077: one-child, two-child and large rest collections", () => {
+        Assertions.require(Html.render(Html.span("a")) == "<span>a</span>")
+        Assertions.require(Html.render(Html.span("a", "b")) == "<span>ab</span>")
+        Assertions.require(Html.render(Html.element("span", "a", Html.b("b"))) == "<span>a<b>b</b></span>")
+        items: Array("x")
+        while(items.size() < 2048) { items = Array(...items, ...items) }
+        large: Html.div(...items)
+        Assertions.require(large.children.size() == 2048)
+        Assertions.require(large.children !== items)
+        Assertions.require(Html.render(large) == "<div>".concat(repeat("x", 2048), "</div>"))
+        items[0] = Html.b("y")
+        Assertions.require(large.children[0] == "x")
+        Assertions.signals(Error, () => { large.children[0] = "z" })
+    }),
+    Test("PERF077: rest-only fragments own fresh frozen children", () => {
+        leaf: Html.em("e")
+        items: Array("a", leaf, "b")
+        node: Html.fragment(...items)
+        Assertions.require(node.children !== items)
+        Assertions.require(node.children[1] === leaf)
+        Assertions.require(node.children.size() == 3)
+        Assertions.signals(Error, () => { node.children[0] = "z" })
+        Assertions.signals(Error, () => { node.children = Array() })
+        items[0] = "changed"
+        items[2] = "changed"
+        Assertions.require(Html.render(node) == "a<em>e</em>b")
+        Assertions.require(Html.fragment(...items) !== node)
+        Assertions.require(Html.render(Html.fragment(...items)) == "changed<em>e</em>changed")
+    }),
+    Test("PERF077: generic and tag-specific constructors are equivalent for every shape", () => {
+        child: Html.b("b")
+        shapes: Array(
+            Array(),
+            Array("a"),
+            Array("a", child),
+            Array(%{"id": "i"}),
+            Array(%{"id": "i"}, "a"),
+            Array(%{"id": "i"}, "a", child),
+            Array(%{"id": "i"; "class": "c"}, "a", child, "c", child)
+        )
+        for(shape in shapes) {
+            generic: Html.element("section", ...shape)
+            specific: Html.section(...shape)
+            extracted: Html.section
+            third: extracted(...shape)
+            Assertions.require(generic !== specific)
+            Assertions.require(Html.render(generic) == Html.render(specific))
+            Assertions.require(Html.render(third) == Html.render(specific))
+            Assertions.require(generic.children.size() == specific.children.size())
+            Assertions.require(generic.attributes.size() == specific.attributes.size())
+        }
+        true
+    }),
+    Test("PERF077: compatible structural records without constructor provenance", () => {
+        attributes: %{"class": "k"}
+        inner: { kind: "element"; name: "em"; attributes: attributes; children: Array("x") }
+        outer: { kind: "fragment"; children: Array(inner, "y", inner) }
+        Assertions.require(Html.render(outer) == "<em class=\"k\">x</em>y<em class=\"k\">x</em>")
+        wrapped: Html.div(outer)
+        Assertions.require(wrapped.children[0] === outer)
+        Assertions.require(Html.render(wrapped) == "<div><em class=\"k\">x</em>y<em class=\"k\">x</em></div>")
+        inner.children = Array("z")
+        attributes["id"] = "n"
+        Assertions.require(Html.render(wrapped) == "<div><em class=\"k\" id=\"n\">z</em>y<em class=\"k\" id=\"n\">z</em></div>")
+        frozen: { kind: "element"; name: "p"; attributes: %{}; children: Array("f") }
+        frozen.freeze()
+        Assertions.require(Html.render(Html.fragment(frozen, frozen)) == "<p>f</p><p>f</p>")
+        Assertions.require(outer.children.size() == 3)
+        Assertions.require(Html.render({ kind: "fragment"; children: Array({ kind: "doctype" }, frozen) }) == "<!DOCTYPE html><p>f</p>")
     })
 ]
 tests.freeze()

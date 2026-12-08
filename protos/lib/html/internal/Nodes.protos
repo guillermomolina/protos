@@ -17,7 +17,12 @@
 //! frozen objects; Strings are text. Freezing is shallow: caller-supplied
 //! descendants keep their own state and are validated again when rendered.
 Rules: import("./Rules.protos")
-Arrays: import("std:collections/array")
+
+// Node kinds answered by `kindOf`.
+textNode: 1
+elementNode: 2
+fragmentNode: 3
+doctypeNode: 4
 
 // An empty matcher Map recognizes exactly normal standard Maps without
 // invoking any behavior of the candidate.
@@ -31,12 +36,13 @@ scalar: (value) => {
         Integer.recognizes(value) || Float.recognizes(value)
 }
 
-// Answers "text", "element", "fragment" or "doctype" for an admissible value
-// whose ordinary structural fields have exactly the node shape; otherwise
-// signals an ordinary Error. Element names and attribute Maps are checked
-// here; attribute entries are checked by the shared Rules traversal.
+// The single structural recognition authority. Answers the node kind of an
+// admissible value whose ordinary structural fields have exactly the node
+// shape, observed through ordinary reflection; otherwise signals an ordinary
+// Error. Element names and attribute Maps are checked here; attribute entries
+// are checked by the shared Rules traversal.
 kindOf: (value) => {
-    if(String.recognizes(value)) { ^"text" }
+    if(String.recognizes(value)) { ^textNode }
     if(scalar(value)) { fail() }
     value.hasSlot("kind").ifFalse(() => { fail() })
     kind: value.slotValue("kind")
@@ -44,12 +50,12 @@ kindOf: (value) => {
     size: value.slotNames().size()
     if(kind == "doctype") {
         if(size != 1) { fail() }
-        ^kind
+        ^doctypeNode
     }
     if(kind == "fragment") {
         if((size != 2) || (value.hasSlot("children") == false)) { fail() }
         Array.recognizes(value.slotValue("children")).ifFalse(() => { fail() })
-        ^kind
+        ^fragmentNode
     }
     if(kind == "element") {
         if(size != 4) { fail() }
@@ -57,35 +63,68 @@ kindOf: (value) => {
         Rules.isElement(value.slotValue("name")).ifFalse(() => { fail() })
         isMap(value.slotValue("attributes")).ifFalse(() => { fail() })
         Array.recognizes(value.slotValue("children")).ifFalse(() => { fail() })
-        ^kind
+        ^elementNode
     }
     fail()
 }
 
 // Shallow child admission at construction; the renderer validates the
-// complete reachable structure.
-admitChildren: (name, children) => {
-    if((name !== null) && Rules.isVoid(name) && (children.size() > 0)) { fail() }
+// complete reachable structure. `descriptor` is null for a fragment.
+admitChildren: (descriptor, children) => {
+    count: children.size()
+    if(count == 0) { ^null }
+    nested: descriptor !== null
+    textOnly: false
+    if(nested) {
+        if(descriptor.voidElement) { fail() }
+        textOnly = descriptor.titleElement
+    }
     index: 0
-    for(child in children) {
-        kind: kindOf(child)
-        if((name !== null) && (name == "title") && (kind != "text")) { fail() }
-        if((kind == "doctype") && ((name !== null) || (index > 0))) { fail() }
+    while(index < count) {
+        kind: kindOf(children[index])
+        if(kind != textNode) {
+            if(textOnly) { fail() }
+            if((kind == doctypeNode) && (nested || (index > 0))) { fail() }
+        }
         index = index + 1
     }
 }
 
-element: (name, items) => {
-    Rules.isElement(name).ifFalse(() => { fail() })
-    attributes: Map()
-    start: 0
-    if((items.size() > 0) && isMap(items[0])) {
-        items[0].each((key, value) => { attributes[key] = value })
-        start = 1
+// The children after a leading attribute bag: a fresh Array holding exactly
+// items[1..count).
+remainder: (items, count) => {
+    size: count - 1
+    if(size == 0) { ^Array() }
+    if(size == 1) { ^Array(items[1]) }
+    if(size == 2) { ^Array(items[1], items[2]) }
+    result: Rules.sized(size)
+    index: 0
+    while(index < size) {
+        result[index] = items[index + 1]
+        index = index + 1
     }
-    Rules.validate(name, attributes)
-    children: Arrays.slice(items, start, items.size())
-    admitChildren(name, children)
+    result
+}
+
+// `items` is the fresh frozen rest Array of the public constructor, so when
+// every item is a child it is owned here and becomes the child Array directly.
+element: (name, items) => {
+    descriptor: Rules.describe(name)
+    if(descriptor === null) { fail() }
+    count: items.size()
+    attributes: null
+    children: items
+    if(count > 0) {
+        leading: items[0]
+        if(isMap(leading)) {
+            attributes = Map()
+            leading.each((key, value) => { attributes[key] = value })
+            children = remainder(items, count)
+        }
+    }
+    if(attributes === null) { attributes = Map() }
+    Rules.validate(descriptor, attributes)
+    admitChildren(descriptor, children)
     attributes.freeze()
     children.freeze()
     node: {
@@ -97,13 +136,13 @@ element: (name, items) => {
     node.freeze()
 }
 
+// `items` is the fresh frozen rest Array of the public constructor.
 fragment: (items) => {
-    children: Arrays.slice(items, 0, items.size())
-    admitChildren(null, children)
-    children.freeze()
+    admitChildren(null, items)
+    items.freeze()
     node: {
         kind: "fragment"
-        children: children
+        children: items
     }
     node.freeze()
 }

@@ -1,0 +1,395 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Deterministic std:html workloads. Fixtures are built by `prepare`, outside
+//! any measured interval; `run` performs only the measured operation; `verify`
+//! checks a result against independently composed expectations that never
+//! call std:html. Nothing here self-times or acquires ambient authority.
+Html: import("std:html")
+JSON: import("std:json/json")
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
+decimal: (value) => { JSON.encode(JSON.number(value, 0)) }
+
+// A fixed-width decimal, so ASCII order equals numeric order.
+pad: (value) => {
+    text: decimal(value)
+    while(text.size() < 6) { text = "0".concat(text) }
+    text
+}
+
+// An exact-length Array of `count` copies of `value`, built by doubling.
+copies: (value, count) => {
+    result: Array()
+    chunk: Array(value)
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = Array(...result, ...chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = Array(...chunk, ...chunk) }
+    }
+    result
+}
+
+// Joins Strings in bounded groups of 64 per aggregate concat.
+join: (parts) => {
+    level: parts
+    while(level.size() > 1) {
+        total: level.size()
+        groups: (total + 63).div(64)
+        next: copies("", groups)
+        group: 0
+        while(group < groups) {
+            from: group * 64
+            to: from + 64
+            if(to > total) { to = total }
+            span: copies("", to - from)
+            index: from
+            while(index < to) { span[index - from] = level[index]; index = index + 1 }
+            next[group] = "".concat(...span)
+            group = group + 1
+        }
+        level = next
+    }
+    if(level.size() == 0) { ^"" }
+    level[0]
+}
+
+attributeName: (index) => { "data-k".concat(pad(index)) }
+
+attributeNames: (size, ascending) => {
+    attributes: Map()
+    index: 0
+    while(index < size) {
+        position: index
+        if(ascending == false) { position = size - 1 - index }
+        attributes[attributeName(position)] = "v"
+        index = index + 1
+    }
+    attributes
+}
+
+attributeMarkup: (size) => {
+    parts: copies("", size)
+    index: 0
+    while(index < size) {
+        parts[index] = " ".concat(attributeName(index), "=\"v\"")
+        index = index + 1
+    }
+    "<div".concat(join(parts), "></div>")
+}
+
+// The fixed deterministic URI corpus, cycled by `construct-uris`.
+uriCorpus: Array(
+    "/docs/guide.html", "https://example.com/a/b?c=d&e=f#g", "../up.html",
+    "?page=2", "HTTPS://Example.COM:0443/x%20y"
+)
+uriCorpus.freeze()
+
+codeText: "\nmain: () => {\n    \"<value>\" & 'x'\n}\n"
+dimensionOf: (size) => { "9".concat(repeat("0", size)) }
+
+// A locally authored representative document: metadata, headings,
+// paragraphs, links, lists, a table and code blocks. `size` sections.
+document: (size) => {
+    sections: copies(null, size)
+    index: 0
+    while(index < size) {
+        label: decimal(index)
+        sections[index] = Html.section(%{"id": "s".concat(label); "class": "chapter"},
+            Html.h2("Section ", label),
+            Html.p("Prototype objects delegate to their parents & share behavior <safely>. ",
+                Html.a(%{"href": "/docs/guide-".concat(label, ".html"); "rel": "next"}, "Read more"), "."),
+            Html.ul(Html.li("First item"), Html.li(Html.code("value: 1")), Html.li(Html.em("third"))),
+            Html.table(Html.thead(Html.tr(Html.th(%{"scope": "col"}, "Name"), Html.th(%{"align": "right"}, "Count"))),
+                Html.tbody(Html.tr(Html.td("alpha"), Html.td(%{"align": "right"}, label)))),
+            Html.pre(Html.code(%{"class": "language-protos"}, codeText)))
+        index = index + 1
+    }
+    Html.fragment(
+        Html.doctype(),
+        Html.html(%{"lang": "en"},
+            Html.head(
+                Html.meta(%{"charset": "utf-8"}),
+                Html.title("Representative document"),
+                Html.meta(%{"name": "description"; "content": "A deterministic benchmark document."}),
+                Html.link(%{"rel": "canonical"; "href": "https://example.com/docs/"}),
+                Html.meta(%{"property": "og:title"; "content": "Representative document"}),
+                Html.meta(%{"property": "og:url"; "content": "https://example.com/docs/"}),
+                Html.meta(%{"property": "og:image"; "content": "https://example.com/social.png"}),
+                Html.meta(%{"property": "og:image:width"; "content": "1200"}),
+                Html.meta(%{"name": "twitter:card"; "content": "summary_large_image"}),
+                Html.meta(%{"name": "twitter:image"; "content": "https://example.com/social.png"})),
+            Html.body(Html.header(Html.h1("Benchmark")), Html.main(...sections))))
+}
+
+// The exact expected markup of `document(size)`, authored independently:
+// attributes in ASCII order, void meta and link tags, escaped text, literal
+// text quotes, and no pre compensation because pre begins with code markup.
+documentHead: """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Representative document</title><meta content="A deterministic benchmark document." name="description"><link href="https://example.com/docs/" rel="canonical"><meta content="Representative document" property="og:title"><meta content="https://example.com/docs/" property="og:url"><meta content="https://example.com/social.png" property="og:image"><meta content="1200" property="og:image:width"><meta content="summary_large_image" name="twitter:card"><meta content="https://example.com/social.png" name="twitter:image"></head><body><header><h1>Benchmark</h1></header><main>"""
+documentTail: "</main></body></html>"
+sectionOpen: """<section class="chapter" id="s"""
+sectionHeading: "\"><h2>Section "
+sectionParagraph: """</h2><p>Prototype objects delegate to their parents &amp; share behavior &lt;safely&gt;. <a href="/docs/guide-"""
+sectionList: """.html" rel="next">Read more</a>.</p><ul><li>First item</li><li><code>value: 1</code></li><li><em>third</em></li></ul><table><thead><tr><th scope="col">Name</th><th align="right">Count</th></tr></thead><tbody><tr><td>alpha</td><td align="right">"""
+sectionCode: """</td></tr></tbody></table><pre><code class="language-protos">"""
+codeMarkup: "\nmain: () =&gt; {\n    \"&lt;value&gt;\" &amp; 'x'\n}\n"
+sectionClose: "</code></pre></section>"
+
+expectedDocument: (size) => {
+    parts: copies("", size)
+    index: 0
+    while(index < size) {
+        label: decimal(index)
+        parts[index] = sectionOpen.concat(label, sectionHeading, label, sectionParagraph, label,
+            sectionList, label, sectionCode, codeMarkup, sectionClose)
+        index = index + 1
+    }
+    documentHead.concat(join(parts), documentTail)
+}
+
+// The workload families, in the order documented in README.md.
+families: Array(
+    "construct-small", "construct-wide", "construct-attributes", "construct-uris",
+    "construct-metadata", "escape-text-plain", "escape-attribute-replacements",
+    "escape-unicode", "escape-dense", "render-wide", "render-deep", "render-shared",
+    "render-ordered-attributes", "render-reversed-attributes", "render-large-text",
+    "render-mixed-text", "document", "limit-rejection"
+)
+families.freeze()
+
+// The largest admitted size of each family; rendered families stay within the
+// default std:html limits, and render-deep within the default depth.
+maximum: (family) => {
+    if(family == "render-deep") { ^128 }
+    if(family == "document") { ^4096 }
+    if((family == "render-wide") || (family == "render-shared")) { ^65536 }
+    if((family == "render-ordered-attributes") || (family == "render-reversed-attributes")) { ^65536 }
+    if((family == "render-large-text") || (family == "render-mixed-text")) { ^131072 }
+    1048576
+}
+
+// Builds the untimed fixture of `family` at `size`, a nonnegative Integer
+// not above `maximum(family)`.
+prepare: (family, size) => {
+    (Integer.recognizes(size) && (size >= 0) && (size <= maximum(family))).ifFalse(() => { Error().signal() })
+    if(family == "construct-small") { ^size }
+    if(family == "construct-wide") {
+        items: copies(null, size)
+        index: 0
+        while(index < size) { items[index] = "item".concat(decimal(index)); index = index + 1 }
+        ^items
+    }
+    if(family == "construct-attributes") { ^attributeNames(size, false) }
+    if(family == "construct-uris") {
+        references: copies(null, size)
+        index: 0
+        while(index < size) { references[index] = uriCorpus[index % uriCorpus.size()]; index = index + 1 }
+        ^references
+    }
+    if(family == "construct-metadata") { ^dimensionOf(size) }
+    if(family == "escape-text-plain") { ^repeat("plain text ", size) }
+    if(family == "escape-attribute-replacements") { ^repeat("a \"quoted\" & 'single' <tag> ", size) }
+    if(family == "escape-unicode") { ^repeat("\u{e9}\u{4e2d}\u{1F600}e\u{301}\u{feff}<", size) }
+    if(family == "escape-dense") { ^repeat("<&>\"'", size) }
+    if(family == "render-wide") {
+        items: copies(null, size)
+        index: 0
+        while(index < size) { items[index] = Html.li("item"); index = index + 1 }
+        ^Html.ul(...items)
+    }
+    if(family == "render-deep") {
+        node: "x"
+        level: 0
+        while(level < size) { node = Html.div(node); level = level + 1 }
+        ^node
+    }
+    if(family == "render-shared") { ^Html.fragment(...copies(Html.b("s"), size)) }
+    if(family == "render-ordered-attributes") { ^Html.div(attributeNames(size, true)) }
+    if(family == "render-reversed-attributes") { ^Html.div(attributeNames(size, false)) }
+    if(family == "render-large-text") { ^Html.p(repeat("ordinary text ", size)) }
+    if(family == "render-mixed-text") { ^Html.p(repeat("plain & <mixed> \u{e9} text ", size)) }
+    if(family == "document") { ^size }
+    if(family == "limit-rejection") { ^Html.p(repeat("<", size)) }
+    Error().signal()
+}
+
+// Performs only the measured operation of `family` over a prepared fixture.
+// Multiple constructed results are kept in exact-length Arrays.
+run: (family, fixture) => {
+    if(family == "construct-small") {
+        nodes: copies(null, fixture)
+        index: 0
+        while(index < fixture) {
+            nodes[index] = Html.p(%{"class": "c"}, "text ", Html.em("e"), Html.a(%{"href": "/x"}, "link"))
+            index = index + 1
+        }
+        ^nodes
+    }
+    if(family == "construct-wide") { ^Html.ul(...fixture) }
+    if(family == "construct-attributes") { ^Html.div(fixture) }
+    if(family == "construct-uris") {
+        count: fixture.size()
+        nodes: copies(null, 2 * count)
+        index: 0
+        while(index < count) {
+            uri: fixture[index]
+            nodes[2 * index] = Html.a(%{"href": uri}, "x")
+            nodes[2 * index + 1] = Html.img(%{"src": uri})
+            index = index + 1
+        }
+        ^nodes
+    }
+    if(family == "construct-metadata") {
+        ^Html.fragment(
+            Html.meta(%{"property": "og:image:width"; "content": fixture}),
+            Html.meta(%{"property": "og:url"; "content": "https://example.com/p"}),
+            Html.meta(%{"name": "twitter:card"; "content": "summary"}),
+            Html.meta(%{"name": "twitter:image"; "content": "https://example.com/i.png"}))
+    }
+    if(family == "escape-text-plain") { ^Html.escapeText(fixture) }
+    if(family == "escape-attribute-replacements") { ^Html.escapeAttribute(fixture) }
+    if(family == "escape-unicode") { ^Html.escapeText(fixture) }
+    if(family == "escape-dense") { ^Html.escapeAttribute(fixture) }
+    if(family == "document") { ^Html.render(document(fixture)) }
+    if(family == "limit-rejection") {
+        // Only HtmlLimitError is the expected rejection; any other Error propagates.
+        rejected: false
+        Html.HtmlLimitError.handle(
+            () => { Html.render(fixture, limits: %{"maxOutputBytes": 1024}) },
+            (error) => { rejected = true; error })
+        ^rejected
+    }
+    Html.render(fixture)
+}
+
+// One element with exactly the given name, attribute entries and children.
+shaped: (node, name, attributes, children) => {
+    if((node.kind != "element") || (node.name != name)) { ^false }
+    if(node.attributes.size() != attributes.size()) { ^false }
+    matches: true
+    attributes.each((key, value) => {
+        if((node.attributes.containsKey(key) == false) || (node.attributes[key] != value)) { matches = false }
+    })
+    if(matches == false) { ^false }
+    if(node.children.size() != children.size()) { ^false }
+    index: 0
+    while(index < children.size()) {
+        if(String.recognizes(children[index])) {
+            if(node.children[index] != children[index]) { ^false }
+        }
+        index = index + 1
+    }
+    true
+}
+
+metaShaped: (node, form, selector, content) => {
+    attributes: Map()
+    attributes[form] = selector
+    attributes["content"] = content
+    shaped(node, "meta", attributes, Array())
+}
+
+// Checks a `run` result against expectations composed without std:html.
+verify: (family, size, result) => {
+    if(family == "construct-small") {
+        if(result.size() != size) { ^false }
+        index: 0
+        while(index < size) {
+            node: result[index]
+            if(shaped(node, "p", %{"class": "c"}, Array("text ", null, null)) == false) { ^false }
+            if(shaped(node.children[1], "em", %{}, Array("e")) == false) { ^false }
+            if(shaped(node.children[2], "a", %{"href": "/x"}, Array("link")) == false) { ^false }
+            index = index + 1
+        }
+        ^true
+    }
+    if(family == "construct-wide") {
+        expected: copies(null, size)
+        index: 0
+        while(index < size) { expected[index] = "item".concat(decimal(index)); index = index + 1 }
+        ^shaped(result, "ul", %{}, expected)
+    }
+    if(family == "construct-attributes") {
+        expected: Map()
+        index: 0
+        while(index < size) { expected[attributeName(index)] = "v"; index = index + 1 }
+        ^shaped(result, "div", expected, Array())
+    }
+    if(family == "construct-uris") {
+        if(result.size() != 2 * size) { ^false }
+        index: 0
+        while(index < size) {
+            uri: uriCorpus[index % uriCorpus.size()]
+            link: %{"href": uri}
+            source: %{"src": uri}
+            if(shaped(result[2 * index], "a", link, Array("x")) == false) { ^false }
+            if(shaped(result[2 * index + 1], "img", source, Array()) == false) { ^false }
+            index = index + 1
+        }
+        ^true
+    }
+    if(family == "construct-metadata") {
+        children: result.children
+        ^(result.kind == "fragment") && (children.size() == 4) &&
+            metaShaped(children[0], "property", "og:image:width", dimensionOf(size)) &&
+            metaShaped(children[1], "property", "og:url", "https://example.com/p") &&
+            metaShaped(children[2], "name", "twitter:card", "summary") &&
+            metaShaped(children[3], "name", "twitter:image", "https://example.com/i.png")
+    }
+    if(family == "escape-text-plain") { ^result == repeat("plain text ", size) }
+    if(family == "escape-attribute-replacements") {
+        ^result == repeat("a &quot;quoted&quot; &amp; &#39;single&#39; &lt;tag&gt; ", size)
+    }
+    if(family == "escape-unicode") { ^result == repeat("\u{e9}\u{4e2d}\u{1F600}e\u{301}\u{feff}&lt;", size) }
+    if(family == "escape-dense") { ^result == repeat("&lt;&amp;&gt;&quot;&#39;", size) }
+    if(family == "render-wide") { ^result == "<ul>".concat(repeat("<li>item</li>", size), "</ul>") }
+    if(family == "render-deep") { ^result == repeat("<div>", size).concat("x", repeat("</div>", size)) }
+    if(family == "render-shared") { ^result == repeat("<b>s</b>", size) }
+    if((family == "render-ordered-attributes") || (family == "render-reversed-attributes")) {
+        ^result == attributeMarkup(size)
+    }
+    if(family == "render-large-text") { ^result == "<p>".concat(repeat("ordinary text ", size), "</p>") }
+    if(family == "render-mixed-text") {
+        ^result == "<p>".concat(repeat("plain &amp; &lt;mixed&gt; \u{e9} text ", size), "</p>")
+    }
+    if(family == "document") { ^result == expectedDocument(size) }
+    if(family == "limit-rejection") { ^result == ((4 * size + 7) > 1024) }
+    false
+}
+
+// Hands `consume` one untimed record { family; size; fixture } per level,
+// doubling the size from `first` and stopping before `maximum(family)` is
+// exceeded.
+series: (family, first, levels, consume) => {
+    size: first
+    level: 0
+    while((level < levels) && (size <= maximum(family))) {
+        consume({ family: family; size: size; fixture: prepare(family, size) })
+        size = size * 2
+        level = level + 1
+    }
+}

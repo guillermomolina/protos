@@ -17,72 +17,132 @@
 //! It operates on UTF-8 octets: every replaced character is ASCII, and UTF-8
 //! never encodes another scalar with an ASCII octet, so every other scalar is
 //! copied unchanged without normalization.
+//!
+//! Escaping has two phases over one encoded source. Measurement (`scan`, then
+//! `measure` from the first replacement) screens the complete input, rejects
+//! U+0000 and answers the exact escaped octet count without materializing
+//! anything; an input with no replacement is answered unchanged. Materialization
+//! (`materialize`) builds only a changed fragment, after its caller has admitted
+//! the measured contribution.
 
-entity: (text) => {
-    octets: Encoding.UTF8.encode(text)
-    octets.freeze()
+// Replacement codes: 0 keeps the octet; every other code indexes the prepared
+// replacement tables below.
+replacements: Array(null, "&amp;", "&lt;", "&gt;", "&#13;", "&quot;", "&#39;")
+replacements.freeze()
+
+prepareOctets: () => {
+    result: Array(null, null, null, null, null, null, null)
+    code: 1
+    while(code < 7) {
+        octets: Encoding.UTF8.encode(replacements[code])
+        octets.freeze()
+        result[code] = octets
+        code = code + 1
+    }
+    result.freeze()
 }
-ampersand: entity("&amp;")
-lessThan: entity("&lt;")
-greaterThan: entity("&gt;")
-carriageReturn: entity("&#13;")
-quotation: entity("&quot;")
-apostrophe: entity("&#39;")
+replacementOctets: prepareOctets()
 
-// The single replacement classification: answers the frozen replacement octets
-// for `octet` in its context, or null when the octet is copied unchanged.
-// U+0000 signals an ordinary Error.
-replacement: (octet, attribute) => {
+// The additional octets a replacement adds over the single replaced octet.
+prepareGrowth: () => {
+    result: Array(0, 0, 0, 0, 0, 0, 0)
+    code: 1
+    while(code < 7) {
+        result[code] = replacementOctets[code].size() - 1
+        code = code + 1
+    }
+    result.freeze()
+}
+growth: prepareGrowth()
+
+// Every octet that may require attention is at most 62 (">"), so the callers
+// classify only octets in that range; larger octets are always kept.
+highest: 62
+
+// The single replacement classification authority for an octet in its
+// context. Answers a replacement code; U+0000 signals an ordinary Error.
+classify: (octet, attribute) => {
+    if(octet > highest) { ^0 }
+    if(octet == 38) { ^1 }
+    if(octet == 60) { ^2 }
+    if(octet == 62) { ^3 }
+    if(octet == 13) { ^4 }
     if(octet == 0) { fail() }
-    if(octet == 38) { ^ampersand }
-    if(octet == 60) { ^lessThan }
-    if(octet == 62) { ^greaterThan }
-    if(octet == 13) { ^carriageReturn }
-    if(attribute && (octet == 34)) { ^quotation }
-    if(attribute && (octet == 39)) { ^apostrophe }
-    null
+    if(attribute) {
+        if(octet == 34) { ^5 }
+        if(octet == 39) { ^6 }
+    }
+    0
 }
 
-// Answers the exact escaped octet count of `source` without materializing it,
-// so callers can check capacity before appending.
-measure: (source, attribute) => {
-    total: 0
-    for(octet in source) {
-        selected: replacement(octet, attribute)
-        if(selected === null) { total = total + 1 } else { total = total + selected.size() }
+// Answers the position of the first octet that requires a replacement, or -1.
+// When it answers -1 the complete input has been screened for U+0000.
+scan: (source, count, attribute) => {
+    index: 0
+    while(index < count) {
+        octet: source[index]
+        if(octet <= highest) {
+            if(classify(octet, attribute) != 0) { ^index }
+        }
+        index = index + 1
+    }
+    -1
+}
+
+// Answers the exact escaped octet count of `source`, whose first replacement
+// is at `first`, screening the remaining input. The count starts from the
+// source size and grows only by the expansion of each replacement.
+measure: (source, count, first, attribute) => {
+    total: count
+    index: first
+    while(index < count) {
+        octet: source[index]
+        if(octet <= highest) { total = total + growth[classify(octet, attribute)] }
+        index = index + 1
     }
     total
 }
 
-ascii: (output, text) => {
-    for(octet in Encoding.UTF8.encode(text)) { output.add(octet) }
-    output
-}
-
-// Appends the escaped form of `source` directly to `output`.
-append: (output, source, attribute) => {
-    for(octet in source) {
-        selected: replacement(octet, attribute)
-        if(selected === null) {
+// Answers the escaped String of a measured `source` whose first replacement is
+// at `first`. The ordinary prefix is copied without reclassification. A
+// synthetic BOM is consumed by the ordinary UTF-8 decoder: it is private state,
+// never counted as emitted output or logical work, and any supplied U+FEFF
+// follows it and therefore survives, even at the beginning.
+materialize: (source, count, first, attribute) => {
+    output: Encoding.UTF8.encode("\u{feff}")
+    index: 0
+    while(index < first) {
+        output.add(source[index])
+        index = index + 1
+    }
+    while(index < count) {
+        octet: source[index]
+        code: 0
+        if(octet <= highest) { code = classify(octet, attribute) }
+        if(code == 0) {
             output.add(octet)
         } else {
-            for(replaced in selected) { output.add(replaced) }
+            replaced: replacementOctets[code]
+            size: replaced.size()
+            position: 0
+            while(position < size) {
+                output.add(replaced[position])
+                position = position + 1
+            }
         }
+        index = index + 1
     }
-    output
+    Encoding.UTF8.decode(output)
 }
 
-// A synthetic BOM is consumed by the ordinary UTF-8 decoder. It is private
-// state: it is never counted as emitted output or logical work, and any
-// supplied U+FEFF follows it and therefore survives, even at the beginning.
-buffer: () => { Encoding.UTF8.encode("\u{feff}") }
-string: (output) => { Encoding.UTF8.decode(output) }
-
+// Public escaping: the complete input is screened, and an input that needs no
+// replacement is answered unchanged.
 escape: (text, attribute) => {
     String.recognizes(text).ifFalse(() => { fail() })
     source: Encoding.UTF8.encode(text)
-    measure(source, attribute)
-    output: buffer()
-    append(output, source, attribute)
-    string(output)
+    count: source.size()
+    first: scan(source, count, attribute)
+    if(first < 0) { ^text }
+    measure(source, count, first, attribute)
+    materialize(source, count, first, attribute)
 }

@@ -19,6 +19,18 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Html: import("std:html")
 
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if(remaining % 2 == 1) { result = result.concat(chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk.concat(chunk) }
+    }
+    result
+}
+
 tests: [
     Test("exact text escaping", () => {
         Assertions.require(Html.escapeText("a&b<c>d") == "a&amp;b&lt;c&gt;d")
@@ -86,6 +98,82 @@ tests: [
         Assertions.require(Html.render(sample) == Html.escapeText(sample))
         Assertions.require(Html.render(Html.p(sample)) == "<p>".concat(Html.escapeText(sample), "</p>"))
         Assertions.require(Html.render(Html.p(%{"title": sample})) == "<p title=\"".concat(Html.escapeAttribute(sample), "\"></p>"))
+    }),
+    Test("PERF077: long Strings that need no replacement", () => {
+        ascii: repeat("abcdefgh \"'\n\t", 1024)
+        Assertions.require(Html.escapeText(ascii) == ascii)
+        Assertions.require(Html.render(ascii) == ascii)
+        plain: repeat("abcdefgh", 2048)
+        Assertions.require(Html.escapeAttribute(plain) == plain)
+        Assertions.require(Html.render(Html.p(%{"title": plain})) == "<p title=\"".concat(plain, "\"></p>"))
+        unicode: repeat("\u{e9}\u{4e2d}\u{1F600}e\u{301}\u{feff}", 1024)
+        Assertions.require(Html.escapeText(unicode) == unicode)
+        Assertions.require(Html.escapeAttribute(unicode) == unicode)
+        Assertions.require(Html.escapeText(unicode).size() == unicode.size())
+        Assertions.require(Html.render(Html.p(unicode)) == "<p>".concat(unicode, "</p>"))
+    }),
+    Test("PERF077: NUL is found after long prefixes and earlier replacements", () => {
+        prefix: repeat("a", 5000)
+        for(sample in Array(
+            prefix.concat("\u{0}"),
+            "a&b".concat(prefix, "\u{0}"),
+            "\"'".concat(prefix, "\u{0}"),
+            "<".concat("\u{0}"),
+            "\u{0}".concat(prefix)
+        )) {
+            Assertions.signals(Error, () => { Html.escapeText(sample) })
+            Assertions.signals(Error, () => { Html.escapeAttribute(sample) })
+            Assertions.signals(Error, () => { Html.render(sample) })
+            Assertions.signals(Error, () => { Html.render(Html.p(%{"title": sample})) })
+        }
+        true
+    }),
+    Test("PERF077: replacements at the edges, adjacent and between long runs", () => {
+        Assertions.require(Html.escapeText("&abc<") == "&amp;abc&lt;")
+        Assertions.require(Html.escapeAttribute("'abc\"") == "&#39;abc&quot;")
+        Assertions.require(Html.escapeText("<>&") == "&lt;&gt;&amp;")
+        Assertions.require(Html.escapeText("<") == "&lt;")
+        run: repeat("x", 3000)
+        Assertions.require(Html.escapeText(run.concat("<", run)) == run.concat("&lt;", run))
+        Assertions.require(Html.escapeAttribute(run.concat("\"", run, "'")) == run.concat("&quot;", run, "&#39;"))
+        Assertions.require(Html.escapeText(repeat("&", 2000)) == repeat("&amp;", 2000))
+        Assertions.require(Html.escapeAttribute(repeat("<\"&'>\r", 500)) == repeat("&lt;&quot;&amp;&#39;&gt;&#13;", 500))
+    }),
+    Test("PERF077: mixed UTF-8 widths around replacements", () => {
+        mixed: "a\u{e9}\u{4e2d}\u{1F600}"
+        sample: mixed.concat("<", mixed, "&", mixed)
+        expected: mixed.concat("&lt;", mixed, "&amp;", mixed)
+        Assertions.require(Html.escapeText(sample) == expected)
+        Assertions.require(Html.escapeAttribute(sample) == expected)
+        Assertions.require(Html.escapeText(sample).size() == expected.size())
+        Assertions.require(Html.render(Html.p(sample)) == "<p>".concat(expected, "</p>"))
+    }),
+    Test("PERF077: leading, repeated and post-replacement U+FEFF", () => {
+        Assertions.require(Html.escapeText("\u{feff}") == "\u{feff}")
+        Assertions.require(Html.escapeText("\u{feff}").size() == 1)
+        repeated: Html.escapeText("\u{feff}\u{feff}<\u{feff}")
+        Assertions.require(repeated == "\u{feff}\u{feff}&lt;\u{feff}")
+        Assertions.require(repeated.size() == 7)
+        Assertions.require(Html.escapeAttribute("&\u{feff}") == "&amp;\u{feff}")
+        Assertions.require(Html.escapeAttribute("\"\u{feff}x") == "&quot;\u{feff}x")
+        Assertions.require(Html.render(Html.p("<\u{feff}")) == "<p>&lt;\u{feff}</p>")
+        Assertions.require(Html.render(Html.fragment("\u{feff}<", "\u{feff}")) == "\u{feff}&lt;\u{feff}")
+    }),
+    Test("PERF077: quotes are contextual", () => {
+        Assertions.require(Html.escapeText("a\"b'c") == "a\"b'c")
+        Assertions.require(Html.escapeAttribute("a\"b'c") == "a&quot;b&#39;c")
+        Assertions.require(Html.render(Html.p(%{"title": "a\"b'c"}, "a\"b'c")) == "<p title=\"a&quot;b&#39;c\">a\"b'c</p>")
+    }),
+    Test("PERF077: public escaping and rendering agree on every sample", () => {
+        for(sample in Array(
+            "", "plain", "\u{feff}", "&", "\"'", "a\rb", repeat("ab<", 100),
+            "\u{1F600}&\u{feff}\"", repeat("x", 4096).concat("'"), "e\u{301}>"
+        )) {
+            Assertions.require(Html.render(sample) == Html.escapeText(sample))
+            Assertions.require(Html.render(Html.p(sample)) == "<p>".concat(Html.escapeText(sample), "</p>"))
+            Assertions.require(Html.render(Html.p(%{"title": sample})) == "<p title=\"".concat(Html.escapeAttribute(sample), "\"></p>"))
+        }
+        true
     })
 ]
 tests.freeze()

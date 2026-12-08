@@ -26,109 +26,121 @@ lower: (octet) => {
     octet
 }
 digit: (octet) => { (octet >= 48) && (octet <= 57) }
-letter: (octet) => { (octet >= 97) && (octet <= 122) }
 hex: (octet) => {
-    if(digit(octet)) { ^(octet - 48) }
-    folded: lower(octet)
-    if((folded >= 97) && (folded <= 102)) { ^(folded - 87) }
+    if((octet >= 48) && (octet <= 57)) { ^(octet - 48) }
+    if((octet >= 97) && (octet <= 102)) { ^(octet - 87) }
+    if((octet >= 65) && (octet <= 70)) { ^(octet - 55) }
     -1
 }
 
-// ASCII case-insensitive comparison against a lowercase ASCII literal.
-same: (text, literal) => {
-    left: Encoding.UTF8.encode(text)
-    right: Encoding.UTF8.encode(literal)
-    if(left.size() != right.size()) { ^false }
+// Literal spaces, ASCII controls, non-ASCII octets, backslashes, malformed
+// percent triplets and percent-encoded control octets are rejected over the
+// complete input. Answers whether any percent encoding occurs.
+screen: (source, count) => {
+    encoded: false
     index: 0
-    while(index < left.size()) {
-        if(lower(left[index]) != right[index]) { ^false }
-        index = index + 1
-    }
-    true
-}
-
-// Literal spaces, ASCII controls, backslashes, malformed percent triplets and
-// percent-encoded control octets are rejected over the complete input.
-screen: (source) => {
-    index: 0
-    while(index < source.size()) {
+    while(index < count) {
         octet: source[index]
         if((octet <= 32) || (octet >= 127) || (octet == 92)) { fail() }
         if(octet == 37) {
-            if(index + 2 >= source.size()) { fail() }
+            if(index + 2 >= count) { fail() }
             high: hex(source[index + 1])
             low: hex(source[index + 2])
             if((high < 0) || (low < 0)) { fail() }
             value: high * 16 + low
             if((value < 32) || (value == 127)) { fail() }
-            index = index + 2
+            encoded = true
+            index = index + 3
+        } else {
+            index = index + 1
         }
-        index = index + 1
     }
+    encoded
 }
 
-// Encoded dots, separators, backslashes and percent signs are ambiguous in a path.
+// Encoded dots, separators, backslashes and percent signs are ambiguous in a
+// path. Every percent triplet was already validated by `screen`.
 screenPath: (path) => {
     source: Encoding.UTF8.encode(path)
+    count: source.size()
     index: 0
-    while(index < source.size()) {
+    while(index < count) {
         if(source[index] == 37) {
             value: hex(source[index + 1]) * 16 + hex(source[index + 2])
             if((value == 46) || (value == 47) || (value == 92) || (value == 37)) { fail() }
-            index = index + 2
+            index = index + 3
+        } else {
+            index = index + 1
         }
-        index = index + 1
     }
 }
 
-// Conventional ASCII DNS labels only: no IP literal, IDN, or numeric final label.
+// Scheme classes: 0 not admitted, 1 HTTP, 2 HTTPS, ASCII case-insensitively.
+schemeClass: (scheme) => {
+    source: Encoding.UTF8.encode(scheme)
+    count: source.size()
+    if((count != 4) && (count != 5)) { ^0 }
+    if((lower(source[0]) != 104) || (lower(source[1]) != 116) || (lower(source[2]) != 116) || (lower(source[3]) != 112)) { ^0 }
+    if(count == 4) { ^1 }
+    if(lower(source[4]) == 115) { ^2 }
+    0
+}
+
+// One label [start, end): nonempty, no leading or trailing hyphen, no IDN
+// prefix in any case.
+screenLabel: (source, start, end) => {
+    if(end == start) { fail() }
+    if((source[start] == 45) || (source[end - 1] == 45)) { fail() }
+    if((end - start >= 4) && (lower(source[start]) == 120) && (lower(source[start + 1]) == 110) &&
+        (source[start + 2] == 45) && (source[start + 3] == 45)) { fail() }
+}
+
+// Conventional ASCII DNS labels only: no IP literal, IDN, or numeric final
+// label. One scan validates characters and label boundaries.
 screenHost: (host) => {
     source: Encoding.UTF8.encode(host)
-    if(source.size() == 0) { fail() }
+    count: source.size()
+    if(count == 0) { fail() }
     start: 0
     index: 0
-    last: 0
-    while(index <= source.size()) {
-        if((index == source.size()) || (source[index] == 46)) {
-            if(index == start) { fail() }
-            if((source[start] == 45) || (source[index - 1] == 45)) { fail() }
-            if((index - start >= 4) && (lower(source[start]) == 120) && (lower(source[start + 1]) == 110) &&
-                (source[start + 2] == 45) && (source[start + 3] == 45)) { fail() }
-            last = start
+    while(index < count) {
+        octet: source[index]
+        if(octet == 46) {
+            screenLabel(source, start, index)
             start = index + 1
-        }
-        if(index < source.size()) {
-            octet: lower(source[index])
-            ((octet == 46) || (octet == 45) || digit(octet) || letter(octet)).ifFalse(() => { fail() })
+        } else {
+            allowed: ((octet >= 97) && (octet <= 122)) || ((octet >= 65) && (octet <= 90)) ||
+                ((octet >= 48) && (octet <= 57)) || (octet == 45)
+            allowed.ifFalse(() => { fail() })
         }
         index = index + 1
     }
-    numeric: true
-    scan: last
-    while(scan < source.size()) {
-        if(digit(source[scan]) == false) { numeric = false }
-        scan = scan + 1
+    screenLabel(source, start, count)
+    // The final label [start, count) is numeric when it is all decimal digits,
+    // or 0x / 0X followed by zero or more hexadecimal digits.
+    scan: start
+    while((scan < count) && digit(source[scan])) { scan = scan + 1 }
+    if(scan == count) { fail() }
+    if((count - start >= 2) && (source[start] == 48) && ((source[start + 1] == 120) || (source[start + 1] == 88))) {
+        scan = start + 2
+        while((scan < count) && (hex(source[scan]) >= 0)) { scan = scan + 1 }
+        if(scan == count) { fail() }
     }
-    if((source.size() - last >= 2) && (source[last] == 48) && (lower(source[last + 1]) == 120)) {
-        numeric = true
-        scan = last + 2
-        while(scan < source.size()) {
-            if(hex(source[scan]) < 0) { numeric = false }
-            scan = scan + 1
-        }
-    }
-    if(numeric) { fail() }
 }
 
 screenPort: (port) => {
     if(port === null) { ^null }
     source: Encoding.UTF8.encode(port)
-    if(source.size() == 0) { fail() }
+    count: source.size()
+    if(count == 0) { fail() }
     value: 0
-    for(octet in source) {
-        digit(octet).ifFalse(() => { fail() })
+    index: 0
+    while(index < count) {
+        octet: source[index]
+        if((octet < 48) || (octet > 57)) { fail() }
         value = value * 10 + (octet - 48)
         if(value > 65535) { fail() }
+        index = index + 1
     }
     if(value < 1) { fail() }
 }
@@ -141,22 +153,26 @@ admitReference: (text, absoluteRequired, httpsRequired) => {
     size: text.size()
     if((size == 0) || (size > maximumSize)) { fail() }
     source: Encoding.UTF8.encode(text)
-    screen(source)
-    if((source.size() >= 2) && (source[0] == 47) && (source[1] == 47)) { fail() }
+    count: source.size()
+    encoded: screen(source, count)
+    if((count >= 2) && (source[0] == 47) && (source[1] == 47)) { fail() }
     reference: Uri.parse(text)
-    if(reference.scheme === null) {
+    scheme: reference.scheme
+    if(scheme === null) {
         if(absoluteRequired) { fail() }
         if(reference.host !== null) { fail() }
-    }
-    if(reference.scheme !== null) {
-        (same(reference.scheme, "http") || same(reference.scheme, "https")).ifFalse(() => { fail() })
-        if(httpsRequired) { same(reference.scheme, "https").ifFalse(() => { fail() }) }
-        if(reference.host === null) { fail() }
+    } else {
+        selected: schemeClass(scheme)
+        if(selected == 0) { fail() }
+        if(httpsRequired && (selected != 2)) { fail() }
+        host: reference.host
+        if(host === null) { fail() }
         if(reference.userInfo !== null) { fail() }
-        screenHost(reference.host)
+        screenHost(host)
         screenPort(reference.port)
     }
-    screenPath(reference.path)
+    // Without any percent encoding in the input the path holds none either.
+    if(encoded) { screenPath(reference.path) }
     text
 }
 

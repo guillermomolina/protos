@@ -16,29 +16,44 @@
 //! The single compact HTML serialization kernel. Traversal uses explicit
 //! linked frames that advance through child Arrays by index, so depth never
 //! depends on host recursion. Every reachable value is validated before it is
-//! interpreted, and all output accumulates in one private Bytes buffer.
+//! interpreted, every contribution is admitted before its output is
+//! materialized, and the output accumulates as render-local String fragments.
 Nodes: import("./Nodes.protos")
 Rules: import("./Rules.protos")
 Escape: import("./Escape.protos")
 Limits: import("./Limits.protos")
+Output: import("./Output.protos")
+
+textNode: Nodes.textNode
+elementNode: Nodes.elementNode
+doctypeNode: Nodes.doctypeNode
+
+doctypeMarkup: "<!DOCTYPE html>"
+doctypeSize: doctypeMarkup.size()
 
 render: (root, limits, prototype) => {
     captured: Limits.capture(limits)
     state: Limits.create(captured, prototype)
-    output: Escape.buffer()
-    active: IdentityMap()
+    output: Output.create()
+    // The active traversal path, created with the first frame.
+    active: null
+    // The innermost active frame, and released frames kept for reuse.
     stack: null
+    spare: null
     // Output octet count immediately after the most recent pre opening tag.
     preStart: -1
 
-    ascii: (text) => {
-        Limits.output(state, text.size())
-        Escape.ascii(output, text)
+    // Admits and emits prepared ASCII markup of exactly `octets` octets.
+    markup: (text, octets) => {
+        Limits.output(state, octets)
+        Output.add(output, text)
     }
 
     // Every scalar emits at least one octet, so the String scalar length is an
     // exact work contribution for text and a lower bound on output; both are
-    // checked before the String is encoded.
+    // checked before the String is encoded. The exact escaped octet count is
+    // admitted before a changed fragment is materialized; an unchanged String
+    // is emitted as it is.
     escaped: (text, attribute) => {
         scalars: text.size()
         // Attribute value scalars are charged when the entry is prepared.
@@ -46,79 +61,136 @@ render: (root, limits, prototype) => {
         Limits.outputRoom(state, scalars)
         Limits.workRoom(state, scalars)
         source: Encoding.UTF8.encode(text)
-        octets: Escape.measure(source, attribute)
+        count: source.size()
+        first: Escape.scan(source, count, attribute)
+        octets: count
+        if(first >= 0) { octets = Escape.measure(source, count, first, attribute) }
         // An HTML parser drops one newline that directly follows <pre>.
-        if((preStart == state.bytes) && (source.size() > 0) && (source[0] == 10)) {
+        if((preStart == state.bytes) && (count > 0) && (source[0] == 10)) {
             Limits.output(state, 1)
-            output.add(10)
+            Output.add(output, "\n")
         }
         Limits.output(state, octets)
-        Escape.append(output, source, attribute)
+        if(first < 0) {
+            Output.add(output, text)
+        } else {
+            Output.add(output, Escape.materialize(source, count, first, attribute))
+        }
     }
 
-    openTag: (node) => {
-        name: node.slotValue("name")
-        Limits.work(state, name.size())
-        // Entries [key, name, kind, value], already charged and ASCII ordered.
-        entries: Rules.prepare(name, node.slotValue("attributes"), state)
-        ascii("<".concat(name))
-        for(entry in entries) {
-            if(entry[2] == "boolean") {
-                if(entry[3] === true) { ascii(" ".concat(entry[1])) }
-            }
-            if(entry[2] != "boolean") {
-                ascii(" ".concat(entry[1], "=\""))
-                escaped(entry[3], true)
-                ascii("\"")
-            }
+    // `admitted` describes the name observed on entry. The name is observed
+    // again here through ordinary reflection; an identical String reuses the
+    // admitted descriptor, any other String must itself be admitted.
+    openTag: (node, admitted) => {
+        observed: node.slotValue("name")
+        descriptor: admitted
+        same: String.recognizes(observed) && (observed == admitted.name)
+        if(same == false) {
+            descriptor = Rules.describe(observed)
+            if(descriptor === null) { fail() }
         }
-        ascii(">")
-        if(name == "pre") { preStart = state.bytes }
-        name
+        Limits.work(state, descriptor.nameSize)
+        // Entries [key, name, value], already admitted, charged and ordered;
+        // omitted false Boolean entries are not among them.
+        entries: Rules.prepare(descriptor, node.slotValue("attributes"), state)
+        count: entries.size()
+        if(count == 0) {
+            markup(descriptor.bareOpening, descriptor.bareOpeningSize)
+        } else {
+            markup(descriptor.opening, descriptor.openingSize)
+            index: 0
+            while(index < count) {
+                entry: entries[index]
+                name: entry[1]
+                value: entry[2]
+                if(value === true) {
+                    Limits.output(state, 1 + name.size())
+                    Output.add(output, " ")
+                    Output.add(output, name)
+                } else {
+                    Limits.output(state, 3 + name.size())
+                    Output.add(output, " ")
+                    Output.add(output, name)
+                    Output.add(output, "=\"")
+                    escaped(value, true)
+                    markup("\"", 1)
+                }
+                index = index + 1
+            }
+            markup(">", 1)
+        }
+        if(descriptor.preElement) { preStart = state.bytes }
+    }
+
+    // Activates a frame for a container with children, reusing a released one.
+    push: (node, descriptor, children, depth) => {
+        frame: spare
+        if(frame === null) {
+            frame = { node: null; descriptor: null; children: null; index: 0; depth: 0; next: null }
+        } else {
+            spare = frame.next
+        }
+        frame.node = node
+        frame.descriptor = descriptor
+        frame.children = children
+        frame.index = 0
+        frame.depth = depth
+        frame.next = stack
+        stack = frame
+        if(active === null) { active = IdentityMap() }
+        active[node] = true
     }
 
     // Visits one value occurrence at `depth`; `parent` is the enclosing frame.
     enter: (value, depth, parent, index) => {
         Limits.node(state, depth)
         kind: Nodes.kindOf(value)
-        if((parent !== null) && (parent.name !== null) && (parent.name == "title") && (kind != "text")) { fail() }
-        if(kind == "text") {
+        if((parent !== null) && (parent.descriptor !== null) && parent.descriptor.titleElement && (kind != textNode)) { fail() }
+        if(kind == textNode) {
             escaped(value, false)
-        }
-        if(kind == "doctype") {
-            rootFragment: (parent !== null) && (parent.name === null) && (parent.depth == 0) && (index == 0)
-            ((parent === null) || rootFragment).ifFalse(() => { fail() })
-            ascii("<!DOCTYPE html>")
-        }
-        if((kind == "element") || (kind == "fragment")) {
-            if(active.containsKey(value)) { fail() }
-            children: value.slotValue("children")
-            name: null
-            if(kind == "element") {
-                name = value.slotValue("name")
-                if(Rules.isVoid(name) && (children.size() > 0)) { fail() }
-                openTag(value)
+        } else {
+            if(kind == doctypeNode) {
+                rootFragment: (parent !== null) && (parent.descriptor === null) && (parent.depth == 0) && (index == 0)
+                ((parent === null) || rootFragment).ifFalse(() => { fail() })
+                markup(doctypeMarkup, doctypeSize)
+            } else {
+                if((active !== null) && active.containsKey(value)) { fail() }
+                children: value.slotValue("children")
+                descriptor: null
+                leaf: false
+                if(kind == elementNode) {
+                    descriptor = Rules.describe(value.slotValue("name"))
+                    if(descriptor === null) { fail() }
+                    leaf = descriptor.voidElement
+                    if(leaf && (children.size() > 0)) { fail() }
+                    openTag(value, descriptor)
+                }
+                if(leaf == false) {
+                    push(value, descriptor, children, depth)
+                }
             }
-            leaf: (name !== null) && Rules.isVoid(name)
-            if(leaf == false) {
-                active[value] = true
-                stack = { node: value; name: name; children: children; index: 0; depth: depth; next: stack }
-            }
         }
+        null
     }
 
     enter(root, 0, null, 0)
     while(stack !== null) {
         frame: stack
-        if(frame.index < frame.children.size()) {
-            index: frame.index
+        index: frame.index
+        if(index < frame.children.size()) {
             frame.index = index + 1
             enter(frame.children[index], frame.depth + 1, frame, index)
         } else {
             stack = frame.next
             active.remove(frame.node)
-            if(frame.name !== null) { ascii("</".concat(frame.name, ">")) }
+            descriptor: frame.descriptor
+            frame.node = null
+            frame.descriptor = null
+            frame.children = null
+            frame.next = spare
+            spare = frame
+            if(descriptor !== null) { markup(descriptor.closing, descriptor.closingSize) }
         }
     }
-    Escape.string(output)
+    Output.finish(output)
 }
