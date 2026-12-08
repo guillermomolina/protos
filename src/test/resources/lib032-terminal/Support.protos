@@ -41,8 +41,16 @@ tables["Grapheme_Cluster_Break=SpacingMark"] = table(2307, 2307, 2366, 2368)
 tables["Grapheme_Cluster_Break=L"] = table(4352, 4447)
 tables["Grapheme_Cluster_Break=V"] = table(4448, 4519)
 tables["Grapheme_Cluster_Break=T"] = table(4520, 4607)
-tables["Grapheme_Cluster_Break=LV"] = table(44032, 44032)
-tables["Grapheme_Cluster_Break=LVT"] = table(44033, 44059)
+lv: Array()
+lvt: Array()
+syllable: 44032
+while(syllable <= 55203) {
+    lv = Arrays.concat(lv, Array(syllable, syllable))
+    lvt = Arrays.concat(lvt, Array(syllable + 1, syllable + 27))
+    syllable = syllable + 28
+}
+tables["Grapheme_Cluster_Break=LV"] = lv.freeze()
+tables["Grapheme_Cluster_Break=LVT"] = lvt.freeze()
 tables["Indic_Conjunct_Break=Consonant"] = table(2325, 2361)
 tables["Indic_Conjunct_Break=Linker"] = table(2381, 2381)
 tables["Indic_Conjunct_Break=Extend"] = table(768, 879, 2364, 2364, 8205, 8205)

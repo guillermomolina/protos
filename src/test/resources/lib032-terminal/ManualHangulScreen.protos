@@ -1,0 +1,69 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Standalone interactive acceptance; deliberately not an automated Test Case.
+Screen: import("std:terminal/screen")
+
+screen: Screen.openControlling()
+(() => {
+    geometry: screen.size()
+    if((geometry.rows < 16) || (geometry.columns < 76)) { Error().signal() }
+    rows: geometry.rows
+    columns: geometry.columns
+    forms: Array("\u{AC01}", "\u{1100}\u{1161}",
+        "\u{1112}\u{1161}\u{11AB}", "\u{D558}\u{11AB}")
+    waitKey: () => {
+        event: null
+        while(event === null) {
+            next: screen.nextEvent(1000)
+            if(next !== null) {
+                if((next.kind == "key") || (next.kind == "text")) { event = next }
+            }
+        }
+        event
+    }
+    screen.clear()
+    screen.put(0, 0, "Hangul: each form starts at column 20; | must be at column 22.")
+    screen.put(1, 0, "012345678901234567890123456789012345678901234567890123456789")
+    labels: Array("Precomposed", "L+V", "L+V+T", "LV+T")
+    index: 0
+    while(index < forms.size()) {
+        screen.put(index + 3, 0, labels[index])
+        screen.put(index + 3, 20, forms[index] + "|")
+        index = index + 1
+    }
+    screen.put(8, 0, "Right edge: R stays; the Hangul at the last column clips completely.")
+    screen.put(9, columns - 2, "R")
+    screen.put(9, columns - 1, forms[1])
+    screen.put(rows - 1, columns - 2, forms[2], "cyan")
+    screen.put(11, 0, "Bottom-right: one complete two-column Hangul, cyan if supported.")
+    screen.put(12, 0, "Press a key to overwrite; Escape exits. Check ruler alignment first.")
+    screen.present()
+    event: waitKey()
+    escape: (event.kind == "key") && (event.key == "escape")
+    if(!escape) {
+        // Rows 3 and 5 replace a leading half; rows 4 and 6 a continuation half.
+        screen.put(3, 20, "L", "yellow")
+        screen.put(4, 21, "C", "yellow")
+        screen.put(5, 20, "L", "yellow")
+        screen.put(6, 21, "C", "yellow")
+        screen.put(rows - 1, columns - 1, "C", "yellow")
+        screen.put(10, 0, "Overwrite: L at 20, C at 21; entire old Hangul must disappear.")
+        screen.put(11, 0, "The | markers stay at 22. Bottom-right: only C in the last column.")
+        screen.put(12, 0, "Press any key (including Escape) to close and restore the terminal.")
+        screen.present()
+        waitKey()
+    }
+}).ensure(() => screen.close().value())

@@ -208,5 +208,72 @@ tests: [
         require(image.lines[0][3].text == "n")
         Cells.clear(image)
         for(cell in image.lines[0]) { require(cell === null) }
+    }),
+    Test("modern Hangul occupies exactly two columns", () => {
+        (screen, double, counts): fresh()
+        forms: Array("\u{1100}\u{1161}", "\u{1112}\u{1161}\u{11AB}", "\u{D558}\u{11AB}")
+        row: 0
+        expected: Array()
+        for(text in forms) {
+            screen.put(row, 0, text + "X")
+            expected = Arrays.concat(expected, Array(Array(text, 0), Array("X", 0)))
+            row = row + 1
+        }
+        Assertions.require(Support.same(presented(screen, double), expected))
+        Assertions.require(Support.same(moves(double), Array(Array(0, 0), Array(0, 2),
+            Array(1, 0), Array(1, 2), Array(2, 0), Array(2, 2))))
+        Assertions.require(Support.same(presented(screen, double), expected))
+    }),
+    Test("modern Hangul clipping and atomic admission", () => {
+        (screen, double, counts): fresh()
+        text: "\u{1100}\u{1161}"
+        screen.put(0, 3, text + "X")
+        Assertions.require(Support.same(presented(screen, double), Array()))
+        screen.put(0, 2, text + "X")
+        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 0))))
+        Assertions.require(Support.same(moves(double), Array(Array(0, 2))))
+        screen.clear()
+        screen.put(0, 1, "A" + text + text + "X")
+        Assertions.require(Support.same(presented(screen, double), Array(Array("A", 0), Array(text, 0))))
+        Assertions.require(Support.same(moves(double), Array(Array(0, 1), Array(0, 2))))
+        screen.clear()
+        screen.put(0, 0, "SAFE", "red")
+        for(column in Array(0, 2, 3)) {
+            error: Assertions.signals(Error, () => screen.put(0, column, text + "\t"))
+            Assertions.require(error.parent() === Error)
+            Assertions.require(Support.same(presented(screen, double),
+                Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+            Assertions.require(Support.same(moves(double),
+                Array(Array(0, 0), Array(0, 1), Array(0, 2), Array(0, 3))))
+        }
+    }),
+    Test("modern Hangul overwrite integrity", () => {
+        (screen, double, counts): fresh()
+        text: "\u{1100}\u{1161}\u{11A8}"
+        for(column in Array(0, 1)) {
+            screen.clear()
+            screen.put(0, 0, text, "cyan")
+            screen.put(0, column, "Z", "yellow")
+            Assertions.require(Support.same(presented(screen, double), Array(Array("Z", 4))))
+            Assertions.require(Support.same(moves(double), Array(Array(0, column))))
+        }
+        screen.clear()
+        screen.put(0, 0, "abcd", "red")
+        screen.put(0, 1, text, "green")
+        Assertions.require(Support.same(presented(screen, double),
+            Array(Array("a", 2), Array(text, 3), Array("d", 2))))
+        Assertions.require(Support.same(moves(double), Array(Array(0, 0), Array(0, 1), Array(0, 3))))
+        screen.clear()
+        screen.put(0, 0, "\u{4E2D}\u{4E2D}", "blue")
+        screen.put(0, 1, text, "magenta")
+        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 6))))
+        Assertions.require(Support.same(moves(double), Array(Array(0, 1))))
+        screen.clear()
+        screen.put(2, 2, "\u{D558}\u{11AB}", "cyan")
+        Assertions.require(Support.same(presented(screen, double), Array(Array("\u{D558}\u{11AB}", 7))))
+        Assertions.require(Support.same(moves(double), Array(Array(2, 2))))
+        screen.put(2, 3, "Q")
+        Assertions.require(Support.same(presented(screen, double), Array(Array("Q", 0))))
+        Assertions.require(Support.same(moves(double), Array(Array(2, 3))))
     })
 ]

@@ -360,6 +360,32 @@ create: (facility) => {
         result
     }
 
+    // Only the bounded modern syllable forms; suffix marks use no exception.
+    isModernHangulSyllable: (values, start, end) => {
+        size: end - start
+        answer: false
+        if((size == 2) || (size == 3)) {
+            first: values[start]
+            second: values[start + 1]
+            if((first >= 4352) && (first <= 4370)) {
+                if((second >= 4449) && (second <= 4469)) {
+                    if(size == 2) {
+                        answer = true
+                    } else {
+                        third: values[start + 2]
+                        answer = (third >= 4520) && (third <= 4546)
+                    }
+                }
+            } else {
+                if((size == 2) && (first >= 44032) && (first <= 55203) &&
+                        (((first - 44032) % 28) == 0)) {
+                    answer = (second >= 4520) && (second <= 4546)
+                }
+            }
+        }
+        answer
+    }
+
     // The exact cell width of one segmented cluster, or null when the cluster
     // cannot be safely represented by one wide-character terminal cell.
     // width(scalar) is the backend column width under the rendering locale.
@@ -378,15 +404,16 @@ create: (facility) => {
         }
         // An emoji sequence (modifier, variation or ZWJ) is not one cell occupant.
         if(record.pictographic && (size > 1)) { admissible = false }
+        modernHangul: isModernHangulSyllable(values, start, end)
         index: start + 1
-        while(admissible && (index < end)) {
+        while(!modernHangul && admissible && (index < end)) {
             mark: properties(values[index])
             if((mark.gcb != EXTEND) || !mark.mark || mark.variation) { admissible = false }
             index = index + 1
         }
         if(admissible) {
             native: width(base)
-            if(record.eastAsian == EAW_WIDE) {
+            if(modernHangul || (record.eastAsian == EAW_WIDE)) {
                 if(native == 2) { answer = 2 }
             } else {
                 if(record.eastAsian == EAW_AMBIGUOUS) {
