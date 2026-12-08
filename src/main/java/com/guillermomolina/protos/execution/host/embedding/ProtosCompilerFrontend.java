@@ -72,9 +72,10 @@ import java.util.function.Supplier;
  * {@code Frontend} source of the Standard Library source tooling is loaded through the ordinary
  * module runtime with a confined resolver. Every bootstrap source runs the prepared code the
  * build produced for it, admitted from the private artifact packaged with the product; nothing of
- * the bootstrap is recognized or lowered. From then on every source of the owner is recognized by
- * that Protos frontend and projected to inert typed host data while the private Context is
- * entered; no guest value ever leaves it.
+ * the bootstrap is recognized or lowered. Exact admitted standard-library imports may also
+ * restore their prepared executable code for the requesting Context's Source. Other sources
+ * are recognized by the Protos frontend and projected to inert typed host data while the
+ * private Context is entered; no guest value ever leaves it.
  *
  * <p>The private Context hosts no Process, RootActor, Task or carrier and never owns a frontend
  * of its own: it is bound to this owner before it compiles any source. Coordination is
@@ -457,6 +458,61 @@ final class ProtosCompilerFrontend {
                 compilerContext,
                 admitted.prepared(
                         identity, source, compilerContext.languageForRuntime()));
+    }
+
+    /**
+     * Selects prepared code for an already resolved physical standard-library
+     * source. The selected origin, exact characters and destination Source
+     * remain authoritative; only executable construction is reused.
+     */
+    @TruffleBoundary
+    RootCallTarget preparedForStandardModule(
+            ProtosLanguageContext context, ProtosModuleKey key, Source source) {
+        Path path = sourcePath(source);
+        if (path == null || !ProtosStandardLibraryModuleResolver.owns(key)) {
+            return null;
+        }
+        if (state != State.READY) {
+            withCompilerEntered(() -> null);
+        }
+        if (state != State.READY) {
+            throw new IllegalStateException(
+                    "Protos compiler frontend is " + state
+                            + (failure == null ? "" : ": " + failure));
+        }
+
+        PreparedAdmission admitted = admission;
+        String relative = key.canonicalId().substring("std:".length());
+        if (key.isModule()) {
+            relative += "/" + ProtosStandardLibraryModuleResolver.MODULE_INITIALIZER;
+        }
+        String identity = IDENTITY_PREFIX
+                + ProtosCoreResource.LIBRARY_DIRECTORY + "/" + relative;
+
+        if (relative.startsWith("core/")
+                || !admitted.contains(identity)
+                || !path.endsWith(Path.of(relative))) {
+            return null;
+        }
+
+        String characters = admitHostSource(source.getCharacters());
+        byte[] bytes = characters.getBytes(StandardCharsets.UTF_8);
+        boolean matches = admitted.sourceDigest(identity).equals(sha256(bytes));
+
+        if (path.equals(admitted.pathOf(identity))) {
+            if (!matches
+                    || !identity.equals(admitted.trustedIdentity(path))
+                    || !Arrays.equals(admitted.exactBytes(identity), bytes)) {
+                throw new IllegalStateException(
+                        "packaged library source differs from its prepared code " + identity);
+            }
+        } else if (!matches) {
+            return null;
+        }
+
+        return entryTarget(
+                context,
+                admitted.prepared(identity, source, context.languageForRuntime()));
     }
 
     /**

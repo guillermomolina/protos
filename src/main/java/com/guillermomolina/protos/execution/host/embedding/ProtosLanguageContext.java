@@ -496,6 +496,26 @@ final class ProtosLanguageContext {
     }
 
     /**
+     * Compiles the source supplied by the ordinary module resolver. Only a
+     * resolved physical standard-library source can select the prepared
+     * executable admission; the private compiler keeps its own admission path.
+     */
+    @TruffleBoundary
+    CallTarget compileAdmittedSource(ProtosModuleSource moduleSource) {
+        Source source = materializeModuleSource(moduleSource);
+        if (!isCompilerContextForRuntime()
+                && moduleSource.physicalPath().isPresent()
+                && ProtosStandardLibraryModuleResolver.owns(moduleSource.key())) {
+            RootCallTarget prepared = compilerFrontendForRuntime()
+                    .preparedForStandardModule(this, moduleSource.key(), source);
+            if (prepared != null) {
+                return prepared;
+            }
+        }
+        return compileAdmittedSource(source);
+    }
+
+    /**
      * The single internal compilation entry of an already admitted Protos {@link Source}: Core
      * loading, initial modules, synchronous imports, structured module initialization and host
      * driver sources all reach it after source admission and host-specific readability checks.

@@ -20,6 +20,7 @@ package com.guillermomolina.protos.execution;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosActorModuleState;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
@@ -42,8 +43,17 @@ final class ProtosSourceAnalysisModuleTest {
     }
 
     private static ProtosObjectValue load(ProtosActivation actor, String name) {
-        return assertInstanceOf(ProtosObjectValue.class,
+        ProtosObjectValue module = assertInstanceOf(ProtosObjectValue.class,
                 ProtosTestExecutionSupport.evaluate("import(\"std:source/" + name + "\")", actor));
+        if (name.equals("lexer") || name.equals("parser")) {
+            String operation = name.equals("lexer") ? "lex" : "parse";
+            ProtosClosureValue closure = assertInstanceOf(ProtosClosureValue.class,
+                    module.readLocalSlot(operation).orElseThrow());
+            ProtosClosureExecutionPlan plan = closure.preparedExecutionPlanOrNullForRuntime();
+            assertNotNull(plan.preparedMemberOrNull());
+            assertNull(plan.definitionForRuntime());
+        }
+        return module;
     }
 
     private static void absent(ProtosActivation actor) {

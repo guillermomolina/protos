@@ -176,8 +176,7 @@ public final class ProtosCanonicalInitialModuleExecution {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     return ProtosRootTaskExecution.execute(
-                            languageContext.compileAdmittedSource(
-                                    languageContext.materializeModuleSource(source)),
+                            languageContext.compileAdmittedSource(source),
                             activation);
                 });
     }

@@ -249,8 +249,7 @@ public final class ProtosModuleRuntime {
          * activation, module and Actor-local state.
          */
         return (RootCallTarget)
-                languageContext.compileAdmittedSource(
-                        languageContext.materializeModuleSource(source));
+                languageContext.compileAdmittedSource(source);
     }
 
     private PreparedModuleInitialization prepareBytecodeCanonicalModule(
@@ -582,8 +581,7 @@ public final class ProtosModuleRuntime {
              */
             ProtosLanguageContext entered = ProtosLanguageContext.currentIfEnteredForRuntime();
             if (entered != null && entered.isCompilerContextForRuntime()) {
-                return entered.compileAdmittedSource(
-                                entered.materializeModuleSource(source))
+                return entered.compileAdmittedSource(source)
                         .call(activation);
             }
         }
@@ -598,8 +596,7 @@ public final class ProtosModuleRuntime {
                             ProtosLanguageContext languageContext =
                                     ProtosLanguageContext.current();
                             return languageContext
-                                    .compileAdmittedSource(
-                                            languageContext.materializeModuleSource(source))
+                                    .compileAdmittedSource(source)
                                     .call(activation);
                         });
             }
@@ -608,8 +605,7 @@ public final class ProtosModuleRuntime {
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
                     return languageContext
-                            .compileAdmittedSource(
-                                    languageContext.materializeModuleSource(source))
+                            .compileAdmittedSource(source)
                             .call(activation);
                 });
     }

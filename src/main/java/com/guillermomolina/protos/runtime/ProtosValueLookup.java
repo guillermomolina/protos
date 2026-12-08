@@ -212,7 +212,6 @@ public final class ProtosValueLookup {
          * and still describe its object. A FROZEN Shape is final, so a chain
          * proven here keeps its selection for good. Specialization-time only.
          */
-        @ExplodeLoop
         public boolean allOwnersFrozen() {
             requireOwners();
             for (int index = 0; index < chain.length; index++) {

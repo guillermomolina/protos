@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.source.Source;
 import java.io.IOException;
 import java.io.InputStream;
@@ -391,6 +392,160 @@ final class ProtosPreparedBootstrapTest {
             assertTrue(failure.isSyntaxError());
             assertFalse(failure.isInternalError());
             assertTrue(owner.isReady(), owner.failure());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static RootCallTarget preparedTarget(
+            ProtosFrontendTestOwner owner, Path path, boolean internal) {
+        return owner.inOwner(() -> {
+            try {
+                Field field = ProtosLanguage.class.getDeclaredField("preparedCodeGroups");
+                field.setAccessible(true);
+                Map<ProtosPreparedCode, ProtosPreparedCode.LocalGroups> groups =
+                        (Map<ProtosPreparedCode, ProtosPreparedCode.LocalGroups>)
+                                field.get(owner.owner().languageForRuntime());
+                for (var entry : groups.entrySet()) {
+                    Source source = entry.getKey().source();
+                    if (path.toAbsolutePath().normalize().toUri().equals(source.getURI())
+                            && source.isInternal() == internal) {
+                        var root = entry.getValue().entryRoot();
+                        root.getRootNodes().ensureSourceInformation();
+                        assertEquals(source, root.getSourceSection().getSource());
+                        return root.getCallTarget();
+                    }
+                }
+                return null;
+            } catch (ReflectiveOperationException unavailable) {
+                throw new IllegalStateException(unavailable);
+            }
+        });
+    }
+
+    @Test
+    void publicLibraryImportsRestorePreparedCodeWithIndependentState() {
+        try (Engine engine = Engine.create();
+                ProtosFrontendTestOwner first = ProtosFrontendTestOwner.open(engine);
+                ProtosFrontendTestOwner second = ProtosFrontendTestOwner.open(engine)) {
+
+            assertEquals(2L, first.context().eval(source(
+                    "Lexer: import(\"std:source/lexer\")\n"
+                            + "Lexer.preparedProbe: 41\n"
+                            + "Lexer.lex(\"a\").pieces.size()",
+                    "first-public-import.protos")).asLong());
+
+            assertFalse(second.context().eval(source(
+                    "import(\"std:source/lexer\").hasSlot(\"preparedProbe\")",
+                    "second-public-import.protos")).asBoolean());
+
+            assertEquals(2L, second.context().eval(source(
+                    "import(\"std:source/lexer\").lex(\"a\").pieces.size()",
+                    "second-public-lex.protos")).asLong());
+
+            first.withCompilerEntered(() -> {
+                assertFalse(first.moduleEntered(ProtosCompilerFrontend.LEXER)
+                        .hasLocalSlot("preparedProbe"));
+                return null;
+            });
+
+            Path path = first.trustedRoot().resolve("lib/source/lexer/module.protos");
+
+            RootCallTarget publicFirst = preparedTarget(first, path, false);
+            RootCallTarget publicSecond = preparedTarget(second, path, false);
+            RootCallTarget privateTarget = preparedTarget(first, path, true);
+
+            assertNotNull(publicFirst);
+            assertNotNull(publicSecond);
+            assertNotNull(privateTarget);
+            assertSame(publicFirst, publicSecond);
+            assertNotSame(publicFirst, privateTarget);
+        }
+    }
+
+    @Test
+    void identicalSelectedLibraryUsesPreparedCodeButChangedLibraryDoesNot()
+            throws IOException {
+        Path core = copiedCore();
+        Path module = core.getParent().resolve("text/base64url/module.protos");
+        Files.createDirectories(module.getParent());
+
+        String characters;
+        try (ProtosFrontendTestOwner probe = ProtosFrontendTestOwner.open()) {
+            characters = probe.trustedText("protos/lib/text/base64url/module.protos");
+        }
+        Files.writeString(module, characters, StandardCharsets.UTF_8);
+
+        Map<String, String> options = Map.of("protos.CoreRoot", core.toString());
+
+        try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open(options)) {
+            assertTrue(owner.context().eval(source(
+                    "import(\"std:text/base64url\").hasSlot(\"encode\")",
+                    "identical-library.protos")).asBoolean());
+            assertNotNull(preparedTarget(owner, module, false));
+        }
+
+        Files.writeString(module,
+                characters + "\nthis.preparedAdmissionMarker: 41\n",
+                StandardCharsets.UTF_8);
+
+        try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open(options)) {
+            assertEquals(41L, owner.context().eval(source(
+                    "import(\"std:text/base64url\").preparedAdmissionMarker",
+                    "changed-library.protos")).asLong());
+            assertNull(preparedTarget(owner, module, false));
+        }
+    }
+
+    @Test
+    void publicPreparedImportRejectsDamagedPayloadEvenAfterAdmission()
+            throws Exception {
+        try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open()) {
+            assertEquals(1L, owner.context().eval(
+                    source("1", "prepared-admission-owner.protos")).asLong());
+            assertTrue(owner.isReady(), owner.failure());
+            Path root = owner.trustedRoot();
+            String identity = "protos/lib/text/base64url/module.protos";
+
+            var resolver = new ProtosStandardLibraryModuleResolver(root.resolve("lib"));
+            var module = resolver.loadSource(
+                    ProtosStandardLibraryModuleResolver.moduleKey("text/base64url"));
+
+            owner.inOwner(() -> owner.owner().compileAdmittedSource(module));
+
+            Map<String, byte[]> artifact = packagedArtifact();
+            String payload = index(artifact).lines()
+                    .filter(line -> line.startsWith("source ")
+                            && line.split(" ")[2].equals(identity))
+                    .findFirst().orElseThrow().split(" ")[4];
+
+            Field field = ProtosCompilerFrontend.class.getDeclaredField("admission");
+            field.setAccessible(true);
+
+            Map<String, byte[]> corrupt = new HashMap<>(artifact);
+            byte[] bytes = corrupt.get(payload).clone();
+            bytes[bytes.length - 1] ^= 1;
+            corrupt.put(payload, bytes);
+
+            Map<String, byte[]> missing = new HashMap<>(artifact);
+            missing.remove(payload);
+
+            for (Map<String, byte[]> invalid : List.of(corrupt, missing)) {
+                field.set(owner.frontend(),
+                        ProtosCompilerFrontend.PreparedAdmission.admit(
+                                root, resources(invalid)));
+
+                IllegalStateException failure = assertThrows(
+                        IllegalStateException.class,
+                        () -> owner.inOwner(
+                                () -> owner.owner().compileAdmittedSource(module)));
+
+                String expected = invalid == corrupt
+                        ? "prepared bootstrap payload differs from its digest"
+                        : "missing prepared bootstrap payload";
+
+                assertTrue(failure.getMessage().contains(expected),
+                        failure::getMessage);
+            }
         }
     }
 

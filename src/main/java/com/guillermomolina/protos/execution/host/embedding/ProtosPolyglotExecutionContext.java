@@ -222,8 +222,7 @@ public final class ProtosPolyglotExecutionContext implements AutoCloseable {
         return callEntered(
                 () -> {
                     ProtosLanguageContext languageContext = ProtosLanguageContext.current();
-                    Source source = languageContext.materializeModuleSource(moduleSource);
-                    CallTarget target = languageContext.compileAdmittedSource(source);
+                    CallTarget target = languageContext.compileAdmittedSource(moduleSource);
                     return ProtosRootTaskExecution.execute(target, activation);
                 });
     }
