@@ -62,8 +62,10 @@ objects it answers are ordinary frozen data that can.
 
 Rows and columns are zero-based. `screen.size()` answers a fresh frozen
 object `{ rows, columns }` describing the Screen's current logical geometry;
-both are always positive. The geometry is the terminal's physical size: the
-`LINES` and `COLUMNS` environment variables are ignored.
+both are always positive. The initial geometry comes from the terminal's
+physical size; later it changes when `nextEvent()` answers a resize event.
+Calling `size()` does not query the terminal. The `LINES` and `COLUMNS`
+environment variables are ignored.
 
 ## Drawing is pending until `present()`
 
@@ -129,12 +131,15 @@ does not suspend.
 A resize event updates `size()` and discards the pending image. Recompose
 everything for the new geometry and call `present()` again.
 
-Resize events depend on the backend receiving the operating system's
-window-size signal (`SIGWINCH`). When Protos is embedded in a host that
-installs its own handler for that signal, the handler is left in place and
-resize events may not be delivered; resizing is not guaranteed in every
-embedding configuration. The `protos` launchers themselves install no such
-handler.
+`nextEvent()` observes physical terminal geometry, including during bounded
+input waits and zero-timeout polls. Detection works independently of
+`SIGWINCH` delivery, including when an embedding host owns its signal
+handling; existing host handlers are left in place. Native notifications can
+trigger observation, but unchanged geometry produces no duplicate event and
+preserves the pending image. Consecutive changes may coalesce to the latest
+observation. Observation uses the same input timeout budget and requires no
+additional native library grants. Reconciliation never presents pending
+content; drawing remains separate from explicit `present()`.
 
 ## Closing
 

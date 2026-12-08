@@ -33,9 +33,9 @@ require: (condition) => {
 
 Marker: Error {}
 
-acquisitionOrder: Array("input", "output", "locale", "clock", "poll", "screen", "window", "pad")
-closeOrder: Array("pad", "window", "screen", "output", "input", "poll", "clock", "locale")
-auxiliary: Array("poll", "clock", "locale")
+acquisitionOrder: Array("input", "output", "locale", "clock", "poll", "winsize", "screen", "window", "pad")
+closeOrder: Array("pad", "window", "screen", "output", "input", "winsize", "poll", "clock", "locale")
+auxiliary: Array("winsize", "poll", "clock", "locale")
 afterScreen: Arrays.concat(Array("screen", "output", "input"), auxiliary)
 afterPad: Arrays.concat(Array("pad", "window"), afterScreen)
 
@@ -110,6 +110,17 @@ tests: [
         clean((state) => { state.statuses["scrollok"] = -1 }, "unsupported", afterPad, true)
         clean((state) => { state.rows = 0 }, "unsupported", afterPad, true)
         clean((state) => { state.columns = 0 }, "unsupported", afterPad, true)
+        clean((state) => { state.nulls["winsize"] = true }, "unsupported",
+            Array("output", "input", "poll", "clock", "locale"), false)
+        clean((state) => { state.statuses["physicalSize"] = -1 }, "unsupported", afterPad, true)
+        clean((state) => {
+            state.windowRows = 1
+            state.statuses["resizeTerminal"] = -1
+        }, "unsupported", afterPad, true)
+        clean((state) => {
+            state.windowColumns = 1
+            state.resizeApplies = false
+        }, "unsupported", afterPad, true)
     }),
     Test("color initialization failures are unsupported, never monochrome", () => {
         clean((state) => { state.statuses["startColor"] = -1 }, "unsupported", afterPad, true)
@@ -232,7 +243,7 @@ tests: [
         require(observed.error.kind == "restore")
         // The possibly installed locale is never freed; the terminal is released.
         require(Support.same(Support.released(double),
-            Array("pad", "window", "screen", "output", "input", "poll", "clock")))
+            Array("pad", "window", "screen", "output", "input", "winsize", "poll", "clock")))
         require(counts.released == 1)
         other: Support.abi()
         (failing, otherIgnored, otherCounts): Support.open(other)
@@ -250,6 +261,58 @@ tests: [
         require(observed.error.parent() === IOLifecycleError)
         require(Support.released(double).size() == 0)
         require(screen.size().rows == 3)
+    }),
+    Test("Winsize cleanup preserves primary failures and repeated close identity", () => {
+        primary: Marker()
+        secondary: Marker()
+        double: Support.abi()
+        double.state.signals["physicalSize"] = primary
+        double.state.signals["release winsize"] = secondary
+        owner: Support.ownership()
+        error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
+            Support.TestScreenError, Unicode.create(Support.facility), owner))
+        require(error === primary)
+        require(owner.counts.stranded == 0)
+        require(Support.same(Support.released(double), closeOrder))
+        once(double)
+        allocation: Support.abi()
+        allocation.state.signals["newWinsize"] = primary
+        allocationOwner: Support.ownership()
+        require(Assertions.signals(Error, () => Resources.open(allocation, Support.terminal(true),
+            Support.TestScreenError, Unicode.create(Support.facility), allocationOwner)) === primary)
+        require(Support.same(Support.released(allocation),
+            Array("output", "input", "poll", "clock", "locale")))
+        require(allocationOwner.counts.stranded == 0)
+        for(signalled in Array(false, true)) {
+            (screen, closing, counts): Support.open(Support.abi())
+            if(signalled) {
+                closing.state.signals["release winsize"] = secondary
+            } else {
+                closing.state.releaseStatuses["winsize"] = -1
+            }
+            first: screen.close()
+            second: screen.close()
+            require((first.state == "failed") && (second.state == "failed"))
+            require((first !== second) && (first.error === second.error))
+            if(signalled) { require(first.error === secondary) }
+            require((counts.released == 1) && (counts.stranded == 0))
+            require(Support.same(Support.released(closing), closeOrder))
+            once(closing)
+        }
+    }),
+    Test("initial geometry reconciles before publishing a Screen", () => {
+        double: Support.abi()
+        double.state.windowRows = 1
+        double.state.windowColumns = 2
+        (screen, ignored, counts): Support.open(double)
+        require((screen.size().rows == 3) && (screen.size().columns == 4))
+        require(Support.same(Support.entries(double, "resizeTerminal"),
+            Array(Array("resizeTerminal", 3, 4))))
+        require(Support.entries(double, "physicalSize").size() == 1)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(screen.nextEvent(0) === null)
+        require(screen.close().state == "resolved")
+        once(double)
     }),
     Test("a presentation failure stops drawing and keeps cleanup", () => {
         for(stage in Array("refresh", "cell", "erase", "move")) {

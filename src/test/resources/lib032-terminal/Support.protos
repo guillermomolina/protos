@@ -138,6 +138,14 @@ abi: () => {
         log: Array()
         rows: 3
         columns: 4
+        // rows/columns describe the physical device; native window geometry
+        // is independently initialized at acquisition and reconciled later.
+        windowRows: null
+        windowColumns: null
+        physicalSizes: Array()
+        physicalIndex: 0
+        pollSizes: Array()
+        resizeApplies: true
         colors: true
         terminal: true
         nulls: Map()
@@ -235,7 +243,11 @@ abi: () => {
             record("endwin")
             status("endwin")
         }
-        newWindow: () => handle("window")
+        newWindow: () => {
+            if(state.windowRows === null) { state.windowRows = state.rows }
+            if(state.windowColumns === null) { state.windowColumns = state.columns }
+            handle("window")
+        }
         newPad: () => handle("pad")
         keypad: (target, enabled) => {
             record("keypad", target.name, enabled)
@@ -245,8 +257,33 @@ abi: () => {
             record("scrollok", target.name, enabled)
             status("scrollok")
         }
-        maxRows: (target) => state.rows
-        maxColumns: (target) => state.columns
+        maxRows: (target) => state.windowRows
+        maxColumns: (target) => state.windowColumns
+        newWinsize: () => {
+            status("newWinsize")
+            handle("winsize")
+        }
+        physicalSize: (stream, region) => {
+            record("physicalSize", stream.name, region.name)
+            answer: null
+            if(status("physicalSize") == 0) {
+                answer = Array(state.rows, state.columns)
+                if(state.physicalIndex < state.physicalSizes.size()) {
+                    answer = state.physicalSizes[state.physicalIndex]
+                    state.physicalIndex = state.physicalIndex + 1
+                }
+            }
+            answer
+        }
+        resizeTerminal: (rows, columns) => {
+            record("resizeTerminal", rows, columns)
+            answer: status("resizeTerminal")
+            if((answer == 0) && state.resizeApplies) {
+                state.windowRows = rows
+                state.windowColumns = columns
+            }
+            answer
+        }
         move: (target, row, column) => {
             record("move", row, column)
             status("move")
@@ -302,13 +339,20 @@ abi: () => {
         newPoll: (stream) => handle("poll")
         waitReadable: (region, milliseconds) => {
             record("poll", milliseconds)
+            if(state.pollIndex < state.pollSizes.size()) {
+                size: state.pollSizes[state.pollIndex]
+                if(size !== null) {
+                    state.rows = size[0]
+                    state.columns = size[1]
+                }
+            }
             answer: Array(0, 0)
             if(state.pollIndex < state.polls.size()) {
                 answer = state.polls[state.pollIndex]
-                state.pollIndex = state.pollIndex + 1
             } else {
                 state.now = state.now + milliseconds
             }
+            state.pollIndex = state.pollIndex + 1
             answer
         }
         release: (target) => {
