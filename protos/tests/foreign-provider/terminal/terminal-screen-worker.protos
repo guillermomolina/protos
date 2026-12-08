@@ -28,9 +28,9 @@ worker: () => {
         acquisitionRefused: () => {
             Screen: import("std:terminal/screen")
             refusals: 0
-            for(attempt in Array(1, 2)) {
+            for(mode in Array("none", "buttons")) {
                 refused: null
-                Error.handle(() => Screen.openControlling(), (error) => {
+                Error.handle(() => Screen.openControlling(mouse: mode), (error) => {
                     refused = error
                     error
                 })

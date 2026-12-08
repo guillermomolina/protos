@@ -114,7 +114,7 @@ localeKind: (operation) => {
 }
 
 /// Acquires the controlling terminal transactionally and answers a Screen.
-open: (abi, terminal, ScreenError, unicode, ownership) => {
+open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
     failure: (operation, kind) => ScreenError {
         operation: operation
         kind: kind
@@ -143,6 +143,40 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
     closeError: null
     broken: false
     screen: null
+    mouseParser: null
+    previousMask: 0
+    maskAttempted: false
+    previousDefinition: 0
+    definitionAttempted: false
+    mouseUncertain: false
+
+    acquireMouse: () => {
+        unsupported: () => failure("openControlling", "unsupported").signal()
+        if(!mouse.supportsSgr()) { unsupported() }
+        if(mouse.hasKey(mouse.PRIVATE_MOUSE_PREFIX)) { unsupported() }
+        initial: mouse.definition(mouse.SGR_PREFIX)
+        if((initial != 0) && (initial != mouse.KEY_MOUSE)) { unsupported() }
+        // A fresh SCREEN starts inactive. A throwing mutator still owes cleanup.
+        maskAttempted = true
+        masks: mouse.setMask(mouse.REQUESTED_MOUSE_MASK)
+        previousMask = masks[1]
+        if(previousMask != 0) {
+            mouseUncertain = true
+            unsupported()
+        }
+        if(masks[0] != mouse.REQUESTED_MOUSE_MASK) { unsupported() }
+        original: mouse.definition(mouse.SGR_PREFIX)
+        if(original != mouse.KEY_MOUSE) { unsupported() }
+        if(mouse.definition(mouse.X10_PREFIX) == mouse.KEY_MOUSE) { unsupported() }
+        previousDefinition = original
+        definitionAttempted = true
+        if(mouse.define(mouse.SGR_PREFIX, mouse.PRIVATE_MOUSE_PREFIX) != abi.OK) { unsupported() }
+        if(mouse.definition(mouse.SGR_PREFIX) != mouse.PRIVATE_MOUSE_PREFIX) { unsupported() }
+        if(mouse.hasKey(mouse.KEY_MOUSE)) { unsupported() }
+        Mouse: import("./Mouse.protos")
+        mouseParser = Mouse.create()
+        null
+    }
 
     // Runs body with this Screen's UTF-8 character-type locale installed and
     // reinstalls the previous locale afterwards, all within one synchronous,
@@ -274,6 +308,43 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                 })
             }
         }
+        if(mouseParser !== null) { mouseParser.reset() }
+        if(maskAttempted || definitionAttempted) {
+            Error.handle(() => withLocale(operation, () => {
+                // Restore the key first so mousemask can retire its normal route.
+                if(definitionAttempted) {
+                    definitionAttempted = false
+                    Error.handle(() => {
+                        if(mouse.define(mouse.SGR_PREFIX, previousDefinition) != abi.OK) {
+                            failure(operation, "restore").signal()
+                        }
+                        if(mouse.definition(mouse.SGR_PREFIX) != previousDefinition) {
+                            failure(operation, "restore").signal()
+                        }
+                    }, (error) => {
+                        mouseUncertain = true
+                        record(error)
+                    })
+                }
+                if(maskAttempted) {
+                    maskAttempted = false
+                    Error.handle(() => {
+                        masks: mouse.setMask(previousMask)
+                        if(masks[0] != previousMask) { failure(operation, "restore").signal() }
+                    }, (error) => {
+                        mouseUncertain = true
+                        record(error)
+                    })
+                }
+            }), (error) => {
+                // A failed locale installation can prevent restoration. A
+                // locale failure after both known outcomes remains auxiliary,
+                // just as it does around endwin below.
+                if(maskAttempted || definitionAttempted) { mouseUncertain = true }
+                record(error)
+            })
+        }
+        if(mouseUncertain) { certain = false }
         retiredPad: pad
         pad = null
         retire(retiredPad, true)
@@ -357,6 +428,7 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
             if(abi.scrollok(window, false) != abi.OK) {
                 failure("openControlling", "unsupported").signal()
             }
+            if(mouse !== null) { acquireMouse() }
             // 7. Color pairs.
             pairs = setupColors()
             escapeDelay = abi.getEscdelay()
@@ -477,15 +549,34 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                         answer: abi.getWideChar(pad)
                         status: answer[0]
                         if(status == abi.OK) {
-                            event = characterEvent(answer[1])
+                            scalar: answer[1]
+                            consumed: false
+                            if(mouseParser !== null) {
+                                if(mouseParser.active()) {
+                                    if((scalar >= 32) && (scalar <= 126)) {
+                                        consumed = true
+                                        event = mouseParser.accept(scalar, image.rows, image.columns)
+                                    } else {
+                                        mouseParser.reset()
+                                    }
+                                }
+                            }
+                            if(!consumed) { event = characterEvent(scalar) }
                         } else {
                             if(status == abi.KEY_CODE_YES) {
                                 if(answer[1] != abi.KEY_RESIZE) {
-                                    event = nativeKeyEvent(abi, answer[1])
+                                    prefix: false
+                                    if(mouse !== null) { prefix = answer[1] == mouse.PRIVATE_MOUSE_PREFIX }
+                                    if(prefix) {
+                                        mouseParser.begin()
+                                    } else {
+                                        event = nativeKeyEvent(abi, answer[1])
+                                        if((event !== null) && (mouseParser !== null)) { mouseParser.reset() }
+                                    }
                                 }
                             }
                         }
-                        // Buffered recognized text/keys win over a subsequent
+                        // Buffered recognized input wins over a subsequent
                         // observation failure. Every other read, including a
                         // KEY_RESIZE or skipped input, observes exactly once.
                         if(event === null) { event = resize() }

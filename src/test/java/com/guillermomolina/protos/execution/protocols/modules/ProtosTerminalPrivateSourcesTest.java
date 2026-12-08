@@ -47,6 +47,7 @@ final class ProtosTerminalPrivateSourcesTest {
                 "UnicodeCellsTest.protos",
                 "LifecycleFailureTest.protos",
                 "EventMappingTest.protos",
+                "MouseEventsTest.protos",
                 "Support.protos")) {
             String alias = "terminal-test:" + filename;
             sources.put(
@@ -57,7 +58,7 @@ final class ProtosTerminalPrivateSourcesTest {
         }
 
         for (String filename : List.of(
-                "Unicode.protos", "Cells.protos", "Resources.protos")) {
+                "Unicode.protos", "Cells.protos", "Resources.protos", "Mouse.protos")) {
             sources.put(
                     "terminal-test:" + filename,
                     new ProtosExactModuleOverlayResolver.ExactModule(
@@ -126,6 +127,11 @@ final class ProtosTerminalPrivateSourcesTest {
     @Test
     void lifecycleFailure() throws Exception {
         verify("LifecycleFailureTest.protos", 17L);
+    }
+
+    @Test
+    void mouseEvents() throws Exception {
+        verify("MouseEventsTest.protos", 41L);
     }
 
     @Test

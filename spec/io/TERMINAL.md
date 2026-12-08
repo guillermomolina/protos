@@ -28,7 +28,7 @@ Screen: import("std:terminal/screen")
 The MODULE exports exactly:
 
 ```protos
-Screen.openControlling()
+Screen.openControlling(mouse: "none")
 Screen.ScreenError
 ```
 
@@ -59,7 +59,7 @@ Actor.
 
 ### 2.2 Explicit controlling-terminal acquisition
 
-`openControlling()` explicitly acquires the operating-system controlling
+`openControlling(mouse: "none")` explicitly acquires the operating-system controlling
 terminal of the native operating-system process. Neither the Protos Process
 standard input nor its standard output establishes controlling-terminal
 availability, and neither is used as a substitute for it. There is no ANSI,
@@ -69,6 +69,15 @@ When no controlling terminal is available, acquisition signals `ScreenError`
 with kind `"noTerminal"`. When the terminal or its environment cannot be
 driven by the supported backend, acquisition signals `ScreenError` with kind
 `"unsupported"`.
+
+The optional named argument `mouse` admits exactly the Strings `"none"`
+(the default) and `"buttons"`. Every other value signals an ordinary Error
+before native resources are acquired. `"none"` preserves existing input
+behavior and does not activate mouse reporting. `"buttons"` explicitly requests
+elementary mouse reporting for the acquired Screen's lifetime. If the backend
+cannot support that request, acquisition signals `ScreenError` with operation
+`"openControlling"` and kind `"unsupported"`; it never silently downgrades.
+Reporting is restored during close or failed-acquisition cleanup (§9).
 
 ### 2.3 Host authority
 
@@ -334,7 +343,8 @@ occupies the current Actor execution segment; it introduces no implicit
 suspension or reentry and answers no Future.
 
 `nextEvent` answers `null` on timeout or when no recognized event is
-available. Otherwise it answers exactly one fresh frozen ordinary event:
+available. Otherwise it answers exactly one fresh frozen ordinary event from
+the following shapes, or a mouse event when enabled (§7.5):
 
 ```protos
 { kind: "text", text: scalarString }
@@ -376,7 +386,59 @@ A recognized resize event updates the logical geometry to the answered
 that geometry. The previous pending image is discarded and is not presented
 implicitly; the application recomposes before presenting.
 
-### 7.5 Input failure
+### 7.5 Mouse
+
+A Screen acquired with `mouse: "buttons"` additionally answers fresh frozen
+ordinary transferable objects with exactly these eight own slots:
+
+```protos
+{
+    kind: "mouse"
+    action: "press"
+    row: 5
+    column: 12
+    button: "left"
+    shift: false
+    alt: false
+    ctrl: false
+}.freeze()
+```
+
+`action` is exactly `"press"`, `"release"`, `"scrollUp"` or `"scrollDown"`.
+`button` is `"left"`, `"middle"` or `"right"` for an identified ordinary button,
+and `null` for scrolling or a release whose identity is unavailable. A release
+does not require an earlier press, and no held-button state or button identity
+is invented. `shift`, `alt` and `ctrl` are the Boolean indicators encoded in
+that specific report. `row` and `column` are exact zero-based Integer Screen
+cell coordinates, validated against logical geometry at event delivery.
+Out-of-bounds reports are discarded, never clipped.
+
+Mouse events follow the same backend recognition ordering as other events
+(§7.3), without changing the pending image, cursor, focus, selection or
+presentation. Resize continues to publish logical geometry only at resize
+delivery (§7.4). There is no click or double-click synthesis, dragging, hover,
+motion, horizontal wheel, pixel reporting, device identity or dynamic capture.
+
+Recognized incomplete reports retain their bounded partial decoding state
+across `nextEvent` calls, including a timeout. They never wait for future
+report bytes beyond the current call's existing budget (§7.1), renew that
+budget, introduce implicit suspension or reentry, or present pending content.
+Consumed report payload is never emitted as ordinary text. Invalid reports
+are discarded through their recognized grammar boundary; a new recognized
+report restarts decoding, and a recognized ordinary key interrupts an incomplete
+report without losing that key. Resize need not discard partial report state.
+Escape or a character outside the report payload domain interrupts decoding
+and retains its existing character mapping. Ordinary characters after a
+permanently incomplete report cannot always be distinguished from its payload;
+there is no speculative replay guarantee. Before complete report-prefix
+recognition, existing backend escape disambiguation is unchanged.
+
+The initial backend supports SGR cell-coordinate reporting on compatible
+terminal and terminal-description configurations. Unsupported explicit capture
+fails as specified in §2.2, including when a terminal supports mouse input
+through a different protocol.
+
+### 7.6 Input failure
 
 A demonstrable input failure, as distinct from timeout, interruption or the
 absence of a recognized event, signals `ScreenError` with kind `"input"`. A
@@ -424,7 +486,9 @@ invocation establishes the irreversible close cutover before it answers. After
 the cutover, `size`, `clear`, `put`, `textWidth`, `present` and `nextEvent` signal
 `IOLifecycleError`.
 
-Close restores the terminal and releases every Screen resource exactly once.
+Close restores the terminal, including mouse reporting and relevant input
+configuration changes made by the Screen, and releases every Screen resource
+exactly once.
 Native destruction is never retried. Every remaining safe cleanup step is
 attempted even when an earlier step failed; the first failure is recorded.
 A restoration or release failure is a `ScreenError` with kind `"restore"`,

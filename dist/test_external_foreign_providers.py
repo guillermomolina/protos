@@ -229,6 +229,7 @@ RESULT_KEYS = (
     "LIB032_SCREEN_DENIED",
     "LIB032_SCREEN_NO_TTY",
     "LIB032_SCREEN_PTY",
+    "LIB032_SCREEN_MOUSE_UNSUPPORTED",
     "LIB034_SCREEN_IGNORED_WINCH",
     "LIB034_SCREEN_HOST_HANDLER",
     *(key for key, _, _ in LIB029_CASES),
@@ -738,7 +739,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
                   "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
     if terminal_screen_pty.system_ncursesw() is None:
-        for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY",
+        for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER"):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
@@ -763,6 +764,10 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(lambda: screen_case("LIB032_SCREEN_PTY",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment())))
+    plan.append(lambda: screen_case("LIB032_SCREEN_MOUSE_UNSUPPORTED",
+                  lambda: terminal_screen_pty.run_unsupported(
+                      launcher, CASES / "terminal/terminal-screen-unsupported.protos",
+                      CASES / "terminal", runner.environment())))
     plan.append(lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal",

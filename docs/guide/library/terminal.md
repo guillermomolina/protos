@@ -193,6 +193,51 @@ waits, not even to tell a lone Escape from an escape sequence) and answers
 Other keys are skipped. The call blocks the current Actor for its duration; it
 does not suspend.
 
+## Elementary mouse input
+
+Request mouse input explicitly for one Screen's lifetime:
+
+```protos
+Screen: import("std:terminal/screen")
+screen: Screen.openControlling(mouse: "buttons")
+(() => {
+    event: screen.nextEvent(1000)
+    if(event !== null) {
+        if(event.kind == "mouse") {
+            print(event.action)
+            print(event.row)
+            print(event.column)
+            print(event.button)
+            print(event.shift)
+            print(event.alt)
+            print(event.ctrl)
+        }
+    }
+}).ensure(() => screen.close().value())
+```
+
+The default `mouse: "none"` leaves existing behavior unchanged. The only other
+admitted value is `"buttons"`; invalid arguments signal an ordinary Error.
+Mouse capture requires compatible terminal and terminfo configuration. The
+initial backend admits SGR cell-coordinate reporting conservatively; requesting
+unsupported capture signals `ScreenError` kind `"unsupported"` instead of
+silently disabling it. Compatibility with every emulator, multiplexer or custom
+terminal description is not promised.
+
+A mouse event has exactly eight slots: `kind`, `action`, `row`, `column`,
+`button`, `shift`, `alt`, `ctrl`. Actions are `press`, `release`, `scrollUp` and
+`scrollDown`. Buttons are `left`, `middle`, `right`, or `null` for scrolling or
+an unidentified release. Coordinates are zero-based Screen cells, checked
+against logical geometry at delivery; out-of-bounds reports are discarded.
+Modifiers describe the individual report. Events are fresh frozen ordinary data
+that can be sent to another Actor.
+
+Partial reports survive a timeout without extending `nextEvent`'s budget or
+introducing another event loop. Their consumed bytes do not become text events.
+Input does not present pending content. Motion, dragging, click synthesis and
+horizontal wheel are outside this feature; widgets may interpret elementary
+events themselves. Closing restores reporting along with terminal modes.
+
 ## Resizing
 
 A resize event updates `size()` and discards the pending image. Recompose

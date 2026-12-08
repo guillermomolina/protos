@@ -42,7 +42,11 @@ unicode: null
 
 /// Acquires the controlling terminal and answers a fresh Screen. Signals
 /// ScreenError "busy" while another Screen of this Process is active.
-this.openControlling: () => {
+/// mouse admits exactly "none" (default) or "buttons" for lifetime-scoped
+/// elementary reporting; unsupported explicit capture never silently downgrades.
+this.openControlling: (mouse: "none") => {
+    String.recognizes(mouse).ifFalse(() => Error().signal())
+    if((mouse != "none") && (mouse != "buttons")) { Error().signal() }
     if(active !== null) {
         busy: ScreenError {
             operation: "openControlling"
@@ -65,7 +69,9 @@ this.openControlling: () => {
             null
         }
     }
-    acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership)
+    mouseAdapter: null
+    if(mouse == "buttons") { mouseAdapter = import("./internal/MouseAbi.protos") }
+    acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership, mouseAdapter)
     active = acquired
     acquired
 }

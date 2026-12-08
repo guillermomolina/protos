@@ -30,9 +30,9 @@ check: (label, condition) => {
     null
 }
 
-noTerminal: (label) => {
+noTerminal: (label, mouse: "none") => {
     result: null
-    Screen.ScreenError.handle(() => Screen.openControlling(), (error) => {
+    Screen.ScreenError.handle(() => Screen.openControlling(mouse: mouse), (error) => {
         result = error
         error
     })
@@ -44,6 +44,6 @@ noTerminal: (label) => {
 noTerminal("absent controlling terminal")
 // Standard streams never substitute for the controlling terminal, and a
 // failed acquisition leaves nothing active.
-noTerminal("absent controlling terminal again")
+noTerminal("absent controlling terminal again", "buttons")
 
 print("TERMINAL-SCREEN-NO-TTY-PASS")

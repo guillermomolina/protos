@@ -41,7 +41,7 @@ caught: (body) => {
 first: caught(() => Screen.openControlling())
 check("denied acquisition signals", first !== null)
 check("denied acquisition is not a ScreenError", first.parent() !== Screen.ScreenError)
-second: caught(() => Screen.openControlling())
+second: caught(() => Screen.openControlling(mouse: "buttons"))
 check("denied acquisition repeats", second !== null)
 check("a denied acquisition never leaves the Screen busy", second.parent() !== Screen.ScreenError)
 

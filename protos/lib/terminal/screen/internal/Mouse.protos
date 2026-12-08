@@ -1,0 +1,121 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Incremental SGR payload decoding. Prefix recognition belongs to the backend.
+//! Each parser owns bounded lexical state, retained across input deadlines.
+
+hasBit: (flags, mask) => (flags.div(mask) % 2) == 1
+
+create: () => {
+    reading: false
+    valid: true
+    field: 0
+    value: 0
+    digits: 0
+    code: 0
+    column: 0
+    reset: () => {
+        reading = false
+        valid = true
+        field = 0
+        value = 0
+        digits = 0
+        code = 0
+        column = 0
+        null
+    }
+    {
+        begin: () => {
+            reset()
+            reading = true
+            null
+        }
+        active: () => reading
+        reset: reset
+        accept: (scalar, rows, columns) => {
+            event: null
+            if(reading) {
+                if((scalar >= 64) && (scalar <= 126)) {
+                    reading = false
+                    if(valid && (field == 2) && (digits > 0) &&
+                            ((scalar == 77) || (scalar == 109)) &&
+                            (column > 0) && (value > 0) &&
+                            (column <= columns) && (value <= rows)) {
+                        shift: hasBit(code, 4)
+                        alt: hasBit(code, 8)
+                        ctrl: hasBit(code, 16)
+                        buttonCode: code
+                        if(shift) { buttonCode = buttonCode - 4 }
+                        if(alt) { buttonCode = buttonCode - 8 }
+                        if(ctrl) { buttonCode = buttonCode - 16 }
+                        action: null
+                        button: null
+                        if((buttonCode >= 0) && (buttonCode <= 2)) {
+                            if(buttonCode == 0) { button = "left" }
+                            if(buttonCode == 1) { button = "middle" }
+                            if(buttonCode == 2) { button = "right" }
+                            action = "press"
+                            if(scalar == 109) { action = "release" }
+                        }
+                        if((buttonCode == 3) && (scalar == 109)) { action = "release" }
+                        if(scalar == 77) {
+                            if(buttonCode == 64) { action = "scrollUp" }
+                            if(buttonCode == 65) { action = "scrollDown" }
+                        }
+                        if(action !== null) {
+                            event = {
+                                kind: "mouse"
+                                action: action
+                                row: value - 1
+                                column: column - 1
+                                button: button
+                                shift: shift
+                                alt: alt
+                                ctrl: ctrl
+                            }.freeze()
+                        }
+                    }
+                } else {
+                    if((scalar < 32) || (scalar > 63)) {
+                        reset()
+                    } else {
+                        if(valid) {
+                            if((scalar >= 48) && (scalar <= 57)) {
+                                digit: scalar - 48
+                                // Check before arithmetic; cap even a run of leading zeros.
+                                if((digits >= 10) || (value > (2147483647 - digit).div(10))) {
+                                    valid = false
+                                } else {
+                                    value = value * 10 + digit
+                                    digits = digits + 1
+                                }
+                            } else {
+                                if((scalar == 59) && (digits > 0) && (field < 2)) {
+                                    if(field == 0) { code = value } else { column = value }
+                                    field = field + 1
+                                    value = 0
+                                    digits = 0
+                                } else {
+                                    valid = false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            event
+        }
+    }
+}
