@@ -31,7 +31,9 @@
         focused     bounded JVM regression (ProtosCompilerFrontendTest, ProtosPrivateFrontendTest)
         exhaustive  exhaustive JVM maintenance acceptance: whole-inventory self-parse and
                     deterministic regeneration, and the fresh-process CoreRoot/Object matrix
-        native      Native acceptance with the implicit Engine
+        native      Native acceptance: every case with the implicit Engine, plus the
+                    public-prepared case, whose explicit shared Engine witnesses prepared
+                    executable reuse of public Standard Library imports
         absence     production artifact absence of the handwritten Java recognizer
       --native-probe reuses an explicitly selected existing Native probe executable instead of
       building it.
@@ -137,7 +139,8 @@ REMOVED_RECOGNIZERS = ("com/guillermomolina/protos/lexer/ProtosLexer",
 BUILD_ONLY_CLASSES = ("com/guillermomolina/protos/execution/bootstrap/generated/GeneratedFrontendSeed",
                       "com/guillermomolina/protos/execution/ProtosBootstrapArtifactGenerator")
 # The acceptance contract a probe executable must answer to `contract` before acceptance.
-PROBE_CONTRACT = "protos-frontend-acceptance-3 production-route execution-gate-1 std-source-layout-1 historical-reference-1"
+PROBE_CONTRACT = ("protos-frontend-acceptance-4 production-route execution-gate-1 std-source-layout-1 "
+                  "historical-reference-1 public-prepared-1")
 
 # Mandatory cancellation witnesses of an actual recognition (active parse or initialization).
 CANCELLATION = ("the recognition reached the selected execution point",
@@ -172,6 +175,50 @@ REQUIRED = {
                                    "the shared root is fully frozen after publication"),
     "absence": ("no handwritten recognizer is loadable",
                 "Core, application source and module imports compile"),
+    "public-prepared": (
+        # Actual prepared executable reuse.
+        "the first owner imports and runs the public Lexer",
+        "the second owner imports and runs the public Lexer",
+        "both public Lexer imports have physical prepared groups",
+        "both owners of the shared Engine reuse one public prepared RootCallTarget",
+        "the private compiler Lexer has its prepared target",
+        "the private compiler target is distinct from the public target",
+        "the public prepared Source has the physical Lexer URI and is not internal",
+        "the private compiler Source remains internal",
+        "every prepared root source section retains its admitted Source",
+        "an owner of an independent Engine imports and runs the public Lexer",
+        "an independent Engine does not reuse the shared Engine's prepared target",
+        # Guest module and error-state isolation.
+        "repeated imports in one actor retain the existing module instance",
+        "a public Lexer mutation in one owner does not reach the other owner",
+        "a public Lexer mutation does not reach the private compiler Lexer",
+        "public Lexer, Parser and Highlight report the importing Lexer error families",
+        "public Parser observes the replaced Lexer operation and its error identity",
+        "public Highlight observes the replaced Lexer operation and its error identity",
+        "the original public Lexer operation is restored",
+        "the restored public Lexer and Parser remain usable",
+        "the private compiler Lexer stays unaffected by public mutations",
+        # Finite prepared inventory.
+        "the public Parser import reuses one shared prepared target",
+        "the public Highlight import executes",
+        "the non-inventory Highlight module initializer has no prepared group",
+        # Selected external CoreRoot.
+        "the identical selected external Base64url import executes",
+        "the identical selected external Base64url source acquires prepared code",
+        "the prepared group's Source identifies the selected external file",
+        "no public prepared group identifies the packaged Base64url file",
+        "the changed external Base64url import exposes its marker",
+        "the changed external Base64url source acquires no prepared group",
+        "the owner remains ready after importing the changed external source",
+        # Missing and corrupt payloads after successful admission.
+        "the admission owner is ready",
+        "the valid public Base64url prepared executable is admitted and cached first",
+        "the Base64url payload is located by its source identity",
+        "a corrupt payload fails with its digest diagnostic after admission",
+        "an absent payload fails with its missing-payload diagnostic after admission",
+        "the original admission is restored",
+        "the intact admission remains usable after restoration",
+        "a public Base64url import succeeds after restoration"),
 }
 ROOT_REQUIRED = {
     "packaged": "packaged Core is accepted",
@@ -188,7 +235,7 @@ ROOT_REQUIRED = {
     "syntax-first": "a syntax failure precedes application bootstrap",
 }
 NATIVE_CASES = (["bootstrap"], ["maintenance", str(ROOT)], ["parity"], ["embedding"],
-                ["isolation"], ["close-idle"], ["cancel-parse"], ["absence"])
+                ["isolation"], ["close-idle"], ["cancel-parse"], ["absence"], ["public-prepared"])
 # Cases that need an unpublished process-wide root: each runs first in its own fresh process.
 FRESH_CASES = (["cancel-init"],)
 
@@ -577,7 +624,7 @@ class Acceptance:
         if incompatible:
             return False, [incompatible]
         passed = self.native_cases(executable)
-        return passed, [] if passed else ["implicit-Engine Native witnesses failed"]
+        return passed, [] if passed else ["Native frontend acceptance witnesses failed"]
 
     def execute(self, selected):
         count = inventory_count()

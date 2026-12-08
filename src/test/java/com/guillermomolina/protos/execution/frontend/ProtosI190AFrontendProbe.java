@@ -26,20 +26,28 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.semantic.Canonicalizer;
+import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.TruffleContext;
 import com.oracle.truffle.api.TruffleSafepoint;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.graalvm.polyglot.Context;
+import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
@@ -62,9 +70,22 @@ import com.oracle.truffle.api.debug.SuspensionFilter;
  * <p>Cases: {@code bootstrap}, {@code self-parse}, {@code parity}, {@code embedding},
  * {@code isolation}, {@code regenerate <repository>}, {@code maintenance <repository>},
  * {@code close-idle}, {@code cancel-parse}, {@code cancel-init} (fresh process),
- * {@code root <scenario>} (fresh process) and {@code absence}. Every Context uses the implicit
- * Polyglot Engine, exactly as an ordinary embedding. The {@code parity} phase uses inert typed
- * canonical expectations captured independently before the Java recognizer was retired.
+ * {@code root <scenario>} (fresh process), {@code absence} and {@code public-prepared}. Every
+ * Context of the other cases uses the implicit Polyglot Engine, exactly as an ordinary
+ * embedding. The {@code parity} phase uses inert typed canonical expectations captured
+ * independently before the Java recognizer was retired.
+ *
+ * <p>{@code public-prepared} witnesses the admission of public Standard Library imports to
+ * prepared code. Its first two owners share one explicit Engine, specifically so that the reuse
+ * of one physical prepared executable across Contexts of one language instance can be observed;
+ * an owner on its own implicit Engine is the independent control. Prepared execution is never
+ * inferred from a correct guest result: the language-owned prepared groups are inspected
+ * reflectively, in test code only, exactly as {@code ProtosPreparedBootstrapTest} does. The case
+ * also covers guest module and error-state isolation with the program of {@code
+ * ProtosSourceAnalysisModuleTest}, a non-inventory control, a selected external CoreRoot
+ * library and the refusal of a damaged payload after a valid admission, through a temporary
+ * test-only replacement of the owner's admission built from in-memory copies of the packaged
+ * resources; packaged files are never changed.
  *
  * <p>Overlap and cancellation witnesses stop an actual recognition at a selected guest root with
  * a Truffle {@link DebuggerSession} armed for one thread; every wait is bounded and every
@@ -112,7 +133,8 @@ public final class ProtosI190AFrontendProbe {
 
     /** The acceptance contract this probe implements; the launcher rejects any other. */
     static final String CONTRACT =
-            "protos-frontend-acceptance-3 production-route execution-gate-1 std-source-layout-1 historical-reference-1";
+            "protos-frontend-acceptance-4 production-route execution-gate-1 std-source-layout-1 historical-reference-1"
+                    + " public-prepared-1";
     /** Bound of every wait inside an overlap or cancellation witness. */
     static final long WAIT_SECONDS = 120;
 
@@ -169,6 +191,7 @@ public final class ProtosI190AFrontendProbe {
             case "cancel-init" -> probe.cancelInit();
             case "root" -> probe.root(arguments[1]);
             case "absence" -> probe.absence();
+            case "public-prepared" -> probe.publicPrepared();
             default -> probe.fail("unknown case " + arguments[0]);
         }
         return List.copyOf(probe.out);
@@ -655,6 +678,366 @@ public final class ProtosI190AFrontendProbe {
                 check(String.valueOf(failed.getMessage()).contains(fragment)
                                 && owner.owner().embeddedProcessOrNull() == null,
                         detail + " and no Process is established");
+            }
+        }
+    }
+
+    // Public prepared Standard Library ----------------------------------------------------------
+
+    static final String LEXER_MODULE = "lib/source/lexer/module.protos";
+    static final String PARSER_MODULE = "lib/source/parser/module.protos";
+    static final String HIGHLIGHT_MODULE = "lib/source/highlight/module.protos";
+    static final String BASE64URL_MODULE = "lib/text/base64url/module.protos";
+    static final String BASE64URL_IDENTITY = "protos/" + BASE64URL_MODULE;
+
+    /**
+     * The guest program of {@code ProtosSourceAnalysisModuleTest} up to and including the
+     * restoration of the original Lexer operation; each use appends one final expression.
+     */
+    static final String LEXER_REPLACEMENT = """
+            Lexer: import("std:source/lexer")
+            Parser: import("std:source/parser")
+            Highlight: import("std:source/highlight")
+            lexical: Lexer.LexicalError.handle(() => { Parser.parse("@"); false },
+                (error) => { true })
+            limited: Lexer.LexerLimitError.handle(() => {
+                Highlight.runs("x", maxPieces: 1); false
+            }, (error) => { true })
+            parserLimited: Lexer.LexerLimitError.handle(() => {
+                Parser.parse("x", maxPieces: 1); false
+            }, (error) => { true })
+            originalLex: Lexer.slotValue("lex")
+            occurrence: Lexer.LexerLimitError { limit: "maxPieces"; maximum: 1 }
+            Lexer.lex = (source, recover: false, maxScalars: 262144, maxPieces: 262145) => {
+                occurrence.signal()
+            }
+            fromParser: Lexer.LexerLimitError.handle(() => { Parser.parse("x") },
+                (error) => { error })
+            fromHighlight: Lexer.LexerLimitError.handle(() => { Highlight.runs("x") },
+                (error) => { error })
+            Lexer.lex = originalLex
+            """;
+
+    /** One physical prepared group of a language: its entry target and admitted Source. */
+    private record Prepared(
+            RootCallTarget target, com.oracle.truffle.api.source.Source source, boolean sectionMatches) {}
+
+    @FunctionalInterface
+    private interface Witness {
+        void run() throws Exception;
+    }
+
+    /** Runs one independent part; an unexpected throwable fails it without hiding later parts. */
+    private void part(String label, Witness witness) {
+        try {
+            witness.run();
+        } catch (Throwable failure) {
+            fail(label + " uncaught " + describe(failure));
+        }
+    }
+
+    private void publicPrepared() {
+        part("shared-engine", this::sharedEnginePreparedReuse);
+        part("selected-core-root", this::selectedCoreRootPrepared);
+        part("damaged-payload", this::damagedPayloadAfterAdmission);
+    }
+
+    /**
+     * The prepared group of the owner's language whose admitted Source is the physical file
+     * {@code path} with the given internal flag, or {@code null}; the same test-only inspection
+     * as {@code ProtosPreparedBootstrapTest.preparedTarget}.
+     */
+    @SuppressWarnings("unchecked")
+    private static Prepared preparedGroup(ProtosFrontendTestOwner owner, Path path, boolean internal) {
+        return owner.inOwner(() -> {
+            try {
+                Field field = ProtosLanguage.class.getDeclaredField("preparedCodeGroups");
+                field.setAccessible(true);
+                Map<ProtosPreparedCode, ProtosPreparedCode.LocalGroups> groups =
+                        (Map<ProtosPreparedCode, ProtosPreparedCode.LocalGroups>)
+                                field.get(owner.owner().languageForRuntime());
+                for (var entry : groups.entrySet()) {
+                    com.oracle.truffle.api.source.Source source = entry.getKey().source();
+                    if (path.toAbsolutePath().normalize().toUri().equals(source.getURI())
+                            && source.isInternal() == internal) {
+                        var root = entry.getValue().entryRoot();
+                        root.getRootNodes().ensureSourceInformation();
+                        var section = root.getSourceSection();
+                        return new Prepared(root.getCallTarget(), source,
+                                section != null && source.equals(section.getSource()));
+                    }
+                }
+                return null;
+            } catch (ReflectiveOperationException unavailable) {
+                throw new IllegalStateException(unavailable);
+            }
+        });
+    }
+
+    private static boolean evalBoolean(ProtosFrontendTestOwner owner, String text, String sourceName) {
+        return owner.context().eval(polyglotSource(text, sourceName)).asBoolean();
+    }
+
+    private static CallTarget selectedTarget(
+            ProtosFrontendTestOwner owner, String name) throws IOException {
+        var resolver = new ProtosStandardLibraryModuleResolver(
+                owner.trustedRoot().resolve("lib"));
+        var module = resolver.loadSource(
+                ProtosStandardLibraryModuleResolver.moduleKey(name));
+        return owner.inOwner(() -> owner.owner().compileAdmittedSource(module));
+    }
+
+    /** A1, A2 and A3: two owners of one explicit Engine and an independent-Engine control. */
+    private void sharedEnginePreparedReuse() throws IOException {
+        try (Engine engine = Engine.create();
+                ProtosFrontendTestOwner first = ProtosFrontendTestOwner.open(engine);
+                ProtosFrontendTestOwner second = ProtosFrontendTestOwner.open(engine)) {
+            check(first.context().eval(polyglotSource(
+                            "Lexer: import(\"std:source/lexer\")\n"
+                                    + "Lexer.preparedProbe: 41\n"
+                                    + "Lexer.lex(\"a\").pieces.size()",
+                            "first-public-import.protos")).asLong() == 2,
+                    "the first owner imports and runs the public Lexer");
+            check(evalBoolean(first, "import(\"std:source/lexer\") === import(\"std:source/lexer\") "
+                            + "    && import(\"std:source/lexer\").preparedProbe == 41",
+                            "repeated-public-import.protos"),
+                    "repeated imports in one actor retain the existing module instance");
+            check(!evalBoolean(second, "import(\"std:source/lexer\").hasSlot(\"preparedProbe\")",
+                            "second-public-import.protos"),
+                    "a public Lexer mutation in one owner does not reach the other owner");
+            check(second.context().eval(polyglotSource("import(\"std:source/lexer\").lex(\"a\").pieces.size()",
+                            "second-public-lex.protos")).asLong() == 2,
+                    "the second owner imports and runs the public Lexer");
+            check(first.withCompilerEntered(() -> !first.moduleEntered(ProtosCompilerFrontend.LEXER)
+                            .hasLocalSlot("preparedProbe")),
+                    "a public Lexer mutation does not reach the private compiler Lexer");
+
+            Path lexer = first.trustedRoot().resolve(LEXER_MODULE);
+            Prepared publicFirst = preparedGroup(first, lexer, false);
+            Prepared publicSecond = preparedGroup(second, lexer, false);
+            Prepared privateLexer = preparedGroup(first, lexer, true);
+            check(publicFirst != null && publicSecond != null,
+                    "both public Lexer imports have physical prepared groups");
+            CallTarget selectedFirst = selectedTarget(first, "source/lexer");
+            CallTarget selectedSecond = selectedTarget(second, "source/lexer");
+            check(publicFirst != null && publicSecond != null
+                            && publicFirst.target() == publicSecond.target()
+                            && selectedFirst == publicFirst.target()
+                            && selectedSecond == publicSecond.target(),
+                    "both owners of the shared Engine reuse one public prepared RootCallTarget");
+            check(privateLexer != null, "the private compiler Lexer has its prepared target");
+            check(privateLexer != null && publicFirst != null && privateLexer.target() != publicFirst.target(),
+                    "the private compiler target is distinct from the public target");
+            check(publicFirst != null && !publicFirst.source().isInternal()
+                            && lexer.toAbsolutePath().normalize().toUri().equals(publicFirst.source().getURI()),
+                    "the public prepared Source has the physical Lexer URI and is not internal");
+            check(privateLexer != null && privateLexer.source().isInternal(),
+                    "the private compiler Source remains internal");
+            check(publicFirst != null && publicSecond != null && privateLexer != null
+                            && publicFirst.sectionMatches() && publicSecond.sectionMatches()
+                            && privateLexer.sectionMatches(),
+                    "every prepared root source section retains its admitted Source");
+
+            try (ProtosFrontendTestOwner independent = ProtosFrontendTestOwner.open()) {
+                check(independent.context().eval(polyglotSource(
+                                "import(\"std:source/lexer\").lex(\"a\").pieces.size()",
+                                "independent-public-lex.protos")).asLong() == 2,
+                        "an owner of an independent Engine imports and runs the public Lexer");
+                Prepared other = preparedGroup(independent, independent.trustedRoot().resolve(LEXER_MODULE), false);
+                check(other != null && publicFirst != null
+                                && selectedTarget(independent, "source/lexer") == other.target()
+                                && other.target() != publicFirst.target(),
+                        "an independent Engine does not reuse the shared Engine's prepared target");
+            }
+
+            for (ProtosFrontendTestOwner owner : List.of(first, second)) {
+                check(evalBoolean(owner, LEXER_REPLACEMENT + "lexical && limited && parserLimited\n",
+                                "lexer-errors.protos"),
+                        "public Lexer, Parser and Highlight report the importing Lexer error families");
+                check(evalBoolean(owner, LEXER_REPLACEMENT + "fromParser === occurrence\n",
+                                "parser-replacement.protos"),
+                        "public Parser observes the replaced Lexer operation and its error identity");
+                check(evalBoolean(owner, LEXER_REPLACEMENT + "fromHighlight === occurrence\n",
+                                "highlight-replacement.protos"),
+                        "public Highlight observes the replaced Lexer operation and its error identity");
+                check(evalBoolean(owner, LEXER_REPLACEMENT + "Lexer.slotValue(\"lex\") === originalLex\n",
+                                "lexer-restoration.protos"),
+                        "the original public Lexer operation is restored");
+                check(evalBoolean(owner, "import(\"std:source/lexer\").lex(\"a\").pieces.size() == 2 "
+                                + "    && import(\"std:source/parser\").parse(\"x + 1\") !== null",
+                                "restored-public-use.protos"),
+                        "the restored public Lexer and Parser remain usable");
+            }
+            check(first.withCompilerEntered(() -> !first.moduleEntered(ProtosCompilerFrontend.LEXER)
+                            .hasLocalSlot("preparedProbe")),
+                    "the private compiler Lexer stays unaffected by public mutations");
+
+            Path parser = first.trustedRoot().resolve(PARSER_MODULE);
+            Prepared parserFirst = preparedGroup(first, parser, false);
+            Prepared parserSecond = preparedGroup(second, parser, false);
+            check(parserFirst != null && parserSecond != null
+                            && parserFirst.target() == parserSecond.target()
+                            && selectedTarget(first, "source/parser") == parserFirst.target()
+                            && selectedTarget(second, "source/parser") == parserSecond.target(),
+                    "the public Parser import reuses one shared prepared target");
+            check(evalBoolean(first, "import(\"std:source/highlight\").runs(\"a + b\").runs.size() > 0",
+                            "public-highlight.protos"),
+                    "the public Highlight import executes");
+            Path highlight = first.trustedRoot().resolve(HIGHLIGHT_MODULE);
+            check(preparedGroup(first, highlight, false) == null && preparedGroup(first, highlight, true) == null
+                            && preparedGroup(second, highlight, false) == null,
+                    "the non-inventory Highlight module initializer has no prepared group");
+        }
+    }
+
+    /** A4: a selected external CoreRoot library, identical and then changed. */
+    private void selectedCoreRootPrepared() throws IOException {
+        Path temporary = Files.createTempDirectory("protos-public-prepared-");
+        try {
+            Path packagedRoot;
+            String characters;
+            try (ProtosFrontendTestOwner probe = ProtosFrontendTestOwner.open()) {
+                packagedRoot = probe.trustedRoot();
+                characters = probe.trustedText(BASE64URL_IDENTITY);
+            }
+            Path core = temporary.resolve("lib").resolve("core");
+            copyTree(packagedRoot.resolve("lib").resolve("core"), core);
+            Path module = temporary.resolve(BASE64URL_MODULE);
+            Files.createDirectories(module.getParent());
+            Files.writeString(module, characters, StandardCharsets.UTF_8);
+            Path packaged = packagedRoot.resolve(BASE64URL_MODULE);
+            Map<String, String> options = Map.of("protos.CoreRoot", core.toString());
+
+            try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open(options)) {
+                check(evalBoolean(owner, "import(\"std:text/base64url\").hasSlot(\"encode\")",
+                                "identical-library.protos"),
+                        "the identical selected external Base64url import executes");
+                Prepared external = preparedGroup(owner, module, false);
+                check(external != null, "the identical selected external Base64url source acquires prepared code");
+                check(external != null && external.sectionMatches()
+                                && module.toAbsolutePath().normalize().toUri().equals(external.source().getURI()),
+                        "the prepared group's Source identifies the selected external file");
+                check(preparedGroup(owner, packaged, false) == null,
+                        "no public prepared group identifies the packaged Base64url file");
+            }
+
+            Files.writeString(module, characters + "\nthis.preparedAdmissionMarker: 41\n", StandardCharsets.UTF_8);
+            try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open(options)) {
+                check(owner.context().eval(polyglotSource("import(\"std:text/base64url\").preparedAdmissionMarker",
+                                "changed-library.protos")).asLong() == 41,
+                        "the changed external Base64url import exposes its marker");
+                check(preparedGroup(owner, module, false) == null && preparedGroup(owner, packaged, false) == null,
+                        "the changed external Base64url source acquires no prepared group");
+                check(owner.isReady(), "the owner remains ready after importing the changed external source: "
+                        + owner.failure());
+            }
+        } finally {
+            deleteTree(temporary);
+        }
+    }
+
+    /** A5: a damaged payload is refused even after the valid executable was admitted and cached. */
+    private void damagedPayloadAfterAdmission() throws Exception {
+        try (ProtosFrontendTestOwner owner = ProtosFrontendTestOwner.open()) {
+            check(owner.context().eval(polyglotSource("1", "prepared-admission-owner.protos")).asLong() == 1
+                            && owner.isReady(),
+                    "the admission owner is ready: " + owner.failure());
+            Path root = owner.trustedRoot();
+            var resolver = new ProtosStandardLibraryModuleResolver(root.resolve("lib"));
+            var module = resolver.loadSource(ProtosStandardLibraryModuleResolver.moduleKey("text/base64url"));
+            CallTarget warmed = owner.inOwner(() -> owner.owner().compileAdmittedSource(module));
+            Prepared valid = preparedGroup(owner, root.resolve(BASE64URL_MODULE), false);
+            check(warmed != null && valid != null && warmed == valid.target(),
+                    "the valid public Base64url prepared executable is admitted and cached first");
+
+            Map<String, byte[]> artifact = packagedArtifact();
+            String payload = index(artifact).lines()
+                    .filter(line -> line.startsWith("source ") && line.split(" ")[2].equals(BASE64URL_IDENTITY))
+                    .map(line -> line.split(" ")[4])
+                    .findFirst().orElse(null);
+            check(payload != null && artifact.containsKey(payload),
+                    "the Base64url payload is located by its source identity");
+            if (payload == null || !artifact.containsKey(payload)) {
+                return;
+            }
+            Map<String, byte[]> corrupt = new HashMap<>(artifact);
+            byte[] bytes = corrupt.get(payload).clone();
+            bytes[bytes.length - 1] ^= 1;
+            corrupt.put(payload, bytes);
+            Map<String, byte[]> missing = new HashMap<>(artifact);
+            missing.remove(payload);
+
+            Field field = ProtosCompilerFrontend.class.getDeclaredField("admission");
+            field.setAccessible(true);
+            Object original = field.get(owner.frontend());
+            try {
+                for (Map<String, byte[]> invalid : List.of(corrupt, missing)) {
+                    field.set(owner.frontend(), ProtosCompilerFrontend.PreparedAdmission.admit(root, resources(invalid)));
+                    Object result = outcome(() -> owner.inOwner(() -> owner.owner().compileAdmittedSource(module)));
+                    String expected = invalid == corrupt
+                            ? "prepared bootstrap payload differs from its digest"
+                            : "missing prepared bootstrap payload";
+                    String label = invalid == corrupt
+                            ? "a corrupt payload fails with its digest diagnostic after admission"
+                            : "an absent payload fails with its missing-payload diagnostic after admission";
+                    String seen = result instanceof Throwable thrown ? describe(thrown) : String.valueOf(result);
+                    check(result instanceof IllegalStateException failure
+                                    && String.valueOf(failure.getMessage()).contains(expected),
+                            label + ": " + seen);
+                }
+            } finally {
+                field.set(owner.frontend(), original);
+            }
+            check(field.get(owner.frontend()) == original, "the original admission is restored");
+            Object restored = outcome(() -> owner.inOwner(() -> owner.owner().compileAdmittedSource(module)));
+            check(warmed != null && restored == warmed,
+                    "the intact admission remains usable after restoration: "
+                            + (restored instanceof Throwable thrown ? describe(thrown) : "ok"));
+            check(evalBoolean(owner, "import(\"std:text/base64url\").hasSlot(\"encode\")",
+                            "restored-admission-import.protos"),
+                    "a public Base64url import succeeds after restoration");
+        }
+    }
+
+    /** The packaged artifact as a private in-memory fixture, by flat resource name. */
+    private static Map<String, byte[]> packagedArtifact() throws IOException {
+        Map<String, byte[]> resources = new HashMap<>();
+        for (String name : List.of("index", "index.sha256", "graalvm")) {
+            resources.put(name, packaged(name));
+        }
+        for (String line : new String(resources.get("index"), StandardCharsets.UTF_8).split("\n")) {
+            String[] fields = line.split(" ");
+            if (fields[0].equals("source")) {
+                resources.put(fields[4], packaged(fields[4]));
+            } else if (fields[0].equals("object-projection")) {
+                resources.put(fields[3], packaged(fields[3]));
+            }
+        }
+        return resources;
+    }
+
+    private static byte[] packaged(String name) throws IOException {
+        try (InputStream in = ProtosCompilerFrontend.class.getResourceAsStream(
+                ProtosCompilerFrontend.PreparedAdmission.RESOURCES + name)) {
+            if (in == null) {
+                throw new IOException("missing packaged prepared resource " + name);
+            }
+            return in.readAllBytes();
+        }
+    }
+
+    private static String index(Map<String, byte[]> artifact) {
+        return new String(artifact.get("index"), StandardCharsets.UTF_8);
+    }
+
+    private static Function<String, byte[]> resources(Map<String, byte[]> artifact) {
+        return name -> artifact.get(name) == null ? null : artifact.get(name).clone();
+    }
+
+    static void deleteTree(Path root) throws IOException {
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
             }
         }
     }

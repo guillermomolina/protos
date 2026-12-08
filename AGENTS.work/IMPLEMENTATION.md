@@ -395,14 +395,24 @@ product.
 The checked-in `GeneratedFrontendSeed.java` resides under `src/build/java`
 and is used exclusively during artifact generation and maintenance tests.
 Maven generates the prepared bootstrap during `process-classes`, including
-the initial standard Object code and its post-publication Context-local
+the initial standard Object code and its post-publication
 projections. The artifact is packaged under `META-INF/protos/bootstrap`.
 
 Admitted bootstrap sources execute reconstructed Bytecode DSL groups without
-recognition, canonicalization or lowering. Executable groups belong to their
-destination Context; roots and CallTargets are not shared across Contexts.
-Missing, corrupt or incompatible prepared resources fail explicitly without
-falling back to seed factories or ordinary compilation.
+recognition, canonicalization or lowering. Compatible Contexts sharing a
+language instance reuse language-owned prepared code, physical executable
+groups and CallTargets. Independent Engines and incompatible sharing layers
+retain independent executable ownership. Contexts, private compiler frontends,
+guest module instances, lexical captures, authority and lifecycle remain
+independent.
+
+Exact admitted public Standard Library imports may reuse the same prepared
+artifact after ordinary module resolution. The selected source identity,
+characters, origin, visibility and CoreRoot precedence remain authoritative.
+Sources outside the finite prepared inventory and changed external sources
+use ordinary Protos frontend compilation. Missing, corrupt or incompatible
+required prepared resources fail explicitly without falling back to seed
+factories or ordinary compilation.
 
 The human-executed launcher `scripts/i190-a.py` is the maintenance entry point:
 
@@ -424,8 +434,10 @@ Maven or Make build never needs a stage-zero executable.
 phases: `focused` (`ProtosCompilerFrontendTest` and
 `ProtosPrivateFrontendTest` in the ordinary JVM suite), `exhaustive`
 (whole-inventory self-parse and deterministic regeneration over one owner,
-plus the fresh-process CoreRoot/Object matrix), `native` (implicit-Engine
-Native probe built by the test-only `native-i190-a` profile) and `absence`
+plus the fresh-process CoreRoot/Object matrix), `native` (Native probe
+built by the test-only `native-i190-a` profile, including implicit-Engine
+coverage and the explicit shared-Engine public prepared-admission witnesses)
+and `absence`
 (no handwritten recognizer, generated Surface seed or build-time generator
 classes in the product classes or JAR, and presence of the prepared bootstrap
 artifact).
@@ -460,12 +472,11 @@ them: edited but unvalidated integration; passed focused regression
 acceptance (`--phase native` and installed-distribution checks). None of
 these alone accepts the frontend work item.
 
-The former handwritten Java lexer and parser survive only as the temporary
-test-only differential oracle (`HandwrittenLexerOracle`,
-`HandwrittenParserOracle` and their helpers under `src/test/java`), used by
-the existing differential tests until the first integrated acceptance gate
-and then deleted. No production code may refer to them and new tests must
-not depend on them.
+The former handwritten Java lexer and parser and their temporary
+differential oracle have been removed. Historical independently captured
+reference fixtures preserve the established lexical and syntactic parity
+evidence. Neither production code nor new tests may reintroduce or depend
+on the retired recognizers.
 
 ## Dependencies 
 

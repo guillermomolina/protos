@@ -137,6 +137,17 @@
         },
         {
           "name": "lock"
+        },
+        {
+          "name": "admission"
+        }
+      ]
+    },
+    {
+      "type": "com.guillermomolina.protos.execution.ProtosLanguage",
+      "fields": [
+        {
+          "name": "preparedCodeGroups"
         }
       ]
     },
