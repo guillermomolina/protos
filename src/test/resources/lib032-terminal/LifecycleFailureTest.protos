@@ -220,7 +220,8 @@ tests: [
         Support.reset(double)
         for(body in Array(() => screen.size(), () => screen.clear(), () => screen.put(0, 0, "A"),
                 () => screen.present(), () => screen.nextEvent(0), () => screen.put(99, 0, null),
-                () => screen.put(99, 0, null, background: {}, reverse: 0))) {
+                () => screen.put(99, 0, null, background: {}, reverse: 0),
+                () => screen.textWidth("A"), () => screen.textWidth(null))) {
             first: Assertions.signals(IOLifecycleError, body)
             second: Assertions.signals(IOLifecycleError, body)
             require(first !== second)
@@ -364,6 +365,11 @@ tests: [
                 require((later.parent() === Support.TestScreenError) && (later.kind == "render"))
             }
             require(screen.size().columns == 4)
+            for(text in Array("A", null)) {
+                later: Assertions.signals(Error, () => screen.textWidth(text))
+                require(later.parent() === Support.TestScreenError)
+                require((later.operation == "textWidth") && (later.kind == "render"))
+            }
             require(screen.nextEvent(0) === null)
             // Temporary storage, once allocated, is released by the failed presentation.
             temporaries: Array("characters", "cell")
@@ -373,5 +379,73 @@ tests: [
             require(double.state.localeDepth == 0)
             once(double)
         }
+    }),
+    Test("measurement locale installation failure leaves drawing available", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        screen.put(0, 0, "KEEP")
+        Support.reset(double)
+        double.state.installFails = true
+        error: Assertions.signals(Error, () => screen.textWidth("A"))
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "textWidth") && (error.kind == "render"))
+        require(double.state.log.size() == 0)
+        require((double.state.inputIndex == 0) && (double.state.pollIndex == 0))
+        require(double.state.localeDepth == 0)
+        double.state.installFails = false
+        require(screen.textWidth("A") == 1)
+        screen.present()
+        require(Support.same(Support.writes(double),
+            Array(Array("K", 0, false), Array("E", 0, false), Array("E", 0, false), Array("P", 0, false))))
+        screen.put(1, 0, "A")
+        require(screen.present() === screen)
+        require(screen.close().state == "resolved")
+    }),
+    Test("measurement restoration failure pins the possibly installed locale", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        double.state.restoreFails = true
+        result: null
+        error: Assertions.signals(Error, () => { result = screen.textWidth("A") })
+        require(result === null)
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "textWidth") && (error.kind == "restore"))
+        require(double.state.localeDepth == 1)
+        observed: screen.close()
+        require((observed.state == "failed") && (observed.error.kind == "restore"))
+        require(Support.same(Support.released(double),
+            Array("pad", "window", "screen", "output", "input", "winsize", "poll", "clock")))
+        require(counts.released == 1)
+        require(screen.close().error === observed.error)
+        once(double)
+    }),
+    Test("measurement preserves a primary width Error over restoration failure", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        primary: Marker()
+        double.state.signals["width"] = primary
+        double.state.restoreFails = true
+        require(Assertions.signals(Error, () => screen.textWidth("Z")) === primary)
+        require(double.state.localeDepth == 1)
+        observed: screen.close()
+        require((observed.state == "failed") && (observed.error.kind == "restore"))
+        require(Support.same(Support.released(double),
+            Array("pad", "window", "screen", "output", "input", "winsize", "poll", "clock")))
+        require(counts.released == 1)
+        once(double)
+    }),
+    Test("measurement preserves foreign failure identity and permits recovery", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        primary: ForeignError()
+        double.state.signals["width"] = primary
+        error: Assertions.signals(ForeignError, () => screen.textWidth("Z"))
+        require((error === primary) && (error.parent() === ForeignError))
+        require(double.state.localeDepth == 0)
+        double.state.signals = Map()
+        require(screen.textWidth("Z") == 1)
+        screen.put(0, 0, "Z")
+        require(screen.present() === screen)
+        require(Support.same(Support.writes(double), Array(Array("Z", 0, false))))
+        require(double.state.localeDepth == 0)
+        require(screen.close().state == "resolved")
+        require(counts.released == 1)
+        once(double)
     })
 ]

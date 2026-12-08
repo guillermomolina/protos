@@ -115,7 +115,7 @@ depend on drawing order. Foreign invocation errors retain their existing
 categories.
 
 If presentation fails, `present()` signals `ScreenError` with kind
-`"render"`; afterwards drawing is unavailable, but `close()` still restores
+`"render"`; afterwards drawing and text measurement are unavailable, but `close()` still restores
 the terminal.
 
 ## Unicode text
@@ -138,6 +138,44 @@ all scalars preserved in one cell occupant. Additional marks are not admitted
 through this extension. The original String remains unchanged; unsupported
 sequences still reject the complete `put` operation. This does not promise
 general Korean-script coverage or identical rendering in every emulator.
+
+## Measuring text
+
+`screen.textWidth(text)` answers an exact Integer counting logical terminal
+columns. `String.size()` counts Unicode scalars instead: `"Hello"` measures
+5 columns, `"A\u{4E2D}B"` measures 4, and `"e\u{301}"` measures 1 despite
+containing two scalars. Empty text measures zero.
+
+Measurement admits the complete String under the same Unicode and backend
+rules as `put()`, including text beyond the Screen's right edge. Invalid text
+signals an ordinary `Error` without a partial answer. Ambiguous character
+widths depend on the backend, consistently for the same Screen. Measurement
+is independent of geometry and pending content; it neither presents output
+nor processes input or resize.
+
+For example, center admitted text when it fits:
+
+```protos
+text: "Configuration"
+width: screen.textWidth(text)
+columns: screen.size().columns
+
+if(width <= columns) {
+    column: (columns - width).div(2)
+    screen.put(0, column, text)
+}
+```
+
+An active, drawable Screen is required, with the same availability as `put()`.
+After close, even invalid arguments signal `IOLifecycleError`; after a failed
+presentation, measurement signals `ScreenError` kind `"render"` before
+argument validation. Measurement failure itself does not disable drawing.
+Locale installation and restoration failures retain the existing `"render"`
+and `"restore"` kinds with operation `"textWidth"`; primary and foreign Errors
+remain unchanged. The result can be sent to another Actor as ordinary data.
+This operation adds no public fitting or grapheme-navigation guarantee, and
+widths need not add across arbitrary scalar boundaries. Physical rendering
+can differ between terminal emulators.
 
 ## Reading events
 

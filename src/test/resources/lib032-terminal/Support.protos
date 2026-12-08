@@ -166,6 +166,7 @@ abi: () => {
         installFails: false
         restoreFails: false
         signals: Map()
+        widthOverrides: Map()
     }
     record: (...entry) => {
         state.log = Arrays.append(state.log, entry)
@@ -222,7 +223,16 @@ abi: () => {
             if(answer) { state.localeDepth = state.localeDepth - 1 }
             answer
         }
-        width: (scalar) => columnWidth(scalar)
+        width: (scalar) => {
+            if(state.signals.containsKey("width")) { state.signals["width"].signal() }
+            answer: null
+            if(state.widthOverrides.containsKey(scalar)) {
+                answer = state.widthOverrides[scalar]
+            } else {
+                answer = columnWidth(scalar)
+            }
+            answer
+        }
         newterm: (output, input) => {
             record("prescreen")
             result: null

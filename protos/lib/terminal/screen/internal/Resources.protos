@@ -564,6 +564,18 @@ open: (abi, terminal, ScreenError, unicode, ownership) => {
                 requireOpen()
                 { rows: image.rows; columns: image.columns }.freeze()
             }
+            /// Answers the exact logical column width of the complete admitted text,
+            /// before clipping, without modifying or presenting the pending image.
+            textWidth: (text) => {
+                requireDrawable("textWidth")
+                String.recognizes(text).ifFalse(() => Error().signal())
+                clusters: withLocale("textWidth", () => unicode.clusters(text, width))
+                total: 0
+                for(cluster in clusters) {
+                    total = total + cluster.width
+                }
+                total
+            }
             /// Empties the pending logical image; no physical output.
             clear: () => {
                 requireDrawable("clear")
