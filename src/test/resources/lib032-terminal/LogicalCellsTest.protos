@@ -478,5 +478,126 @@ tests: [
         screen.put(2, 3, "Q")
         Assertions.require(Support.same(presented(screen, double), Array(Array("Q", 0, false))))
         Assertions.require(Support.same(moves(double), Array(Array(2, 3))))
+    }),
+    Test("text width answers exact logical column counts", () => {
+        (screen, double, counts): fresh()
+        for(example in Array(Array("", 0), Array("Hello", 5), Array("A\u{4E2D}B", 4),
+                Array("e\u{301}", 1), Array("\u{FF21}\u{FF22}", 4), Array("\u{20000}", 2),
+                Array("\u{4E2D}\u{301}", 2), Array("e\u{300}\u{301}\u{302}\u{303}", 1),
+                Array("\u{1100}\u{1161}", 2))) {
+            width: screen.textWidth(example[0])
+            require(Integer.recognizes(width))
+            require(width == example[1])
+        }
+    }),
+    Test("measurement and drawing share the cached ambiguous width policy", () => {
+        for(width in Array(1, 2)) {
+            double: Support.abi()
+            double.state.widthOverrides[945] = width
+            screen: Support.open(double)[0]
+            require(screen.textWidth("\u{3B1}") == width)
+            double.state.widthOverrides[945] = 3 - width
+            require(screen.textWidth("\u{3B1}") == width)
+            screen.put(0, 0, "\u{3B1}X")
+            require(Support.same(presented(screen, double), Array(Array("\u{3B1}", 0), Array("X", 0))))
+            require(Support.same(moves(double), Array(Array(0, 0), Array(0, width))))
+            // Observation through drawing first populates the same cache.
+            other: Support.abi()
+            other.state.widthOverrides[945] = width
+            drawn: Support.open(other)[0]
+            drawn.put(0, 0, "\u{3B1}X")
+            other.state.widthOverrides[945] = 3 - width
+            require(drawn.textWidth("\u{3B1}") == width)
+            require(Support.same(presented(drawn, other), Array(Array("\u{3B1}", 0), Array("X", 0))))
+            require(Support.same(moves(other), Array(Array(0, 0), Array(0, width))))
+        }
+    }),
+    Test("measurement and drawing reject complete invalid text without mutation", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "SAFE", "red")
+        for(text in Array(null, 1, 1.0, true, Array(), {}, "\u{0}", "\u{85}", "\u{7F}",
+                "\u{1B}", "\n", "\t", "\u{301}", "\u{1F466}\u{1F3FB}",
+                "A\u{FE0F}", "\u{1F468}\u{200D}\u{1F469}", "\u{1F1E6}\u{1F1E7}",
+                "\u{915}\u{94D}\u{915}", "e\u{300}\u{301}\u{302}\u{303}\u{304}",
+                "TOO-LONG\t", "TOO-LONG\u{1F468}\u{200D}\u{1F469}")) {
+            measured: Assertions.signals(Error, () => screen.textWidth(text))
+            drawn: Assertions.signals(Error, () => screen.put(0, 0, text))
+            require((measured.parent() === Error) && (drawn.parent() === Error))
+            require(Support.same(presented(screen, double),
+                Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+        }
+        require(screen.textWidth("e\u{301}") == 1)
+        // A backend-unrepresentable scalar is rejected by both operations.
+        double.state.widthOverrides[946] = -1
+        require(Assertions.signals(Error, () => screen.textWidth("\u{3B2}")).parent() === Error)
+        require(Assertions.signals(Error, () => screen.put(0, 0, "\u{3B2}")).parent() === Error)
+        require(Support.same(presented(screen, double),
+            Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+    }),
+    Test("measurement is independent of geometry and clipping", () => {
+        (screen, double, counts): fresh()
+        text: "AB\u{4E2D}CD"
+        require(screen.textWidth(text) == 6)
+        screen.put(0, 0, text)
+        require(screen.textWidth(text) == 6)
+        screen.put(1, 1, text)
+        require(screen.textWidth(text) == 6)
+        require(Support.same(presented(screen, double),
+            Array(Array("A", 0), Array("B", 0), Array("\u{4E2D}", 0), Array("A", 0), Array("B", 0))))
+        require(Support.same(moves(double),
+            Array(Array(0, 0), Array(0, 1), Array(0, 2), Array(1, 1), Array(1, 2))))
+        long: ""
+        index: 0
+        while(index < 128) {
+            long = long + text
+            index = index + 1
+        }
+        require(screen.textWidth(long) == 768)
+    }),
+    Test("measured width predicts placement and ignores overwritten footprints", () => {
+        (screen, double, counts): fresh()
+        text: "A\u{4E2D}e\u{301}"
+        require(screen.textWidth(text) == 4)
+        screen.put(0, 0, text)
+        require(Support.same(presented(screen, double),
+            Array(Array("A", 0), Array("\u{4E2D}", 0), Array("e\u{301}", 0))))
+        require(Support.same(moves(double), Array(Array(0, 0), Array(0, 1), Array(0, 3))))
+        screen.put(0, 2, "Z")
+        require(screen.textWidth(text) == 4)
+        require(Support.same(presented(screen, double),
+            Array(Array("A", 0), Array("Z", 0), Array("e\u{301}", 0))))
+        require(Support.same(moves(double), Array(Array(0, 0), Array(0, 2), Array(0, 3))))
+        // A larger geometry has room for a separate marker at the measured end.
+        larger: Support.abi()
+        larger.state.columns = 6
+        roomy: Support.open(larger)[0]
+        width: roomy.textWidth(text)
+        roomy.put(0, 0, text)
+        roomy.put(0, width, "!")
+        require(Support.same(presented(roomy, larger),
+            Array(Array("A", 0), Array("\u{4E2D}", 0), Array("e\u{301}", 0), Array("!", 0))))
+        require(Support.same(moves(larger), Array(Array(0, 0), Array(0, 1), Array(0, 3), Array(0, 4))))
+    }),
+    Test("measurement leaves pending output geometry and queued input untouched", () => {
+        (screen, double, counts): fresh()
+        screen.put(1, 1, "OK", "green")
+        double.state.inputs = Array(Array(double.OK, 81))
+        inputIndex: double.state.inputIndex
+        pollIndex: double.state.pollIndex
+        Support.reset(double)
+        for(text in Array("", "Hello", "\u{4E2D}", "e\u{301}")) {
+            require(Integer.recognizes(screen.textWidth(text)))
+        }
+        for(name in Array("cell", "move", "erase", "refresh", "getWideChar", "poll",
+                "physicalSize", "resizeTerminal")) {
+            require(Support.entries(double, name).size() == 0)
+        }
+        require((double.state.inputIndex == inputIndex) && (double.state.pollIndex == pollIndex))
+        require((screen.size().rows == 3) && (screen.size().columns == 4))
+        require(double.state.localeDepth == 0)
+        event: screen.nextEvent(0)
+        require((event.kind == "text") && (event.text == "Q"))
+        require(Support.same(presented(screen, double), Array(Array("O", 3), Array("K", 3))))
+        require(Support.same(moves(double), Array(Array(1, 1), Array(1, 2))))
     })
 ]

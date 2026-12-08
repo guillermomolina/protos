@@ -36,6 +36,7 @@ A Screen answered by `openControlling()` supports exactly:
 
 ```protos
 screen.size()
+screen.textWidth(text)
 screen.clear()
 screen.put(row, column, text, foreground: "default",
     background: "default", reverse: false)
@@ -172,9 +173,50 @@ pending content implicitly. The pending image is unchanged by presentation.
 
 A presentation failure signals `ScreenError` with kind `"render"`. A failed
 presentation may already have emitted a prefix of its output and promises no
-rollback. After a presentation failure, `clear`, `put` and `present` signal
+rollback. After a presentation failure, `clear`, `put`, `textWidth` and `present` signal
 `ScreenError` with kind `"render"`; `size`, `nextEvent` and `close` remain
 available.
+
+### 4.4 Text width
+
+`textWidth(text)` synchronously answers the exact nonnegative semantic Integer
+sum of the logical column widths of all admitted grapheme clusters of the
+complete String, before clipping. Empty text answers zero. The result is
+ordinary transferable data; it is not a byte, scalar or grapheme count, pixel
+width, absolute cursor position or net count of changed cells. There is no
+sentinel, saturation, native-sized coercion or integer overflow.
+
+The operation uses exactly the same Unicode 17.0.0 segmentation, complete
+String admission, representability and backend width policy as `put` (§5).
+Non-Strings, controls and unsupported graphemes signal ordinary `Error`
+(immediate parent `Error`), including invalid suffixes beyond the Screen
+geometry. There is no implicit textual conversion, normalization, substitution,
+truncation or partial answer. Ambiguous widths follow the receiving Screen's
+existing policy, shared with drawing for that Screen's lifetime.
+
+Width is independent of geometry, drawing position, foreground, pending image
+and resize. Measurement does not modify pending cells, present output, consume
+input, process resize or move the physical cursor. Existing private caches and
+authorized locale and backend width calls may be used. RootActor custody,
+non-transferability and exclusivity of the Screen, and inert module import,
+remain unchanged (§2).
+
+Availability is identical to `put`: open/drawable state is checked before
+argument validation. After close cutover, measurement signals a fresh
+`IOLifecycleError`; after failed presentation it signals `ScreenError` with
+kind `"render"`. Locale installation failure also signals kind `"render"`;
+locale restoration failure signals kind `"restore"` when no primary failure
+exists. Every `ScreenError` specifically created for measurement has operation
+`"textWidth"`. Primary Error precedence, existing foreign failure categories
+(§2.3), uncertain locale custody and cleanup remain unchanged. Measurement
+failure does not itself establish a failed presentation.
+
+There is no guarantee of additive width across arbitrary scalar boundaries:
+admission and segmentation apply to the complete String. Identical physical
+rendering across terminal emulators is not promised. This adds no public
+grapheme-boundary representation, fitting, truncation, word wrapping, detached
+width policy or new Standard Library module; `put` clipping and overwrite
+rules remain unchanged.
 
 ## 5. Unicode text
 
@@ -366,6 +408,9 @@ restore
 ```
 
 Invalid public argument domains signal ordinary `Error`, never `ScreenError`.
+For `textWidth`, availability precedes argument validation; measurement-specific
+`ScreenError` occurrences use operation `"textWidth"` and only the existing
+`"render"` and `"restore"` kinds as specified in §4.4.
 Operations that require an open Screen after its close cutover signal a fresh
 `IOLifecycleError` (`IO_CORE.md` §8).
 
@@ -376,7 +421,7 @@ resource-specific behavior.
 
 Each `close()` invocation answers a fresh standard Future. The first admitted
 invocation establishes the irreversible close cutover before it answers. After
-the cutover, `size`, `clear`, `put`, `present` and `nextEvent` signal
+the cutover, `size`, `clear`, `put`, `textWidth`, `present` and `nextEvent` signal
 `IOLifecycleError`.
 
 Close restores the terminal and releases every Screen resource exactly once.

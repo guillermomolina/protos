@@ -40,7 +40,7 @@ compose: (screen, last) => {
     column: 10
     for(color in Array("red", "green", "yellow", "blue", "magenta", "white")) {
         show(2, column, color, color)
-        column = column + color.size() + 1
+        column = column + screen.textWidth(color) + 1
     }
     // A decomposed combining sequence and wide CJK cells.
     show(4, 2, "Combining: e\u{301}  Wide: \u{4E2D}\u{6587}  Fullwidth: \u{FF21}\u{FF22}", "default")

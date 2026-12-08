@@ -97,11 +97,38 @@ first: screen
     rows: geometry.rows
     columns: geometry.columns
 
+    check("empty width", screen.textWidth("") == 0)
+    check("ASCII width", screen.textWidth("Hello") == 5)
+    check("CJK width", screen.textWidth("\u{4E2D}\u{6587}") == 4)
+    check("fullwidth width", screen.textWidth("\u{FF21}\u{FF22}") == 4)
+    check("combining width", screen.textWidth("e\u{301}") == 1)
+    for(text in Array(null, 1, "\t", "\u{1B}", "\u{1F468}\u{200D}\u{1F469}")) {
+        error: caught(Error, () => screen.textWidth(text))
+        check("measurement rejects invalid input", error !== null)
+        check("measurement admission is ordinary Error", error.parent() === Error)
+    }
+    beyond: ""
+    index: 0
+    while(index <= columns) {
+        beyond = beyond + "A"
+        index = index + 1
+    }
+    fullWidth: screen.textWidth(beyond)
+    check("width before clipping", fullWidth == columns + 1)
+    check("width is an Integer", Integer.recognizes(fullWidth))
+    check("width transfers", worker.request("echo", fullWidth).value() == fullWidth)
+    check("invalid suffix beyond geometry",
+        caught(Error, () => screen.textWidth(beyond + "\t")) !== null)
+    resizeText: "A\u{4E2D}e\u{301}"
+    resizeWidth: screen.textWidth(resizeText)
+    check("mixed width before resize", resizeWidth == 4)
+
     check("zero timeout polls", screen.nextEvent(0) === null)
     check("positive timeout expires", screen.nextEvent(50) === null)
 
     // ---- pending content is invisible until present
     screen.put(0, 0, "PENDING-MARK-7Q", "green")
+    check("measurement after pending drawing", screen.textWidth("PENDING-MARK-7Q") == 15)
     stage("pending-drawn")
     gate(screen)
     presentation(screen, "pending", () => null)
@@ -109,6 +136,9 @@ first: screen
     // ---- Unicode cells
     presentation(screen, "unicode", () => {
         screen.clear()
+        check("Unicode combining marker width", screen.textWidth("UNI-e\u{301}") == 5)
+        check("Unicode CJK marker width", screen.textWidth("\u{4E2D}\u{6587}") == 4)
+        check("Unicode fullwidth marker width", screen.textWidth("WIDE-\u{FF21}") == 7)
         screen.put(1, 0, "UNI-e\u{301}")
         screen.put(2, 0, "\u{4E2D}\u{6587}")
         screen.put(3, 0, "WIDE-\u{FF21}")
@@ -144,21 +174,25 @@ first: screen
     // ---- the bottom-right cell, with complex cells and a non-default foreground
     presentation(screen, "corner-combining", () => {
         screen.clear()
+        check("corner combining width", screen.textWidth("e\u{301}") == 1)
         screen.put(1, 0, "ABCDEFGH")
         screen.put(rows - 1, columns - 1, "e\u{301}", "magenta")
     })
     presentation(screen, "corner-wide-combining", () => {
         screen.clear()
+        check("corner wide combining width", screen.textWidth("\u{754C}\u{301}") == 2)
         screen.put(1, 0, "IJKLMNOP")
         screen.put(rows - 1, columns - 2, "\u{754C}\u{301}", "cyan")
     })
     presentation(screen, "corner-marks", () => {
         screen.clear()
+        check("corner maximum marks width", screen.textWidth("e\u{300}\u{301}\u{302}\u{303}") == 1)
         screen.put(1, 0, "QRSTUVWX")
         screen.put(rows - 1, columns - 1, "e\u{300}\u{301}\u{302}\u{303}")
     })
     presentation(screen, "corner-wide", () => {
         screen.clear()
+        check("corner wide width", screen.textWidth("\u{754C}") == 2)
         screen.put(1, 0, "abcdefgh")
         screen.put(rows - 1, columns - 2, "\u{754C}", "red")
     })
@@ -250,6 +284,7 @@ first: screen
     check("resize event transfers", worker.request("echo", resized).value().rows == 30)
     size: screen.size()
     check("logical geometry follows", (size.rows == 30) && (size.columns == 100))
+    check("width unchanged after resize", screen.textWidth(resizeText) == resizeWidth)
     check("no stale initial resize", screen.nextEvent(100) === null)
     presentation(screen, "resized", () => {
         screen.put(29, 0, "RESIZED-MARK-30x100")
@@ -294,6 +329,8 @@ check("close repeats with a fresh Future", screen.close() !== screen.close())
 check("close resolves to the receiver", screen.close().value() === screen)
 check("use after close", caught(IOLifecycleError, () => screen.size()) !== null)
 check("draw after close", caught(IOLifecycleError, () => screen.put(0, 0, "x")) !== null)
+check("measurement after close", caught(IOLifecycleError, () => screen.textWidth("A")) !== null)
+check("invalid measurement after close", caught(IOLifecycleError, () => screen.textWidth(null)) !== null)
 check("input after close", caught(IOLifecycleError, () => screen.nextEvent(0)) !== null)
 stage("closed")
 acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
@@ -306,6 +343,7 @@ again: Screen.openControlling()
 (() => {
     check("fresh Screen identity", again !== first)
     check("reopened geometry", again.size().rows == 30)
+    check("reopened measurement", again.textWidth("A\u{4E2D}e\u{301}") == 4)
 }).ensure(() => again.close().value())
 check("reopened Screen closed", caught(IOLifecycleError, () => again.size()) !== null)
 
