@@ -229,6 +229,8 @@ RESULT_KEYS = (
     "LIB032_SCREEN_DENIED",
     "LIB032_SCREEN_NO_TTY",
     "LIB032_SCREEN_PTY",
+    "LIB034_SCREEN_IGNORED_WINCH",
+    "LIB034_SCREEN_HOST_HANDLER",
     *(key for key, _, _ in LIB029_CASES),
     *(key for key, _, _ in LIB030_CASES),
     *(key for key, _ in LIB031_CASES),
@@ -616,7 +618,7 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_"))
+                                "LIB032_", "LIB034_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
 
@@ -736,7 +738,8 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
                   "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
     if terminal_screen_pty.system_ncursesw() is None:
-        for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY"):
+        for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY",
+                    "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER"):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -760,6 +763,29 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(lambda: screen_case("LIB032_SCREEN_PTY",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment())))
+    plan.append(lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
+                  lambda: terminal_screen_pty.run_screen(
+                      launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal",
+                      runner.environment(), ignore_winch=True)))
+
+    # Source-launch a test-only host on the existing public synchronous CLI
+    # boundary. Its callable handler is installed in-process, after exec and
+    # before acquisition; the ordinary launcher cases above remain unchanged.
+    host = [runner.tool("java"), "--enable-native-access=ALL-UNNAMED",
+            "--sun-misc-unsafe-memory-access=allow", "-cp",
+            os.pathsep.join((str(install / "lib/protos.jar"), str(install / "lib/runtime/*"))),
+            str(ROOT / "dist/TerminalScreenHost.java"),
+            "--foreign-provider-path", str(provider)]
+
+    def host_case():
+        result = terminal_screen_pty.run_screen(
+            host, CASES / "terminal/terminal-screen.protos", CASES / "terminal",
+            runner.environment({"PROTOS_HOME": str(install)}))
+        if b"TERMINAL-HOST-HANDLER-PASS\n" not in result.stderr:
+            result.problems.append("missing active host-handler preservation evidence")
+        return result
+
+    plan.append(lambda: screen_case("LIB034_SCREEN_HOST_HANDLER", host_case))
 
 
 # Cases that need the two compiled C fixtures; without them none of these passes.

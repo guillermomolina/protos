@@ -29,6 +29,12 @@ input, output and error are independent pipes. Standard input carries the
 reopening acknowledgement, while diagnostics stay separate from physical
 terminal output. Standard streams never stand in for the terminal.
 
+The independent-notification case inherits ``SIG_IGN`` across exec. This is
+distinct from the JVM's test-only ``TerminalScreenHost.java`` callable handler,
+installed in-process before Screen acquisition and checked after close. The
+installed Native payload uses the external test-only TerminalScreenHost.c
+fixture. Ignored signal coverage remains distinct from active-handler acceptance.
+
 The program (``protos/tests/foreign-provider/terminal/terminal-screen.protos``) prints
 ``STAGE <name>`` lines and waits for the harness's ``g`` key where required.
 Every presentation is bracketed by ``before <name>`` and ``after <name>``:
@@ -74,6 +80,7 @@ NCURSESW_CANDIDATES = (
 PASS_MARKER = "TERMINAL-SCREEN-PASS"
 INITIAL_SIZE = (24, 80)
 RESIZED = (30, 100)
+PHYSICAL_RESIZED = (28, 90)
 
 # Unique physical-output sequences expected after each presentation, relative
 # to the offset recorded when that presentation was granted. None of them can
@@ -98,6 +105,8 @@ PRESENTATIONS = {
     "style-unicode": ("STY-WIDE-AJ界́".encode(), "STY-COMB-BKé".encode(),
                       b"STY-CORNER-CL", "ô".encode()),
     "resized": (b"RESIZED-MARK-30x100",),
+    "physical-resized": (b"PHYSICAL-MARK-28x90",),
+    "returned": (b"RETURNED-MARK-30x100",),
 }
 PRESENTATION_ORDER = ("pending", "unicode", "hangul", "hangul-corner", "hangul-overwrite",
                       "corner-combining", "corner-wide-combining",
@@ -107,7 +116,9 @@ EXPECTED_STAGES = (
     "start", "pending-drawn",
     *(f"{edge} {name}" for name in PRESENTATION_ORDER for edge in ("before", "after")),
     "keys", "deadline", "deadline-done", "escape-deadline", "escape-deadline-done",
-    "resize", "before resized", "after resized", "closed",
+    "resize", "before resized", "after resized", "physical-wait",
+    "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
+    "return-wait", "before returned", "after returned", "closed",
 )
 # xterm-256color observations only: (foreground, background, reverse), where
 # -1 denotes the respective terminal default and 0..7 the basic ANSI colors.
@@ -214,10 +225,13 @@ ESCAPE_BOUND = 3.0
 # Child-side bootstrap: become the session's controlling-terminal owner on the
 # inherited slave descriptor, close it, and exec the launcher.
 BOOTSTRAP = (
-    "import fcntl, os, sys, termios\n"
+    "import fcntl, os, signal, sys, termios\n"
     "fd = int(sys.argv[1])\n"
     "fcntl.ioctl(fd, termios.TIOCSCTTY, 0)\n"
     "os.close(fd)\n"
+    # SIG_IGN survives exec; a Python callable handler would be reset by exec.
+    "if os.environ.pop('PROTOS_TEST_IGNORE_WINCH', '') == '1':\n"
+    "    signal.signal(signal.SIGWINCH, signal.SIG_IGN)\n"
     "os.execvpe(sys.argv[2], sys.argv[2:], os.environ)\n"
 )
 
@@ -313,7 +327,7 @@ def restored(before: list, after: list) -> bool:
 
 
 class _Session:
-    def __init__(self, result: Result, timeout: float) -> None:
+    def __init__(self, result: Result, timeout: float, ignore_winch: bool = False) -> None:
         self.result = result
         self.deadline = time.monotonic() + timeout
         self.master: int | None = None
@@ -326,6 +340,7 @@ class _Session:
         self.before: list | None = None
         self.observations = Observations()
         self.timestamps: dict[str, float] = {}
+        self.ignore_winch = ignore_winch
 
     def start(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
         self.master, self.slave = os.openpty()
@@ -336,6 +351,9 @@ class _Session:
         # The Screen must observe physical dimensions, never these overrides.
         child_env["LINES"] = "5"
         child_env["COLUMNS"] = "7"
+        child_env.pop("PROTOS_TEST_IGNORE_WINCH", None)
+        if self.ignore_winch:
+            child_env["PROTOS_TEST_IGNORE_WINCH"] = "1"
         self.process = subprocess.Popen(
             child_command(self.slave, command), cwd=cwd, env=child_env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -403,6 +421,29 @@ class _Session:
     def send(self, data: bytes) -> None:
         os.write(self.master, data)
 
+    def wait_for_input_poll(self) -> bool:
+        """Witness an already entered bounded libc poll, without a keyboard wakeup.
+
+        This harness is admitted only on Linux x86-64. Its SYS_poll is 7;
+        libc receives one pollfd and a positive slice no larger than 50 ms.
+        Read the child's task syscall snapshots rather than assuming a delay
+        proves entry. Failure to obtain this evidence fails the scenario.
+        """
+        end = min(self.deadline, time.monotonic() + 5.0)
+        tasks = Path(f"/proc/{self.process.pid}/task")
+        while time.monotonic() < end and not self.exited():
+            for task in tasks.iterdir():
+                try:
+                    fields = (task / "syscall").read_text().split()
+                except OSError:
+                    continue
+                if (len(fields) >= 4 and fields[0] == "7"
+                        and int(fields[2], 16) == 1 and 0 < int(fields[3], 16) <= 50):
+                    return True
+            self.pump(0.005)
+        self.problem("did not observe the bounded terminal input poll before resizing")
+        return False
+
     def stage(self, name: str) -> None:
         self.timestamps[name] = time.monotonic()
         if name == "pending-drawn":
@@ -411,6 +452,12 @@ class _Session:
                 self.problem("pending content appeared before present")
             self.send(b"g")
         elif name.startswith("before "):
+            if name == "before physical-resized":
+                # The guest is gated: drain already-written terminal bytes
+                # before granting its first presentation at the new size.
+                self.pump(0)
+                if b"PHYSICAL-MARK-28x90" in self.result.screen:
+                    self.problem("resized pending content appeared before present")
             # The offset is fixed before the presentation is permitted.
             self.observations.begin(name[len("before "):], len(self.result.screen))
             self.send(b"g")
@@ -434,6 +481,18 @@ class _Session:
                 self.problem(f"Escape within nextEvent(1500) took {elapsed:.3f}s")
         elif name == "resize":
             set_size(self.master, *RESIZED)
+        elif name in ("physical-wait", "return-wait"):
+            if self.wait_for_input_poll():
+                size = PHYSICAL_RESIZED if name == "physical-wait" else RESIZED
+                set_size(self.master, *size)
+        elif name == "resize-unchanged":
+            # A repeated physical size cannot produce another logical event.
+            set_size(self.master, *PHYSICAL_RESIZED)
+        elif name == "resize-unchanged-done":
+            if b"PHYSICAL-MARK-28x90" in self.result.screen:
+                self.problem("resized pending content appeared before present")
+            if b"HIDDEN-BEFORE-RESIZE" in self.result.screen:
+                self.problem("resize published the discarded pending image")
         elif name == "closed":
             after = attributes(self.slave)
             if not restored(self.before, after):
@@ -495,10 +554,10 @@ class _Session:
 
 def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
                timeout: float = 180, expected_stages: tuple[str, ...] | None = EXPECTED_STAGES,
-               marker: str | None = PASS_MARKER) -> Result:
+               marker: str | None = PASS_MARKER, ignore_winch: bool = False) -> Result:
     """Run the real Screen program under an isolated controlling pseudoterminal."""
     result = Result()
-    session = _Session(result, timeout)
+    session = _Session(result, timeout, ignore_winch)
     try:
         session.start([*launcher, *grant_options(), str(program)], cwd, env)
         session.run()
@@ -509,6 +568,8 @@ def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str
     stdout = result.stdout.decode("utf-8", "replace")
     if b"\x1b" in result.stdout:
         result.problems.append("terminal control output reached standard output")
+    if b"HIDDEN-BEFORE-RESIZE" in result.screen:
+        result.problems.append("resize published the discarded pending image")
     if result.returncode != 0:
         result.problems.append(f"exit {result.returncode}")
     if marker is not None and marker not in stdout.splitlines():

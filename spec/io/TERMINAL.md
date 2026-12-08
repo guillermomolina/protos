@@ -342,9 +342,14 @@ recognized event already available is answered before such a failure is
 reported. A zero timeout never waits, and may answer `null` after consuming
 unrecognized input.
 
-Resize recognition depends on the backend receiving the operating system's
-window-size notification. An embedding host that handles that notification
-itself may prevent resize events; its handler is never replaced.
+During `nextEvent`, physical terminal geometry is observed independently of
+operating-system window-size notification delivery. Existing host signal
+handlers are neither replaced nor consumed. Native resize notifications may
+trigger observation, but are not the sole mechanism. An observation whose
+dimensions equal the current logical geometry produces no resize event and
+leaves the pending image unchanged. Consecutive observations may coalesce
+(§7.3); geometry observation remains subject to the synchronous timeout
+contract (§7.1).
 
 ## 8. ScreenError
 

@@ -68,6 +68,15 @@ inputFailure: (screen, timeout) => {
     require((error.operation == "nextEvent") && (error.kind == "input"))
 }
 
+resized: (screen, rows, columns, timeout: 0) => {
+    event: screen.nextEvent(timeout)
+    require(event !== null)
+    require((event.kind == "resize") && (event.rows == rows) && (event.columns == columns))
+    require((screen.size().rows == rows) && (screen.size().columns == columns))
+    frozen(event)
+    event
+}
+
 tests: [
     Test("OK characters map to text and approved keys", () => {
         (screen, double): scripted(Array(OK, 65), Array(OK, 10), Array(OK, 13), Array(OK, 27),
@@ -200,6 +209,192 @@ tests: [
         (other, otherDouble): scripted()
         otherDouble.state.statuses["escdelay"] = -1
         inputFailure(other, 0)
+    }),
+    Test("physical resize is detected without a native notification or a wait", () => {
+        (screen, double): scripted()
+        double.state.rows = 5
+        double.state.columns = 6
+        require((screen.size().rows == 3) && (screen.size().columns == 4))
+        require(Support.entries(double, "physicalSize").size() == 0)
+        resized(screen, 5, 6)
+        require(Support.same(Support.entries(double, "physicalSize"),
+            Array(Array("physicalSize", "input", "winsize"))))
+        require(Support.same(Support.entries(double, "resizeTerminal"),
+            Array(Array("resizeTerminal", 5, 6))))
+        require(Support.entries(double, "poll").size() == 0)
+        require(Support.entries(double, "refresh").size() == 0)
+    }),
+    Test("idle slices detect physical changes without descriptor readability", () => {
+        for(sizes in Array(Array(Array(5, 6)), Array(null, null, Array(5, 6)))) {
+            (screen, double): scripted()
+            double.state.pollSizes = sizes
+            resized(screen, 5, 6, 200)
+            require(Support.entries(double, "poll").size() == sizes.size())
+            require(double.state.now == sizes.size() * 50)
+            require(Support.entries(double, "physicalSize").size() == sizes.size() + 1)
+            require(double.state.localeDepth == 0)
+        }
+        // A final observation at the exhausted deadline still sees the resize.
+        (last, lastDouble): scripted()
+        lastDouble.state.pollSizes = Array(null, Array(7, 8))
+        resized(last, 7, 8, 75)
+        require(Support.same(values(lastDouble, "poll"), Array(50, 25)))
+    }),
+    Test("unchanged duplicate and stale notifications do not emit events", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 410), Array(KEY_CODE_YES, 410),
+            Array(KEY_CODE_YES, 410))
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "physicalSize").size() == 4)
+        require(Support.entries(double, "resizeTerminal").size() == 0)
+        double.state.rows = 5
+        resized(screen, 5, 4)
+        double.state.inputs = Array(Array(KEY_CODE_YES, 410), Array(KEY_CODE_YES, 410))
+        double.state.inputIndex = 0
+        Support.reset(double)
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "physicalSize").size() == 3)
+        require(Support.entries(double, "resizeTerminal").size() == 0)
+    }),
+    Test("successive coherent physical sizes coalesce to each latest observation", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 410))
+        // Earlier physical sizes have no queued historical authority.
+        double.state.rows = 5
+        double.state.columns = 6
+        double.state.rows = 7
+        double.state.columns = 8
+        first: resized(screen, 7, 8)
+        double.state.rows = 9
+        double.state.columns = 10
+        second: resized(screen, 9, 10)
+        require(first !== second)
+        double.state.rows = 3
+        double.state.columns = 4
+        resized(screen, 3, 4)
+        // A physical round trip between observations preserves logical size.
+        double.state.rows = 6
+        double.state.rows = 3
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "resizeTerminal").size() == 3)
+    }),
+    Test("native geometry reconciles independently of logical event publication", () => {
+        (screen, double): scripted(Array(KEY_CODE_YES, 410))
+        double.state.rows = 5
+        double.state.columns = 6
+        double.state.windowRows = 5
+        double.state.windowColumns = 6
+        resized(screen, 5, 6)
+        require(Support.entries(double, "resizeTerminal").size() == 0)
+        double.state.windowRows = 2
+        require(screen.nextEvent(0) === null)
+        require(Support.same(Support.entries(double, "resizeTerminal"),
+            Array(Array("resizeTerminal", 5, 6))))
+        require(Support.entries(double, "refresh").size() == 0)
+    }),
+    Test("failed reconciliation never commits a logical resize", () => {
+        for(applies in Array(false, true)) {
+            (screen, double): scripted()
+            screen.put(0, 0, "A")
+            double.state.rows = 5
+            double.state.resizeApplies = applies
+            if(applies) { double.state.statuses["resizeTerminal"] = -1 }
+            error: Assertions.signals(Error, () => screen.nextEvent(0))
+            require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+            require((screen.size().rows == 3) && (screen.size().columns == 4))
+            require(double.state.localeDepth == 0)
+            require(last(values(double, "escdelay")) == 1000)
+            require(Support.entries(double, "refresh").size() == 0)
+            Support.reset(double)
+            screen.present()
+            require(Support.same(Support.writes(double), Array(Array("A", 0, false))))
+        }
+    }),
+    Test("physical observation failure fabricates no event and preserves input priority", () => {
+        (screen, double): scripted(Array(OK, 65), Array(KEY_CODE_YES, 259))
+        double.state.statuses["physicalSize"] = -1
+        text(screen.nextEvent(0), "A")
+        key(screen.nextEvent(0), "up")
+        require(Support.entries(double, "physicalSize").size() == 0)
+        require(screen.nextEvent(100) === null)
+        require(Support.same(values(double, "poll"), Array(50, 50)))
+        require((screen.size().rows == 3) && (double.state.localeDepth == 0))
+        double.state.terminal = false
+        inputFailure(screen, 0)
+        require(last(values(double, "escdelay")) == 1000)
+    }),
+    Test("zero physical dimensions are unsupported and unsigned values stay positive", () => {
+        for(size in Array(Array(0, 4), Array(3, 0))) {
+            (screen, double): scripted()
+            double.state.rows = size[0]
+            double.state.columns = size[1]
+            error: Assertions.signals(Error, () => screen.nextEvent(0))
+            require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+            require((screen.size().rows == 3) && (screen.size().columns == 4))
+            require(double.state.localeDepth == 0)
+            require(last(values(double, "escdelay")) == 1000)
+        }
+        // One large unsigned dimension at a time avoids a huge logical image.
+        for(size in Array(Array(1, 65535), Array(65535, 1))) {
+            (screen, double): scripted()
+            double.state.rows = size[0]
+            double.state.columns = size[1]
+            resized(screen, size[0], size[1])
+        }
+    }),
+    Test("foreign observation and reconciliation errors keep their exact identity", () => {
+        for(operation in Array("physicalSize", "resizeTerminal")) {
+            (screen, double): scripted(Array(OK, 65))
+            marker: Error()
+            double.state.rows = 5
+            double.state.signals[operation] = marker
+            text(screen.nextEvent(0), "A")
+            require(Assertions.signals(Error, () => screen.nextEvent(0)) === marker)
+            require(screen.size().rows == 3)
+            require(double.state.localeDepth == 0)
+            require(last(values(double, "escdelay")) == 1000)
+        }
+    }),
+    Test("recognized input keeps its order around physical resize observations", () => {
+        (screen, double): scripted(Array(OK, 65), Array(KEY_CODE_YES, 410), Array(OK, 66))
+        double.state.rows = 5
+        text(screen.nextEvent(0), "A")
+        require(screen.size().rows == 3)
+        resized(screen, 5, 4)
+        require(Support.entries(double, "physicalSize").size() == 1)
+        text(screen.nextEvent(0), "B")
+    }),
+    Test("skipped input and stale notifications share one deadline and bounded observations", () => {
+        skipped: Array()
+        index: 0
+        while(index < 200) {
+            skipped = Arrays.append(skipped, Array(KEY_CODE_YES, 410))
+            index = index + 1
+        }
+        (screen, double): scripted(...skipped)
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "physicalSize").size() == 64)
+        double.state.physicalSizes = Array(Array(3, 4), Array(5, 6))
+        resized(screen, 5, 6)
+        require(Support.entries(double, "poll").size() == 0)
+        (timed, timedDouble): scripted(...skipped)
+        timedDouble.state.tick = 2
+        require(timed.nextEvent(100) === null)
+        require(timedDouble.state.now == 100)
+        require(Support.entries(timedDouble, "physicalSize").size() == 50)
+        (interrupted, interruptedDouble): scripted()
+        interruptedDouble.state.polls = Array(Array(-1, 0), Array(-1, 0))
+        interruptedDouble.state.tick = 10
+        require(interrupted.nextEvent(60) === null)
+        require(Support.same(values(interruptedDouble, "poll"), Array(50, 40, 30)))
+        require(interruptedDouble.state.now == 70)
+    }),
+    Test("failed locale cleanup does not publish an otherwise admitted resize", () => {
+        (screen, double): scripted()
+        double.state.rows = 5
+        double.state.restoreFails = true
+        error: Assertions.signals(Error, () => screen.nextEvent(0))
+        require((error.parent() === Support.TestScreenError) && (error.kind == "restore"))
+        require(screen.size().rows == 3)
+        require(last(values(double, "escdelay")) == 1000)
     }),
     Test("resize answers the new geometry and discards the pending image", () => {
         (screen, double): scripted(Array(KEY_CODE_YES, 410))

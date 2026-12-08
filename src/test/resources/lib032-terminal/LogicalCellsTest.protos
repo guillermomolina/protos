@@ -335,6 +335,52 @@ tests: [
         screen.put(2, 3, "e\u{300}\u{301}\u{302}\u{303}", background: "blue", reverse: true)
         require(Support.same(presented(screen, double), Array(Array("e\u{300}\u{301}\u{302}\u{303}", 13, true))))
     }),
+    Test("unchanged and duplicate resize observations preserve pending cells", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "KEEP")
+        Support.reset(double)
+        require(screen.nextEvent(0) === null)
+        double.state.inputs = Array(Array(double.KEY_CODE_YES, double.KEY_RESIZE),
+            Array(double.KEY_CODE_YES, double.KEY_RESIZE))
+        require(screen.nextEvent(0) === null)
+        // Even a native-only repair leaves the same pending logical cells.
+        double.state.windowRows = 1
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.entries(double, "cell").size() == 0)
+        require(Support.same(presented(screen, double),
+            Array(Array("K", 0, false), Array("E", 0, false), Array("E", 0, false), Array("P", 0, false))))
+    }),
+    Test("actual resize replaces pending cells and admits drawing at the new bounds", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "OLD")
+        double.state.rows = 5
+        double.state.columns = 6
+        Support.reset(double)
+        require(screen.size().rows == 3)
+        require(Support.entries(double, "physicalSize").size() == 0)
+        event: screen.nextEvent(0)
+        require((event.kind == "resize") && (event.rows == 5) && (event.columns == 6))
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(presented(screen, double), Array()))
+        screen.put(4, 5, "Z")
+        Assertions.signals(Error, () => screen.put(5, 0, "X"))
+        Assertions.signals(Error, () => screen.put(0, 6, "X"))
+        require(Support.same(presented(screen, double), Array(Array("Z", 0, false))))
+        require(Support.same(moves(double), Array(Array(4, 5))))
+    }),
+    Test("stale notifications after physical resize retain the recomposed image", () => {
+        (screen, double, counts): fresh()
+        double.state.rows = 2
+        double.state.columns = 3
+        require(screen.nextEvent(0).kind == "resize")
+        screen.put(1, 2, "N")
+        Support.reset(double)
+        double.state.inputs = Array(Array(double.KEY_CODE_YES, double.KEY_RESIZE))
+        require(screen.nextEvent(0) === null)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(presented(screen, double), Array(Array("N", 0, false))))
+    }),
     Test("cell storage never leaves half graphemes", () => {
         image: Cells.create(1, 4)
         wide: { text: "W"; scalars: Array(87); width: 2 }.freeze()
@@ -373,7 +419,7 @@ tests: [
         expected: Array()
         for(text in forms) {
             screen.put(row, 0, text + "X")
-            expected = Arrays.concat(expected, Array(Array(text, 0), Array("X", 0)))
+            expected = Arrays.concat(expected, Array(Array(text, 0, false), Array("X", 0, false)))
             row = row + 1
         }
         Assertions.require(Support.same(presented(screen, double), expected))
@@ -387,11 +433,11 @@ tests: [
         screen.put(0, 3, text + "X")
         Assertions.require(Support.same(presented(screen, double), Array()))
         screen.put(0, 2, text + "X")
-        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 0))))
+        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 0, false))))
         Assertions.require(Support.same(moves(double), Array(Array(0, 2))))
         screen.clear()
         screen.put(0, 1, "A" + text + text + "X")
-        Assertions.require(Support.same(presented(screen, double), Array(Array("A", 0), Array(text, 0))))
+        Assertions.require(Support.same(presented(screen, double), Array(Array("A", 0, false), Array(text, 0, false))))
         Assertions.require(Support.same(moves(double), Array(Array(0, 1), Array(0, 2))))
         screen.clear()
         screen.put(0, 0, "SAFE", "red")
@@ -399,7 +445,7 @@ tests: [
             error: Assertions.signals(Error, () => screen.put(0, column, text + "\t"))
             Assertions.require(error.parent() === Error)
             Assertions.require(Support.same(presented(screen, double),
-                Array(Array("S", 2), Array("A", 2), Array("F", 2), Array("E", 2))))
+                Array(Array("S", 2, false), Array("A", 2, false), Array("F", 2, false), Array("E", 2, false))))
             Assertions.require(Support.same(moves(double),
                 Array(Array(0, 0), Array(0, 1), Array(0, 2), Array(0, 3))))
         }
@@ -411,26 +457,26 @@ tests: [
             screen.clear()
             screen.put(0, 0, text, "cyan")
             screen.put(0, column, "Z", "yellow")
-            Assertions.require(Support.same(presented(screen, double), Array(Array("Z", 4))))
+            Assertions.require(Support.same(presented(screen, double), Array(Array("Z", 4, false))))
             Assertions.require(Support.same(moves(double), Array(Array(0, column))))
         }
         screen.clear()
         screen.put(0, 0, "abcd", "red")
         screen.put(0, 1, text, "green")
         Assertions.require(Support.same(presented(screen, double),
-            Array(Array("a", 2), Array(text, 3), Array("d", 2))))
+            Array(Array("a", 2, false), Array(text, 3, false), Array("d", 2, false))))
         Assertions.require(Support.same(moves(double), Array(Array(0, 0), Array(0, 1), Array(0, 3))))
         screen.clear()
         screen.put(0, 0, "\u{4E2D}\u{4E2D}", "blue")
         screen.put(0, 1, text, "magenta")
-        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 6))))
+        Assertions.require(Support.same(presented(screen, double), Array(Array(text, 6, false))))
         Assertions.require(Support.same(moves(double), Array(Array(0, 1))))
         screen.clear()
         screen.put(2, 2, "\u{D558}\u{11AB}", "cyan")
-        Assertions.require(Support.same(presented(screen, double), Array(Array("\u{D558}\u{11AB}", 7))))
+        Assertions.require(Support.same(presented(screen, double), Array(Array("\u{D558}\u{11AB}", 7, false))))
         Assertions.require(Support.same(moves(double), Array(Array(2, 2))))
         screen.put(2, 3, "Q")
-        Assertions.require(Support.same(presented(screen, double), Array(Array("Q", 0))))
+        Assertions.require(Support.same(presented(screen, double), Array(Array("Q", 0, false))))
         Assertions.require(Support.same(moves(double), Array(Array(2, 3))))
     })
 ]

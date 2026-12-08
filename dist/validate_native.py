@@ -957,6 +957,26 @@ def validate_native_ffm(
     print("NATIVE_DIST_FFM=PASS")
 
 
+def compile_terminal_host_fixture(target: Path) -> Path:
+    """Build the external SIGWINCH host fixture, never a distribution member."""
+    compiler = ffm_fixture_compiler()
+    if compiler is None:
+        fail("the validation host provides no C compiler for the terminal host fixture")
+    source = Path(__file__).resolve().parent / "tests/fixtures/terminal/TerminalScreenHost.c"
+    library = target / "libterminal_screen_host.so"
+    try:
+        result = subprocess.run(
+            [compiler, "-shared", "-fPIC", "-O2", "-std=c11", "-Wall", "-Werror",
+             "-o", str(library), str(source)],
+            text=True, capture_output=True, check=False,
+        )
+    except OSError as error:
+        fail("the terminal host fixture compiler could not run: " + str(error))
+    if result.returncode != 0 or not library.is_file():
+        fail("the terminal host fixture did not compile:\n" + result.stderr)
+    return library
+
+
 def validate_native_terminal(
     launcher: Path,
     dist: Path,
@@ -999,6 +1019,38 @@ def validate_native_terminal(
     if not screen.ok:
         fail("TERMINAL_SCREEN_PTY failed:\n" + screen.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_PTY_CHECK: PASS")
+    ignored = terminal_screen_pty.run_screen(
+        [str(launcher)], FFM_CASES / "terminal/terminal-screen.protos", FFM_CASES / "terminal", env,
+        ignore_winch=True)
+    if not ignored.ok:
+        fail("TERMINAL_SCREEN_IGNORED_WINCH failed:\n" + ignored.diagnostics())
+    print("NATIVE_DIST_TERMINAL_SCREEN_IGNORED_WINCH_CHECK: PASS")
+    env_executable = shutil.which("env")
+    if env_executable is None:
+        fail("the validation host provides no env executable for the terminal host fixture")
+    installation = dist.resolve()
+    # A sibling temporary directory cannot become a member of the extracted
+    # installation, even when the caller's TMPDIR points inside that installation.
+    with tempfile.TemporaryDirectory(prefix="terminal-native-host-", dir=installation.parent) as raw:
+        library = compile_terminal_host_fixture(Path(raw))
+        # The Python bootstrap acquires the terminal, then execs env. Only env's
+        # final Native payload receives LD_PRELOAD; the ordinary launcher cases
+        # above and the bootstrap receive no new preload configuration.
+        active = terminal_screen_pty.run_screen(
+            [str(Path(env_executable).resolve()), "LD_PRELOAD=" + str(library),
+             "PROTOS_HOME=" + str(installation), str(installation / "libexec/protos-native")],
+            FFM_CASES / "terminal/terminal-screen.protos", FFM_CASES / "terminal", env)
+        if not active.ok or active.returncode != 0:
+            fail("TERMINAL_SCREEN_ACTIVE_HOST_HANDLER failed:\n" + active.diagnostics())
+        # Keep line endings so an unterminated suffix cannot impersonate a
+        # complete fixture marker. Diagnostic prefixes/suffixes also fail.
+        lines = active.stderr.splitlines(keepends=True)
+        if (lines.count(b"TERMINAL-NATIVE-HOST-HANDLER-READY\n") != 1
+                or lines.count(b"TERMINAL-NATIVE-HOST-HANDLER-SIGNAL\n") < 3
+                or lines.count(b"TERMINAL-NATIVE-HOST-HANDLER-PASS\n") != 1):
+            fail("TERMINAL_SCREEN_ACTIVE_HOST_HANDLER missing exact host evidence:\n"
+                 + active.diagnostics())
+    print("NATIVE_DIST_TERMINAL_SCREEN_ACTIVE_HOST_HANDLER_CHECK: PASS")
     print("NATIVE_DIST_TERMINAL=PASS")
 
 
@@ -2100,7 +2152,7 @@ COMPILATION_FAILURE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 TRACE_COMPILATION_LINE_RE = re.compile(
-    r"^\[engine\]\s+opt (?:(?:queued|start|done|failed)\b|inval\.(?=\s|$)).*$",
+    r"^\[engine\]\s+opt (?:(?:queued|start|done|failed)\b|inval\.(?=\s)).*$",
     flags=re.IGNORECASE,
 )
 

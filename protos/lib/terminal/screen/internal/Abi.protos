@@ -39,6 +39,8 @@ A_REVERSE: 262144
 // glibc: LC_CTYPE is category 0, so LC_CTYPE_MASK is 1; CLOCK_MONOTONIC is 1.
 LC_CTYPE_MASK: 1
 CLOCK_MONOTONIC: 1
+// Linux TIOCGWINSZ (0x5413).
+TIOCGWINSZ: 21523
 // Linux poll event bits.
 POLLIN: 1
 POLLERR: 8
@@ -65,6 +67,9 @@ ownedScreen: FFI.owned(screen, "delscreen", FFI.void)
 window: FFI.opaque(curses, "WINDOW")
 ownedWindow: FFI.owned(window, "delwin", FFI.i32)
 Timespec: FFI.struct(Array(FFI.field("seconds", FFI.i64), FFI.field("nanoseconds", FFI.i64)))
+// struct winsize: 8 bytes, 2-byte alignment. Pixel dimensions are unused.
+Winsize: FFI.struct(Array(FFI.field("rows", FFI.u16), FFI.field("columns", FFI.u16),
+    FFI.field("xPixels", FFI.u16), FFI.field("yPixels", FFI.u16)))
 // struct pollfd: 8 bytes, 4-byte alignment.
 Pollfd: FFI.struct(Array(FFI.field("fd", FFI.i32), FFI.field("events", FFI.i16),
     FFI.field("revents", FFI.i16)))
@@ -95,6 +100,9 @@ wcwidth: c("wcwidth", FFI.i32, Array(wchar))
 clockGettime: c("clock_gettime", FFI.i32, Array(FFI.i32, FFI.pointer(Timespec)))
 // int poll(struct pollfd *, nfds_t, int)
 pollNative: c("poll", FFI.i32, Array(FFI.pointer(Pollfd), FFI.u64, FFI.i32))
+// int ioctl(int, unsigned long, ...); two fixed C positions, then a typed pointer.
+ioctlNative: FFI.bindVariadic(libc, "ioctl", FFI.i32,
+    Array(FFI.i32, FFI.u64), Array(FFI.pointer(Winsize)))
 
 // Configure the ncurses-managed prescreen before newterm consumes it.
 newPrescreen: n("new_prescr", maybeVoid, Array())
@@ -105,6 +113,7 @@ newtermNative: n("newterm", ownedScreen, Array(maybeVoid, voidPointer, voidPoint
 cbreakNative: n("cbreak", FFI.i32, Array())
 noechoNative: n("noecho", FFI.i32, Array())
 endwinNative: n("endwin", FFI.i32, Array())
+resizeTermNative: n("resizeterm", FFI.i32, Array(FFI.i32, FFI.i32))
 // WINDOW *newwin(int, int, int, int); WINDOW *newpad(int, int)
 newwinNative: n("newwin", ownedWindow, Array(FFI.i32, FFI.i32, FFI.i32, FFI.i32))
 newpadNative: n("newpad", ownedWindow, Array(FFI.i32, FFI.i32))
@@ -184,6 +193,7 @@ keypad: (target, enabled) => keypadNative(target, flag(enabled))
 scrollok: (target, enabled) => scrollokNative(target, flag(enabled))
 maxRows: (target) => getmaxy(target)
 maxColumns: (target) => getmaxx(target)
+resizeTerminal: (rows, columns) => resizeTermNative(rows, columns)
 move: (target, row, column) => wmove(target, row, column)
 erase: (target) => werase(target)
 refresh: (target) => wrefresh(target)
@@ -224,6 +234,17 @@ writeCell: (target, cell, characters, scalars, pair, reverse) => {
 }
 /// A zero-initialized owned timespec region for monotonic observations.
 newClock: () => FFI.allocate(Timespec)
+/// Reusable owned, bounded storage for one physical geometry observation.
+newWinsize: () => FFI.allocate(Winsize)
+/// A coherent unsigned row/column pair, or null on native failure. Zero
+/// dimensions are preserved for policy admission by Resources.
+physicalSize: (stream, region) => {
+    answer: null
+    if(ioctlNative(fileno(stream), TIOCGWINSZ, FFI.addressOf(region)) == 0) {
+        answer = Array(region["rows"], region["columns"])
+    }
+    answer
+}
 /// Monotonic milliseconds, or null when the clock cannot be read.
 monotonicMilliseconds: (clock) => {
     answer: null

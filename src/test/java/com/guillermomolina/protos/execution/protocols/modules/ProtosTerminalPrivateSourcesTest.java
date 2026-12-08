@@ -115,7 +115,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void logicalCells() throws Exception {
-        verify("LogicalCellsTest.protos", 14L);
+        verify("LogicalCellsTest.protos", 17L);
     }
 
     @Test
@@ -125,11 +125,11 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void lifecycleFailure() throws Exception {
-        verify("LifecycleFailureTest.protos", 11L);
+        verify("LifecycleFailureTest.protos", 13L);
     }
 
     @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 13L);
+        verify("EventMappingTest.protos", 25L);
     }
 }
