@@ -18,6 +18,35 @@ There is no universal Stream object: bytes flow through byte endpoints, text
 flows through explicit TextReader/TextWriter layers, and each layer is created
 explicitly.
 
+## Learning path for paths and files
+
+Work through these in order; each one adds one kind of authority:
+
+1. [Portable paths](../../../protos/tutorials/12-system-resources/10-portable-paths.protos)
+   — pure lexical Path operations; no grant.
+2. [File and directory operations](../../../protos/tutorials/12-system-resources/11-file-and-directory-operations.protos)
+   — an application Filesystem granted with `--allow-filesystem=<dir>`.
+3. [Temporary files](../../../protos/tutorials/12-system-resources/12-temporary-files.protos)
+   — the same Filesystem plus explicit Entropy (`--allow-entropy`).
+4. The comprehensive cookbook example
+   [`library-files.protos`](../../../protos/examples/filesystem/library-files.protos)
+   — tree copying, glob, walk and descriptor timestamps.
+
+Keep three situations apart:
+
+- **Path operations** (`std:io/paths`, Core `Path`) are lexical: they never
+  acquire, read or check a Filesystem.
+- **Application Filesystem authority** exists only when the host grants it,
+  for example `--allow-filesystem=<dir>` for a program, which binds a
+  writable `filesystem` confined to that directory.
+- **Test Tool fixtures** (`protos test --project . --fixtures DIR`) give each
+  external-project test Case its own **read-only** Filesystem as
+  `environment.filesystem`, released when the Case ends. Reads, metadata and
+  predicates work; every mutation fails. A fixture grant is not a writable
+  application Filesystem; see the Test Tool's
+  [Fixture directories](../tools/test-tool.md#fixture-directories) and the
+  [pricing project tests](../../../protos/examples/modules/public-module-pricing/README.md#testing-the-package).
+
 ## Portable path utilities: `std:io/paths`
 
 `std:io/paths` is a separate, pure module of Path utilities. It needs no

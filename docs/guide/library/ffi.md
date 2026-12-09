@@ -495,7 +495,17 @@ result. Nonzero C status codes remain values that Protos code must inspect.
 A variadic C function such as `int my_log(int level, const char *format, ...)`
 has no single C signature: each call site decides what follows the fixed
 parameters. `FFI.bindVariadic` declares one such call shape explicitly, and the
-answer is an ordinary Closure specialized to it:
+answer is an ordinary Closure specialized to it.
+
+The following snippet is an illustrative declaration, not a runnable installed
+example: `ffi:mylib` and `my_log` stand for a library your application supplies
+and the host authorizes (for example `--allow-library mylib=/path/to/libmylib.so`),
+which must export a C function with exactly the described signature. On Native,
+the promoted call shape must also be registered. For runnable `std:ffi`
+programs, start with the
+[descriptors tutorial](../../../protos/tutorials/08-language-interactions/08-public-ffi-descriptors.protos)
+and the
+[bindings tutorial](../../../protos/tutorials/08-language-interactions/09-public-ffi-bindings.protos).
 
 ```protos
 FFI: import("std:ffi")

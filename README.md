@@ -589,17 +589,24 @@ provider JAR; see the
     [I/O helpers](docs/guide/library/io.md),
     [Markdown](docs/guide/library/markdown.md), [XML](docs/guide/library/xml.md),
     [HTML](docs/guide/library/html.md),
-    [source analysis](docs/guide/library/source.md), and
-    [linear algebra](docs/guide/library/linear-algebra.md).
+    [source analysis](docs/guide/library/source.md),
+    [linear algebra](docs/guide/library/linear-algebra.md),
+    [terminal screens](docs/guide/library/terminal.md), and
+    [semantic widgets and terminal dialogs](docs/guide/library/ui.md).
 -   [Test Tool](docs/guide/tools/test-tool.md) — running and registering
-    Protos test corpora.
+    Protos test corpora and explicitly selected external package projects;
+    the [pricing project walkthrough](protos/examples/modules/public-module-pricing/README.md#testing-the-package)
+    demonstrates named groups, captured output and per-Case capabilities.
+    These guides describe the current source checkout; an older installed
+    release may not support all documented options.
 -   [Embedding Protos in Java](docs/guide/embedding/java.md) and
     [foreign interoperability](docs/guide/interop/README.md) — Java
     embedding and external Java providers on the portable JVM, plus the
     integrated FFM provider of the installed Native executable.
 -   [Executable tutorials](protos/tutorials/README.md) — small progressive
     `.protos` programs that are exercised by CLI regression coverage where
-    applicable.
+    applicable, including [terminal and UI lessons](protos/tutorials/19-terminal-and-ui/README.md)
+    with explicit manual invocation requirements.
 -   [Examples](protos/examples/README.md) — task-oriented cookbook programs.
 -   [Design philosophy](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PROTOS_DESIGN_PHILOSOPHY.md) — the
     non-normative principles behind language and architecture choices.

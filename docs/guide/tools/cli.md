@@ -269,6 +269,12 @@ protos test --project . --allow-network --allow-timing --jobs 4
   permissions, which bundled Tools reject with usage status `2`.
 
 See [Network and Resolver grants](test-tool.md#network-and-resolver-grants).
+The [pricing project](../../../protos/examples/modules/public-module-pricing/README.md#testing-the-package)
+is a complete external project with one test group per grant. Its commands
+put every Test Tool option after `test`, for example
+`protos test --project . --group fixtures --fixtures tests/fixtures`. The
+project is tested with its checked-in manifest and lock: the CLI does not
+generate locks or install dependencies.
 
 ### Filesystem authority (D248-B / I155 / I156)
 

@@ -124,6 +124,12 @@ filename. The current package content-identity method is
 `protos-project-metadata-v1` changed its method name. Behavior described here
 is for source HEAD, not necessarily older published releases.
 
+Once a project runs, the next step is testing it: the pricing example also
+carries a `tests.toml` descriptor and test sources, and
+`protos test --project .` uses the same manifest and lock without changing
+them. See [Testing the package](../../../protos/examples/modules/public-module-pricing/README.md#testing-the-package) and the
+[Test Tool guide](test-tool.md#testing-an-external-project).
+
 ## Authority
 
 The Tool receives a filesystem capability confined to the current directory
@@ -140,8 +146,8 @@ is ordinary Protos code shipped with the toolchain.
 The design behind future package operations is non-normative and does not
 describe current commands:
 
-- [`PACKAGE_TOOL_ARCHITECTURE.md`](../../design/PACKAGE_TOOL_ARCHITECTURE.md)
-- [`PACKAGE_MANIFEST_FORMAT.md`](../../design/PACKAGE_MANIFEST_FORMAT.md)
-- [`PACKAGE_LOCKFILE_FORMAT.md`](../../design/PACKAGE_LOCKFILE_FORMAT.md)
-- [`PACKAGE_VERSION_RESOLUTION.md`](../../design/PACKAGE_VERSION_RESOLUTION.md)
-- [`PACKAGE_IDENTITY_VERSIONING.md`](../../design/PACKAGE_IDENTITY_VERSIONING.md)
+- [`PACKAGE_TOOL_ARCHITECTURE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_TOOL_ARCHITECTURE.md)
+- [`PACKAGE_MANIFEST_FORMAT.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_MANIFEST_FORMAT.md)
+- [`PACKAGE_LOCKFILE_FORMAT.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_LOCKFILE_FORMAT.md)
+- [`PACKAGE_VERSION_RESOLUTION.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_VERSION_RESOLUTION.md)
+- [`PACKAGE_IDENTITY_VERSIONING.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/PACKAGE_IDENTITY_VERSIONING.md)

@@ -1,0 +1,114 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Semantic widgets with std:ui.
+//
+// Widgets are ordinary Protos objects that describe a form: a label, a text
+// box, a check box, a button, and rows and columns that group them. Creating,
+// reading and changing them needs no terminal, no native library and no host
+// grant. Constructing a Dialog does not display anything; presenting it is a
+// separate step with std:ui/terminal (lesson 05). Run from the product root:
+//
+//     bin/protos protos/tutorials/19-terminal-and-ui/01-semantic-widgets.protos
+
+UI: import("std:ui")
+Assertions: import("std:test/assertions")
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+
+// A small draft of application settings. Each call creates an independent
+// widget instance with its own state.
+title: Label("Editor settings")
+fontName: TextBox("Font", text: "Mono")
+fontSize: TextBox("Size", text: "12")
+wrap: CheckBox("Wrap long lines")
+autosave: CheckBox("Save automatically", checked: true)
+
+Assertions.require(fontName.role() == "textBox")
+Assertions.require(fontName.text() == "Mono")
+Assertions.require(fontSize.text() == "12")
+print(title.text())                          // Editor settings
+
+// setText and setChecked answer the receiver; toggle inverts the state.
+fontName.setText("Serif")
+Assertions.require(fontName.text() == "Serif")
+Assertions.require(wrap.checked() == false)
+wrap.toggle()
+Assertions.require(wrap.checked())
+autosave.setChecked(false)
+print(wrap.checked())                        // true
+print(autosave.checked())                    // false
+
+// Independent instances do not share state.
+other: CheckBox("Wrap long lines")
+Assertions.require(other.checked() == false)
+
+// A Button stores its action; activate() calls it with no arguments and
+// answers the action's exact result.
+resets: 0
+reset: Button("Reset", () => {
+    resets = resets + 1
+    "defaults restored"
+})
+Assertions.require(reset.activate() == "defaults restored")
+Assertions.require(resets == 1)
+print(reset.activate())                      // defaults restored
+
+// Row lays children out horizontally and Column vertically. Weights share
+// extra space: the font name gets three quarters, the size one quarter.
+items: Array(fontName, fontSize)
+fontRow: Row(items, weights: Array(3, 1))
+body: Column(Array(title, fontRow, wrap, autosave, reset))
+Assertions.require(fontRow.role() == "row")
+Assertions.require(body.role() == "column")
+Assertions.require(fontRow.weights()[0] == 3)
+Assertions.require(body.children().size() == 5)
+print(body.children().size())                // 5
+
+// A container keeps a frozen shallow snapshot of its children Array:
+// replacing an element of the original Array later does not change it...
+items[1] = TextBox("Line height", text: "1.5")
+Assertions.require(fontRow.children()[1] === fontSize)
+// ...the snapshot itself cannot be changed...
+changed: Error.handle(() => { fontRow.children()[0] = fontSize; true }, (error) => { false })
+Assertions.require(changed == false)
+// ...but the children are the exact same objects, so their changes show.
+fontSize.setText("14")
+Assertions.require(fontRow.children()[1].text() == "14")
+print(fontRow.children()[1].text())          // 14
+
+// A Dialog validator answers null when the draft is valid, or a nonempty
+// single-line message explaining what is wrong.
+dialog: Dialog("Settings", body, validate: () => {
+    problem: null
+    if(fontName.text() == "") { problem = "The font name is required" }
+    problem
+}, acceptLabel: "Apply", cancelLabel: "Discard")
+
+Assertions.require(dialog.validate() === null)
+fontName.setText("")
+print(dialog.validate())                     // The font name is required
+fontName.setText("Serif")
+Assertions.require(dialog.validate() === null)
+print(dialog.acceptLabel())                  // Apply
+print(dialog.cancelLabel())                  // Discard
+
+// Nothing was displayed and no capability was needed.
+print(context.hasSlot("filesystem"))         // false

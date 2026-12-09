@@ -20,7 +20,8 @@
 //          --allow-library libc=libc.so.6 protos/examples/terminal/screen.protos
 //
 // Type to see each key, resize the window to recompose, press Escape to exit.
-// The terminal is always restored by ensure.
+// Mouse reporting stays disabled: see mouse-events.protos for explicit mouse input.
+// ensure observes close and attempts to restore the Screen-owned terminal state.
 
 Screen: import("std:terminal/screen")
 
@@ -42,8 +43,24 @@ compose: (screen, last) => {
         show(2, column, color, color)
         column = column + screen.textWidth(color) + 1
     }
-    // A decomposed combining sequence and wide CJK cells.
-    show(4, 2, "Combining: e\u{301}  Wide: \u{4E2D}\u{6587}  Fullwidth: \u{FF21}\u{FF22}", "default")
+    // A decomposed combining sequence and wide CJK cells. Each segment is
+    // placed after the measured logical width of the previous one.
+    column = 2
+    for(segment in Array("Combining: e\u{301}", "Wide: \u{4E2D}\u{6587}", "Fullwidth: \u{FF21}\u{FF22}")) {
+        show(4, column, segment, "default")
+        column = column + screen.textWidth(segment) + 2
+    }
+    // Bounded modern Hangul L+V, L+V+T and LV+T forms. A backend without one
+    // exact sequence rejects that segment as a whole; it alone is left out.
+    show(5, 2, "Hangul:", "default")
+    column = 2 + screen.textWidth("Hangul:") + 1
+    for(segment in Array("\u{1100}\u{1161}", "\u{1112}\u{1161}\u{11AB}", "\u{D558}\u{11AB}")) {
+        Error.handle(() => {
+            width: screen.textWidth(segment)
+            show(5, column, segment, "default")
+            column = column + width + 1
+        }, (error) => { null })
+    }
     // Typed text may not be drawable on its own (a lone combining mark, say).
     Error.handle(() => show(6, 2, "Last event: " + last, "yellow"),
         (error) => show(6, 2, "Last event: (not drawable)", "yellow"))

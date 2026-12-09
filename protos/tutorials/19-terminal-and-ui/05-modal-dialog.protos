@@ -1,0 +1,70 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A modal preferences dialog with std:ui and std:ui/terminal.
+//
+// Run it in a real terminal with the host-authorized system libraries:
+//
+//     bin/protos --allow-library ncursesw=libncursesw.so.6 \
+//                --allow-library libc=libc.so.6 \
+//                protos/tutorials/19-terminal-and-ui/05-modal-dialog.protos
+//
+// Interaction is keyboard only: Tab and Down move to the next control, Up to
+// the previous one, Left/Right/Backspace edit the focused text box, Space
+// toggles the check box. Enter toggles a focused check box, attempts acceptance
+// from a text box, or activates the focused footer. Escape cancels. Typing is
+// limited to printable ASCII. Accept with an empty name to see the validator keep the
+// dialog open.
+//
+// Terminal.showModal owns its Screen: it acquires the controlling terminal,
+// presents the dialog, and closes the Screen before it answers. The message
+// afterwards is a separate owned presentation.
+
+UI: import("std:ui")
+Label: UI.Label
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+
+// The application's committed configuration.
+preferences: { name: "Ada"; notifications: true }
+
+// The widgets are a draft initialized from the configuration.
+name: TextBox("Display name", text: preferences.name)
+notifications: CheckBox("Email notifications", checked: preferences.notifications)
+
+dialog: Dialog("Preferences", Column(Array(
+    Label("Changes apply only when you accept."),
+    name,
+    notifications)), validate: () => {
+        problem: null
+        if(name.text() == "") { problem = "The display name is required" }
+        problem
+    }, acceptLabel: "Apply", cancelLabel: "Discard")
+
+if(Terminal.showModal(dialog)) {
+    // Commit the draft only after validated acceptance.
+    preferences.name = name.text()
+    preferences.notifications = notifications.checked()
+    Terminal.message("Saved preferences for " + preferences.name, title: "Applied")
+} else {
+    // Cancellation leaves the configuration unchanged. The widgets keep
+    // whatever was typed; nothing is rolled back for us, and nothing needs
+    // to be, because the draft was never committed.
+    Terminal.message("Kept preferences for " + preferences.name +
+        " (draft: " + name.text() + ")", title: "Discarded")
+}

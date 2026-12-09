@@ -1,0 +1,126 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Unicode text, display width and styles on a Screen.
+//
+// Run it in a real terminal with the host-authorized system libraries:
+//
+//     bin/protos --allow-library ncursesw=libncursesw.so.6 \
+//                --allow-library libc=libc.so.6 \
+//                protos/tutorials/19-terminal-and-ui/03-unicode-and-presentation.protos
+//
+// Each sample is placed by its logical display width, measured with
+// screen.textWidth(), not by String size. Logical width decides placement;
+// it does not guarantee identical glyphs in every terminal emulator. Press
+// Escape to leave; resizing redraws.
+
+Screen: import("std:terminal/screen")
+Assertions: import("std:test/assertions")
+
+digitText: Array("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+// Decimal text of a nonnegative Integer, for display on the Screen.
+decimal: (value) => {
+    text: digitText[value.mod(10)]
+    rest: value.div(10)
+    while(rest > 0) {
+        text = digitText[rest.mod(10)] + text
+        rest = rest.div(10)
+    }
+    text
+}
+
+samples: Array(
+    Array("ASCII", "Hello"),
+    Array("Combining", "e\u{301}"),
+    Array("Wide CJK", "\u{4E2D}\u{6587}"),
+    Array("Fullwidth", "\u{FF21}\u{FF22}"),
+    Array("Hangul L+V", "\u{1100}\u{1161}"),
+    Array("Hangul L+V+T", "\u{1112}\u{1161}\u{11AB}"),
+    Array("Hangul LV+T", "\u{D558}\u{11AB}")
+)
+
+screen: Screen.openControlling()
+
+draw: () => {
+    size: screen.size()
+    // Writes only at valid positions; text beyond the right edge is clipped.
+    show: (row, column, text, foreground: "default", background: "default", reverse: false) => {
+        if((row < size.rows) && (column < size.columns)) {
+            screen.put(row, column, text, foreground, background, reverse)
+        }
+    }
+    screen.clear()
+    show(0, 0, "Unicode and presentation", "white", "blue")
+    show(1, 0, "Sample          Text, followed by columns and scalars")
+
+    row: 2
+    for(sample in samples) {
+        label: sample[0]
+        text: sample[1]
+        show(row, 0, label)
+        // Measure first: an admitted text can be drawn, a rejected one
+        // signals before anything changes, so the image stays coherent.
+        Error.handle(() => {
+            width: screen.textWidth(text)
+            show(row, 16, text)
+            // Place the next segment after the complete logical width,
+            // even when the sample itself was clipped by a small terminal.
+            show(row, 16 + width + 2, "columns=" + decimal(width) +
+                " scalars=" + decimal(text.size()))
+        }, (error) => {
+            show(row, 16, "not admitted by this terminal backend", "yellow")
+        })
+        row = row + 1
+    }
+
+    // A ZWJ emoji sequence is outside the admitted grapheme forms. The
+    // rejection is an ordinary Error and nothing is drawn for it.
+    rejected: Error.handle(() => {
+        screen.textWidth("\u{1F469}\u{200D}\u{1F4BB}")
+        false
+    }, (error) => { true })
+    if(rejected) {
+        show(row, 0, "A joined emoji sequence was rejected", "red")
+    }
+
+    // Styles: independent foreground, background and reverse video. Spaces
+    // carry the style they were written with.
+    show(row + 2, 0, " Selected ", "white", "blue")
+    show(row + 2, 12, " Focused ", reverse: true)
+    show(row + 2, 23, "          ", background: "green")
+    // No style is inherited: say "default" explicitly or omit the arguments.
+    show(row + 3, 0, "Plain text uses the default style", "default", "default", false)
+    show(size.rows - 1, 0, "Escape exits", "green", reverse: true)
+    screen.present()
+}
+
+(() => {
+    // Documented widths: columns, not scalars.
+    Assertions.require(screen.textWidth("Hello") == 5)
+    Assertions.require(screen.textWidth("A\u{4E2D}B") == 4)
+    Assertions.require(screen.textWidth("e\u{301}") == 1)
+    Assertions.require("e\u{301}".size() == 2)
+    Assertions.require(screen.textWidth("") == 0)
+
+    draw()
+    running: true
+    while(running) {
+        event: screen.nextEvent(1000)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { running = false }
+            if(event.kind == "resize") { draw() }
+        }
+    }
+}).ensure(() => { screen.close().value() })

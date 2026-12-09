@@ -1,0 +1,104 @@
+# 19. Terminal screens and semantic user interfaces
+
+This chapter moves from authority-free widget objects to programs that draw on
+a real terminal. Run every command from the product root of a source checkout.
+
+| Lesson | What it teaches | Needs |
+|---|---|---|
+| [`01-semantic-widgets.protos`](01-semantic-widgets.protos) | `std:ui` Label, Button, TextBox, CheckBox, Row, Column and Dialog as ordinary objects: state, `toggle()`, Button results, weights, frozen child snapshots, validators | nothing; standalone CLI |
+| [`02-first-screen.protos`](02-first-screen.protos) | `Screen.openControlling()`, `size()`, `clear()`, `put()`, `present()`, Escape with `nextEvent()`, close in `ensure` | controlling terminal and library grants |
+| [`03-unicode-and-presentation.protos`](03-unicode-and-presentation.protos) | `textWidth()` versus String size, combining, wide, fullwidth and bounded modern Hangul text, colors, reverse video and styled spaces | controlling terminal and library grants |
+| [`04-keyboard-and-resize.protos`](04-keyboard-and-resize.protos) | Text, key and resize events, `null` on timeout, recomposing for the current geometry | controlling terminal and library grants |
+| [`05-modal-dialog.protos`](05-modal-dialog.protos) | `Terminal.showModal()` over draft widgets, a validator, committing only on acceptance, `Terminal.message()` | controlling terminal and library grants |
+
+## The authority-free lesson
+
+Lesson 01 imports only `std:ui` and `std:test/assertions`. Creating widgets
+and dialogs displays nothing and needs no grant:
+
+```sh
+bin/protos protos/tutorials/19-terminal-and-ui/01-semantic-widgets.protos
+```
+
+It prints deterministic results, written as comments next to each `print`,
+and is executed by the standalone-CLI learning-material regression.
+
+## The terminal lessons
+
+Lessons 02–05 need an actual controlling terminal: run them in an interactive
+terminal window, not with redirected or captured output, and not from a
+service without a terminal. They write nothing to standard output while the
+Screen is active and are therefore not run by the automated print-based
+regression.
+
+The supported backend is Linux x86-64 with the system wide-character curses
+library. Neither library is bundled; the host authorizes both explicitly:
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 \
+       --allow-library libc=libc.so.6 \
+       PROGRAM
+```
+
+The installed Native executable integrates the foreign provider and needs
+only these grants, restricted to its registered C signature set. On the
+portable JVM, also load the external FFM provider JAR, as for the other
+native-library lessons (see the
+[FFM provider guide](../../../docs/guide/interop/ffm-provider.md)):
+
+```sh
+bin/protos --foreign-provider-path target/ffm-provider/protos-ffm-provider.jar \
+           --allow-library ncursesw=libncursesw.so.6 \
+           --allow-library libc=libc.so.6 \
+           protos/tutorials/19-terminal-and-ui/02-first-screen.protos
+```
+
+Other platforms and terminal backends are not supported, and the grants do not
+make arbitrary native signatures available.
+
+Run each lesson separately from the product root with a compatible integrated
+Native executable on `PATH`:
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/02-first-screen.protos
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/03-unicode-and-presentation.protos
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/04-keyboard-and-resize.protos
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/05-modal-dialog.protos
+```
+
+For each portable JVM invocation, replace `protos` with
+`bin/protos --foreign-provider-path target/ffm-provider/protos-ffm-provider.jar`,
+using the existing compatible provider JAR described above.
+
+What to observe:
+
+- **02**: a heading and three lines; resizing redraws them; Escape restores
+  the terminal and returns to the shell prompt.
+- **03**: each sample with its measured columns and its scalar count. ASCII
+  `Hello` measures 5, the combining `e\u{301}` 1 column but 2 scalars, wide
+  CJK and fullwidth text 2 columns per character, and each supported modern
+  Hangul form 2 columns. A backend that does not support a Hangul sequence
+  shows "not admitted" instead. A joined emoji sequence is reported as
+  rejected; the styled samples show colors, reverse video and a styled run of
+  spaces.
+- **04**: Up and Down move the highlighted item, Enter records it, typed
+  characters appear on the last line, resizing recomposes the list, Escape
+  leaves.
+- **05**: the dialog edits a draft. Apply with an empty name shows the
+  validation message and keeps the dialog open; Apply with a name commits it;
+  Discard or Escape keeps the original preferences, and the closing message
+  shows both the kept value and the discarded draft.
+
+Closing in `ensure` attempts to restore the terminal state owned by the Screen;
+observe the close result. Abrupt process termination and backend restoration
+failures can prevent restoration; see the [closing contract](../../../docs/guide/library/terminal.md#closing).
+
+## Further reading
+
+- [Terminal screens guide](../../../docs/guide/library/terminal.md)
+- [Semantic widgets and terminal dialogs guide](../../../docs/guide/library/ui.md)
+- Cookbook: [interactive screen](../../examples/terminal/screen.protos),
+  [elementary mouse input](../../examples/terminal/mouse-events.protos),
+  [confirmation](../../examples/ui/confirmation.protos),
+  [server configuration](../../examples/ui/server-configuration.protos) and
+  [a dialog on a borrowed Screen](../../examples/ui/borrowed-screen.protos)

@@ -8,15 +8,27 @@ The normative authority is [WIDGETS.md](../../../spec/ui/WIDGETS.md). This
 guide explains that contract; neither module adds a Core type or a Prelude
 binding.
 
+## Start without a terminal
+
+Widgets are ordinary objects: you can build, read, change and validate a
+whole dialog without any terminal or grant, and constructing a Dialog
+displays nothing. The authority-free lesson
+[`01-semantic-widgets.protos`](../../../protos/tutorials/19-terminal-and-ui/01-semantic-widgets.protos)
+runs with plain `bin/protos` and shows widget state, Button results, weights,
+frozen child snapshots and validators. Continue with the
+[modal dialog lesson](../../../protos/tutorials/19-terminal-and-ui/05-modal-dialog.protos)
+and the rest of the [terminal and UI tutorials](../../../protos/tutorials/19-terminal-and-ui/README.md).
+
 ## Quick start
 
-A confirmation answers `true` (accepted) or `false` (cancelled):
+A confirmation answers `true` (accepted) or `false` (cancelled). The program
+decides what to do with the answer; this one only reports it:
 
 ```protos
 Terminal: import("std:ui/terminal")
 
-if(Terminal.confirm("Delete the temporary files?", title: "Clean up")) {
-    Terminal.message("The temporary files were deleted.", title: "Done")
+if(Terminal.confirm("Show the release notes?", title: "Release notes")) {
+    Terminal.message("You chose to show the release notes.", title: "Confirmed")
 }
 ```
 
@@ -56,9 +68,12 @@ if(Terminal.showModal(dialog)) {
 ```
 
 Complete programs:
-[`protos/examples/ui/confirmation.protos`](../../../protos/examples/ui/confirmation.protos)
-and
-[`protos/examples/ui/server-configuration.protos`](../../../protos/examples/ui/server-configuration.protos).
+[`protos/examples/ui/confirmation.protos`](../../../protos/examples/ui/confirmation.protos),
+[`protos/examples/ui/server-configuration.protos`](../../../protos/examples/ui/server-configuration.protos)
+(whose port check admits decimal text only; it is not a complete TCP port
+validator) and
+[`protos/examples/ui/borrowed-screen.protos`](../../../protos/examples/ui/borrowed-screen.protos)
+(a dialog on a Screen the application owns).
 
 ## Running
 
@@ -119,6 +134,11 @@ prototypes.
 
 ## Owned and borrowed presentation
 
+> **`showModal` owns, `showOn` borrows.** `showModal(dialog)` opens its own
+> Screen and closes it before answering. `showOn(screen, dialog)` draws on
+> your Screen, leaves it open and yours, and does not restore what you had
+> drawn: recompose your own image after it answers.
+
 - `showModal(dialog)`, `confirm` and `message` **own** their Screen: they
   open it, present, and close it in ordinary `ensure` cleanup, waiting for the
   close before answering, also when your callback signals an Error. A close
@@ -127,7 +147,12 @@ prototypes.
   itself fails.
 - `showOn(screen, dialog)` **borrows** a Screen you already opened. It never
   closes it and does not restore what was drawn before; you keep it open and
-  must not use it yourself while the dialog runs.
+  must not use it yourself while the dialog runs. Do not call `showModal`,
+  `confirm` or `message` while you hold an open Screen: they would try to
+  acquire a second one. The
+  [borrowed Screen example](../../../protos/examples/ui/borrowed-screen.protos)
+  draws an application screen, presents a dialog with `showOn`, then
+  recomposes and closes its Screen in its own `ensure`.
 
 Only one presentation can run at a time in an Actor; starting another one
 (for example from a Button action) signals an Error.

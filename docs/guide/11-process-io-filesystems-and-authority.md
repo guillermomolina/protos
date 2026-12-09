@@ -19,6 +19,22 @@ existing directory explicitly as described in the
 [the launcher table](#what-each-launcher-grants) to check which capabilities
 your execution host supplies.
 
+Then continue with three filesystem lessons:
+[portable paths](../../protos/tutorials/12-system-resources/10-portable-paths.protos)
+(lexical Path operations, no grant),
+[file and directory operations](../../protos/tutorials/12-system-resources/11-file-and-directory-operations.protos)
+(`--allow-filesystem=<dir>`) and
+[temporary files](../../protos/tutorials/12-system-resources/12-temporary-files.protos)
+(`--allow-filesystem=<dir>` and `--allow-entropy`).
+
+Tests of an external package project receive authority differently: the
+Test Tool hands each Case an `environment` object, and a read-only fixture
+directory granted with `protos test --project . --fixtures DIR` is reached
+as `environment.filesystem`, never through an ambient `filesystem` binding.
+Network and Resolver are likewise separate Case grants
+(`--allow-network`, `--allow-resolver`). See
+[the Case environment](tools/test-tool.md#fresh-process-and-the-case-environment).
+
 ## Understand the model
 
 Protos I/O is organized around explicit capabilities rather than a global

@@ -13,7 +13,11 @@ Non-normative programming guidance for people learning and using Protos.
 The guide explains mental models, relates familiar programming concepts to
 Protos, and points to executable material under `protos/tutorials/` and
 `protos/examples/`; the [guide index](guide/README.md) and the
-[Standard Library guides](guide/library/README.md) are the entry points. It should explain *how to think and program in Protos*
+[Standard Library guides](guide/library/README.md) are the entry points; the
+[tutorial overview](../protos/tutorials/README.md) and the
+[examples cookbook](../protos/examples/README.md) list the runnable programs,
+including the terminal and UI lessons and a package project tested with
+`protos test --project`. It should explain *how to think and program in Protos*
 without becoming a second language specification. When guide prose and `spec/`
 disagree, the applicable normative specification wins.
 

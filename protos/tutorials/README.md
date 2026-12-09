@@ -99,6 +99,7 @@ Current progression:
 16. `16-documents/`
 17. `17-source-analysis/`
 18. `18-application-libraries/`
+19. [`19-terminal-and-ui/`](19-terminal-and-ui/README.md)
 
 ## Lessons added for the current Standard Library and Core
 
@@ -139,6 +140,20 @@ Availability: `16-documents/01`, `03`–`05` (HTML and XML), all of
 | [`18-application-libraries/04-semantic-versions.protos`](18-application-libraries/04-semantic-versions.protos) | Parsing, formatting, precedence, prerelease and build metadata | none | [semver](../../docs/guide/library/semver.md) |
 | [`18-application-libraries/05-text-encoding-and-style.protos`](18-application-libraries/05-text-encoding-and-style.protos) | UTF-8, UTF-16LE, Base64url, styled text, color mode | none | [text](../../docs/guide/library/text.md) |
 | [`18-application-libraries/06-tests-and-assertions.protos`](18-application-libraries/06-tests-and-assertions.protos) | `Test` values, `require`, `signals`, `AssertionFailure`; a standalone lesson, not a registered corpus | none | [Test Tool](../../docs/guide/tools/test-tool.md#writing-tests-with-stdtesttest-and-stdtestassertions) |
+| [`12-system-resources/10-portable-paths.protos`](12-system-resources/10-portable-paths.protos) | `std:io/paths` parse, components, parent, name, extension, stem, join, format; rejected portable text | none | [I/O helpers](../../docs/guide/library/io.md#learning-path-for-paths-and-files) |
+| [`12-system-resources/11-file-and-directory-operations.protos`](12-system-resources/11-file-and-directory-operations.protos) | Directories, exclusive `writeNewText`, reading, metadata versus proven absence, predicates, bounded copy, owned-subtree removal | `--allow-filesystem=<existing disposable dir>`; reports through a Process writer | [I/O helpers](../../docs/guide/library/io.md#learning-path-for-paths-and-files) |
+| [`12-system-resources/12-temporary-files.protos`](12-system-resources/12-temporary-files.protos) | Temporary directory and file, the returned record, writing and closing the owned File, explicit removal | `--allow-filesystem=<existing disposable dir>` and `--allow-entropy`; reports through a Process writer | [I/O helpers](../../docs/guide/library/io.md#temporary-resources-and-explicit-timestamps) |
+| [`19-terminal-and-ui/01-semantic-widgets.protos`](19-terminal-and-ui/01-semantic-widgets.protos) | `std:ui` widgets as ordinary objects, Button results, weights, frozen child snapshots, validators | none | [UI](../../docs/guide/library/ui.md) |
+| [`19-terminal-and-ui/02-first-screen.protos`](19-terminal-and-ui/02-first-screen.protos) | Pending drawing, explicit presentation, acquisition and close | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [terminal](../../docs/guide/library/terminal.md) |
+| [`19-terminal-and-ui/03-unicode-and-presentation.protos`](19-terminal-and-ui/03-unicode-and-presentation.protos) | Unicode logical widths, colors and styled spaces | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [terminal](../../docs/guide/library/terminal.md) |
+| [`19-terminal-and-ui/04-keyboard-and-resize.protos`](19-terminal-and-ui/04-keyboard-and-resize.protos) | Synchronous keyboard input, timeout and resize recomposition | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [terminal](../../docs/guide/library/terminal.md) |
+| [`19-terminal-and-ui/05-modal-dialog.protos`](19-terminal-and-ui/05-modal-dialog.protos) | Owned modal presentation, validation and draft configuration | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [UI](../../docs/guide/library/ui.md) |
+
+After the tests-and-assertions lesson, continue with a real external project:
+the [pricing package](../examples/modules/public-module-pricing/README.md#testing-the-package)
+registers test sources in `tests.toml` and runs them with
+`protos test --project .` from its directory. It is a package project, not a
+standalone SOURCE program: its test files are run only by the Test Tool.
 
 The Timing lesson runs with:
 
@@ -158,6 +173,54 @@ when asked, over a directory that must already exist
 the LM006 system/resource integration harness also executes it with confined
 test storage. Without the explicit grant there is no `filesystem` binding: the
 capability is intentionally not made ambient for tutorial convenience.
+
+The filesystem progression continues with three lessons:
+
+1. `10-portable-paths.protos` needs no grant and runs with
+   `bin/protos protos/tutorials/12-system-resources/10-portable-paths.protos`.
+2. `11-file-and-directory-operations.protos` needs a Filesystem grant over an
+   existing disposable directory. It creates and then removes its own
+   `lesson-files` subtree, and refuses to start when that name already exists:
+
+   ```sh
+   mkdir -p ./files-lesson
+   bin/protos --allow-filesystem=./files-lesson \
+       protos/tutorials/12-system-resources/11-file-and-directory-operations.protos
+   ```
+
+3. `12-temporary-files.protos` additionally needs Entropy for the random
+   temporary names, and removes what it created:
+
+   ```sh
+   mkdir -p ./temporary-lesson
+   bin/protos --allow-filesystem=./temporary-lesson --allow-entropy \
+       protos/tutorials/12-system-resources/12-temporary-files.protos
+   ```
+
+Expected output of lesson 11:
+
+```text
+created lesson-files/notes/today.txt
+read: Buy apples
+a second exclusive write was refused
+today.txt is a regular file of 10 bytes
+a missing entry answers null
+copied 10 bytes
+removed lesson-files
+```
+
+Expected output of lesson 12:
+
+```text
+created a temporary directory
+wrote 13 bytes to a temporary file
+read back: draft content
+removed the temporary resources
+```
+
+Both write through `std:io/process_streams`, check their results with assertions
+and exit with status 0. They contain no `print` call, so the print-based regression, which
+grants no Filesystem, does not launch them.
 
 The standalone CLI lesson
 [`12-system-resources/03-hmac-sha256.protos`](12-system-resources/03-hmac-sha256.protos)
@@ -263,10 +326,21 @@ is not a tutorial: the manual cookbook examples
 [`http-url-client.protos`](../examples/io/http-url-client.protos) (one HTTPS
 request through `std:http/url_client`),
 [`hostname-resolution.protos`](../examples/io/hostname-resolution.protos) and
-[`tls-client-over-tcp.protos`](../examples/io/tls-client-over-tcp.protos) need a
-Java host that grants `network` and `resolver`. Read the
+[`tls-client-over-tcp.protos`](../examples/io/tls-client-over-tcp.protos) need
+the independent `network` and `resolver` grants, which the standard CLI
+provides on request, for example
+`bin/protos --allow-network --allow-resolver protos/examples/io/hostname-resolution.protos`.
+They contact real Internet hosts, so they depend on the host's connectivity
+and name service. Read the
 [networking guide](../../docs/guide/library/networking.md) and the
 [TLS client guide](../../docs/guide/library/tls.md) first.
+
+The terminal and UI progression in
+[`19-terminal-and-ui/`](19-terminal-and-ui/README.md) starts with the
+authority-free widget lesson `01-semantic-widgets.protos`, which the
+print-based regression runs. Lessons `02`–`05` draw on the controlling
+terminal: they need an interactive terminal and the host-authorized system
+libraries, and are run manually as described in the chapter README.
 
 The linear-algebra progression is entirely standalone-CLI:
 `01-vector-operations.protos`, `02-matrix-operations.protos` and

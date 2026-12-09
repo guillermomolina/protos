@@ -1,0 +1,84 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Temporary files and directories with std:io/files.
+//
+// Temporary names come from an explicitly granted `entropy` capability, and
+// the resources are created inside the explicitly granted `filesystem`.
+// Grant a disposable existing directory and Entropy:
+//
+//     mkdir -p ./temporary-lesson
+//     bin/protos --allow-filesystem=./temporary-lesson --allow-entropy \
+//         protos/tutorials/12-system-resources/12-temporary-files.protos
+//
+// Expected output, written through the Process standard output stream:
+//
+//     created a temporary directory
+//     wrote 13 bytes to a temporary file
+//     read back: draft content
+//     removed the temporary resources
+//
+// Each creation is one exclusive attempt with a fresh random name. A
+// collision fails the Future; the lesson does not retry. Temporary resources
+// are never removed automatically, and their names promise no private
+// permissions: the program owns them and removes them itself.
+//
+// The cookbook example protos/examples/filesystem/library-files.protos also
+// sets explicit timestamps on a temporary File with Files.setTimes. That
+// depends on the platform's timestamp precision, so this lesson leaves it out.
+
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+ProcessStreams: import("std:io/process_streams")
+Assertions: import("std:test/assertions")
+
+out: ProcessStreams.stdoutWriter(process)
+say: (text) => { out.writeLine(text).value() }
+
+// The directory answers its generated Path. Nothing is cleaned up for us.
+directory: Files.createTemporaryDirectory(filesystem, Path.relative(), entropy, prefix: "lesson-").value()
+(() => {
+    Assertions.require(Files.isDirectory(filesystem, directory).value())
+    Assertions.require(Paths.name(directory).size() > 7)
+    say("created a temporary directory")
+
+    // The file answers a frozen record: its generated `path` and the open
+    // writable `file`, which the caller now owns.
+    temporary: Files.createTemporaryFile(filesystem, directory, entropy, suffix: ".txt").value()
+    (() => {
+        (() => {
+            payload: Encoding.UTF8.encode("draft content")
+            temporary.file.write(payload).value()
+            say("wrote 13 bytes to a temporary file")
+        }).ensure(() => {
+            // Closing answers a Future; observe it so a close failure is seen.
+            temporary.file.close().value()
+        })
+
+        Assertions.require(Paths.extension(temporary.path) == "txt")
+        text: Files.readAllText(filesystem, temporary.path, Encoding.UTF8).value()
+        Assertions.require(text == "draft content")
+        say("read back: " + text)
+    }).ensure(() => {
+        filesystem.remove(temporary.path).value()
+    })
+}).ensure(() => {
+    // Runs even when creating the temporary file failed. This exclusively
+    // acquired subtree is ours, including any pathname left by failed staging.
+    Files.removeTree(filesystem, directory).value()
+})
+
+Assertions.require(Files.metadata(filesystem, directory).value() === null)
+say("removed the temporary resources")

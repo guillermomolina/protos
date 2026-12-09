@@ -21,9 +21,16 @@
 //          protos/examples/ui/server-configuration.protos
 //
 // Tab, Up and Down move the focus; Left, Right and Backspace edit the focused
-// field (printable ASCII only); Space toggles the check box; Enter accepts and
-// Escape cancels. The widgets are draft state: the application commits them
-// to its own configuration only after the dialog answers true.
+// field (printable ASCII only); Space toggles the check box. Enter toggles a
+// focused check box, attempts acceptance from a text box, or activates the
+// focused footer. Escape cancels. The widgets are draft state: the application
+// commits them to its own configuration only after the dialog answers true. After Cancel
+// the configuration is unchanged even though the widgets keep what was typed.
+//
+// The validator requires a host and a port made of decimal digits. That is
+// text admission for this form, not a complete TCP port check (it accepts,
+// for example, 0 or 99999). Nothing is persisted and no network is used: the
+// closing message only reports the application's in-memory configuration.
 
 UI: import("std:ui")
 TextBox: UI.TextBox

@@ -21,11 +21,15 @@
 //
 // Tab, Up and Down move the focus; Enter or Space activates; Escape cancels.
 // Each dialog acquires the terminal and restores it before answering.
+//
+// The program only reports the answer it received: it changes no files and
+// performs no other action. A real application would act on a true result
+// after the confirmation dialog has returned.
 
 Terminal: import("std:ui/terminal")
 
-if(Terminal.confirm("Delete the temporary files?", title: "Clean up")) {
-    Terminal.message("The temporary files were deleted.", title: "Done")
+if(Terminal.confirm("Show the release notes?", title: "Release notes")) {
+    Terminal.message("You chose to show the release notes.", title: "Confirmed")
 } else {
-    Terminal.message("Nothing was deleted.")
+    Terminal.message("You chose not to show the release notes.")
 }

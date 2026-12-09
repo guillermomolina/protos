@@ -1,0 +1,104 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A modal dialog on a borrowed Screen: low-level drawing and semantic widgets
+// in one program. Run it in a real terminal with the host-authorized system
+// libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/ui/borrowed-screen.protos
+//
+// The application acquires one Screen and keeps owning it. Press E to edit
+// the settings in a dialog drawn on that same Screen, and Escape on the main
+// screen to exit. Inside the dialog, Escape cancels only the dialog.
+//
+// Terminal.showOn(screen, dialog) borrows the Screen: it never acquires,
+// closes or restores it, and it does not bring back what was drawn before.
+// While it runs, the application does not touch the Screen itself; afterwards
+// it recomposes its own image explicitly.
+
+Screen: import("std:terminal/screen")
+UI: import("std:ui")
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Column: UI.Column
+Dialog: UI.Dialog
+Terminal: import("std:ui/terminal")
+
+settings: { theme: "light"; autosave: true }
+
+screen: Screen.openControlling()
+
+compose: (status) => {
+    size: screen.size()
+    show: (row, text, foreground: "default") => {
+        if(row < size.rows) { screen.put(row, 0, text, foreground) }
+    }
+    autosave: "off"
+    if(settings.autosave) { autosave = "on" }
+    screen.clear()
+    show(0, "Application settings", "cyan")
+    show(2, "Theme:    " + settings.theme)
+    show(3, "Autosave: " + autosave)
+    show(5, status, "yellow")
+    show(size.rows - 1, "E edits the settings; Escape exits", "green")
+    screen.present()
+}
+
+// Builds a fresh draft dialog from the current settings and presents it on
+// the borrowed Screen. Answers the status line to show afterwards.
+edit: () => {
+    theme: TextBox("Theme", text: settings.theme)
+    autosave: CheckBox("Save automatically", checked: settings.autosave)
+    dialog: Dialog("Settings", Column(Array(theme, autosave)), validate: () => {
+        problem: null
+        if((theme.text() != "light") && (theme.text() != "dark")) {
+            problem = "The theme is light or dark"
+        }
+        problem
+    }, acceptLabel: "Apply", cancelLabel: "Cancel")
+
+    status: "Changes discarded"
+    if(Terminal.showOn(screen, dialog)) {
+        // Apply the draft only after validated acceptance.
+        settings.theme = theme.text()
+        settings.autosave = autosave.checked()
+        status = "Changes applied"
+    }
+    status
+}
+
+(() => {
+    compose("Ready")
+    running: true
+    while(running) {
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) {
+                running = false
+            } else {
+                status: "Ready"
+                if((event.kind == "text") && ((event.text == "e") || (event.text == "E"))) {
+                    status = edit()
+                }
+                // The dialog left its own drawing behind: recompose everything.
+                compose(status)
+            }
+        }
+    }
+}).ensure(() => {
+    // The application owns the Screen, so the application closes it.
+    screen.close().value()
+})

@@ -1,0 +1,66 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// The explicit Network capability of a Case, over loopback only:
+//
+//     protos test --project . --group network --allow-network
+//
+// The listener uses the numeric IPv4 loopback address and an automatically
+// allocated port, so no name resolution and no fixed port are needed, and no
+// external host is contacted. Every resource is closed through ensure.
+
+Test: import("std:test/test")
+Assertions: import("std:test/assertions")
+IpAddress: import("std:network/ip_addresses").IpAddress
+IpEndpoint: import("std:network/ip_endpoints").IpEndpoint
+
+loopback: IpAddress(4, 2130706433)
+
+// Reads exactly `size` bytes from a connection.
+readExactly: (connection, size) => {
+    received: Encoding.Latin1.encode("")
+    while(received.size() < size) {
+        chunk: connection.read(size - received.size()).value()
+        Assertions.require(chunk !== null)
+        for(octet in chunk) { received.add(octet) }
+    }
+    received
+}
+
+tests: Array(
+    Test("sends a quote request over loopback", (environment) => {
+        network: environment.network
+        listener: network.listenTcp(ipVersion: 4, address: loopback, port: null).value()
+        (() => {
+            Assertions.require(listener.localPort() > 0)
+            accepting: listener.accept()
+            client: network.connectTcp(IpEndpoint(loopback, listener.localPort())).value()
+            (() => {
+                server: accepting.value()
+                (() => {
+                    request: Encoding.UTF8.encode("quote 40")
+                    client.write(request).value()
+                    received: Encoding.UTF8.decode(readExactly(server, request.size()))
+                    Assertions.require(received == "quote 40")
+                }).ensure(() => { server.close().value() })
+            }).ensure(() => { client.close().value() })
+        }).ensure(() => { listener.close().value() })
+    }),
+    Test("receives no Resolver with Network alone", (environment) => {
+        Assertions.require(environment.hasSlot("network"))
+        Assertions.require(environment.hasSlot("resolver") == false)
+    })
+)
+tests.freeze()

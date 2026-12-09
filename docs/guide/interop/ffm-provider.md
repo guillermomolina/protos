@@ -6,6 +6,12 @@
 > and typed native memory should start with the
 > [public `std:ffi` guide](../library/ffi.md). This guide remains useful for
 > authors of the generic backend and for its private support operations.
+>
+> A `std:ffi` declaration such as `FFI.bind` or
+> [`FFI.bindVariadic`](../library/ffi.md#explicit-variadic-calls) is the
+> generic public way to describe a C function; this guide describes how the
+> provider implements such declarations, including the portable JVM JAR versus
+> the integrated Native provider and Native signature registration.
 
 The FFM provider (`providers/ffm`) is a generic I085 provider that calls C
 functions of host-authorized shared libraries through the Java 25 Foreign
@@ -133,8 +139,13 @@ protos --allow-library sqlite3=libsqlite3.so.0 app.protos
   and [FfmTypes](../../../providers/ffm/src/main/java/com/guillermomolina/protos/ffm/FfmTypes.java).
   These are physical registrations, not a built-in library allowlist.
 - Linux x86-64 LP64 only. Verified structs and unions by value are supported;
-  Native calls additionally require exact signature registration. No native
-  callbacks/upcalls, variadic ABI, C++ class ABI or native sandboxing.
+  Native calls additionally require exact signature registration. Variadic
+  functions are callable only through explicit `std:ffi` variadic declarations
+  ([Explicit variadic calls](../library/ffi.md#explicit-variadic-calls)), and
+  on Native only with their registered promoted shape and exact
+  variadic boundary. No native
+  callbacks/upcalls, inferred variadic call shapes, C++ class ABI or native
+  sandboxing.
 
 ## Build the provider JAR
 
@@ -643,7 +654,8 @@ symbol whitelist and none would be an isolation guarantee.
   isolation.
 - Current exclusions are owned by [FFI.md](../../../spec/semantics/FFI.md#exclusions):
   Integer-to-pointer conversion, arbitrary pointer arithmetic, direct C arrays
-  by value, packed layouts, bitfields, flexible array members, variadic ABI,
+  by value, packed layouts, bitfields, flexible array members, variadic calls
+  outside the explicit `std:ffi` declaration subset,
   `long double`, native callbacks/upcalls and retained callbacks, C-thread guest
   ingress, C++ class ABI, mandatory binding generators, external providers in
   Native Image, unverified platforms, guest-supplied library paths and native
@@ -688,7 +700,8 @@ Linux x86-64 LP64 only: portable JVM with the external provider, or installed
 Native Image with the same backend integrated. Verified structs/unions by value
 are supported; Native Image additionally requires the exact physical signature
 to be registered. Neither profile provides native callbacks/upcalls, variadic
-ABI, C++ class ABI or a native sandbox. Public `std:ffi` has no
+calls outside explicit `std:ffi` variadic declarations, C++ class ABI or a
+native sandbox. Public `std:ffi` has no
 TEXT/BLOB input binding with `SQLITE_TRANSIENT`; `std:sqlite` supplies typed
 TEXT/BLOB binding through its private adapter, without additional public FFI
 API or SQLite-specific Java infrastructure.
