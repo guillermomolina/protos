@@ -773,6 +773,37 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         return lexicalFrameLayout;
     }
 
+    /**
+     * Post-construction consistency check of the recorded Closure-root layout,
+     * run once after the generated {@code create()} returns. Root layout
+     * ordinals are physical local offsets, because root bindings are allocated
+     * first and contiguously with block scoping disabled; reflective frame
+     * access relies on that and therefore never resolves them again.
+     *
+     * @throws IllegalStateException when the layout names an ambiguous or
+     *     missing declared local, or a local whose physical offset differs
+     *     from its layout ordinal
+     */
+    final void validateLexicalFrameLayout() {
+        LexicalFrameLayout layout = lexicalFrameLayout;
+        if (layout == null) {
+            return;
+        }
+        if (layout.region() >= 0) {
+            throw new IllegalStateException("inline layout installed on a Closure root");
+        }
+        if (layout.size() == 0) {
+            return;
+        }
+        int[] offsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(getBytecodeNode(), layout);
+        for (int index = 0; index < offsets.length; index++) {
+            if (offsets[index] != layout.ordinal(index)) {
+                throw new IllegalStateException(
+                        "inconsistent lexical local offset: " + layout.name(index));
+            }
+        }
+    }
+
     /** Associates a debugger's original materialized frame with its exact Closure activation. */
     @TruffleBoundary
     final void ensureToolingLexicalFrameView(

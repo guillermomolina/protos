@@ -22,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.parser.ProtosParser;
@@ -37,10 +39,12 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
+import com.oracle.truffle.api.bytecode.BytecodeConfig;
 import com.oracle.truffle.api.bytecode.LocalVariable;
 import com.oracle.truffle.api.source.Source;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 
@@ -105,6 +109,7 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                         assertEquals(Boolean.TRUE, metadata.getInfo());
                     }
                     assertArrayEquals(new int[] {0, 1, 2}, offsets);
+                    List<String> coordinates = assertOrdinalsArePhysicalOffsets(root, layout);
                     assertEquals(layout.size(), root.getBytecodeNode().getLocals().stream()
                             .filter(local -> local.getInfo() instanceof Boolean).count());
                     for (LocalVariable local : root.getBytecodeNode().getLocals()) {
@@ -127,9 +132,106 @@ final class ProtosPerf012FrameLexicalLayoutTest {
                         assertEquals(layout.ordinal(binding), reparsedLayout.ordinal(binding));
                     }
 
+                    assertEquals(coordinates, assertOrdinalsArePhysicalOffsets(root, reparsedLayout));
                     assertEquals(before, localShape(rootOf(closure)));
                     assertTrue(before.stream().anyMatch(entry -> entry.startsWith("z@")),
                             before::toString);
+                });
+    }
+
+    /**
+     * The post-construction check of a generated Closure root accepts a layout
+     * whose ordinals are the physical offsets of exactly one declared local
+     * each, and rejects every other relationship.
+     */
+    @Test
+    void postConstructionValidationChecksPhysicalRootCoordinates() throws Exception {
+        withEnteredLanguage(
+                (language, module) -> {
+                    layoutRoot(language, builder -> {
+                        builder.createLocal("a", Boolean.TRUE);
+                        builder.createLocal("b", Boolean.TRUE);
+                        builder.createLocal("temporary", null);
+                    }, "a", "b").validateLexicalFrameLayout();
+                    layoutRoot(language, builder -> builder.createLocal("temporary", null))
+                            .validateLexicalFrameLayout();
+
+                    assertThrows(IllegalStateException.class, () -> layoutRoot(language,
+                            builder -> builder.createLocal("a", Boolean.TRUE), "a", "a")
+                            .validateLexicalFrameLayout(), "duplicate declared name");
+                    assertThrows(IllegalStateException.class, () -> layoutRoot(language, builder -> {
+                        builder.createLocal("a", Boolean.TRUE);
+                        builder.createLocal("a", Boolean.TRUE);
+                    }, "a").validateLexicalFrameLayout(), "duplicate physical local");
+                    assertThrows(IllegalStateException.class, () -> layoutRoot(language,
+                            builder -> builder.createLocal("b", Boolean.TRUE), "a")
+                            .validateLexicalFrameLayout(), "missing physical local");
+                    assertThrows(IllegalStateException.class, () -> layoutRoot(language,
+                            builder -> builder.createLocal("a", null), "a")
+                            .validateLexicalFrameLayout(), "local without binding metadata");
+                    assertThrows(IllegalStateException.class, () -> layoutRoot(language, builder -> {
+                        builder.createLocal("temporary", null);
+                        builder.createLocal("a", Boolean.TRUE);
+                    }, "a").validateLexicalFrameLayout(), "offset differs from the root ordinal");
+                });
+    }
+
+    /**
+     * Repeated invocations of one Closure root observe independent Contexts
+     * through the same validated physical coordinates, and a Context that
+     * escaped before a reparse keeps its own bindings, cell and overflow.
+     */
+    @Test
+    void repeatedClosureContextsStayIndependentAcrossReparse() throws Exception {
+        withEnteredLanguage(
+                (language, module) -> {
+                    ProtosClosureValue factory = closureOf(run(language, module,
+                            "(v) => {\n    x: v\n    n: null\n    reader: () => x\n    context\n}"));
+                    ProtosBytecodeRootNode root = rootOf(factory);
+                    Object firstValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                    Object secondValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+
+                    ProtosObjectValue first = contextOf(call(factory, module, firstValue));
+                    ProtosObjectValue second = contextOf(call(factory, module, secondValue));
+                    assertNotSame(first, second);
+                    assertSame(firstValue, first.readLocalSlot("x").orElseThrow());
+                    assertSame(secondValue, second.readLocalSlot("x").orElseThrow());
+                    ProtosLexicalCell firstCell = onlyCell(closureOf(first.readLocalSlot("reader").orElseThrow()));
+                    ProtosLexicalCell secondCell = onlyCell(closureOf(second.readLocalSlot("reader").orElseThrow()));
+                    assertNotSame(firstCell, secondCell);
+                    assertTrue(first.hasLocalSlot("n"));
+                    assertSame(ProtosNullValue.INSTANCE, first.readLocalSlot("n").orElseThrow());
+                    assertFalse(first.hasLocalSlot("neverDeclared"));
+                    first.createLocalSlot("dynamic", firstValue);
+                    assertFalse(second.hasLocalSlot("dynamic"));
+
+                    root.getRootNodes().ensureComplete();
+
+                    Object thirdValue = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                    ProtosObjectValue third = contextOf(call(factory, module, thirdValue));
+                    assertNotSame(first, third);
+                    assertSame(thirdValue, third.readLocalSlot("x").orElseThrow());
+                    assertFalse(third.hasLocalSlot("dynamic"));
+
+                    assertSame(firstValue, first.readLocalSlot("x").orElseThrow());
+                    assertSame(firstValue, first.removeLocalSlot("x"));
+                    assertFalse(first.hasLocalSlot("x"));
+                    assertNull(firstCell.valueOrNullForRuntime());
+                    first.createLocalSlot("x", ProtosNullValue.INSTANCE);
+                    assertTrue(first.hasLocalSlot("x"));
+                    assertSame(firstCell, onlyCell(closureOf(first.readLocalSlot("reader").orElseThrow())));
+                    assertSame(ProtosNullValue.INSTANCE, firstCell.valueOrNullForRuntime());
+                    assertSame(secondValue, secondCell.valueOrNullForRuntime());
+
+                    assertSame(ProtosNullValue.INSTANCE, first.removeLocalSlot("n"));
+                    assertFalse(first.hasLocalSlot("n"));
+                    first.createLocalSlot("n", 5L);
+                    assertEquals(5L, unwrapNumber(first.readLocalSlot("n").orElseThrow()));
+                    assertSame(ProtosNullValue.INSTANCE, second.readLocalSlot("n").orElseThrow());
+                    assertSame(ProtosNullValue.INSTANCE, third.readLocalSlot("n").orElseThrow());
+
+                    assertSame(firstValue, first.removeLocalSlot("dynamic"));
+                    assertFalse(first.hasLocalSlot("dynamic"));
                 });
     }
 
@@ -268,6 +370,58 @@ final class ProtosPerf012FrameLexicalLayoutTest {
             }
         }
         return names;
+    }
+
+    /*
+     * Independent oracle: every declared binding's layout ordinal is the public
+     * offset of its own named root-binding local, and no free cell or
+     * implementation temporary is part of the layout. Returns name@offset.
+     */
+    private static List<String> assertOrdinalsArePhysicalOffsets(
+            ProtosBytecodeRootNode root, ProtosBytecodeRootNode.LexicalFrameLayout layout) {
+        List<String> coordinates = new ArrayList<>();
+        List<LocalVariable> locals = root.getBytecodeNode().getLocals();
+        for (int index = 0; index < layout.size(); index++) {
+            int offset = layout.ordinal(index);
+            LocalVariable local = locals.stream()
+                    .filter(candidate -> candidate.getLocalOffset() == offset)
+                    .findFirst().orElseThrow();
+            assertEquals(layout.name(index), local.getName());
+            assertEquals(Boolean.TRUE, local.getInfo());
+            coordinates.add(layout.name(index) + "@" + offset);
+        }
+        for (LocalVariable local : locals) {
+            if (!Boolean.TRUE.equals(local.getInfo())) {
+                assertEquals(-1, layout.indexOf(String.valueOf(local.getName())),
+                        "free cells and implementation temporaries are not declared bindings");
+            }
+        }
+        return coordinates;
+    }
+
+    /* A generated root with the given locals and a recorded root layout of names. */
+    private static ProtosBytecodeRootNode layoutRoot(
+            ProtosLanguage language,
+            Consumer<ProtosBytecodeRootNodeGen.Builder> locals,
+            String... names) {
+        ProtosBytecodeRootNode root = ProtosBytecodeRootNodeGen.create(
+                language,
+                BytecodeConfig.DEFAULT,
+                builder -> {
+                    builder.beginRoot();
+                    locals.accept(builder);
+                    builder.beginReturn();
+                    builder.emitLoadConstant(ProtosNullValue.INSTANCE);
+                    builder.endReturn();
+                    builder.endRoot();
+                }).getNode(0);
+        root.recordLexicalFrameLayout(
+                new ProtosBytecodeRootNode.LexicalFrameLayout(names, new boolean[names.length]));
+        return root;
+    }
+
+    private static ProtosObjectValue contextOf(Object value) {
+        return assertInstanceOf(ProtosObjectValue.class, value);
     }
 
     /* Every named native local of the root as name@offset, in local order. */

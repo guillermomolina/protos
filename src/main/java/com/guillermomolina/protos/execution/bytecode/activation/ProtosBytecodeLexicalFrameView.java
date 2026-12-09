@@ -73,8 +73,13 @@ import java.util.Optional;
  */
 final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthority {
     private final MaterializedFrame frame;
-    // Root-scoped local coordinates survive reparse; the BytecodeNode itself is refreshed.
-    private final int[] localOffsets;
+    /*
+     * Physical offsets of an inline region only, whose layout ordinals are relative
+     * to its separate generated ranges; null for a Closure root, whose validated
+     * layout ordinals are the physical offsets. Root-scoped local coordinates
+     * survive reparse; the BytecodeNode itself is refreshed.
+     */
+    private final int[] inlineLocalOffsets;
     private final ProtosBytecodeRootNode root;
     private final LocalRangeAccessor parameters;
     private final LocalRangeAccessor ownLocals;
@@ -114,11 +119,14 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         this.root = root;
         this.parameters = parameters;
         this.ownLocals = ownLocals;
-        this.localOffsets = resolveLocalOffsets(currentBytecode(), layout);
+        this.inlineLocalOffsets =
+                root == null ? resolveLocalOffsets(currentBytecode(), layout) : null;
     }
 
     /**
      * Resolves only declared storage through public, post-construction metadata.
+     * Used by the post-construction Closure-root layout validation and to
+     * resolve the physical coordinates of an inline region.
      * Inline region identity excludes other callbacks with the same spelling;
      * root binding info excludes free cells and implementation temporaries.
      * This is deliberately independent of accessor publication at early RootTag.
@@ -206,9 +214,15 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
         return location.getBytecodeNode();
     }
 
+    private int localOffset(int index) {
+        return root != null
+                ? layout.ordinal(index)
+                : inlineLocalOffsets[index];
+    }
+
     @TruffleBoundary
     private Object stored(int index, BytecodeNode bytecode) {
-        return bytecode.getLocalValue(location.getBytecodeIndex(), frame, localOffsets[index]);
+        return bytecode.getLocalValue(location.getBytecodeIndex(), frame, localOffset(index));
     }
 
     private ProtosLexicalCell cellOrNull(int index, BytecodeNode bytecode) {
@@ -364,7 +378,7 @@ final class ProtosBytecodeLexicalFrameView implements ProtosLexicalBindingAuthor
             cell.setForRuntime(value);
         } else {
             bytecode.setLocalValue(
-                    location.getBytecodeIndex(), frame, localOffsets[index], value);
+                    location.getBytecodeIndex(), frame, localOffset(index), value);
         }
     }
 

@@ -182,12 +182,26 @@ final class ProtosI026EDebuggerIntegrationTest {
                             observed.set(activation);
                             authority.set(activation.publishedClosureLexicalAuthorityForRuntime());
                             assertNotNull(authority.get());
+                            // Reflective root reads need no published range: unestablished
+                            // declared bindings are ABSENT in the original frame.
+                            var early = activation.publishedClosureLexicalAuthorityForRuntime();
+                            for (String name : List.of("argument", "earlyLocal", "saved")) {
+                                assertFalse(early.containsBinding(name), name);
+                                assertTrue(early.readBinding(name).isEmpty(), name);
+                            }
+                            assertTrue(early.bindingsSnapshot().isEmpty());
                         } else {
                             after.incrementAndGet();
                             assertNotNull(root.lexicalFrameRangeOrNull());
                             assertSame(observed.get(), activation);
                             assertSame(authority.get(), activation.publishedClosureLexicalAuthorityForRuntime());
                             assertTrue(scope.getDeclaredValue("earlyLocal").isNull());
+                            var established = activation.publishedClosureLexicalAuthorityForRuntime();
+                            assertSame(ProtosNullValue.INSTANCE,
+                                    established.readBinding("argument").orElseThrow());
+                            assertSame(ProtosNullValue.INSTANCE,
+                                    established.readBinding("earlyLocal").orElseThrow());
+                            assertSame(activation.context(), established.readBinding("saved").orElseThrow());
                             assertSame(activation.context(), activation.context().readLocalSlot("saved").orElseThrow());
                         }
                     }

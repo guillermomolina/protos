@@ -165,6 +165,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                         }).getNode(0);
                 root.recordLexicalFrameLayout(new ProtosBytecodeRootNode.LexicalFrameLayout(
                         new String[] {"liveName"}, new boolean[] {false}));
+                root.validateLexicalFrameLayout();
                 for (ProtosClosureValue invocation : List.of(reader, receiverReader)) {
                     for (int attempt = 0; attempt < 8; attempt++) {
                         Object expected = attempt % 2 == 0 ? localValue : ProtosNullValue.INSTANCE;

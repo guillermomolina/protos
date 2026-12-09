@@ -9,9 +9,9 @@
       "family": "BytecodeNode",
       "operation": "getLocalValue",
       "arity": 3,
-      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffsets[index]",
+      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffset(index)",
       "occurrence": 0,
-      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=UNKNOWN",
+      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=RUNTIME_VALUE",
       "pe_reachability": "BOUNDARY_CUT"
     },
     {
@@ -21,9 +21,9 @@
       "family": "BytecodeNode",
       "operation": "setLocalValue",
       "arity": 4,
-      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffsets[index]",
+      "arguments": "BYTECODE_INDEX=location.getBytecodeIndex(), LOCAL_OFFSET=localOffset(index)",
       "occurrence": 0,
-      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=UNKNOWN",
+      "provenance": "BYTECODE_INDEX=RUNTIME_VALUE;LOCAL_OFFSET=RUNTIME_VALUE",
       "pe_reachability": "BOUNDARY_CUT"
     },
     {
@@ -33,7 +33,7 @@
       "family": "BytecodeNode",
       "operation": "getLocalValue",
       "arity": 3,
-      "arguments": "BYTECODE_INDEX=bytecodeIndex, LOCAL_OFFSET=localOffsets[local]",
+      "arguments": "BYTECODE_INDEX=bytecodeIndex, LOCAL_OFFSET=layout.ordinal(local)",
       "occurrence": 0,
       "provenance": "BYTECODE_INDEX=UNKNOWN;LOCAL_OFFSET=UNKNOWN",
       "pe_reachability": "BOUNDARY_CUT"

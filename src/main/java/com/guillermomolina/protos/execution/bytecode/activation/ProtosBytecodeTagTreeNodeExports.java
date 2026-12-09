@@ -136,13 +136,12 @@ final class ProtosBytecodeTagTreeNodeExports {
             }
             BytecodeNode bytecode = root.getBytecodeNode();
             int bytecodeIndex = bytecode.getBytecodeIndex(original);
-            int[] localOffsets = ProtosBytecodeLexicalFrameView.resolveLocalOffsets(bytecode, layout);
             for (int local = 0; local < layout.size(); local++) {
                 if (!layout.isCell(local)) {
                     continue;
                 }
                 // The tooling API accepts Frame and returns null for a cleared local.
-                Object ownedCell = bytecode.getLocalValue(bytecodeIndex, original, localOffsets[local]);
+                Object ownedCell = bytecode.getLocalValue(bytecodeIndex, original, layout.ordinal(local));
                 for (int index : indices) {
                     if (index < captured.length && ownedCell == captured[index]) {
                         MaterializedFrame materialized = resumed ? original.materialize()

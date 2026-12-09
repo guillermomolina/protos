@@ -951,6 +951,8 @@ final class CanonicalToBytecodeLowerer {
             // Immediate cached-tier admission.
             // Specialize source-root locals from the first invocation.
             for (ProtosBytecodeRootNode root : roots.getNodes()) {
+                // Physical root coordinates exist only now; check them once, before publication.
+                root.validateLexicalFrameLayout();
                 // Every root of this group carries the phase this lowering actually used.
                 root.recordLoweredAfterStandardPublication(standardObjectPublished);
                 if (root.isSemanticActivationRoot()) {

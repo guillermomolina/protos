@@ -514,6 +514,11 @@ final class ProtosI115PublishedLexicalContextTest {
             ProtosBytecodeRootNode root = make.executionPlan().orElseThrow().bytecodeActivationRootForTesting();
             assertSame(null, root.lexicalFrameRangeOrNull());
             assertEquals(2, root.lexicalFrameLayoutOrNull().size());
+            // Physical root coordinates precede any invocation and any range publication.
+            List<String> coordinates = declaredCoordinates(root);
+            assertEquals(List.of("v", "x"), coordinates.stream()
+                    .map(coordinate -> coordinate.substring(0, coordinate.indexOf('@'))).sorted().toList());
+            assertSame(null, root.lexicalFrameRangeOrNull());
             ProtosActivation firstActivation = invocation(f, make, 1L);
             ProtosObjectValue preexisting = firstActivation.context();
             Object dynamic = newObject();
@@ -535,6 +540,13 @@ final class ProtosI115PublishedLexicalContextTest {
             preexisting.createLocalSlot("x", ProtosNullValue.INSTANCE);
             assertSame(ProtosNullValue.INSTANCE, local(preexisting, "x"));
             assertEquals(2L, local(second, "x"));
+            assertEquals(coordinates, declaredCoordinates(root));
+            ProtosObjectValue third = assertInstanceOf(ProtosObjectValue.class, execute(f, make, 3L));
+            assertNotSame(second, third);
+            assertEquals(3L, local(third, "x"));
+            assertEquals(2L, local(second, "x"));
+            assertSame(ProtosNullValue.INSTANCE, local(preexisting, "x"));
+            assertEquals(coordinates, declaredCoordinates(root));
             assertSame(authority, firstActivation.publishedClosureLexicalAuthorityForRuntime());
             assertSame(preexisting, firstActivation.context());
             assertEquals(1L, operations(root.getBytecodeNode()).stream()
@@ -558,6 +570,10 @@ final class ProtosI115PublishedLexicalContextTest {
             assertSame(value, local(preexisting, "dynamic"));
             assertSame(null, root.lexicalFrameRangeOrNull());
             assertFalse(operations(root.getBytecodeNode()).contains("BindLexicalFrameRange"));
+            // Dynamic overflow owns no physical coordinate to validate.
+            assertTrue(declaredCoordinates(root).isEmpty());
+            assertTrue(root.getBytecodeNode().getLocals().stream()
+                    .noneMatch(candidate -> "dynamic".equals(candidate.getName())));
             assertSame(value, preexisting.removeLocalSlot("dynamic"));
         });
     }
@@ -760,6 +776,26 @@ final class ProtosI115PublishedLexicalContextTest {
                 .map(name -> name.startsWith("c.") ? name.substring(2) : name)
                 .map(name -> name.indexOf('$') < 0 ? name : name.substring(0, name.indexOf('$')))
                 .toList();
+    }
+
+    /*
+     * The declared bindings of a Closure root as name@offset: each layout
+     * ordinal is the public offset of its own named root-binding local.
+     */
+    private static List<String> declaredCoordinates(ProtosBytecodeRootNode root) {
+        var layout = root.lexicalFrameLayoutOrNull();
+        var locals = root.getBytecodeNode().getLocals();
+        List<String> coordinates = new java.util.ArrayList<>();
+        for (int index = 0; index < layout.size(); index++) {
+            int offset = layout.ordinal(index);
+            var local = locals.stream()
+                    .filter(candidate -> candidate.getLocalOffset() == offset)
+                    .findFirst().orElseThrow();
+            assertEquals(layout.name(index), local.getName());
+            assertEquals(Boolean.TRUE, local.getInfo());
+            coordinates.add(layout.name(index) + "@" + offset);
+        }
+        return coordinates;
     }
 
     private static BytecodeNode activationNode(ProtosClosureValue closure) {
