@@ -1267,14 +1267,7 @@ final class ProtosFunctionCallDispatchers {
         if (!omitsTaskTransport(frame, callee, explicitCaller)) {
             prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
         }
-        Object outcome;
-        if (frame != null
-                && callee instanceof ProtosBytecodeRootNodeGen) {
-            outcome = callNode.call(
-                    ProtosBytecodeRootNodeGen.class, -1, arguments);
-        } else {
-            outcome = callNode.call(arguments);
-        }
+        Object outcome = callNode.call(arguments);
         if (callee != null && callee.provablyNonSuspendingBody()) {
             return outcome;
         }
@@ -1305,14 +1298,7 @@ final class ProtosFunctionCallDispatchers {
                 arguments, closure, caller,
                 closure.capturedReturnHomeOrNullForRuntime());
         prepareTask.execute(frame, inliningTarget, arguments, explicitCaller);
-        Object outcome;
-        if (frame != null
-                && callee instanceof ProtosBytecodeRootNodeGen) {
-            outcome = callNode.call(
-                    ProtosBytecodeRootNodeGen.class, -1, arguments);
-        } else {
-            outcome = callNode.call(arguments);
-        }
+        Object outcome = callNode.call(arguments);
         if (callee != null && callee.provablyNonSuspendingBody()) {
             return outcome;
         }
@@ -1551,20 +1537,7 @@ final class ProtosFunctionCallDispatchers {
 
             Object outcome;
             try {
-                if (frame == null) {
-                    outcome = callNode.call(arguments);
-                } else if (callee instanceof ProtosBytecodeRootNodeGen) {
-                    outcome = callNode.call(
-                            ProtosBytecodeRootNodeGen.class, -1, arguments);
-                } else if (callee == null
-                        && closure.hasNativeBody()
-                        && ((RootCallTarget) callNode.getCurrentCallTarget())
-                                .getRootNode() instanceof ProtosBuiltinCallRootNode) {
-                    outcome = callNode.call(
-                            ProtosBuiltinCallRootNode.class, -1, arguments);
-                } else {
-                    outcome = callNode.call(arguments);
-                }
+                outcome = callNode.call(arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
                         && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
@@ -1623,14 +1596,7 @@ final class ProtosFunctionCallDispatchers {
 
             Object outcome;
             try {
-                RootNode effectiveRoot = target.getRootNode();
-                if (effectiveRoot instanceof ProtosBytecodeRootNodeGen sourceRoot) {
-                    outcome = callNode.call(sourceRoot, -1, arguments);
-                } else if (effectiveRoot instanceof ProtosBuiltinCallRootNode builtinRoot) {
-                    outcome = callNode.call(builtinRoot, -1, arguments);
-                } else {
-                    outcome = callNode.call(target, arguments);
-                }
+                outcome = callNode.call(target, arguments);
             } catch (ControlFlowException transfer) {
                 if (home.isMaterialized()
                         && closure.ownsInvocationReturnHomeForRuntime(methodInvocation)) {
