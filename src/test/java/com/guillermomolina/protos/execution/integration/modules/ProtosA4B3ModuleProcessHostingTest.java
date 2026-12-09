@@ -131,7 +131,7 @@ final class ProtosA4B3ModuleProcessHostingTest {
                         Path.of(
                                 "src/main/java/com/guillermomolina/protos/execution/workspace/ProtosWorkspacePackageApplicationExecution.java"));
 
-        assertTrue(moduleRuntime.contains("executeModuleSource(source, moduleActivation);"));
+        assertTrue(moduleRuntime.contains("executeModuleSource(source, moduleActivation, executionContext);"));
         assertTrue(moduleRuntime.contains("process.callInExecutionHostForRuntime("));
         assertTrue(moduleRuntime.contains("materializeModuleSource(source)"));
         assertFalse(moduleRuntime.contains(".parsePublic(source.source())"));
