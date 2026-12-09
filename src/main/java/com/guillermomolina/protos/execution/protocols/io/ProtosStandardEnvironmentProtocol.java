@@ -156,11 +156,11 @@ public final class ProtosStandardEnvironmentProtocol {
         try {
             selected =
                     ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(() -> error(activation));
+                            .orElse(null);
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw error(activation);
         }
-        if (!(selected.value() instanceof ProtosClosureValue)) {
+        if (selected == null || !(selected.value() instanceof ProtosClosureValue)) {
             throw error(activation);
         }
     }

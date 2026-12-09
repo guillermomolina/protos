@@ -250,14 +250,11 @@ public final class ProtosStandardBytesProtocol {
         try {
             selected =
                     ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(
-                                    () ->
-                                            new ProtosSignalException(
-                                                    ProtosCoreErrors.newError(activation)));
+                            .orElse(null);
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
         }
-        if (!(selected.value() instanceof ProtosClosureValue)) {
+        if (selected == null || !(selected.value() instanceof ProtosClosureValue)) {
             fail(activation);
         }
     }

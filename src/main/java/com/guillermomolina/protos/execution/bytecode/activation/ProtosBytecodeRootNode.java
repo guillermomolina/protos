@@ -40,7 +40,11 @@ import com.guillermomolina.protos.execution.ProtosPreparedCalls.StructuredNative
 import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.PreparedBooleanCall;
 import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.PreparedLoopCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIndexedEachCall;
-import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedLocalEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedArrayEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedBytesEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedMapEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIdentityMapEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedEnvironmentEachCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedValueEachCall;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.guillermomolina.protos.execution.ProtosStructuredMapUpdateCalls.PreparedMapInitialDefinition;
@@ -7774,6 +7778,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return MakeArray.admittedPrelude(frame);
         }
 
+        @TruffleBoundary
         static boolean frozenCanonicalCall(Object receiver) {
             ProtosValueLookup.StructuralSelection call =
                     ProtosValueLookup.selectStructural(receiver, "call");
@@ -9025,10 +9030,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
     /*
      * I113: structured-protocol phases shared across protocols. Every
-     * specialization is typed on one protocol's final state carrier (or the
-     * PreparedLocalEachCall interface of the five local each families), so a
-     * builder-emitted site stays monomorphic and delegates exactly to that
-     * protocol's method. No phase spans a guest call: each lowered guest
+     * specialization is typed on one protocol's final state carrier, so a
+     * builder-emitted site delegates directly to the concrete protocol's
+     * method. No phase spans a guest call: each lowered guest
      * child invocation still sits between two of these instructions.
      */
 
@@ -9051,9 +9055,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static boolean localEach(
+        public static boolean arrayEach(
                 ProtosStructuredPhase phase,
-                PreparedLocalEachCall prepared) {
+                PreparedArrayEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
             return prepared.hasNext();
         }
 
@@ -9186,9 +9225,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static ProtosCallRequest localEach(
+        public static ProtosCallRequest arrayEach(
                 ProtosStructuredPhase phase,
-                PreparedLocalEachCall prepared) {
+                PreparedArrayEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization(guards = "!prepared.isString()")
+        public static ProtosCallRequest valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
             return prepared.prepareCurrent();
         }
 
@@ -10100,7 +10174,38 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object localEach(PreparedLocalEachCall prepared) {
+        public static Object arrayEach(
+                PreparedArrayEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object bytesEach(
+                PreparedBytesEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object mapEach(
+                PreparedMapEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object identityMapEach(
+                PreparedIdentityMapEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object environmentEach(
+                PreparedEnvironmentEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object valueEach(
+                PreparedValueEachCall prepared) {
             return prepared.finish();
         }
 
@@ -10161,7 +10266,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = ProtosStructuredPhase.class, name = "phase")
     public static final class StructuredAdvance {
         @Specialization
-        public static void localEach(ProtosStructuredPhase phase, PreparedLocalEachCall prepared) {
+        public static void arrayEach(
+                ProtosStructuredPhase phase,
+                PreparedArrayEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
             prepared.advance();
         }
 

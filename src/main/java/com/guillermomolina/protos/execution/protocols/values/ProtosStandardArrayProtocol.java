@@ -332,11 +332,11 @@ public final class ProtosStandardArrayProtocol {
         try {
             selected =
                     ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(() -> invalid(activation));
+                            .orElse(null);
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw invalid(activation);
         }
-        if (!(selected.value() instanceof ProtosClosureValue)) {
+        if (selected == null || !(selected.value() instanceof ProtosClosureValue)) {
             throw invalid(activation);
         }
     }

@@ -399,11 +399,12 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
     }
 
     /**
-     * Returns whether this object currently owns any local binding without
-     * allocating a snapshot. Used by runtime representation fast paths only.
+     * Returns whether an object with its own property storage currently owns
+     * any local binding, without allocating a snapshot.
      */
     final boolean hasLocalBindingsForRuntime() {
-        return !lexicalBindingAuthority.isEmpty();
+        assert usesObjectStorageForRuntime();
+        return getShape().getPropertyCount() != 0;
     }
 
     /**

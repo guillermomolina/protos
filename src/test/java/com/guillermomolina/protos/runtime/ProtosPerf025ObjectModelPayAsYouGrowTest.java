@@ -737,6 +737,40 @@ final class ProtosPerf025ObjectModelPayAsYouGrowTest {
     }
 
     @Test
+    void methodBindingTracksRemovalAndRecreationOfLastLocalSlot()
+            throws Exception {
+        ProtosClosureValue stored = nativeClosure();
+        ProtosObjectValue receiver =
+                new ProtosObjectValue(ProtosObjectValue.rootObject());
+
+        stored.createLocalSlot("value", ProtosNullValue.INSTANCE);
+        assertTrue(stored.hasLocalBindingsForRuntime());
+
+        ProtosClosureValue first = stored.bindMethod(receiver, receiver);
+        assertSame(ProtosNullValue.INSTANCE,
+                first.readLocalSlot("value").orElseThrow());
+
+        stored.removeLocalSlot("value");
+        assertFalse(stored.hasLocalBindingsForRuntime());
+
+        ProtosClosureValue second = stored.bindMethod(receiver, receiver);
+        assertFalse(second.hasLocalBindingsForRuntime());
+        assertTrue(second.readLocalSlot("value").isEmpty());
+        assertTrue(first.hasLocalBindingsForRuntime());
+
+        stored.createLocalSlot("value", 42L);
+        ProtosClosureValue third = stored.bindMethod(receiver, receiver);
+
+        assertEquals(42L, third.readLocalSlot("value").orElseThrow());
+        assertSame(ProtosNullValue.INSTANCE,
+                first.readLocalSlot("value").orElseThrow());
+        assertTrue(second.readLocalSlot("value").isEmpty());
+
+        assertNotSame(first, second);
+        assertNotSame(second, third);
+    }
+
+    @Test
     void authorityTransferCarriesLocalCallPresenceOfTransferredBindings() {
         ProtosMapBackedLexicalBindingAuthority source =
                 new ProtosMapBackedLexicalBindingAuthority();

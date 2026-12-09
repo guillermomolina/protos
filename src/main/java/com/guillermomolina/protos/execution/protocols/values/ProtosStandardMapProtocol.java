@@ -623,11 +623,11 @@ public final class ProtosStandardMapProtocol {
   ProtosPrelude p = a.prelude().orElseThrow();
   ProtosSlotLookupResult selected;
   try {
-   selected = ProtosValueLookup.lookup(c, "call", p).orElseThrow(() -> err(a));
+   selected = ProtosValueLookup.lookup(c, "call", p).orElse(null);
   } catch (UnsupportedOperationException unsupportedRepresentation) {
    throw err(a);
   }
-  if (!(selected.value() instanceof ProtosClosureValue)) {
+  if (selected == null || !(selected.value() instanceof ProtosClosureValue)) {
    throw err(a);
   }
  }

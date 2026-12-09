@@ -18,6 +18,7 @@ package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.*;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -86,16 +87,12 @@ public final class ProtosStandardFutureProtocol {
                                         dependency,
                                         () -> {
                                             resumer.get();
-                                            return Objects.requireNonNull(
-                                                    terminalProjection.get(),
-                                                    "C-prime Future post-wait projection returned null");
+                                            return projectTerminal(terminalProjection, "C-prime Future post-wait projection returned null");
                                         }));
         if (observedOrSuspension instanceof ProtosNativeSuspension) {
             return observedOrSuspension;
         }
-        return Objects.requireNonNull(
-                terminalProjection.get(),
-                "C-prime Future terminal projection returned null");
+        return projectTerminal(terminalProjection, "C-prime Future terminal projection returned null");
     }
 
     static void installObjectFuture() {
@@ -187,8 +184,8 @@ public final class ProtosStandardFutureProtocol {
         Objects.requireNonNull(observed); Objects.requireNonNull(release); Objects.requireNonNull(terminalProjection);
         FutureReleaseDependency dependency=new FutureReleaseDependency(observed,release);
         observed.observe(dependency);
-        if (dependency.isReady()) return Objects.requireNonNull(terminalProjection.get(),"release-owned Future terminal projection returned null");
-        return ProtosIoReleaseSuspension.pending(release,dependency,()->Objects.requireNonNull(terminalProjection.get(),"release-owned Future terminal projection returned null"));
+        if (dependency.isReady()) return projectTerminal(terminalProjection, "release-owned Future terminal projection returned null");
+        return ProtosIoReleaseSuspension.pending(release,dependency,()->projectTerminal(terminalProjection, "release-owned Future terminal projection returned null"));
     }
 
     static Object resumeIoReleaseFutureWaitForRuntime(ProtosActivation activation,Object yielded,Object resumeValue) {
@@ -231,17 +228,25 @@ public final class ProtosStandardFutureProtocol {
                 new FutureOperationDependency(observed, operation);
         observed.observe(dependency);
         if (dependency.isReady()) {
-            return Objects.requireNonNull(
-                    terminalProjection.get(),
-                    "operation-owned Future terminal projection returned null");
+            return projectTerminal(
+                        terminalProjection,
+                        "operation-owned Future terminal projection returned null");
         }
         return ProtosIoOperationSuspension.pending(
                 operation,
                 dependency,
-                () ->
-                        Objects.requireNonNull(
-                                terminalProjection.get(),
-                                "operation-owned Future terminal projection returned null"));
+                () -> projectTerminal(
+                        terminalProjection,
+                        "operation-owned Future terminal projection returned null"));
+    }
+
+    @TruffleBoundary
+    private static Object projectTerminal(
+            Supplier<Object> terminalProjection,
+            String nullMessage) {
+        return Objects.requireNonNull(
+                terminalProjection.get(),
+                nullMessage);
     }
 
     private static final class FutureOperationDependency
