@@ -252,7 +252,7 @@ final class ProtosFreshProcessExecutorTest {
                                             runtimeHost));
 
             boolean overlapped = bothReadsStarted.await(30, TimeUnit.SECONDS);
-            int activeWhileBlocked = runtimeHost.activeProcessContextCountForTesting();
+            int activeWhileBlocked = runtimeHost.activeContextCountForTesting();
             releaseReads.countDown();
 
             ProtosExecutionOutcome firstOutcome = first.get(30, TimeUnit.SECONDS);

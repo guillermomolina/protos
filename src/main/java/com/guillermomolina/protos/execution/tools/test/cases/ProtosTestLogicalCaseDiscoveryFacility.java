@@ -28,9 +28,8 @@ import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.source.Source;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -50,12 +49,14 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
 
     public static void install(
             ProtosActivation activation,
+            ProtosPolyglotRuntimeHost runtimeHost,
             Path core,
             ProtosModuleResolver fallbackResolver,
             List<ProtosTestToolFileSelectionFacility.CorpusSourceRoot>
                     sourceRoots) {
         install(
                 activation,
+                runtimeHost,
                 core,
                 fallbackResolver,
                 sourceRoots,
@@ -68,6 +69,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
      */
     public static void install(
             ProtosActivation activation,
+            ProtosPolyglotRuntimeHost runtimeHost,
             Path core,
             ProtosModuleResolver fallbackResolver,
             List<ProtosTestToolFileSelectionFacility.CorpusSourceRoot>
@@ -76,6 +78,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
         install(
                 activation,
                 BOOTSTRAP_SLOT,
+                runtimeHost,
                 core,
                 fallbackResolver,
                 sourceRoots,
@@ -85,6 +88,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
     static void install(
             ProtosActivation activation,
             String slotName,
+            ProtosPolyglotRuntimeHost runtimeHost,
             Path core,
             ProtosModuleResolver fallbackResolver,
             List<ProtosTestToolFileSelectionFacility.CorpusSourceRoot>
@@ -92,6 +96,7 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
             PrintStream diagnostics) {
         Objects.requireNonNull(activation, "activation");
         Objects.requireNonNull(slotName, "slotName");
+        Objects.requireNonNull(runtimeHost, "runtimeHost");
         Objects.requireNonNull(diagnostics, "diagnostics");
         Objects.requireNonNull(core, "core");
         Objects.requireNonNull(fallbackResolver, "fallbackResolver");
@@ -113,6 +118,8 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                             + slotName);
         }
 
+        // One projection Source per installation: every discovered source reuses this instance.
+        Source projection = projectionSource();
         activation.context()
                 .createLocalSlot(
                         slotName,
@@ -121,6 +128,8 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                                         execute(
                                                 caller,
                                                 arguments,
+                                                runtimeHost,
+                                                projection,
                                                 core,
                                                 fallbackResolver,
                                                 immutableSourceRoots,
@@ -139,15 +148,27 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
      * A failed package resolution is never retried through another resolver.
      */
     public static ProtosClosureValue projectDiscovery(
+            ProtosPolyglotRuntimeHost runtimeHost,
             Path core,
             ProtosTestToolFileSelectionFacility.ProjectSources sources,
             PrintStream diagnostics) {
+        Objects.requireNonNull(runtimeHost, "runtimeHost");
         Objects.requireNonNull(core, "core");
         Objects.requireNonNull(sources, "sources");
         Objects.requireNonNull(diagnostics, "diagnostics");
+        Source projection = projectProjectionSource();
         return ProtosExactExecutionFacility.exactExecutionBootstrapClosure(
                 (caller, arguments) ->
-                        execute(caller, arguments, core, null, List.of(), sources, diagnostics));
+                        execute(
+                                caller,
+                                arguments,
+                                runtimeHost,
+                                projection,
+                                core,
+                                null,
+                                List.of(),
+                                sources,
+                                diagnostics));
     }
 
     /**
@@ -158,6 +179,8 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
     private static Object execute(
             ProtosActivation caller,
             List<?> arguments,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Source projectionSource,
             Path core,
             ProtosModuleResolver fallbackResolver,
             List<ProtosTestToolFileSelectionFacility.CorpusSourceRoot>
@@ -210,10 +233,19 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
          */
         try {
             if (projectSources != null) {
-                return discoverProject(caller, corpusId, sourcePath, core, projectSources);
+                return discoverProject(
+                        caller,
+                        runtimeHost,
+                        projectionSource,
+                        corpusId,
+                        sourcePath,
+                        core,
+                        projectSources);
             }
             return discover(
                     caller,
+                    runtimeHost,
+                    projectionSource,
                     corpusId,
                     sourcePath,
                     source,
@@ -248,6 +280,8 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
      */
     private static Object discoverProject(
             ProtosActivation caller,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Source projectionSource,
             ProtosStringValue corpusId,
             ProtosStringValue sourcePath,
             Path core,
@@ -256,18 +290,17 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
         sources.requireRegistered(corpusId.value(), sourcePath.value());
         ProtosModuleKey entry = sources.entrySource(sourcePath.value());
         ProtosModuleResolver resolver = sources.resolver();
-        ProtosPrelude discoveryPrelude = new ProtosCoreBootstrap().bootstrap(core, resolver);
-
-        ArrayList<Object> discoverySourceAssociation = new ArrayList<>();
-        discoverySourceAssociation.add(corpusId.copyForRuntime());
-        discoverySourceAssociation.add(sourcePath.copyForRuntime());
 
         return project(
                 caller,
-                discoveryPrelude,
+                runtimeHost,
+                projectionSource,
+                core,
                 resolver,
                 entry,
-                discoverySourceAssociation,
+                corpusId,
+                sourcePath,
+                null,
                 true);
     }
 
@@ -288,6 +321,8 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
 
     private static Object discover(
             ProtosActivation caller,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Source projectionSource,
             ProtosStringValue corpusId,
             ProtosStringValue sourcePath,
             ProtosStringValue source,
@@ -313,12 +348,66 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                         physicalPath,
                         source.value(),
                         fallbackResolver)) {
-            ProtosPrelude discoveryPrelude =
-                    new ProtosCoreBootstrap().bootstrap(
-                            core,
-                            resolver);
+            return project(
+                    caller,
+                    runtimeHost,
+                    projectionSource,
+                    core,
+                    resolver,
+                    resolver.entryModule(),
+                    corpusId,
+                    sourcePath,
+                    projectTreeDescriptor,
+                    false);
+        } catch (IOException failure) {
+            throw ProtosExactExecutionFacility.ordinaryError(caller);
+        }
+    }
 
-            ArrayList<Object> discoverySourceAssociation = new ArrayList<>();
+    /**
+     * Evaluates one declaration from {@code entry} in a fresh discovery Prelude and projects it
+     * into the inert discovery result. Repository sources use the private {@code Discovery} tool
+     * source; external project sources use the private {@code Declaration} and
+     * {@code LogicalCasePlan} sources, which import only the Standard Library.
+     *
+     * <p>Every phase (Core bootstrap and declaration, each helper load, the projection) runs in its
+     * own private Context opened on the invocation's RuntimeHost, so compatible executables are
+     * shared through that host's Engine. Each Context is closed before the next phase and before
+     * the inert result returns to the caller.
+     */
+    private static Object project(
+            ProtosActivation caller,
+            ProtosPolyglotRuntimeHost runtimeHost,
+            Source projectionSource,
+            Path core,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey entry,
+            ProtosStringValue corpusId,
+            ProtosStringValue sourcePath,
+            ProtosArrayValue projectTreeDescriptor,
+            boolean externalProject)
+            throws IOException {
+        final ProtosPrelude discoveryPrelude;
+        final ProtosActivation declarationActivation;
+        final List<Object> discoverySourceAssociation = new ArrayList<>();
+        final ProtosExecutionOutcome declaration;
+
+        try (ProtosPolyglotExecutionContext executionContext =
+                runtimeHost.openDiscoveryContext()) {
+            try {
+                discoveryPrelude =
+                        executionContext.callEntered(
+                                () -> {
+                                    try {
+                                        return new ProtosCoreBootstrap().bootstrap(core, resolver);
+                                    } catch (IOException failure) {
+                                        throw new UncheckedIOException(failure);
+                                    }
+                                });
+            } catch (UncheckedIOException failure) {
+                throw failure.getCause();
+            }
+
             discoverySourceAssociation.add(corpusId.copyForRuntime());
             discoverySourceAssociation.add(sourcePath.copyForRuntime());
 
@@ -330,41 +419,16 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                                 caller));
             }
 
-            return project(
-                    caller,
-                    discoveryPrelude,
-                    resolver,
-                    resolver.entryModule(),
-                    discoverySourceAssociation,
-                    false);
-        } catch (IOException failure) {
-            throw ProtosExactExecutionFacility.ordinaryError(caller);
+            declarationActivation = discoveryPrelude.newModuleActivation();
+
+            declaration =
+                    ProtosCanonicalInitialModuleExecution.execute(
+                            discoveryPrelude,
+                            resolver,
+                            entry,
+                            declarationActivation,
+                            executionContext);
         }
-    }
-
-    /**
-     * Evaluates one declaration from {@code entry} in the fresh {@code discoveryPrelude} and
-     * projects it into the inert discovery result. Repository sources use the private
-     * {@code Discovery} tool source; external project sources use the private {@code Declaration}
-     * and {@code LogicalCasePlan} sources, which import only the Standard Library.
-     */
-    private static Object project(
-            ProtosActivation caller,
-            ProtosPrelude discoveryPrelude,
-            ProtosModuleResolver resolver,
-            ProtosModuleKey entry,
-            List<Object> discoverySourceAssociation,
-            boolean externalProject)
-            throws IOException {
-        ProtosActivation declarationActivation =
-                discoveryPrelude.newModuleActivation();
-
-        ProtosExecutionOutcome declaration =
-                ProtosCanonicalInitialModuleExecution.execute(
-                        discoveryPrelude,
-                        resolver,
-                        entry,
-                        declarationActivation);
 
         requireDeclarationCompleted(
                 declaration,
@@ -403,23 +467,24 @@ public final class ProtosTestLogicalCaseDiscoveryFacility {
                         ? List.of("Declaration", "LogicalCasePlan")
                         : List.of("Discovery");
         for (String helper : helpers) {
-            context.createLocalSlot(
-                    helper,
-                    ProtosModuleRuntime.loadCanonicalModuleThroughPreludeForRuntime(
-                            ProtosBundledToolModuleResolver.toolSourceKey("test", helper),
-                            projectionActivation));
+            try (ProtosPolyglotExecutionContext executionContext =
+                    runtimeHost.openDiscoveryContext()) {
+                context.createLocalSlot(
+                        helper,
+                        ProtosModuleRuntime.loadCanonicalModuleThroughPreludeForRuntime(
+                                ProtosBundledToolModuleResolver.toolSourceKey("test", helper),
+                                projectionActivation,
+                                executionContext));
+            }
         }
 
         ProtosExecutionOutcome projection;
 
         try (ProtosPolyglotExecutionContext executionContext =
-                ProtosPolyglotExecutionContext.open(
-                        InputStream.nullInputStream(),
-                        OutputStream.nullOutputStream(),
-                        OutputStream.nullOutputStream())) {
+                runtimeHost.openDiscoveryContext()) {
             projection =
                     executionContext.execute(
-                            externalProject ? projectProjectionSource() : projectionSource(),
+                            projectionSource,
                             projectionActivation);
         }
 

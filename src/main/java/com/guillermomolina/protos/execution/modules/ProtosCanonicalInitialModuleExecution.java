@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.util.Objects;
 
 /** Executes one already-canonical initial module in an already-created RootActor context. */
@@ -41,7 +42,47 @@ public final class ProtosCanonicalInitialModuleExecution {
         Objects.requireNonNull(resolver, "resolver");
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(initialActivation, "initialActivation");
+        return initialize(prelude, resolver, key, initialActivation, null);
+    }
 
+    /**
+     * Explicit placement: the preparation and the declaration both run inside the supplied
+     * Context, which owns the compiled executable through its Engine. No other Context is opened.
+     */
+    static ProtosExecutionOutcome execute(
+            ProtosPrelude prelude,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey key,
+            ProtosActivation initialActivation,
+            ProtosPolyglotExecutionContext executionContext)
+            throws IOException {
+        Objects.requireNonNull(prelude, "prelude");
+        Objects.requireNonNull(resolver, "resolver");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(initialActivation, "initialActivation");
+        Objects.requireNonNull(executionContext, "executionContext");
+        try {
+            return executionContext.callEntered(
+                    () -> {
+                        try {
+                            return initialize(
+                                    prelude, resolver, key, initialActivation, executionContext);
+                        } catch (IOException failure) {
+                            throw new UncheckedIOException(failure);
+                        }
+                    });
+        } catch (UncheckedIOException failure) {
+            throw failure.getCause();
+        }
+    }
+
+    private static ProtosExecutionOutcome initialize(
+            ProtosPrelude prelude,
+            ProtosModuleResolver resolver,
+            ProtosModuleKey key,
+            ProtosActivation initialActivation,
+            ProtosPolyglotExecutionContext executionContext)
+            throws IOException {
         ProtosActorModuleState state = initialActivation.actorModuleState();
         if (state.lookup(key).isPresent()) {
             throw new IOException("canonical initial module is already cached");
@@ -90,7 +131,10 @@ public final class ProtosCanonicalInitialModuleExecution {
                                 initialActivation.executionDomain());
 
         try {
-            ProtosExecutionOutcome outcome = executeSource(source, activation);
+            ProtosExecutionOutcome outcome =
+                    executionContext != null
+                            ? executionContext.executeModuleSource(source, activation)
+                            : executeSource(source, activation);
             if (outcome.state() == ProtosExecutionOutcome.State.COMPLETED) {
                 record.markReady();
             } else {

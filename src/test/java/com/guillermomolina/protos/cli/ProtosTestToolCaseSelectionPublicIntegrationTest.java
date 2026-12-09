@@ -154,6 +154,28 @@ final class ProtosTestToolCaseSelectionPublicIntegrationTest
         assertTrue(result.out().length() > document(PARSE_SELECTORS).length());
     }
 
+    /**
+     * PERF078: discovery of each source runs in fresh private Contexts sharing the invocation's
+     * Engine, so repeating the same multi-source and directory listings yields the identical
+     * authoritative plan: same CaseRefs, same order, no body output.
+     */
+    @Test
+    void repeatedListingsOfTheSameSelectionAreIdentical() {
+        String[] multi = {"test", "--list-cases", "--file", COLORED_FORMATTER_FILE, "--file", PARSE_FILE};
+        R first = run(multi);
+        R second = run(multi);
+        assertEquals(0, first.code(), first::err);
+        assertEquals("", first.err());
+        assertListing(first.out(), second);
+
+        String[] directory = {"test", "--list-cases",
+                "--directory", Path.of("protos", "tests", "library", "uri").toString()};
+        R firstDirectory = run(directory);
+        assertEquals(0, firstDirectory.code(), firstDirectory::err);
+        assertEquals("", firstDirectory.err());
+        assertListing(firstDirectory.out(), run(directory));
+    }
+
     private static void assertListing(String expected, R result) {
         assertEquals(0, result.code(), result::err);
         assertEquals("", result.err());

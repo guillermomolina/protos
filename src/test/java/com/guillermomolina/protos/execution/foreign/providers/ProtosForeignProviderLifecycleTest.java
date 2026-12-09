@@ -62,7 +62,7 @@ class ProtosForeignProviderLifecycleTest {
             process.requestTerminationForRuntime();
             context.awaitTerminalDispositionForRuntime();
             assertTrue(context.isClosedForTesting());
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
         }
         assertEquals(0, x.factoryCalls.get());
         assertEquals(0, x.sessionsOpened.get());
@@ -94,7 +94,7 @@ class ProtosForeignProviderLifecycleTest {
             assertEquals(1, context.foreignProviderCompartmentCountForTesting());
             assertEquals(1, context.foreignProviderSessionCountForTesting());
             // No foreign Context is created: the only Context is the Protos Process Context.
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
 
             terminate(process, context);
         }
@@ -451,7 +451,7 @@ class ProtosForeignProviderLifecycleTest {
 
             assertEquals(1, y.compartments.get(0).closeCalls.get());
             assertTrue(context.isClosedForTesting());
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
             IllegalStateException disposition =
                     assertThrows(
                             IllegalStateException.class,

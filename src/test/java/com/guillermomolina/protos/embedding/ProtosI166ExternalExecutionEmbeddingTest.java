@@ -706,7 +706,7 @@ final class ProtosI166ExternalExecutionEmbeddingTest {
             assertThrows(IllegalStateException.class, session::close);
             assertTrue(processContext.closeRefusedForExternalCustodyForRuntime());
             assertFalse(processContext.isClosedForTesting());
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
             assertEquals(1, host.refusedProcessContextCountForTesting());
             assertTrue(grant.retiredForRuntime());
             // While the obligation remains, a retry neither closes nor drops the Context.
@@ -719,9 +719,9 @@ final class ProtosI166ExternalExecutionEmbeddingTest {
         assertEquals(0, host.retryRefusedProcessContextClosesForRuntime());
         assertTrue(processContext.isClosedForTesting());
         assertFalse(processContext.closeRefusedForExternalCustodyForRuntime());
-        assertEquals(0, host.activeProcessContextCountForTesting());
+        assertEquals(0, host.activeContextCountForTesting());
         assertEquals(0, host.retryRefusedProcessContextClosesForRuntime());
-        assertEquals(0, host.activeProcessContextCountForTesting());
+        assertEquals(0, host.activeContextCountForTesting());
         assertFalse(process.externalCustodyOutstandingForRuntime());
         // The refusal was never recorded host-wide, so the host now closes cleanly.
         host.close();

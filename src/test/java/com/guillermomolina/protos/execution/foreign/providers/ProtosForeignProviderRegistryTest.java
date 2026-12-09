@@ -118,12 +118,12 @@ class ProtosForeignProviderRegistryTest {
                             OutputStream.nullOutputStream(),
                             OutputStream.nullOutputStream());
             assertSame(host.engineForTesting(), context.engineForTesting());
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
 
             process.requestTerminationForRuntime();
 
             assertTrue(context.isClosedForTesting());
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
             assertFalse(host.actorCarrierSubstrateInitializedForTesting());
             assertFalse(host.networkHostInitializedForTesting());
         }

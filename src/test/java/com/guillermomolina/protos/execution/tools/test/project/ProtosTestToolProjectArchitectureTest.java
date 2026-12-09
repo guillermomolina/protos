@@ -235,6 +235,44 @@ final class ProtosTestToolProjectArchitectureTest {
     }
 
     @Test
+    void discoveryRunsOnlyInPrivateContextsOfTheInvocationRuntimeHost() throws Exception {
+        String discovery = read(CASES.resolve("ProtosTestLogicalCaseDiscoveryFacility.java"));
+        // No implicit Context, Engine, host or Process for any discovery phase.
+        assertFalse(discovery.contains("ProtosPolyglotExecutionContext.open("));
+        assertFalse(discovery.contains("Engine.create("));
+        assertFalse(discovery.contains("Context.newBuilder("));
+        assertFalse(discovery.contains("ProtosPolyglotRuntimeHost.open"));
+        assertFalse(discovery.contains("hostProcess("));
+        assertFalse(discovery.contains("currentIfEnteredForRuntime"));
+        assertFalse(discovery.contains("hasEnteredContextForRuntime"));
+        assertFalse(discovery.contains("ThreadLocal"));
+        // Bootstrap+declaration, each helper and the projection: exactly three private openings.
+        assertEquals(3, occurrences(discovery, "runtimeHost.openDiscoveryContext()"));
+        assertEquals(1, occurrences(discovery, "private static Object project("));
+        assertEquals(1, occurrences(discovery, "new ProtosCoreBootstrap().bootstrap(core, resolver)"));
+        assertEquals(1, occurrences(discovery, "discoveryPrelude.newModuleActivation()"));
+        String project = between(discovery, "private static Object project(", "private static ProtosArrayValue rematerializeDescriptor(");
+        assertTrue(project.contains("declarationActivation,\n                            executionContext);"));
+        assertTrue(project.contains("projectionActivation,\n                                executionContext));"));
+        assertTrue(project.contains("executionContext.execute(\n                            projectionSource,"));
+        assertFalse(project.contains("projectionSource()"));
+        assertFalse(project.contains("projectProjectionSource()"));
+        // Every installation entry requires the RuntimeHost; none creates its own.
+        assertEquals(1, occurrences(discovery, "Source projection = projectionSource();"));
+        assertEquals(1, occurrences(discovery, "Source projection = projectProjectionSource();"));
+        assertEquals(3, occurrences(discovery, "static void install(\n            ProtosActivation activation,\n"));
+        assertEquals(2, occurrences(discovery, "Objects.requireNonNull(runtimeHost, \"runtimeHost\");"));
+        assertEquals(2, occurrences(discovery, "ProtosActivation activation,\n            ProtosPolyglotRuntimeHost runtimeHost,"));
+        assertTrue(discovery.contains("public static ProtosClosureValue projectDiscovery(\n            ProtosPolyglotRuntimeHost runtimeHost,"));
+
+        String scope = read(MAIN_JAVA.resolve("cli/ProtosTestToolAsyncExecutionScope.java"));
+        assertTrue(scope.contains("ProtosTestLogicalCaseDiscoveryFacility.install(\n                    activation,\n                    runtimeHost,"));
+        String cli = read(MAIN_JAVA.resolve("cli/ProtosCli.java"));
+        assertTrue(cli.contains("projectBindings(\n                                        registered,\n                                        session.runtimeHost,"));
+        assertTrue(cli.contains("ProtosTestLogicalCaseDiscoveryFacility.projectDiscovery(\n                        runtimeHost, core, sources, err)"));
+    }
+
+    @Test
     void packagePreparationAndSchedulingAreNotDuplicated() throws Exception {
         String driver = read(MAIN_JAVA.resolve("execution/packages/ProtosPackageRunDriver.java"));
         assertEquals(1, occurrences(driver, "provider.select(identity)"));

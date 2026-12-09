@@ -305,6 +305,7 @@ final class ProtosTestToolAsyncExecutionScope implements AutoCloseable {
         try {
             ProtosTestLogicalCaseDiscoveryFacility.install(
                     activation,
+                    runtimeHost,
                     core,
                     logicalCaseFallbackResolver,
                     logicalCaseSourceRoots,

@@ -55,13 +55,13 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
         session.invokeTopLevel("run");
         assertEquals(ProtosProcessRuntime.LifecycleState.RUNNING, process.lifecycleState());
         assertFalse(processContext.isClosedForTesting());
-        assertEquals(1, runtimeHost.activeProcessContextCountForTesting());
+        assertEquals(1, runtimeHost.activeContextCountForTesting());
 
         session.close();
 
         assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
         assertTrue(processContext.isClosedForTesting());
-        assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        assertEquals(0, runtimeHost.activeContextCountForTesting());
     }
 
     @Test
@@ -113,7 +113,7 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
 
             assertTrue(runtimeHost.networkHostInitializedForTesting());
             assertSame(processContext, process.executionHostForRuntime().orElseThrow());
-            assertEquals(1, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(1, runtimeHost.activeContextCountForTesting());
             assertEquals(ProtosProcessRuntime.LifecycleState.RUNNING, process.lifecycleState());
         } finally {
             session.close();
@@ -121,7 +121,7 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
 
         assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.lifecycleState());
         assertTrue(processContext.isClosedForTesting());
-        assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        assertEquals(0, runtimeHost.activeContextCountForTesting());
         // The session's RuntimeHost, which owns the provisioned Network plane, is closed too.
         assertThrows(IllegalStateException.class, runtimeHost::actorSchedulerForRuntime);
     }
@@ -151,7 +151,7 @@ final class ProtosStandaloneHostedSessionLifecycleTest {
             session.close();
         }
         assertTrue(resolver.retiredForRuntime());
-        assertEquals(0, session.runtimeHostForTesting().activeProcessContextCountForTesting());
+        assertEquals(0, session.runtimeHostForTesting().activeContextCountForTesting());
     }
 
 }

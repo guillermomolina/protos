@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
+import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.TruffleLanguage;
@@ -916,6 +917,128 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             } else if (value != null && value.getClass().getName().startsWith("com.guillermomolina.protos.execution.")) {
                 assertOwnerFree(value);
             }
+        }
+    }
+
+    private static <T> T entered(
+            ProtosPolyglotExecutionContext context, java.util.function.Supplier<T> action) {
+        return context.callEntered(action);
+    }
+
+    private static ProtosPrelude bootstrapIn(ProtosPolyglotExecutionContext context) {
+        return entered(
+                context,
+                () -> {
+                    try {
+                        return new ProtosCoreBootstrap().bootstrap(Path.of(CORE));
+                    } catch (java.io.IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                });
+    }
+
+    private static CallTarget compiledIn(ProtosPolyglotExecutionContext context, Source source) {
+        return entered(context, () -> ProtosLanguageContext.current().compileAdmittedSource(source));
+    }
+
+    @Test
+    void discoveryContextsOfOneRuntimeHostShareItsEngineAndExecutables() {
+        try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            ProtosPolyglotExecutionContext first = runtimeHost.openDiscoveryContext();
+            ProtosPolyglotExecutionContext second = runtimeHost.openDiscoveryContext();
+            try {
+                // Independent Preludes are established before any executable is captured.
+                ProtosPrelude firstPrelude = bootstrapIn(first);
+                ProtosPrelude secondPrelude = bootstrapIn(second);
+                ProtosLanguageContext firstState = entered(first, ProtosLanguageContext::current);
+                ProtosLanguageContext secondState = entered(second, ProtosLanguageContext::current);
+                assertNotSame(first, second);
+                assertNotSame(firstState, secondState);
+                assertNotSame(firstPrelude, secondPrelude);
+                assertSame(firstPrelude, firstState.numericFactoryPreludeForRuntime());
+                assertSame(secondPrelude, secondState.numericFactoryPreludeForRuntime());
+
+                assertSame(runtimeHost.engineForTesting(), first.engineForTesting());
+                assertSame(runtimeHost.engineForTesting(), second.engineForTesting());
+                assertSame(firstState.languageForTesting(), secondState.languageForTesting());
+                assertEquals(2, runtimeHost.activeContextCountForTesting());
+
+                Source original = source("41 + 1\n", "discovery.protos", "protos-test:/discovery");
+                CallTarget target = compiledIn(first, original);
+                assertSame(target, compiledIn(second, original));
+
+                // A live Context keeps the host open.
+                assertThrows(IllegalStateException.class, runtimeHost::close);
+
+                first.close();
+                assertTrue(first.isClosedForTesting());
+                assertEquals(1, runtimeHost.activeContextCountForTesting());
+
+                ProtosExecutionOutcome outcome =
+                        entered(
+                                second,
+                                () -> {
+                                    assertSame(target,
+                                            ProtosLanguageContext.current()
+                                                    .compileAdmittedSource(original));
+                                    return ProtosRootTaskExecution.execute(
+                                            target, secondPrelude.newModuleActivation());
+                                });
+                assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state(),
+                        () -> "error=" + outcome.error());
+                assertEquals("42",
+                        com.guillermomolina.protos.runtime.ProtosNumericValueSupport
+                                .integerDecimalText(outcome.value()));
+
+                // Only now: changed characters of the same identity replace the entry.
+                Source changed = source("43\n", "discovery.protos", "protos-test:/discovery");
+                CallTarget changedTarget = compiledIn(second, changed);
+                assertNotSame(target, changedTarget, "changed characters never reuse an obsolete target");
+                assertSame(changedTarget, compiledIn(second, changed));
+                Source sameName = source("43\n", "discovery.protos", "protos-test:/other-discovery");
+                CallTarget otherTarget = compiledIn(second, sameName);
+                assertNotSame(changedTarget, otherTarget, "a shared name never merges identities");
+                assertNotSame(target, otherTarget);
+            } finally {
+                first.close();
+                second.close();
+            }
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
+            runtimeHost.close();
+            assertThrows(IllegalStateException.class, runtimeHost::openDiscoveryContext);
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
+        }
+    }
+
+    @Test
+    void discoveryContextsOfDistinctHostsOrLayersDoNotShareExecutables() {
+        try (ProtosPolyglotRuntimeHost firstHost = ProtosPolyglotRuntimeHost.open();
+                ProtosPolyglotRuntimeHost secondHost = ProtosPolyglotRuntimeHost.open()) {
+            assertNotSame(firstHost.engineForTesting(), secondHost.engineForTesting());
+            Source admitted = source("1\n", "hosts.protos", "protos-test:/hosts");
+            try (ProtosPolyglotExecutionContext first = firstHost.openDiscoveryContext();
+                    ProtosPolyglotExecutionContext second = secondHost.openDiscoveryContext();
+                    ProtosPolyglotExecutionContext inspecting =
+                            ProtosPolyglotExecutionContext.open(
+                                    firstHost.engineForTesting(),
+                                    java.io.InputStream.nullInputStream(),
+                                    java.io.OutputStream.nullOutputStream(),
+                                    java.io.OutputStream.nullOutputStream(),
+                                    () -> {},
+                                    true)) {
+                CallTarget target =
+                        entered(first, () -> ProtosLanguageContext.current().compileAdmittedSource(admitted));
+                assertNotSame(target,
+                        entered(second, () -> ProtosLanguageContext.current().compileAdmittedSource(admitted)));
+                assertNotSame(
+                        entered(first, () -> ProtosLanguageContext.current().languageForTesting()),
+                        entered(inspecting, () -> ProtosLanguageContext.current().languageForTesting()),
+                        "an incompatible sharing layer keeps its own language instance");
+                assertNotSame(target,
+                        entered(inspecting, () -> ProtosLanguageContext.current().compileAdmittedSource(admitted)));
+            }
+            assertEquals(0, firstHost.activeContextCountForTesting());
+            assertEquals(0, secondHost.activeContextCountForTesting());
         }
     }
 
