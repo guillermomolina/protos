@@ -185,7 +185,7 @@ class ProtosForeignModuleImportTest {
             assertEquals(1, fixture.context.foreignProviderCompartmentCountForTesting());
             assertEquals(2, fixture.context.foreignProviderSessionCountForTesting());
             // No foreign Context exists: the only Context is the Protos Process Context.
-            assertEquals(1, fixture.host.activeProcessContextCountForTesting());
+            assertEquals(1, fixture.host.activeContextCountForTesting());
         }
     }
 

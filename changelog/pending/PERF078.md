@@ -1,0 +1,1 @@
+- Reuse the Test Tool invocation's existing Truffle Engine during logical Case discovery, preserving independent discovery state, source resolution and authority while avoiding redundant compilation of compatible executables.

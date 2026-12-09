@@ -44,11 +44,11 @@ class ProtosPolyglotProcessHostingTest {
             assertNotSame(
                     firstContext.currentLanguageContextForTesting(),
                     secondContext.currentLanguageContextForTesting());
-            assertEquals(2, host.activeProcessContextCountForTesting());
+            assertEquals(2, host.activeContextCountForTesting());
 
             first.requestTerminationForRuntime();
             second.requestTerminationForRuntime();
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
         }
     }
 
@@ -66,7 +66,7 @@ class ProtosPolyglotProcessHostingTest {
             assertTrue(firstContext.isClosedForTesting());
             assertFalse(secondContext.isClosedForTesting());
             secondContext.currentLanguageContextForTesting();
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
             assertThrows(IllegalStateException.class, host::close);
 
             second.requestTerminationForRuntime();
@@ -93,7 +93,7 @@ class ProtosPolyglotProcessHostingTest {
                     });
 
             assertTrue(context.isClosedForTesting());
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
         }
     }
 
@@ -103,14 +103,14 @@ class ProtosPolyglotProcessHostingTest {
 
         try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
             ProtosPolyglotProcessContext first = host(host, process);
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
 
             assertThrows(IllegalStateException.class, () -> host(host, process));
-            assertEquals(1, host.activeProcessContextCountForTesting());
+            assertEquals(1, host.activeContextCountForTesting());
             first.currentLanguageContextForTesting();
 
             process.requestTerminationForRuntime();
-            assertEquals(0, host.activeProcessContextCountForTesting());
+            assertEquals(0, host.activeContextCountForTesting());
         }
     }
 

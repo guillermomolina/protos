@@ -61,10 +61,14 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      */
     private final boolean inspectionAuthorized;
     private final int actorCarrierParallelism;
-    private final AtomicInteger activeProcessContexts = new AtomicInteger();
+    /**
+     * Open execution Contexts of this host: hosted Process Contexts and private logical Case
+     * discovery Contexts. Each is counted until its effective close.
+     */
+    private final AtomicInteger activeExecutionContexts = new AtomicInteger();
     /**
      * Active Process Contexts of this host whose close was refused while their external children
-     * were still in host custody; each stays counted in {@link #activeProcessContexts} until its
+     * were still in host custody; each stays counted in {@link #activeExecutionContexts} until its
      * real close. Guarded by this.
      */
     private final java.util.Set<ProtosPolyglotProcessContext> refusedProcessContexts =
@@ -369,7 +373,7 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
             if (closed) {
                 throw new IllegalStateException("Polyglot runtime host is closed");
             }
-            activeProcessContexts.incrementAndGet();
+            activeExecutionContexts.incrementAndGet();
         }
 
         ProtosPolyglotExecutionContext context = null;
@@ -384,7 +388,7 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
                             in,
                             out,
                             err,
-                            activeProcessContexts::decrementAndGet,
+                            activeExecutionContexts::decrementAndGet,
                             inspectionAuthorized,
                             execution != null);
             if (execution != null) {
@@ -404,8 +408,37 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
                     failure.addSuppressed(closeFailure);
                 }
             } else {
-                activeProcessContexts.decrementAndGet();
+                activeExecutionContexts.decrementAndGet();
             }
+            throw failure;
+        }
+    }
+
+    /**
+     * Opens one private authority-free Context on this host's Engine for logical Case discovery.
+     *
+     * <p>The Context has null standard streams, no inspection authority and no native process
+     * creation; it hosts no Process. It is counted with the hosted Process Contexts until its
+     * effective close, so this host cannot close while it is open. Its owner closes it.
+     */
+    ProtosPolyglotExecutionContext openDiscoveryContext() {
+        synchronized (this) {
+            if (closed) {
+                throw new IllegalStateException("Polyglot runtime host is closed");
+            }
+            activeExecutionContexts.incrementAndGet();
+        }
+        try {
+            return ProtosPolyglotExecutionContext.open(
+                    engine,
+                    InputStream.nullInputStream(),
+                    OutputStream.nullOutputStream(),
+                    OutputStream.nullOutputStream(),
+                    activeExecutionContexts::decrementAndGet,
+                    false,
+                    false);
+        } catch (RuntimeException | Error failure) {
+            activeExecutionContexts.decrementAndGet();
             throw failure;
         }
     }
@@ -727,8 +760,8 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         return engine;
     }
 
-    int activeProcessContextCountForTesting() {
-        return activeProcessContexts.get();
+    int activeContextCountForTesting() {
+        return activeExecutionContexts.get();
     }
 
     @Override
@@ -748,9 +781,9 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         if (closed) {
             return;
         }
-        if (activeProcessContexts.get() != 0) {
+        if (activeExecutionContexts.get() != 0) {
             throw new IllegalStateException(
-                    "Polyglot runtime host cannot close while Process Contexts are active");
+                    "Polyglot runtime host cannot close while execution Contexts are active");
         }
         Throwable failure = contextCloseFailure.get();
 

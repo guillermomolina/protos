@@ -97,12 +97,12 @@ final class ProtosA4B3NestedToolProcessHostingTest {
                 assertEquals(String.valueOf("42"), com.guillermomolina.protos.runtime.ProtosNumericValueSupport.integerDecimalText(value));
                 assertEquals(
                         1,
-                        runtimeHost.activeProcessContextCountForTesting(),
+                        runtimeHost.activeContextCountForTesting(),
                         "the exact child Context must close before control returns to the tool");
             } finally {
                 outerProcess.requestTerminationForRuntime();
             }
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
         }
     }
 

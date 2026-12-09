@@ -314,7 +314,7 @@ final class ProtosRootActorServiceBootstrapIntegrationTest {
         }
         assertTrue(session.isTerminated());
         assertTrue(processContext.isClosedForTesting());
-        assertEquals(0, session.runtimeHostForTesting().activeProcessContextCountForTesting());
+        assertEquals(0, session.runtimeHostForTesting().activeContextCountForTesting());
         // Idempotent close.
         session.close();
     }

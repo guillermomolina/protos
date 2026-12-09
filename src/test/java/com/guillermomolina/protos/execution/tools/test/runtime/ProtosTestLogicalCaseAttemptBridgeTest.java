@@ -126,7 +126,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
 
             assertEquals(
                     0,
-                    runtimeHost.activeProcessContextCountForTesting());
+                    runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -181,7 +181,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
 
             assertEquals(
                     0,
-                    runtimeHost.activeProcessContextCountForTesting());
+                    runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -233,7 +233,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
 
             assertEquals(
                     0,
-                    runtimeHost.activeProcessContextCountForTesting());
+                    runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -448,7 +448,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertSame(first.sourcePrelude(), firstAgain.sourcePrelude());
             assertEquals(
                     0,
-                    runtimeHost.activeProcessContextCountForTesting());
+                    runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -686,7 +686,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             // Each terminated Case retired its own Resolver: custody holds only the live one.
             networkCase(bridge, project, prepared, "lookup", false, true);
             assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -710,7 +710,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                     ProtosTestLogicalCaseAttemptBridge.Phase.REMATERIALIZATION_ERROR,
                     mismatch.phase());
             assertEquals(0, mismatch.stdout().length);
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
             // The rejected attempt's Process retired its Resolver before the next one.
             networkCase(bridge, project, prepared, "lookup", false, true);
             assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
@@ -732,13 +732,13 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                     networkCase(bridge, project, prepared, "fails", true, true);
             assertEquals(ProtosTestLogicalCaseAttemptBridge.Phase.CASE_EXECUTION, failed.phase());
             assertEquals(ProtosExecutionOutcome.State.FAILED, failed.outcome().state());
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
 
             // Pending connect and lookup cancelled, listener and accept left live at termination.
             assertEquals(
                     "abandoned\n",
                     stdout(networkCase(bridge, project, prepared, "abandon", true, true)));
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
 
             // Partial preparation failure: the authorized fixture root is replaced after both
             // Network and Resolver grants were prepared, so provisioning the fixture fails.
@@ -752,7 +752,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                             project, prepared, NETWORK_SOURCE, NETWORK_SIGNATURE, "grants",
                             fixture, true, true);
             assertThrows(java.io.IOException.class, () -> bridge.execute(partial));
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
 
             // The shared host keeps serving later Cases; every earlier Resolver was retired.
             assertEquals(
@@ -760,7 +760,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                     stdout(networkCase(bridge, project, prepared, "exchange", true, true)));
             networkCase(bridge, project, prepared, "lookup", false, true);
             assertEquals(1, runtimeHost.provisionedResolverCountForTesting());
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -801,7 +801,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             } finally {
                 executor.shutdownNow();
             }
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
             assertEquals(
                     "exchange p\n",
                     stdout(networkCase(bridge, project, prepared, "exchange", true, false)));
@@ -860,7 +860,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertEquals(ProtosExecutionOutcome.State.FAILED, mismatch.outcome().state());
             assertEquals(0, mismatch.stdout().length);
             assertEquals(0, mismatch.stderr().length);
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
 
             // An unknown selector with an otherwise valid signature is the same classification.
             ProtosTestLogicalCaseAttemptBridge.Result unknown =
@@ -876,7 +876,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                     ProtosTestLogicalCaseAttemptBridge.Phase.REMATERIALIZATION_ERROR,
                     unknown.phase());
             assertEquals(0, unknown.stdout().length);
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
 
             // The invocation-owned prepared resolver remains usable for the next Case.
             ProtosTestLogicalCaseAttemptBridge.Result selected =
@@ -891,7 +891,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             assertEquals(ProtosTestLogicalCaseAttemptBridge.Phase.CASE_EXECUTION, selected.phase());
             assertEquals(ProtosExecutionOutcome.State.COMPLETED, selected.outcome().state());
             assertEquals("BODY-first\n", new String(selected.stdout(), StandardCharsets.UTF_8));
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -935,7 +935,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
                     assertThrows(java.io.IOException.class, () -> bridge.execute(replacedRequest));
             assertTrue(rejected.getMessage() == null || !rejected.getMessage().contains("outside"));
             // Failed provisioning leaves no live Process or Context behind.
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
         }
     }
 
@@ -1028,7 +1028,7 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             } finally {
                 executor.shutdownNow();
             }
-            assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+            assertEquals(0, runtimeHost.activeContextCountForTesting());
             // Each Case revoked only its own custody: the authorization stays usable.
             try (ProtosNioReadOnlyTreeFilesystemBackend custody = fixture.provision()) {
                 assertFalse(custody.secureConfinementAvailable());

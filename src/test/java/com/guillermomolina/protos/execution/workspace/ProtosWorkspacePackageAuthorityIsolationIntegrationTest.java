@@ -317,7 +317,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 probe.retireForRuntime();
                 assertFalse(host.networkHostInitializedForTesting());
-                assertEquals(0, host.activeProcessContextCountForTesting());
+                assertEquals(0, host.activeContextCountForTesting());
             }
         }
     }
@@ -346,7 +346,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
                 assertEquals(1, host.provisionedResolverCountForTesting());
                 probe.retireForRuntime();
-                assertEquals(0, host.activeProcessContextCountForTesting());
+                assertEquals(0, host.activeContextCountForTesting());
                 assertFalse(host.networkHostInitializedForTesting());
             }
         }
@@ -386,7 +386,7 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
                 });
                 assertEquals(ProtosProcessRuntime.LifecycleState.TERMINATED, process.get().lifecycleState());
                 assertTrue(resolver.get().retiredForRuntime());
-                assertEquals(0, host.activeProcessContextCountForTesting());
+                assertEquals(0, host.activeContextCountForTesting());
             }
         }
     }

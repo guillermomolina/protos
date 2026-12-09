@@ -203,7 +203,7 @@ final class ProtosRootActorServiceAuthorityIntegrationTest {
         } finally {
             session.close();
         }
-        assertEquals(0, session.runtimeHostForTesting().activeProcessContextCountForTesting());
+        assertEquals(0, session.runtimeHostForTesting().activeContextCountForTesting());
     }
 
     @Test
@@ -268,7 +268,7 @@ final class ProtosRootActorServiceAuthorityIntegrationTest {
         }
 
         assertTrue(session.isTerminated());
-        assertEquals(0, runtimeHost.activeProcessContextCountForTesting());
+        assertEquals(0, runtimeHost.activeContextCountForTesting());
         assertThrows(IllegalStateException.class, runtimeHost::actorSchedulerForRuntime);
         if (resolverCapability != null) {
             assertTrue(resolverCapability.retiredForRuntime(), "close retires the Resolver");

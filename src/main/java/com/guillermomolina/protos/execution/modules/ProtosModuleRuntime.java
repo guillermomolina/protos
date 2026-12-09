@@ -407,7 +407,7 @@ public final class ProtosModuleRuntime {
      */
     public ProtosObjectValue loadCanonicalModule(
             ProtosModuleKey key, ProtosActivation caller) {
-        return loadCanonicalModuleInternal(key, caller);
+        return loadCanonicalModuleInternal(key, caller, null);
     }
 
     /**
@@ -428,6 +428,38 @@ public final class ProtosModuleRuntime {
             throw new IllegalStateException("Core prelude has no standard import facility");
         }
         return runtime.loadCanonicalModule(key, caller);
+    }
+
+    /**
+     * Loads one already-canonical module as {@link #loadCanonicalModuleThroughPreludeForRuntime}
+     * does, inside the explicitly supplied Context: import authority, the Actor-local lookup and
+     * the module body all run entered in {@code executionContext}, whose Engine owns the compiled
+     * executable. The selection applies to this one operation only; no other Context is opened.
+     */
+    static ProtosObjectValue loadCanonicalModuleThroughPreludeForRuntime(
+            ProtosModuleKey key,
+            ProtosActivation caller,
+            ProtosPolyglotExecutionContext executionContext) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(caller, "caller");
+        Objects.requireNonNull(executionContext, "executionContext");
+        return executionContext.callEntered(
+                () -> {
+                    ProtosPrelude prelude =
+                            caller.prelude()
+                                    .orElseThrow(
+                                            () ->
+                                                    new IllegalStateException(
+                                                            "module loading requires a Core prelude"));
+                    ProtosLanguageContext.current().bindNumericFactoryPreludeForRuntime(prelude);
+                    ProtosModuleRuntime runtime =
+                            ProtosStandardImportProtocol.runtimeForPrelude(prelude);
+                    if (runtime == null) {
+                        throw new IllegalStateException(
+                                "Core prelude has no standard import facility");
+                    }
+                    return runtime.loadCanonicalModuleInternal(key, caller, executionContext);
+                });
     }
 
     /**
@@ -470,7 +502,8 @@ public final class ProtosModuleRuntime {
      */
     private ProtosObjectValue loadCanonicalModuleInternal(
             ProtosModuleKey key,
-            ProtosActivation caller) {
+            ProtosActivation caller,
+            ProtosPolyglotExecutionContext executionContext) {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(caller, "caller");
         // LIB022-B: authority of the entered Context is checked before any cached instance.
@@ -503,7 +536,7 @@ public final class ProtosModuleRuntime {
                             .requireKey(key);
             ProtosActivation moduleActivation =
                     frame.activation(prelude, actorState, key, caller.executionDomain());
-            executeModuleSource(source, moduleActivation);
+            executeModuleSource(source, moduleActivation, executionContext);
             record.markReady();
             return moduleInstance;
         } catch (ProtosSignalException signal) {
@@ -522,11 +555,19 @@ public final class ProtosModuleRuntime {
      * this implementation placement helper. Process-backed production drivers bind their Process
      * before guest execution and therefore use public parse. Deliberately unhosted/non-Process
      * Java semantic harnesses enter a fresh host-owned Polyglot context and use the same
-     * Bytecode-backed public parse path while preserving direct signal propagation.
+     * Bytecode-backed public parse path while preserving direct signal propagation. An explicitly
+     * selected Context is already entered by the caller and executes the body synchronously.
      */
     private Object executeModuleSource(
             ProtosModuleSource source,
-            ProtosActivation activation) {
+            ProtosActivation activation,
+            ProtosPolyglotExecutionContext selectedContext) {
+        if (selectedContext != null) {
+            ProtosLanguageContext languageContext = ProtosLanguageContext.current();
+            return languageContext
+                    .compileAdmittedSource(languageContext.materializeModuleSource(source))
+                    .call(activation);
+        }
         ProtosProcessRuntime process =
                 activation.executionDomain()
                         .currentActorForRuntime()

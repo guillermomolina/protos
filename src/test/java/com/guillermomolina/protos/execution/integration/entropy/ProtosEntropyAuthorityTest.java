@@ -189,7 +189,7 @@ final class ProtosEntropyAuthorityTest {
 
         assertTrue(granted.retiredForRuntime());
         assertFalse(unused.retiredForRuntime());
-        assertEquals(0, host.activeProcessContextCountForTesting());
+        assertEquals(0, host.activeContextCountForTesting());
 
         host.close();
         assertTrue(unused.retiredForRuntime());

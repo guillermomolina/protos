@@ -1726,6 +1726,7 @@ public final class ProtosCli {
                         registered ->
                                 projectBindings(
                                         registered,
+                                        session.runtimeHost,
                                         planningFilesystem,
                                         logicalCaseExecution,
                                         core,
@@ -1738,6 +1739,7 @@ public final class ProtosCli {
     /** The existing registry and facility shapes, bound to the registered project corpus. */
     private static ProtosObjectValue projectBindings(
             ProtosTestToolFileSelectionFacility.ProjectSources sources,
+            ProtosPolyglotRuntimeHost runtimeHost,
             ProtosFilesystemValue planningFilesystem,
             Object logicalCaseExecution,
             Path core,
@@ -1752,7 +1754,8 @@ public final class ProtosCli {
                 ProtosTestExecutionRequirementRegistry.projectRegistry(logicalCaseExecution));
         binding.createLocalSlot(
                 "discovery",
-                ProtosTestLogicalCaseDiscoveryFacility.projectDiscovery(core, sources, err));
+                ProtosTestLogicalCaseDiscoveryFacility.projectDiscovery(
+                        runtimeHost, core, sources, err));
         binding.createLocalSlot(
                 "fileSourceResolver",
                 ProtosTestToolFileSelectionFacility.fileSelector(

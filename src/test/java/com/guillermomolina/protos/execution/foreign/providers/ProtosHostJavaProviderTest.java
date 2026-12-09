@@ -123,7 +123,7 @@ class ProtosHostJavaProviderTest {
             assertEquals(1, fixture.context.foreignProviderCompartmentCountForTesting());
             assertEquals(2, fixture.context.foreignProviderSessionCountForTesting());
             // Host Java, not Espresso: no Context beyond the Protos Process Context exists.
-            assertEquals(1, fixture.host.activeProcessContextCountForTesting());
+            assertEquals(1, fixture.host.activeContextCountForTesting());
         }
     }
 
@@ -472,7 +472,7 @@ class ProtosHostJavaProviderTest {
             assertFalse(resolver.resolvedSpecifiers.stream().anyMatch(s -> s.startsWith("java:")));
             assertEquals(0, fixture.context.foreignProviderCompartmentCountForTesting());
             assertEquals(0, fixture.context.foreignProviderSessionCountForTesting());
-            assertEquals(1, fixture.host.activeProcessContextCountForTesting());
+            assertEquals(1, fixture.host.activeContextCountForTesting());
             assertEquals(lazy, ProtosHostJavaFixtureTypes.LAZY_INITIALIZATIONS.get());
 
             // Importing an admitted class still initializes nothing until a member runs.
