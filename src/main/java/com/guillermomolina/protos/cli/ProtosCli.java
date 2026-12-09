@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.graalvm.nativeimage.ImageInfo;
 import org.jline.reader.*;
@@ -145,11 +146,46 @@ public final class ProtosCli {
 
     static final String ALLOW_LIBRARY_OPTION = "--allow-library";
     private static final String FFM_PROVIDER_ID = "protos-ffm";
+
+    /** The Test Tool's explicit interactive presentation selector. */
+    static final String TEST_TOOL_PRESENTATION_OPTION = "--tui";
+
+    /** Test Tool options whose next argument is always a literal operand. */
+    private static final Set<String> TEST_TOOL_OPERAND_OPTIONS =
+            Set.of(
+                    "--jobs",
+                    "--shard-count",
+                    "--shard-run",
+                    "--resource-catalog",
+                    "--file",
+                    "--directory",
+                    "--case",
+                    "--project",
+                    "--group",
+                    "--fixtures");
+
+    /**
+     * The fixed native library aliases of the interactive Test Tool's own Screen. They are
+     * provider options of the Tool's RuntimeHost only, never invocation-wide permissions.
+     */
+    private static final Map<String, String> TEST_TOOL_PRESENTATION_LIBRARIES =
+            Map.of(
+                    "library.ncursesw", "libncursesw.so.6",
+                    "library.libc", "libc.so.6");
     private static final Pattern LIBRARY_ALIAS =
             Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,127}");
 
+    /**
+     * Set only by the executable entry. Only then may an explicitly selected interactive Test
+     * Tool invocation temporarily own the process-wide interrupt handler; programmatic
+     * {@link #run} invocations never mutate it.
+     */
+    private boolean executableEntry;
+
     public static void main(String[] args) {
-        int code = new ProtosCli().run(args, System.in, System.out, System.err);
+        ProtosCli cli = new ProtosCli();
+        cli.executableEntry = true;
+        int code = cli.run(args, System.in, System.out, System.err);
         if (code != 0) System.exit(code);
     }
 
@@ -366,8 +402,23 @@ public final class ProtosCli {
                 // RuntimeHost of run and debug; --inspect does not.
                 boolean applicationSubcommand =
                         args.length > 0 && (args[0].equals("run") || args[0].equals("debug"));
+                // An explicitly selected interactive Test Tool presentation may load the
+                // provider its own Screen needs; every other bundled Tool use stays rejected.
+                boolean interactiveTestTool = false;
+                if (args.length > 0 && args[0].equals("test")) {
+                    String selectorError = testToolPresentationSelectorError(args);
+                    if (selectorError != null) {
+                        // A presentation preflight failure, not a launcher usage error.
+                        err.println("Test tool error: " + selectorError);
+                        return 1;
+                    }
+                    interactiveTestTool = testToolPresentationSelected(args);
+                }
                 boolean providerPathsRejected =
-                        providerPathsRequested && notFileExecution && !applicationSubcommand;
+                        providerPathsRequested
+                                && notFileExecution
+                                && !applicationSubcommand
+                                && !interactiveTestTool;
                 if ((inspect || providerPathsRejected) && notFileExecution) {
                     return usage(
                             err,
@@ -1045,6 +1096,15 @@ public final class ProtosCli {
             PrintStream out,
             PrintStream err)
             throws Exception {
+        // Presentation selection is decided before any RuntimeHost, Screen or corpus exists.
+        // The authoritative interpretation of every Test Tool option stays in the Tool.
+        String selectorError = testToolPresentationSelectorError(args);
+        if (selectorError != null) {
+            // Presentation preflight failures share the Tool's exit 1 classification.
+            err.println("Test tool error: " + selectorError);
+            return 1;
+        }
+        boolean interactive = testToolPresentationSelected(args);
         Path invocationWorkingDirectory =
                 Path.of("").toAbsolutePath().normalize();
         Path core = core();
@@ -1058,17 +1118,29 @@ public final class ProtosCli {
                         testToolRoot,
                         testToolRoot.resolveSibling("shared"),
                         standardLibraryResolver);
-        TestToolInvocationResources resources = new TestToolInvocationResources();
+        // With --tui the Tool host carries presentation-only native aliases, so Cases use one
+        // separate shared host opened with the original non-interactive configuration.
+        TestToolInvocationResources resources =
+                new TestToolInvocationResources(
+                        interactive ? this::openApplicationRuntimeHost : null);
+        // Invocation-local interrupt state of the explicitly selected presentation only.
+        TestToolInterruption interruption =
+                interactive ? new TestToolInterruption(executableEntry) : null;
         Throwable primary = null;
         try {
             return runBundledTool(
                     "test",
                     "Test",
+                    "Main",
+                    interruption,
                     args,
                     in,
                     out,
                     err,
                     session -> {
+                        if (interruption != null) {
+                            installTestToolInterruption(session, interruption, err);
+                        }
                         ProtosTestToolCatalogAcquisitionFacility.install(
                                 session.activation,
                                 invocationWorkingDirectory);
@@ -1149,7 +1221,161 @@ public final class ProtosCli {
                     throw closeFailure;
                 }
                 primary.addSuppressed(closeFailure);
+            } finally {
+                // The interrupt handler stays owned until every invocation resource above was
+                // released, Screen restoration and execution-scope drain included.
+                if (interruption != null) {
+                    try {
+                        interruption.restore();
+                    } catch (RuntimeException restoreFailure) {
+                        if (primary == null) {
+                            throw restoreFailure;
+                        }
+                        primary.addSuppressed(restoreFailure);
+                    }
+                }
             }
+        }
+    }
+
+    /** Bootstrap slot of the interactive Test Tool's private interruption observation. */
+    static final String TEST_TOOL_INTERRUPTION_SLOT = "testToolInterruption";
+
+    /** The conventional exit status of a process ended by an interrupt (128 + SIGINT). */
+    static final int INTERRUPTED_EXIT_CODE = 130;
+
+    /**
+     * Installs the private interruption observation of one interactive Test Tool invocation as a
+     * bootstrap-local native Closure taking no arguments. The Tool's RootTask calls it before
+     * acquiring the Screen: the first call retains that exact attached Task and, for the
+     * executable entry only, installs the temporary interrupt handler; every call answers
+     * whether an interrupt was accepted. A handler that cannot be installed is reported and
+     * fails the caller as an ordinary Error, before any Screen exists.
+     */
+    private static void installTestToolInterruption(
+            Session session, TestToolInterruption interruption, PrintStream err) {
+        if (session.activation.context().hasLocalSlot(TEST_TOOL_INTERRUPTION_SLOT)) {
+            throw new IllegalStateException(
+                    "Test Tool interruption slot already exists: " + TEST_TOOL_INTERRUPTION_SLOT);
+        }
+        session.activation.context().createLocalSlot(
+                TEST_TOOL_INTERRUPTION_SLOT,
+                ProtosClosureValue.nativeClosure(
+                        (caller, supplied) -> {
+                            ProtosTask task = caller.taskForRuntime();
+                            if (!supplied.isEmpty()
+                                    || task == null
+                                    || !interruption.admits(task)) {
+                                throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
+                            }
+                            try {
+                                return Boolean.valueOf(interruption.observe(task));
+                            } catch (IllegalArgumentException unavailable) {
+                                String message = unavailable.getMessage();
+                                err.println(
+                                        "Test tool error: interrupt handling unavailable"
+                                                + (message == null ? "" : ": " + message));
+                                err.flush();
+                                throw new ProtosSignalException(ProtosCoreErrors.newError(caller));
+                            }
+                        }));
+    }
+
+    /**
+     * Whether a finished interactive Test Tool invocation reports an accepted interrupt: one was
+     * requested and the Tool did not fail. A failure keeps its own diagnostic and exit status, and
+     * an unrelated cancellation without an accepted interrupt keeps its existing mapping.
+     */
+    static boolean acceptedInterruptionExit(
+            TestToolInterruption interruption, ProtosExecutionOutcome.State state) {
+        Objects.requireNonNull(state, "state");
+        return interruption != null
+                && interruption.requested()
+                && state != ProtosExecutionOutcome.State.FAILED;
+    }
+
+    /**
+     * Interrupt state of exactly one interactive Test Tool invocation: whether an interrupt was
+     * requested, the Tool's existing RootTask, and the interrupt handler replaced by the
+     * executable entry, if any. The handler only records the first request and asks that RootTask
+     * for cooperative cancellation, so the Tool's ordinary cleanup restores the Screen; it never
+     * enters guest code, touches the Screen or ends the process, and a repeated interrupt during
+     * that cleanup does nothing.
+     */
+    static final class TestToolInterruption {
+        private final boolean ownsProcessHandler;
+        private ProtosTask rootTask;
+        private boolean requested;
+        private boolean handlerInstalled;
+        private sun.misc.SignalHandler previousHandler;
+
+        TestToolInterruption(boolean ownsProcessHandler) {
+            this.ownsProcessHandler = ownsProcessHandler;
+        }
+
+        /** Whether {@code task} is the retained RootTask, or none was retained yet. */
+        synchronized boolean admits(ProtosTask task) {
+            return rootTask == null || rootTask == task;
+        }
+
+        /**
+         * Retains {@code task} on the first call, installing the handler when this invocation owns
+         * it; answers whether an interrupt was requested.
+         *
+         * @throws IllegalArgumentException when the interrupt handler cannot be installed
+         */
+        synchronized boolean observe(ProtosTask task) {
+            Objects.requireNonNull(task, "task");
+            if (rootTask == null) {
+                if (ownsProcessHandler) {
+                    previousHandler =
+                            sun.misc.Signal.handle(
+                                    new sun.misc.Signal("INT"), signal -> request());
+                    handlerInstalled = true;
+                }
+                rootTask = task;
+            }
+            return requested;
+        }
+
+        /**
+         * Records the first interrupt request and requests cancellation of the retained RootTask;
+         * later requests change nothing.
+         */
+        void request() {
+            ProtosTask target;
+            synchronized (this) {
+                if (requested) {
+                    return;
+                }
+                requested = true;
+                target = rootTask;
+            }
+            if (target != null) {
+                target.requestCancellation();
+            }
+        }
+
+        synchronized boolean requested() {
+            return requested;
+        }
+
+        synchronized boolean handlerInstalled() {
+            return handlerInstalled;
+        }
+
+        /** Reinstalls the replaced handler, at most once. */
+        void restore() {
+            sun.misc.SignalHandler previous;
+            synchronized (this) {
+                if (!handlerInstalled) {
+                    return;
+                }
+                handlerInstalled = false;
+                previous = previousHandler;
+                previousHandler = null;
+            }
+            sun.misc.Signal.handle(new sun.misc.Signal("INT"), previous);
         }
     }
 
@@ -1511,7 +1737,7 @@ public final class ProtosCli {
         resources.execution(
                 ProtosTestToolAsyncExecutionScope.installWithProjectTreeAuthorities(
                         session.activation,
-                        session.runtimeHost,
+                        resources.caseRuntimeHost(session.runtimeHost),
                         core,
                         logicalCaseFallbackResolver,
                         actorLogicalCaseFallbackResolver,
@@ -1702,7 +1928,7 @@ public final class ProtosCli {
         ProtosTestToolAsyncExecutionScope executionScope =
                 resources.execution(
                         ProtosTestToolAsyncExecutionScope.openProject(
-                                session.runtimeHost,
+                                resources.caseRuntimeHost(session.runtimeHost),
                                 core,
                                 // Grants stay immutable authorization data here; live Network
                                 // and Resolver capabilities exist only per admitted Case.
@@ -1775,8 +2001,31 @@ public final class ProtosCli {
      */
     private static final class TestToolInvocationResources {
         private final ArrayList<AutoCloseable> acquired = new ArrayList<>();
+        /** Opens the separate Case host; null when Cases share the Tool session's host. */
+        private final Supplier<ProtosPolyglotRuntimeHost> separateCaseHost;
+        private ProtosPolyglotRuntimeHost caseHost;
         private ProtosTestToolAsyncExecutionScope execution;
         private boolean acquisitionStarted;
+
+        TestToolInvocationResources(Supplier<ProtosPolyglotRuntimeHost> separateCaseHost) {
+            this.separateCaseHost = separateCaseHost;
+        }
+
+        /**
+         * The RuntimeHost of every Case discovery, rematerialization and execution: the Tool
+         * session's own host, or exactly one separate shared host retained here until the
+         * execution scope was closed and drained.
+         */
+        synchronized ProtosPolyglotRuntimeHost caseRuntimeHost(
+                ProtosPolyglotRuntimeHost toolHost) {
+            if (separateCaseHost == null) {
+                return Objects.requireNonNull(toolHost, "toolHost");
+            }
+            if (caseHost == null) {
+                caseHost = Objects.requireNonNull(separateCaseHost.get(), "caseHost");
+            }
+            return caseHost;
+        }
 
         synchronized boolean beginAcquisition() {
             if (acquisitionStarted) {
@@ -1801,13 +2050,43 @@ public final class ProtosCli {
             return scope;
         }
 
+        /**
+         * Closes and drains the execution scope, then retires the separate Case host. The Tool
+         * session's host is never closed here, and a scope failure stays primary.
+         */
         void closeExecution() {
             ProtosTestToolAsyncExecutionScope scope;
+            ProtosPolyglotRuntimeHost host;
             synchronized (this) {
                 scope = execution;
+                host = caseHost;
             }
-            if (scope != null) {
-                scope.close();
+            try {
+                if (scope != null) {
+                    scope.close();
+                }
+            } catch (RuntimeException | Error failure) {
+                if (host != null) {
+                    try {
+                        host.close();
+                        synchronized (this) {
+                            if (caseHost == host) {
+                                caseHost = null;
+                            }
+                        }
+                    } catch (RuntimeException | Error closeFailure) {
+                        failure.addSuppressed(closeFailure);
+                    }
+                }
+                throw failure;
+            }
+            if (host != null) {
+                host.close();
+                synchronized (this) {
+                    if (caseHost == host) {
+                        caseHost = null;
+                    }
+                }
             }
         }
 
@@ -1935,6 +2214,36 @@ public final class ProtosCli {
             PrintStream err,
             BundledToolSessionProvisioner provisioner)
             throws Exception {
+        return runBundledTool(
+                toolName,
+                diagnosticName,
+                entryModuleName,
+                null,
+                args,
+                in,
+                out,
+                err,
+                provisioner);
+    }
+
+    /**
+     * A non-null {@code interruption} selects the explicitly requested interactive Test Tool
+     * presentation: its Tool Process runs on a host carrying the fixed presentation library
+     * aliases and holds the host Timing grant; every other grant stays NONE. An accepted
+     * interrupt of a Tool that did not fail is reported with {@link #INTERRUPTED_EXIT_CODE}
+     * once its outcome is known; the session cleanup below still runs first.
+     */
+    private int runBundledTool(
+            String toolName,
+            String diagnosticName,
+            String entryModuleName,
+            TestToolInterruption interruption,
+            String[] args,
+            InputStream in,
+            PrintStream out,
+            PrintStream err,
+            BundledToolSessionProvisioner provisioner)
+            throws Exception {
         Path core = core();
         Path toolRoot = core.getParent().getParent().resolve("tools").resolve(toolName);
         ProtosBundledToolModuleResolver resolver =
@@ -1943,14 +2252,42 @@ public final class ProtosCli {
                         toolRoot,
                         toolRoot.resolveSibling("shared"),
                         new ProtosStandardLibraryModuleResolver(core.getParent()));
-        Session session =
-                session(
-                        core,
-                        resolver,
-                        applicationArguments(args, 0),
-                        in,
-                        out,
-                        err);
+        Session session;
+        if (interruption != null) {
+            ProtosPolyglotRuntimeHost toolHost;
+            try {
+                toolHost = openInteractiveTestToolHost();
+            } catch (IllegalArgumentException unsupported) {
+                // Provider admission failure: no Tool Process, Screen or Case exists yet.
+                err.println(diagnosticName + " tool error: " + unsupported.getMessage());
+                return 1;
+            }
+            session =
+                    createSession(
+                            core,
+                            resolver,
+                            applicationArguments(args, 0),
+                            in,
+                            out,
+                            err,
+                            ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
+                            ResolverGrant.NONE,
+                            EntropyGrant.NONE,
+                            ClockGrant.NONE,
+                            ExecutionGrant.NONE,
+                            TimingGrant.HOST_TIMING,
+                            FilesystemGrant.NONE,
+                            toolHost);
+        } else {
+            session =
+                    session(
+                            core,
+                            resolver,
+                            applicationArguments(args, 0),
+                            in,
+                            out,
+                            err);
+        }
         BundledToolSessionCleanup cleanup = NOOP_BUNDLED_TOOL_CLEANUP;
         try {
             cleanup =
@@ -1959,11 +2296,11 @@ public final class ProtosCli {
                             "bundled tool provisioner returned null cleanup");
             ProtosModuleKey entryModule = resolver.entryModule(entryModuleName);
             ProtosModuleSource source = resolver.loadSource(entryModule).requireKey(entryModule);
-            return bundledToolOutcomeExitCode(
-                    toolName,
-                    diagnosticName,
-                    session.executeModuleSource(source),
-                    err);
+            ProtosExecutionOutcome outcome = session.executeModuleSource(source);
+            if (acceptedInterruptionExit(interruption, outcome.state())) {
+                return INTERRUPTED_EXIT_CODE;
+            }
+            return bundledToolOutcomeExitCode(toolName, diagnosticName, outcome, err);
         } catch (ParseError e) {
             err.println(diagnosticName + " tool syntax error: " + e.getMessage());
             return 1;
@@ -2495,7 +2832,40 @@ public final class ProtosCli {
             TimingGrant timingGrant,
             FilesystemGrant filesystemGrant)
             throws IOException {
-        ProtosPolyglotRuntimeHost runtimeHost = openApplicationRuntimeHost();
+        return createSession(
+                core,
+                moduleResolver,
+                applicationArguments,
+                in,
+                out,
+                err,
+                networkGrant,
+                resolverGrant,
+                entropyGrant, clockGrant, executionGrant, timingGrant,
+                filesystemGrant,
+                openApplicationRuntimeHost());
+    }
+
+    /**
+     * Bootstraps the Process on the explicitly selected {@code runtimeHost}, whose ownership
+     * transfers to the returned Session; a failed bootstrap retires it.
+     */
+    private Session createSession(
+            Path core,
+            ProtosModuleResolver moduleResolver,
+            List<String> applicationArguments,
+            InputStream in,
+            PrintStream out,
+            PrintStream err,
+            ProtosWorkspacePackageApplicationExecution.NetworkGrant networkGrant,
+            ResolverGrant resolverGrant,
+            EntropyGrant entropyGrant,
+            ClockGrant clockGrant,
+            ExecutionGrant executionGrant,
+            TimingGrant timingGrant,
+            FilesystemGrant filesystemGrant,
+            ProtosPolyglotRuntimeHost runtimeHost)
+            throws IOException {
         ProtosStandaloneProcessBootstrap.Result bootstrap;
         boolean bootstrapped = false;
         try {
@@ -2542,6 +2912,58 @@ public final class ProtosCli {
                                     foreignProviderConfiguration(), true);
         }
         return runtimeHost;
+    }
+
+    /**
+     * The interactive Test Tool's own RuntimeHost: the explicitly supplied provider paths, unchanged,
+     * plus exactly the fixed presentation library aliases for {@code protos-ffm}. Invocation-wide
+     * library authorizations are neither consulted nor changed.
+     *
+     * @throws IllegalArgumentException when the provider configuration is not admitted
+     */
+    private ProtosPolyglotRuntimeHost openInteractiveTestToolHost() {
+        return ProtosPolyglotRuntimeHost.openWithForeignProviders(
+                ProtosForeignProviderConfiguration.trustedInProcess(foreignProviderPaths)
+                        .withProviderOptions(FFM_PROVIDER_ID, TEST_TOOL_PRESENTATION_LIBRARIES));
+    }
+
+    /**
+     * Admission of the Test Tool presentation selector, examined before any RuntimeHost, Screen
+     * or corpus exists. {@code args[0]} is the test subcommand. {@code --tui} is admissible only
+     * as {@code args[1]}; the operand of every separate-value Test Tool option is skipped
+     * literally, so it never counts as a selector. Answers the diagnostic of a misplaced,
+     * duplicate or attached-value selector, or for the selector combined with
+     * {@code --list-cases}; null when admissible. All other option interpretation stays in the
+     * Tool.
+     */
+    static String testToolPresentationSelectorError(String[] args) {
+        boolean presentation = false;
+        boolean listing = false;
+        for (int index = 1; index < args.length; index++) {
+            String argument = args[index];
+            if (TEST_TOOL_OPERAND_OPTIONS.contains(argument)) {
+                index++;
+            } else if (argument.startsWith(TEST_TOOL_PRESENTATION_OPTION + "=")) {
+                return TEST_TOOL_PRESENTATION_OPTION + " accepts no value";
+            } else if (argument.equals(TEST_TOOL_PRESENTATION_OPTION)) {
+                if (index != 1) {
+                    return TEST_TOOL_PRESENTATION_OPTION
+                            + " must be the first argument after test";
+                }
+                presentation = true;
+            } else if (argument.equals("--list-cases")) {
+                listing = true;
+            }
+        }
+        if (presentation && listing) {
+            return TEST_TOOL_PRESENTATION_OPTION + " cannot be combined with --list-cases";
+        }
+        return null;
+    }
+
+    /** Whether an admitted Test Tool argument sequence selects interactive presentation. */
+    static boolean testToolPresentationSelected(String[] args) {
+        return args.length > 1 && args[1].equals(TEST_TOOL_PRESENTATION_OPTION);
     }
 
     /**
@@ -2947,6 +3369,7 @@ public final class ProtosCli {
                         + "  protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--service=<binding>] <entry> [args...]\n"
                         + "  protos package [args...]\n"
                         + "  protos test [--jobs N] [args...]\n"
+                        + "  protos [--foreign-provider-path <paths>] test --tui [--jobs N] [args...]\n"
                         + "  protos test --project <dir> [--group <name>] [--allow-timing] [--allow-network] [--allow-resolver] [--fixtures <dir>] [--show-output] [args...]\n"
                         + "  protos format [<file>]\n"
                         + "  protos lint [--output text|json] [--fail-on-warning] [<file>]\n"
@@ -2994,6 +3417,21 @@ public final class ProtosCli {
                         + "2 on usage errors, and 3 when the source cannot be read.\n"
                         + "Test Tool --jobs N selects positive logical execution capacity; "
                         + "without --jobs the Test Tool uses jobs = 1.\n"
+                        + "Test Tool --tui explicitly selects interactive presentation on the "
+                        + "controlling terminal; it is valid only as the first argument after "
+                        + "'test', at most once, without a value and never with --list-cases. "
+                        + "It needs the protos-ffm provider with ncursesw: integrated in the "
+                        + "Native executable, or loaded on the JVM with --foreign-provider-path "
+                        + "before 'test' (otherwise unavailable to the Test Tool). There is no "
+                        + "automatic fallback; a misplaced, repeated or valued --tui, or "
+                        + "--tui with --list-cases, fails with exit 1 before any Case runs. "
+                        + "Cases do not inherit the interactive Tool's native libraries or "
+                        + "Timing; their own explicit grants stay independent. "
+                        + "Live progress is read-only; after the run, unsuccessful Cases can be "
+                        + "inspected with up/down, enter, escape/backspace and q, and a fully "
+                        + "successful run closes automatically. Summaries and --show-output "
+                        + "are written after the Screen closes. A presentation failure turns "
+                        + "an otherwise successful exit 0 into 1.\n"
                         + "Application arguments are available through process.args(); "
                         + "the file/source launcher identity is excluded.\n"
                         + "Direct file/debug execution resolves explicit ./ and ../ module "

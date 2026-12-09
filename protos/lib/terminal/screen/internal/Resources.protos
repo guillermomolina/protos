@@ -454,8 +454,11 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
             if(error === null) { terminal.resolved(receiver) } else { terminal.failed(error) }
         }
 
-        present: () => {
+        present: (forceRedraw: false) => {
             requireDrawable("present")
+            if((forceRedraw !== true) && (forceRedraw !== false)) {
+                Error().signal()
+            }
             completed: false
             characters: null
             cell: null
@@ -483,6 +486,9 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
                             column = column + advance
                         }
                         row = row + 1
+                    }
+                    if(forceRedraw) {
+                        check(abi.clearok(window, true))
                     }
                     check(abi.refresh(window))
                 })
@@ -689,7 +695,9 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
                 Cells.place(image, row, column, clusters, COLORS[f], COLORS[b], reverse)
                 screen
             }
-            /// Publishes the pending logical image to the terminal.
+            /// Publishes the pending logical image to the terminal. forceRedraw
+            /// admits exactly a Boolean (default false); true requests complete
+            /// physical republication of the unchanged pending image.
             present: present
             /// Synchronously waits at most timeoutMs for one recognized event;
             /// null on timeout or when none is available.

@@ -92,22 +92,22 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
                 source.contains(
                         """
                         selectorMatchesAnyPlan(
-                                resolvedAssociations,
-                                []
-                            ).ifFalse(() => {
-                                Error().signal()
-                            })
+                                    resolvedAssociations,
+                                    []
+                                ).ifFalse(() => {
+                                    Error().signal()
+                                })
                         """.strip()));
 
         assertTrue(
                 source.contains(
                         """
                         selectorMatchesAnyPlan(
-                                [],
-                                resolvedAssociations
-                            ).ifFalse(() => {
-                                Error().signal()
-                            })
+                                    [],
+                                    resolvedAssociations
+                                ).ifFalse(() => {
+                                    Error().signal()
+                                })
                         """.strip()));
     }
 
@@ -190,8 +190,8 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         int retain = source.indexOf("CaseSelection.retain(", discovery);
         int projection = source.indexOf("CaseSelection.projection(", retain);
         int complete = source.indexOf("CaseSelection.requireComplete(caseSelection)", projection);
-        int listing = source.indexOf("CaseSelection.writeListing(\n        logicalProjections,\n"
-                + "        CaseSelection.listingReferences(caseSelection),\n        listingWriter\n    )", complete);
+        int listing = source.indexOf("CaseSelection.writeListing(\n            logicalProjections,\n"
+                + "            CaseSelection.listingReferences(caseSelection),\n            listingWriter\n        )", complete);
         int groups = source.indexOf("suiteGroupAssignments: Array()", complete);
         int scheduler = source.indexOf("logicalCompletions:", groups);
 
@@ -207,7 +207,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertTrue(retain > discovery);
         assertTrue(source.indexOf("caseSelection.shardActive", sourceTraversal) > discovery);
         assertTrue(projection > retain);
-        assertTrue(source.contains("logicalProjectionsAccumulator,\n                selectedProjection"));
+        assertTrue(source.contains("logicalProjectionsAccumulator,\n                    selectedProjection"));
         assertTrue(complete > projection);
         assertTrue(listing > complete);
         assertTrue(groups > complete);
@@ -216,7 +216,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertTrue(source.contains("(caseSelection.active || caseSelection.shardActive).ifFalse"));
         assertTrue(source.contains("""
                 LogicalCaseRunner.run(
-                                logicalProjections,
+                                    logicalProjections,
                 """.strip()));
         assertTrue(source.contains("if(logicalProjections.size() > 0) {"));
     }
@@ -232,26 +232,28 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertTrue(source.contains("logicalExecutionSuites: null"));
         assertTrue(source.contains("logicalCaseMetadataAccumulator: null"));
         assertTrue(source.contains("logicalCaseReferencesAccumulator: null"));
+        assertTrue(source.contains("presentationIdentitiesAccumulator: null"));
         assertTrue(source.contains("logicalSuiteProgressCaseKeys: null"));
         assertTrue(source.contains("corpusExecutionRequirements: null"));
         assertTrue(source.contains("logicalProjectionsAccumulator: ArrayAccumulator.create()"));
         assertTrue(source.contains("logicalSourceSpecs: Map()"));
         assertTrue(source.contains("""
                 if(listCases == false) {
-                    logicalExecutionSuites = ArrayAccumulator.create()
-                    logicalCaseMetadataAccumulator = ArrayAccumulator.create()
-                    logicalCaseReferencesAccumulator = ArrayAccumulator.create()
-                    logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
-                    if(showOutput) {
-                        outputCaseRefsAccumulator = ArrayAccumulator.create()
-                    }
-                    corpusExecutionRequirements = Map()
-                }"""));
+                        logicalExecutionSuites = ArrayAccumulator.create()
+                        logicalCaseMetadataAccumulator = ArrayAccumulator.create()
+                        logicalCaseReferencesAccumulator = ArrayAccumulator.create()
+                        if(tui) { presentationIdentitiesAccumulator = ArrayAccumulator.create() }
+                        logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
+                        if(showOutput || tui) {
+                            outputCaseRefsAccumulator = ArrayAccumulator.create()
+                        }
+                        corpusExecutionRequirements = Map()
+                    }"""));
 
         // Listing references are enabled only for listing, on the one shared state.
         int state = source.indexOf("CaseSelection.beginWithShard(caseRefs, shardCount, shardRun)");
         int enable = source.indexOf(
-                "listCases.ifTrue(() => {\n    CaseSelection.enableListingReferences(caseSelection)\n})");
+                "listCases.ifTrue(() => {\n        CaseSelection.enableListingReferences(caseSelection)\n    })");
         int traversal = source.indexOf("for(planned in executionSuites)", state);
         assertTrue(enable > state);
         assertTrue(traversal > enable);
@@ -259,12 +261,12 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
 
         // Per-suite and per-Case execution metadata is guarded by execution mode.
         int perSuite = source.indexOf(
-                "    if(listCases == false) {\n        corpusExecutionRequirements[planned.leaf.corpus] =",
+                "        if(listCases == false) {\n            corpusExecutionRequirements[planned.leaf.corpus] =",
                 traversal);
         int retain = source.indexOf("CaseSelection.retain(", traversal);
-        int perCase = source.indexOf("        if(listCases == false) {\n            for(retainedCase in retainedCases) {", retain);
-        int metadata = source.indexOf("logicalCaseMetadataAccumulator,\n                    metadata", perCase);
-        int progressKey = source.indexOf("suiteProgressCaseKeysAccumulator,\n                    progressCaseKey", perCase);
+        int perCase = source.indexOf("            if(listCases == false) {\n                for(retainedCase in retainedCases) {", retain);
+        int metadata = source.indexOf("logicalCaseMetadataAccumulator,\n                        metadata", perCase);
+        int progressKey = source.indexOf("suiteProgressCaseKeysAccumulator,\n                        progressCaseKey", perCase);
         int suiteRecord = source.indexOf("if(retainSuite && (listCases == false)) {", perCase);
         int complete = source.indexOf("CaseSelection.requireComplete(caseSelection)", suiteRecord);
         assertTrue(perSuite > traversal);
@@ -278,7 +280,7 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         // Execution-only finishing is guarded and follows completeness; listing
         // consumes the retained references, and scheduling stays execution-only.
         int finishing = source.indexOf(
-                "if(listCases == false) {\n    logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)",
+                "if(listCases == false) {\n        logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)",
                 complete);
         int listing = source.indexOf("if(listCases) {", complete);
         int references = source.indexOf("CaseSelection.listingReferences(caseSelection)", listing);
@@ -292,14 +294,16 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
         assertEquals(1, occurrences(source, "logicalCompletions:"));
         assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseMetadataAccumulator)"));
         assertEquals(1, occurrences(source, "ArrayAccumulator.finish(logicalCaseReferencesAccumulator)"));
-        // Opaque output references are derived only for captured-output presentation.
+        assertEquals(1, occurrences(source, "ArrayAccumulator.finish(presentationIdentitiesAccumulator)"));
+        // Opaque output references are derived only for captured-output or interactive
+        // presentation.
         String outputGuard =
-                "                if(showOutput) {\n"
-                + "                    ArrayAccumulator.append(\n"
-                + "                        outputCaseRefsAccumulator,\n"
-                + "                        CaseRef.ref(retainedCase)\n"
-                + "                    )\n"
-                + "                }";
+                "                    if(showOutput || tui) {\n"
+                + "                        ArrayAccumulator.append(\n"
+                + "                            outputCaseRefsAccumulator,\n"
+                + "                            CaseRef.ref(retainedCase)\n"
+                + "                        )\n"
+                + "                    }";
         int output = source.indexOf(outputGuard, perCase);
         assertTrue(output > perCase);
         assertTrue(output < complete);

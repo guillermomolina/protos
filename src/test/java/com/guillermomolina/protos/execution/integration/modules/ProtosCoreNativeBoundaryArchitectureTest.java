@@ -139,7 +139,8 @@ final class ProtosCoreNativeBoundaryArchitectureTest {
                     Map.entry("execution/facilities/ProtosSealedFamilyFacility.java", 3),
                     Map.entry("execution/tools/test/catalog/ProtosTestToolCatalogAcquisitionFacility.java", 1),
                     // TOOL017: private Test Tool acquisition and source registration.
-                    Map.entry("cli/ProtosCli.java", 1),
+                    // I202: private interactive Tool interruption observation.
+                    Map.entry("cli/ProtosCli.java", 2),
                     Map.entry("execution/tools/test/catalog/ProtosTestToolFileSelectionFacility.java", 3),
                     Map.entry("execution/tools/test/reporting/ProtosTestToolStalledCaseDiagnosticFacility.java", 1));
 

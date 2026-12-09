@@ -33,6 +33,11 @@ import test_external_foreign_providers
 
 
 class TerminalScreenProviderPlanTest(unittest.TestCase):
+    @staticmethod
+    def harness_scenarios() -> tuple:
+        # One plan entry per Test Tool scenario plus the no-terminal case.
+        return (*validate_native.terminal_screen_pty.TEST_TOOL_SCENARIOS, "repository", "no-tty")
+
     def test_jvm_plan_includes_ignored_and_active_host_handlers(self) -> None:
         provider_tests = test_external_foreign_providers
         runner = mock.MagicMock()
@@ -47,7 +52,7 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                                   return_value=result) as screen, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            self.assertEqual(7, len(plan))
+            self.assertEqual(7 + len(self.harness_scenarios()), len(plan))
             plan[-2]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
             plan[-1]()
@@ -96,6 +101,57 @@ class TerminalScreenHarnessTest(unittest.TestCase):
             observations.missing("corner-wide", screen)
         with self.assertRaises(ValueError):
             observations.begin("unknown", 0)
+
+    def test_forced_redraw_requires_output_after_the_disturbance(self) -> None:
+        observations = self.harness.Observations()
+        styled = b"\x1b[32m\x1b[44m\x1b[7m\x1b[16;1HFORCED-REDRAW-6T\x1b[0m"
+        screen = b"\x1b[Hinit"
+        observations.begin("forced-initial", len(screen))
+        screen += styled
+        self.assertEqual([], observations.missing("forced-initial", screen))
+        screen += self.harness.DISTURBANCE
+        # The marker of the first presentation never satisfies the forced one.
+        observations.begin("forced-redraw", len(screen))
+        self.assertEqual([b"FORCED-REDRAW-6T"], observations.missing("forced-redraw", screen))
+        # Unstyled repaint text does not satisfy the expected rendition either.
+        self.assertEqual([b"FORCED-REDRAW-6T"],
+                         observations.missing("forced-redraw", screen + b"FORCED-REDRAW-6T"))
+        screen += styled
+        self.assertEqual([], observations.missing("forced-redraw", screen))
+
+    def test_forced_redraw_stages_follow_the_acceptance_program(self) -> None:
+        program = (Path(__file__).resolve().parents[3]
+                   / "protos/tests/foreign-provider/terminal/terminal-screen.protos")
+        text = program.read_text(encoding="utf-8")
+        self.assertIn('presentation(screen, "forced-initial"', text)
+        self.assertIn('stage("disturb")', text)
+        self.assertIn('presentation(screen, "forced-redraw", () => null, forceRedraw: true)', text)
+        stages = list(self.harness.EXPECTED_STAGES)
+        initial = stages.index("after forced-initial")
+        self.assertEqual(["disturb", "before forced-redraw", "after forced-redraw", "keys"],
+                         stages[initial + 1:initial + 5])
+
+    def test_disturbance_is_drained_before_the_forced_grant(self) -> None:
+        result = self.harness.Result()
+        session = self.harness._Session(result, 5)
+        session.slave = 8
+        # A running child: the disturbance wait polls it before draining output.
+        session.process = mock.Mock()
+        session.process.poll.return_value = None
+        session.observations.begin("forced-initial", 0)
+        written = []
+
+        def pump(wait: float) -> None:
+            result.screen += self.harness.DISTURBANCE
+
+        with mock.patch.object(self.harness.os, "write",
+                               side_effect=lambda fd, data: written.append((fd, data))), \
+                mock.patch.object(session, "pump", side_effect=pump), \
+                mock.patch.object(session, "send") as send:
+            session.stage("disturb")
+        self.assertEqual([(8, self.harness.DISTURBANCE)], written)
+        send.assert_called_once_with(b"g")
+        self.assertEqual([], result.problems)
 
     def test_expected_sequences_are_not_control_final_bytes(self) -> None:
         for sequences in self.harness.PRESENTATIONS.values():
@@ -279,6 +335,473 @@ class TerminalUiProviderPlanTest(unittest.TestCase):
         unsupported = [call.args[0] for call in runner.record.call_args_list
                        if call.args[1] == provider_tests.UNSUPPORTED]
         self.assertIn("I201_UI_PTY", unsupported)
+
+
+class TestToolTuiPlanTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def failure_frame(self, indexed: bool = False) -> bytes:
+        red = b"\x1b[38;5;1m" if indexed else b"\x1b[31m"
+        cyan = b"\x1b[38;5;6m" if indexed else b"\x1b[36m"
+        return (b"\x1b[7m> " + red + b"FAIL\x1b[39m "
+                + self.harness.TEST_TOOL_FIRST_IDENTITY
+                + b"\x1b[0m\x1b[H" + red + b"FAIL\x1b[0m first failure"
+                + b"\x1b[2;1Htests/FailingTest.protos"
+                + b"\x1b[5;1H" + cyan + b"[stdout]\x1b[0m"
+                + b"FIRST-OUT-3K\\n\x1b[7;1H" + red + b"[stderr empty]\x1b[0m")
+
+    def test_scenarios_require_readable_identities_and_the_authoritative_diagnostic(self) -> None:
+        scenarios = self.harness.TEST_TOOL_SCENARIOS
+        for name in ("failures-list", "failures-detail"):
+            markers = [step[1] for step in scenarios[name][3] if step[0] == "wait"]
+            self.assertIn(b"> FAIL " + self.harness.TEST_TOOL_FIRST_IDENTITY, markers)
+            self.assertIn(b"FAIL first failure", markers)
+            self.assertIn(b"tests/FailingTest.protos", markers)
+        markers = [step[1] for step in scenarios["failures-list"][3] if step[0] == "wait"]
+        self.assertIn(b"> FAIL " + self.harness.TEST_TOOL_SECOND_IDENTITY, markers)
+        self.assertIn(b"FAIL second failure", markers)
+        infra = scenarios["infra"][3]
+        self.assertIn(("wait", b"> INFRA " + self.harness.TEST_TOOL_INFRA_IDENTITY), infra)
+        self.assertIn(("key", self.harness.ENTER), infra)
+        self.assertIn(("wait", b"tests/InfraTest.protos"), infra)
+        self.assertIn(("wait", self.harness.TEST_TOOL_INFRA_DIAGNOSTIC), infra)
+
+    def test_real_rendition_observer_accepts_equivalent_sgr_but_rejects_plain_headings(self) -> None:
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                frame = self.failure_frame(indexed)
+                self.assertEqual([], self.harness.test_tool_presentation_problems(frame, "failures-detail"))
+                plain, _, _ = self.harness.rendition_bytes(frame)
+                problems = self.harness.test_tool_presentation_problems(plain, "failures-detail")
+                self.assertTrue(any("styled Test Tool heading" in value for value in problems))
+                self.assertIn("missing reverse-video selected failure identity", problems)
+        frame = self.failure_frame() + b"\x1b[0mFAIL v1.0123abcd"
+        self.assertIn("an opaque CaseRef was displayed as a failure heading",
+                      self.harness.test_tool_presentation_problems(frame, "failures-detail"))
+        self.assertIn("a missing diagnostic consumed a presentation row",
+                      self.harness.test_tool_presentation_problems(
+                          self.failure_frame() + b"diagnostic: none", "failures-detail"))
+
+    def test_infrastructure_style_and_diagnostic_are_independent_requirements(self) -> None:
+        frame = (b"\x1b[7m> \x1b[33mINFRA\x1b[39m " + self.harness.TEST_TOOL_INFRA_IDENTITY
+                 + b"\x1b[0m\x1b[H\x1b[33mINFRA\x1b[0m signals a non-transferable error"
+                 + b"\x1b[2;1Htests/InfraTest.protos\x1b[3;1H")
+        self.assertIn("missing authoritative infrastructure diagnostic on Screen",
+                      self.harness.test_tool_presentation_problems(frame, "infra"))
+        self.assertEqual([], self.harness.test_tool_presentation_problems(
+            frame + self.harness.TEST_TOOL_INFRA_DIAGNOSTIC, "infra"))
+
+    def test_rendition_normalization_keeps_raw_freshness_and_literal_evidence(self) -> None:
+        result = self.harness.Result()
+        session = self.harness._TestToolSession(result, 5, ())
+        marker = b"> FAIL " + self.harness.TEST_TOOL_FIRST_IDENTITY
+        result.screen = self.failure_frame()
+        with mock.patch.object(session, "pump"), mock.patch.object(session, "send"):
+            session.fresh()
+            with mock.patch.object(session, "exited", return_value=True):
+                self.assertFalse(session.wait_for(marker))
+            result.screen += self.failure_frame(indexed=True)
+            self.assertTrue(session.wait_for(marker))
+            self.assertGreater(session.offset, len(self.failure_frame()))
+            session.fresh()
+            result.screen += b"\x1b[31mPASS\x1b[0m 1\x1b[33m  FAIL\x1b[0m 2"
+            self.assertTrue(session.wait_for(b"PASS 1  FAIL 2"))
+            session.fresh()
+            result.screen += b"\\x1b[31m[stdout]\\n"
+            self.assertTrue(session.wait_for(b"\\x1b[31m[stdout]\\n"))
+
+    def test_ordinary_post_close_refs_do_not_count_as_displayed_headings(self) -> None:
+        def run(session):
+            session.result.screen = self.failure_frame()
+            session.result.stdout = self.harness.TEST_TOOL_BOOTSTRAP
+            session.result.stderr = b"FAIL v1.0123abcd\n2 passed, 2 failed\n"
+            session.result.returncode = 1
+
+        with mock.patch.object(self.harness._TestToolSession, "start"), \
+                mock.patch.object(self.harness._TestToolSession, "run", run), \
+                mock.patch.object(self.harness._TestToolSession, "close"), \
+                mock.patch.object(self.harness, "_private_project", return_value=Path("/project")):
+            result = self.harness.run_test_tool_tui(["protos"], "failures-detail", Path("/"), {})
+        self.assertEqual([], result.problems)
+
+    def test_jvm_plan_registers_every_scenario_without_library_grants(self) -> None:
+        provider_tests = test_external_foreign_providers
+        runner = mock.MagicMock()
+        runner.tool.return_value = "java"
+        runner.environment.return_value = {}
+        result = self.harness.Result()
+        plan = []
+        scenarios = tuple(self.harness.TEST_TOOL_SCENARIOS)
+        with mock.patch.object(provider_tests.terminal_screen_pty, "system_ncursesw",
+                               return_value="libncursesw.so.6"), \
+                mock.patch.object(provider_tests.terminal_screen_pty, "run_test_tool_tui",
+                                  return_value=result) as tui, \
+                mock.patch.object(provider_tests.terminal_screen_pty,
+                                  "run_test_tool_without_terminal", return_value=result) as no_tty, \
+                mock.patch.object(provider_tests.terminal_screen_pty,
+                                  "run_test_tool_repository", return_value=result) as repository, \
+                mock.patch.object(provider_tests, "report"):
+            provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
+            for index in range(len(scenarios) + 2):
+                plan[5 + index]()
+        repository.assert_called_once()
+        payload = repository.call_args.args[0]
+        self.assertEqual("com.guillermomolina.protos.cli.ProtosCli", payload[-3])
+        self.assertEqual(["--foreign-provider-path", "/provider.jar"], payload[-2:])
+        self.assertNotIn(str(Path("/installed/bin/protos")), payload)
+        self.assertEqual(Path("/installed"), repository.call_args.args[1])
+        self.assertEqual(list(scenarios), [call.args[1] for call in tui.call_args_list])
+        for call in tui.call_args_list:
+            launcher = call.args[0]
+            self.assertEqual(["--foreign-provider-path", "/provider.jar"], launcher[1:])
+            self.assertNotIn("--allow-library", launcher)
+        no_tty.assert_called_once()
+        for key in provider_tests.I202_KEYS:
+            self.assertIn(key, provider_tests.RESULT_KEYS)
+            self.assertIn(key, provider_tests.native_keys())
+        self.assertEqual(len(scenarios) + 2, len(provider_tests.I202_KEYS))
+
+    def test_scenarios_cover_the_required_acceptance_matrix(self) -> None:
+        scenarios = self.harness.TEST_TOOL_SCENARIOS
+        exits = {entry[2] for entry in scenarios.values()}
+        self.assertEqual({0, 1, 3, self.harness.TEST_TOOL_INTERRUPTED_EXIT}, exits)
+        self.assertEqual(130, self.harness.TEST_TOOL_INTERRUPTED_EXIT)
+        steps = [step for entry in scenarios.values() for step in entry[3]]
+        kinds = {step[0] for step in steps}
+        self.assertTrue({"wait", "key", "resize", "stderr", "disturb", "hangup",
+                         "interrupt"} <= kinds)
+        keys = {step[1] for step in steps if step[0] == "key"}
+        self.assertTrue({self.harness.ENTER, self.harness.ESCAPE, self.harness.DOWN,
+                         self.harness.UP, self.harness.BACKSPACE, b"q"} <= keys)
+        sizes = {step[1] for step in steps if step[0] == "resize"}
+        self.assertIn(self.harness.TINY, sizes)
+        # Dismissal from the list and from the detail view.
+        list_steps = scenarios["failures-list"][3]
+        detail_steps = scenarios["failures-detail"][3]
+        self.assertEqual(("key", b"q"), list_steps[-1])
+        self.assertEqual(("wait", b"FIRST-OUT-3K"), detail_steps[-2])
+        self.assertEqual(("key", b"q"), detail_steps[-1])
+        # Logical order: the first failure is inspected before the second.
+        flat = [step[1] for step in list_steps if step[0] == "wait"]
+        self.assertLess(flat.index(b"FIRST-OUT-3K"), flat.index(self.harness.TEST_TOOL_SECOND_LINE))
+        # Escaped evidence is the single escaping, never doubled.
+        self.assertEqual(b"\\r\\t\\\\\\x1b\\x00\\xc3(\\xff", self.harness.TEST_TOOL_SECOND_ESCAPES)
+        self.assertEqual(("presentation-failure", 1),
+                         ("presentation-failure", scenarios["presentation-failure"][2]))
+        self.assertIn(self.harness.TEST_TOOL_PRESENTATION_ERROR,
+                      scenarios["presentation-failure"][4])
+
+    def test_interruption_scenarios_cover_both_routes_while_running_and_inspecting(self) -> None:
+        scenarios = self.harness.TEST_TOOL_SCENARIOS
+        expected = {
+            "interrupt-running-keyboard": ("stalled", self.harness.TEST_TOOL_RUNNING, "keyboard"),
+            "interrupt-running-signal": ("stalled", self.harness.TEST_TOOL_RUNNING, "signal"),
+            "interrupt-inspection-keyboard": ("default", self.harness.TEST_TOOL_FAILURES, "keyboard"),
+            "interrupt-inspection-signal": ("default", self.harness.TEST_TOOL_FAILURES, "signal"),
+        }
+        for name, (group, witness, route) in expected.items():
+            with self.subTest(name=name):
+                entry = scenarios[name]
+                self.assertEqual(group, entry[0])
+                self.assertEqual(self.harness.TEST_TOOL_INTERRUPTED_EXIT, entry[2])
+                # A fresh witness of the running Case or failure view, then the interruption.
+                self.assertEqual((("wait", witness), ("interrupt", route)), entry[3])
+                if group == "stalled":
+                    self.assertEqual(("--allow-timing",), entry[1])
+        # A running Case is witnessed by name, never by the initial empty frame.
+        self.assertNotIn(self.harness.TEST_TOOL_RUNNING, self.harness.TEST_TOOL_LIVE)
+        # Hangup stays a separate scenario: a lost terminal proves no restoration.
+        for name in expected:
+            self.assertNotIn(("hangup",), scenarios[name][3])
+        self.assertNotIn("interrupt", {step[0] for step in scenarios["presentation-failure"][3]})
+
+    def interrupt_session(self):
+        result = self.harness.Result()
+        session = self.harness._TestToolSession(result, 5, ())
+        session.slave = 7
+        session.master = 9
+        session.process = mock.Mock(pid=4242)
+        result.screen = b"\x1b[?1049hProtos Test Tool running:"
+        return result, session
+
+    def test_keyboard_interruption_requires_signal_generating_ctrl_c(self) -> None:
+        termios = self.harness.termios
+        for lflag, intr, delivered in ((termios.ISIG, b"\x03", True),
+                                       (0, b"\x03", False),
+                                       (termios.ISIG, b"\x04", False)):
+            with self.subTest(lflag=lflag, intr=intr):
+                result, session = self.interrupt_session()
+                cc = [b"\x00"] * 32
+                cc[termios.VINTR] = intr
+                with mock.patch.object(self.harness.termios, "tcgetattr",
+                                       return_value=[0, 0, 0, lflag, 0, 0, cc]), \
+                        mock.patch.object(session, "pump"), \
+                        mock.patch.object(session, "send") as send:
+                    self.assertEqual(delivered, session.interrupt("keyboard"))
+                if delivered:
+                    send.assert_called_once_with(b"\x03")
+                    self.assertEqual(len(result.screen), session.interrupt_offset)
+                    self.assertEqual(session.offset, session.interrupt_offset)
+                    self.assertEqual([], result.problems)
+                else:
+                    send.assert_not_called()
+                    self.assertIsNone(session.interrupted_at)
+                    self.assertTrue(result.problems)
+
+    def test_signal_interruption_targets_only_the_isolated_child_group(self) -> None:
+        for group, own, delivered in ((4242, 1, True), (4242, 4242, False), (17, 1, False)):
+            with self.subTest(group=group, own=own):
+                result, session = self.interrupt_session()
+                with mock.patch.object(self.harness.os, "getpgid", return_value=group), \
+                        mock.patch.object(self.harness.os, "getpgrp", return_value=own), \
+                        mock.patch.object(self.harness.os, "killpg") as killpg, \
+                        mock.patch.object(session, "pump"):
+                    self.assertEqual(delivered, session.interrupt("signal"))
+                if delivered:
+                    killpg.assert_called_once_with(4242, self.harness.signal.SIGINT)
+                    self.assertEqual([], result.problems)
+                else:
+                    killpg.assert_not_called()
+                    self.assertTrue(result.problems)
+
+    def test_restoration_is_noted_only_after_the_interruption(self) -> None:
+        result, session = self.interrupt_session()
+        result.screen += self.harness.ALTERNATE_SCREEN_EXIT
+        session.note_restoration()
+        self.assertIsNone(session.restored_at)
+        result.screen += b"\x1b[?1049h more"
+        session.interrupt_offset = len(result.screen)
+        session.interrupted_at = 1.0
+        session.note_restoration()
+        self.assertIsNone(session.restored_at)
+        result.screen += self.harness.ALTERNATE_SCREEN_EXIT
+        session.note_restoration()
+        self.assertIsNotNone(session.restored_at)
+
+    def test_interruption_requires_prompt_unforced_restoration_without_manufactured_failure(
+            self) -> None:
+        harness = self.harness
+
+        def evidence(**changes):
+            result, session = self.interrupt_session()
+            session.interrupt_offset = len(result.screen)
+            session.interrupted_at = 10.0
+            session.restored_at = 11.0
+            result.screen += b"\x1b[?1049l\x1b[23;0;0t"
+            result.stderr = b"1 passed, 0 failed\n"
+            for name, value in changes.items():
+                if name in ("screen", "stderr"):
+                    setattr(result, name, value)
+                else:
+                    setattr(session, name, value)
+            return harness.interruption_problems(session, result, "stalled")
+
+        self.assertEqual([], evidence())
+        self.assertIn("the interruption was never delivered", evidence(interrupted_at=None))
+        self.assertIn("the interrupted child had to be killed", evidence(forced_kill=True))
+        self.assertIn("no alternate-screen exit after the alternate-screen entry",
+                      evidence(screen=b"\x1b[?1049hProtos Test Tool"))
+        self.assertIn("no alternate-screen exit after the interruption",
+                      evidence(screen=b"\x1b[?1049h\x1b[?1049l" + b"x" * 64))
+        self.assertIn("the alternate screen was never entered", evidence(screen=b"plain"))
+        self.assertIn("a presentation frame was published after restoration",
+                      evidence(screen=b"\x1b[?1049h" + b"x" * 40
+                               + b"\x1b[?1049l\x1b[HProtos \x1b[1mTest Tool"))
+        self.assertIn("terminal restoration was not observed after the interruption",
+                      evidence(restored_at=None))
+        self.assertTrue(any("restoration took" in problem
+                            for problem in evidence(restored_at=10.0 + 60)))
+        self.assertTrue(any("manufactured a Case failure" in problem
+                            for problem in evidence(stderr=b"FAIL tests/StalledTest.protos\n")))
+        self.assertTrue(any("unexpected Tool diagnostic" in problem
+                            for problem in evidence(stderr=b"Test tool runtime error: x\n")))
+
+    def test_interrupted_runs_owe_no_completion_output_but_need_exit_130(self) -> None:
+        def run(session):
+            session.result.screen = b"\x1b[?1049hProtos Test Tool"
+            session.interrupt_offset = len(session.result.screen)
+            session.interrupted_at = 1.0
+            session.result.screen += b"\x1b[?1049l"
+            session.restored_at = 1.5
+            session.result.returncode = 130
+
+        with mock.patch.object(self.harness._TestToolSession, "start"), \
+                mock.patch.object(self.harness._TestToolSession, "run", run), \
+                mock.patch.object(self.harness._TestToolSession, "close"), \
+                mock.patch.object(self.harness, "_private_project", return_value=Path("/project")):
+            result = self.harness.run_test_tool_tui(
+                ["protos"], "interrupt-running-signal", Path("/"), {})
+        self.assertEqual([], result.problems)
+
+    def test_command_selects_tui_first_after_test_and_never_grants_libraries(self) -> None:
+        captured = {}
+
+        def start(session, command, cwd, env, term="xterm-256color"):
+            captured["command"] = command
+            raise OSError("no terminal in this unit test")
+
+        with mock.patch.object(self.harness._Session, "start", start), \
+                mock.patch.object(self.harness._Session, "close"):
+            result = self.harness.run_test_tool_tui(["protos"], "granted", Path("/"), {})
+        command = captured["command"]
+        self.assertEqual(["protos", "test", "--tui", "--project"], command[:4])
+        self.assertTrue(command[4].endswith("/project"))
+        self.assertEqual(["--group", "granted", "--allow-timing", "--allow-network",
+                          "--allow-resolver", "--fixtures", "tests/fixtures"], command[5:])
+        self.assertNotIn("--allow-library", command)
+        self.assertFalse(result.ok)
+
+    def test_an_action_needs_a_frame_published_after_it(self) -> None:
+        result = self.harness.Result()
+        session = self.harness._TestToolSession(result, 5, ())
+        session.master = 9
+        result.screen = b"Protos Test Tool ... 2 unsuccessful Cases"
+        with mock.patch.object(session, "pump"), mock.patch.object(session, "send"):
+            session.fresh()
+            # The earlier failure view is stale once the key was sent.
+            with mock.patch.object(session, "exited", return_value=True):
+                self.assertFalse(session.wait_for(self.harness.TEST_TOOL_FAILURES))
+            result.screen += b"\x1b[H 2 unsuccessful Cases"
+            self.assertTrue(session.wait_for(self.harness.TEST_TOOL_FAILURES))
+
+    def test_hangup_disables_only_the_unrestorable_attribute_comparison(self) -> None:
+        result = self.harness.Result()
+        session = self.harness._TestToolSession(result, 5, (), ignore_hup=True)
+        session.selector = mock.Mock()
+        session.before = ["modes"]
+        read, write = os.pipe()
+        os.close(write)
+        session.master = read
+        session.hangup()
+        self.assertIsNone(session.master)
+        self.assertIsNone(session.before)
+        self.assertTrue(session.hung_up)
+
+    def test_probe_listener_drains_a_report_queued_before_shutdown(self) -> None:
+        listener = self.harness._ProbeListener()
+        import socket
+        # Connected and closed while the listener stops: draining on close
+        # must still record it, with no fixed delay as evidence.
+        client = socket.create_connection(("127.0.0.1", listener.port), timeout=5)
+        client.sendall(self.harness.TEST_TOOL_PROBE)
+        client.close()
+        listener.close()
+        self.assertIn(self.harness.TEST_TOOL_PROBE, listener.received)
+
+    def test_no_terminal_case_execution_is_detected_by_the_probe(self) -> None:
+        def fake_run(command, **kwargs):
+            project = Path(command[command.index("--project") + 1])
+            port = int((project / "tests/fixtures/port.txt").read_text(encoding="utf-8"))
+            import socket
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+                client.sendall(self.harness.TEST_TOOL_PROBE)
+            return mock.Mock(returncode=1, stdout=b"", stderr=b"")
+
+        with mock.patch.object(self.harness.subprocess, "run", side_effect=fake_run):
+            result = self.harness.run_test_tool_without_terminal(["protos"], Path("/"), {})
+        self.assertIn("a Case executed without a Screen", result.problems)
+
+    def test_no_terminal_without_case_execution_passes(self) -> None:
+        completed = mock.Mock(returncode=1, stdout=b"", stderr=b"Test tool error: ...\n")
+        with mock.patch.object(self.harness.subprocess, "run", return_value=completed):
+            result = self.harness.run_test_tool_without_terminal(["protos"], Path("/"), {})
+        self.assertEqual([], result.problems)
+
+    def test_private_project_copy_never_touches_the_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            listener = self.harness._ProbeListener()
+            try:
+                project = self.harness._private_project(Path(raw), listener)
+            finally:
+                listener.close()
+            self.assertTrue((project / "tests.toml").is_file())
+            self.assertTrue((project / "tests/fixtures/port.txt").is_file())
+        self.assertFalse((self.harness.TEST_TOOL_PROJECT / "tests/fixtures/port.txt").exists())
+
+
+class TestToolRepositoryRouteTest(unittest.TestCase):
+    harness = validate_native.terminal_screen_pty
+
+    def installation(self, root: Path) -> Path:
+        """A minimal installed layout holding the real corpus manifests."""
+        install = root / "install"
+        checkout = Path(__file__).resolve().parents[3] / "protos"
+        (install / "protos" / "lib" / "core").mkdir(parents=True)
+        (install / "protos" / "tools" / "test").mkdir(parents=True)
+        for manifest in set(self.harness.REPOSITORY_MANIFESTS.values()):
+            target = install / "protos" / "tests" / manifest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((checkout / "tests" / manifest).read_bytes())
+        for modules in ("conformance/actor/modules", "conformance/group/modules"):
+            target = install / "protos" / "tests" / modules
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "workers.protos").write_bytes(
+                (checkout / "tests" / modules / "workers.protos").read_bytes())
+        return install
+
+    def test_private_toolchain_registers_every_route_without_touching_the_install(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            install = self.installation(root)
+            before = {path: path.read_bytes() for path in install.rglob("*") if path.is_file()}
+            home, files = self.harness.prepare_private_toolchain(install, root / "private")
+            after = {path: path.read_bytes() for path in install.rglob("*") if path.is_file()}
+            self.assertEqual(before, after)
+            self.assertEqual(len(self.harness.REPOSITORY_ROUTES), len(files))
+            tests = home / "protos" / "tests"
+            for (fixture, directory, line, modules), path in zip(self.harness.REPOSITORY_ROUTES, files):
+                self.assertEqual(tests / directory / fixture, path)
+                self.assertTrue(path.is_file())
+                manifest = tests / self.harness.REPOSITORY_MANIFESTS[directory]
+                self.assertEqual(1, manifest.read_text(encoding="utf-8").splitlines().count(line))
+                if modules is not None:
+                    worker = tests / modules / "workers.protos"
+                    self.assertIn("probe: () =>", worker.read_text(encoding="utf-8"))
+            self.assertFalse(list(home.rglob("protos-native")))
+            self.assertFalse(list(home.rglob("*.jar")))
+
+    def test_a_missing_installed_tree_fails_preparation(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaises(FileNotFoundError):
+                self.harness.prepare_private_toolchain(Path(raw) / "missing", Path(raw) / "p")
+
+    def test_selection_is_tui_first_and_one_file_per_route_without_project(self) -> None:
+        files = [Path("/h/a.protos"), Path("/h/b.protos")]
+        command = self.harness.repository_command(["payload"], files)
+        self.assertEqual(["payload", "test", "--tui", "--file", "/h/a.protos",
+                          "--file", "/h/b.protos"], command)
+        self.assertNotIn("--project", command)
+
+    def test_private_home_is_exported_and_the_tree_is_removed(self) -> None:
+        captured = {}
+
+        def start(session, command, cwd, env, term="xterm-256color"):
+            captured.update(command=command, cwd=cwd, env=env)
+            raise OSError("no terminal in this unit test")
+
+        with tempfile.TemporaryDirectory() as raw:
+            install = self.installation(Path(raw))
+            with mock.patch.object(self.harness._Session, "start", start), \
+                    mock.patch.object(self.harness._Session, "close"):
+                result = self.harness.run_test_tool_repository(
+                    ["payload"], install, Path("/"), {"PROTOS_REPOSITORY_TEST_SCOPE": "x"})
+        home = Path(captured["env"]["PROTOS_HOME"])
+        self.assertEqual(home, captured["cwd"])
+        self.assertNotIn("PROTOS_REPOSITORY_TEST_SCOPE", captured["env"])
+        self.assertFalse(home.exists())
+        self.assertFalse(result.ok)
+
+    def test_only_the_exact_complete_route_summary_counts(self) -> None:
+        for stderr, ok in ((self.harness.REPOSITORY_SUMMARY, True),
+                           (b"0 passed, 0 failed", False),
+                           (b"4 passed, 0 failed", False),
+                           (b"4 passed, 1 failed", False)):
+            result = self.harness.Result()
+            result.returncode = 0 if ok else 1
+            result.stdout = self.harness.TEST_TOOL_BOOTSTRAP
+            result.stderr = stderr + b"\n"
+            self.harness.verify_repository_result(result)
+            self.assertEqual(ok, result.ok, stderr)
 
 
 class TerminalUiHarnessTest(unittest.TestCase):

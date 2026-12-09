@@ -44,6 +44,13 @@ grants the presentation, so output that arrives before the diagnostic
 are compared before acquisition, after the first close and after the child
 exits; a successful exit alone is never taken as proof of restoration.
 
+The forced-redraw stages present one styled image, then the harness writes an
+out-of-band disturbance directly to the terminal and observes it before the
+next grant. The identical pending image is then presented with
+``forceRedraw: true``; only physical output after that grant, with the
+expected rendition, satisfies the observation, so a marker from the first
+presentation never counts.
+
 Every descriptor is drained concurrently through one selector with raw
 ``os.read``; no buffered ``readline`` shares a descriptor with ``select``.
 Waits are bounded and condition-driven; settling periods only drain output.
@@ -71,11 +78,15 @@ import os
 import re
 from pathlib import Path
 import selectors
+import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
+import threading
 import time
 
 GRANTS = ("ncursesw=libncursesw.so.6", "libc=libc.so.6")
@@ -116,14 +127,21 @@ PRESENTATIONS = {
     "physical-resized": (b"PHYSICAL-MARK-28x90",),
     "returned": (b"RETURNED-MARK-30x100",),
     "mouse-render": (b"MOUSE-VISIBLE-8W",),
+    "forced-initial": (b"FORCED-REDRAW-6T",),
+    "forced-redraw": (b"FORCED-REDRAW-6T",),
 }
+# Out-of-band physical output written to the terminal between the two forced
+# presentations; it erases the display without changing the pending image.
+DISTURBANCE = b"\x1b[H\x1b[2JDISTURB-5U"
 PRESENTATION_ORDER = ("pending", "unicode", "hangul", "hangul-corner", "hangul-overwrite",
                       "corner-combining", "corner-wide-combining",
                       "corner-marks", "corner-wide", "corner-overwrite",
-                      "styles", "style-overwrite", "style-clear", "style-unicode")
+                      "styles", "style-overwrite", "style-clear", "style-unicode",
+                      "forced-initial")
 EXPECTED_STAGES = (
     "start", "pending-drawn",
     *(f"{edge} {name}" for name in PRESENTATION_ORDER for edge in ("before", "after")),
+    "disturb", "before forced-redraw", "after forced-redraw",
     "keys", "deadline", "deadline-done", "escape-deadline", "escape-deadline-done",
     "resize", "before resized", "after resized", "physical-wait",
     "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
@@ -157,6 +175,8 @@ RENDITIONS = {
         b"STY-CORNER-CL": (7, 1, True),
         "ô".encode(): (7, 1, True),
     },
+    "forced-initial": {b"FORCED-REDRAW-6T": (2, 4, True)},
+    "forced-redraw": {b"FORCED-REDRAW-6T": (2, 4, True)},
 }
 
 # Consume control sequences, including cursor movement and charset selection,
@@ -248,6 +268,8 @@ BOOTSTRAP = (
     # SIG_IGN survives exec; a Python callable handler would be reset by exec.
     "if os.environ.pop('PROTOS_TEST_IGNORE_WINCH', '') == '1':\n"
     "    signal.signal(signal.SIGWINCH, signal.SIG_IGN)\n"
+    "if os.environ.pop('PROTOS_TEST_IGNORE_HUP', '') == '1':\n"
+    "    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
     "os.execvpe(sys.argv[2], sys.argv[2:], os.environ)\n"
 )
 
@@ -367,6 +389,8 @@ class _Session:
         self.ignore_winch = ignore_winch
         self.mouse_deadline: float | None = None
         self.mouse_close_offset: int | None = None
+        # Whether close() had to kill a child that had not exited by itself.
+        self.forced_kill = False
 
     def start(self, command: list[str], cwd: Path, env: dict[str, str],
               term: str = "xterm-256color") -> None:
@@ -379,8 +403,13 @@ class _Session:
         child_env["LINES"] = "5"
         child_env["COLUMNS"] = "7"
         child_env.pop("PROTOS_TEST_IGNORE_WINCH", None)
+        child_env.pop("PROTOS_TEST_IGNORE_HUP", None)
         if self.ignore_winch:
             child_env["PROTOS_TEST_IGNORE_WINCH"] = "1"
+        if getattr(self, "ignore_hup", False):
+            # Only the terminal-hangup scenario: the child survives the loss of
+            # its terminal so presentation failure, not a signal, is observed.
+            child_env["PROTOS_TEST_IGNORE_HUP"] = "1"
         self.process = subprocess.Popen(
             child_command(self.slave, command), cwd=cwd, env=child_env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -571,6 +600,17 @@ class _Session:
             if PRESENTATIONS["pending"][0] in self.result.screen:
                 self.problem("pending content appeared before present")
             self.send(b"g")
+        elif name == "disturb":
+            # Disturb the physical terminal after the first forced frame, then
+            # drain the disturbance so the next observation offset follows it.
+            os.write(self.slave, DISTURBANCE)
+            granted = self.observations.marks["forced-initial"]
+            while b"DISTURB-5U" not in self.result.screen[granted:]:
+                if self.expired() or self.exited():
+                    self.problem("terminal disturbance never observed")
+                    return
+                self.pump(0.1)
+            self.send(b"g")
         elif name.startswith("before "):
             if name == "before physical-resized":
                 # The guest is gated: drain already-written terminal bytes
@@ -645,6 +685,7 @@ class _Session:
         try:
             if process is not None:
                 if process.poll() is None:
+                    self.forced_kill = True
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -829,6 +870,617 @@ def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str
         result.problems.append("missing " + marker)
     if expected_stages is not None and tuple(result.stages) != expected_stages:
         result.problems.append(f"stages {result.stages} != {list(expected_stages)}")
+    return result
+
+
+# Interactive Test Tool (protos test --tui) acceptance over the dedicated
+# project protos/tests/foreign-provider/test-tool-tui, always copied first to
+# a private directory so the probe port file never touches the checkout.
+TEST_TOOL_PROJECT = (Path(__file__).resolve().parents[1]
+                     / "protos/tests/foreign-provider/test-tool-tui")
+TEST_TOOL_LIVE = b"Protos Test Tool"
+TEST_TOOL_FAILURES = b"unsuccessful Cases"
+TEST_TOOL_BOOTSTRAP = b"Protos test tool bootstrap"
+TEST_TOOL_PRESENTATION_ERROR = b"Test tool presentation error: "
+TEST_TOOL_PROBE = b"CASE-RAN\n"
+# A frame naming the stalled Case as running: never the initial empty frame.
+TEST_TOOL_RUNNING = b"StalledTest.protos::waits"
+# The externally observed exit status of an accepted Ctrl+C interruption.
+TEST_TOOL_INTERRUPTED_EXIT = 130
+CTRL_C = b"\x03"
+ALTERNATE_SCREEN_ENTER = b"\x1b[?1049h"
+ALTERNATE_SCREEN_EXIT = b"\x1b[?1049l"
+# Seconds within which an accepted interruption must restore the terminal.
+# Already admitted Cases may still drain lawfully afterwards, before exit.
+INTERRUPT_RESTORE_BOUND = 15.0
+DOWN = b"\x1bOB"
+UP = b"\x1bOA"
+BACKSPACE = b"\x7f"
+# The second failure's captured stdout as displayed: escaped exactly once,
+# one escaped line per row. Double escaping cannot contain either sequence.
+TEST_TOOL_SECOND_LINE = b"SECOND-OUT-4M\\n"
+TEST_TOOL_SECOND_ESCAPES = b"\\r\\t\\\\\\x1b\\x00\\xc3(\\xff"
+TEST_TOOL_FIRST_IDENTITY = b"first failure | tests/FailingTest.protos"
+TEST_TOOL_SECOND_IDENTITY = b"second failure | tests/FailingTest.protos"
+TEST_TOOL_INFRA_IDENTITY = b"signals a non-transferable error | tests/InfraTest.protos"
+TEST_TOOL_INFRA_DIAGNOSTIC = b"diagnostic: case outcome transfer failed: NonTransferableValue"
+TINY = (3, 12)
+
+# Each scenario: (group, Case options, expected exit, steps, stderr evidence).
+# Steps: ("wait", marker) needs marker in physical output after the current
+# offset; ("key", data) first moves the offset to the end of the output, so
+# only a frame published after that input can satisfy the next wait;
+# ("resize", size) likewise; ("stderr", marker) waits for Tool stderr;
+# ("disturb",) writes DISTURBANCE out of band and moves the offset past it;
+# ("hangup",) closes the terminal master while the run continues;
+# ("interrupt", route) moves the offset to the end of the output, then types
+# Ctrl+C into the PTY ("keyboard") or sends SIGINT to the child's own
+# isolated process group ("signal").
+TEST_TOOL_SCENARIOS = {
+    "failures-list": ("default", (), 1, (
+        ("wait", TEST_TOOL_FAILURES),
+        ("wait", b"> FAIL " + TEST_TOOL_FIRST_IDENTITY),
+        ("wait", TEST_TOOL_SECOND_IDENTITY),
+        ("key", ENTER), ("wait", b"FAIL first failure"),
+        ("wait", b"tests/FailingTest.protos"), ("wait", b"FIRST-OUT-3K"),
+        ("key", ESCAPE), ("wait", TEST_TOOL_FAILURES),
+        ("key", DOWN), ("wait", TEST_TOOL_FAILURES),
+        ("wait", b"> FAIL " + TEST_TOOL_SECOND_IDENTITY),
+        ("key", ENTER), ("wait", b"FAIL second failure"),
+        ("wait", b"tests/FailingTest.protos"),
+        ("wait", TEST_TOOL_SECOND_LINE), ("wait", TEST_TOOL_SECOND_ESCAPES),
+        ("key", DOWN), ("wait", TEST_TOOL_SECOND_ESCAPES),
+        ("key", UP), ("wait", TEST_TOOL_SECOND_LINE),
+        ("key", BACKSPACE), ("wait", TEST_TOOL_FAILURES),
+        # The selection really moved back: inspecting it shows the first failure.
+        ("key", UP), ("wait", TEST_TOOL_FAILURES),
+        ("key", ENTER), ("wait", b"FIRST-OUT-3K"),
+        ("key", ESCAPE), ("wait", TEST_TOOL_FAILURES),
+        ("resize", RESIZED), ("wait", TEST_TOOL_FAILURES),
+        ("resize", TINY), ("wait", b"Protos Test"),
+        ("key", b"q"),
+    ), (b"2 passed, 2 failed",)),
+    "failures-detail": ("default", (), 1, (
+        ("wait", TEST_TOOL_FAILURES),
+        ("wait", b"> FAIL " + TEST_TOOL_FIRST_IDENTITY),
+        ("key", ENTER), ("wait", b"FAIL first failure"),
+        ("wait", b"tests/FailingTest.protos"), ("wait", b"FIRST-OUT-3K"),
+        ("key", b"q"),
+    ), (b"2 passed, 2 failed",)),
+    "infra": ("infra", (), 3, (
+        ("wait", TEST_TOOL_FAILURES),
+        ("wait", b"> INFRA " + TEST_TOOL_INFRA_IDENTITY),
+        ("key", ENTER), ("wait", b"INFRA signals a non-transferable error"),
+        ("wait", b"tests/InfraTest.protos"), ("wait", TEST_TOOL_INFRA_DIAGNOSTIC),
+        ("key", b"q"),
+    ), (b"infrastructure-aborted",)),
+    "success": ("authority", (), 0, (), (b"2 passed, 0 failed",)),
+    "granted": ("granted", ("--allow-timing", "--allow-network", "--allow-resolver",
+                            "--fixtures", "tests/fixtures"), 0, (), (b"3 passed, 0 failed",)),
+    "probe": ("probe", ("--allow-network", "--fixtures", "tests/fixtures"), 0, (),
+              (b"1 passed, 0 failed",)),
+    # The production 30-second watchdog: explicit PTY acceptance only. The
+# final successful publication carries "completed 1" after the disturbance.
+    "watchdog": ("stalled", ("--allow-timing",), 0, (
+        ("wait", TEST_TOOL_LIVE),
+        ("stderr", b"[stalled] "),
+        ("disturb",),
+        ("wait", b"completed 1"),
+    ), (b"1 passed, 0 failed", b"[stalled] ")),
+    "presentation-failure": ("stalled", ("--allow-timing",), 1, (
+        ("wait", TEST_TOOL_LIVE),
+        ("hangup",),
+    ), (TEST_TOOL_PRESENTATION_ERROR, b"1 passed, 0 failed")),
+    # Ctrl+C while a Case is actually running, then during final inspection.
+    "interrupt-running-keyboard": ("stalled", ("--allow-timing",), TEST_TOOL_INTERRUPTED_EXIT, (
+        ("wait", TEST_TOOL_RUNNING),
+        ("interrupt", "keyboard"),
+    ), ()),
+    "interrupt-running-signal": ("stalled", ("--allow-timing",), TEST_TOOL_INTERRUPTED_EXIT, (
+        ("wait", TEST_TOOL_RUNNING),
+        ("interrupt", "signal"),
+    ), ()),
+    "interrupt-inspection-keyboard": ("default", (), TEST_TOOL_INTERRUPTED_EXIT, (
+        ("wait", TEST_TOOL_FAILURES),
+        ("interrupt", "keyboard"),
+    ), ()),
+    "interrupt-inspection-signal": ("default", (), TEST_TOOL_INTERRUPTED_EXIT, (
+        ("wait", TEST_TOOL_FAILURES),
+        ("interrupt", "signal"),
+    ), ()),
+}
+
+
+class _ProbeListener:
+    """Loopback listener recording whether any Case connected and reported."""
+
+    def __init__(self) -> None:
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.socket.bind(("127.0.0.1", 0))
+        self.socket.listen(4)
+        self.socket.settimeout(0.2)
+        self.received = b""
+        self.stopped = False
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    @property
+    def port(self) -> int:
+        return self.socket.getsockname()[1]
+
+    def serve(self) -> None:
+        while not self.stopped:
+            try:
+                connection, _ = self.socket.accept()
+            except (socket.timeout, OSError):
+                continue
+            with connection:
+                connection.settimeout(5)
+                try:
+                    while True:
+                        chunk = connection.recv(64)
+                        if not chunk:
+                            break
+                        self.received += chunk
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        """Stop accepting, then drain every already queued connection to EOF.
+
+        A Case that connected just before the child exited is never lost to
+        the shutdown race; no fixed delay is used as evidence either way.
+        """
+        self.stopped = True
+        self.thread.join(timeout=5)
+        self.socket.setblocking(False)
+        while True:
+            try:
+                connection, _ = self.socket.accept()
+            except (BlockingIOError, OSError):
+                break
+            with connection:
+                connection.settimeout(5)
+                try:
+                    while True:
+                        chunk = connection.recv(64)
+                        if not chunk:
+                            break
+                        self.received += chunk
+                except OSError:
+                    pass
+        self.socket.close()
+
+
+def _private_project(root: Path, listener: _ProbeListener | None) -> Path:
+    project = root / "project"
+    shutil.copytree(TEST_TOOL_PROJECT, project)
+    if listener is not None:
+        (project / "tests/fixtures/port.txt").write_text(f"{listener.port}\n", encoding="utf-8")
+    return project
+
+
+class _TestToolSession(_Session):
+    """Drives protos test --tui: every action needs its own subsequent frame."""
+
+    def __init__(self, result: Result, timeout: float, steps: tuple,
+                 ignore_hup: bool = False) -> None:
+        super().__init__(result, timeout, marker=None)
+        self.steps = steps
+        self.offset = 0
+        self.ignore_hup = ignore_hup
+        self.hung_up = False
+        # Interruption evidence: when and after which output offset it was
+        # delivered, and when the alternate screen was left afterwards.
+        self.interrupted_at: float | None = None
+        self.interrupt_offset: int | None = None
+        self.restored_at: float | None = None
+
+    def wait_for(self, marker: bytes) -> bool:
+        """Observe printable text across rendition writes, retaining raw freshness.
+
+        Replay the complete stream for split controls and retained SGR state.
+        Escaped Case evidence contains printable backslashes, never raw ESC,
+        so normalization cannot interpret captured content as terminal controls.
+        """
+        while True:
+            text, _, offsets = rendition_bytes(self.result.screen)
+            start = next((index for index, offset in enumerate(offsets)
+                          if offset >= self.offset), len(text))
+            found = text.find(marker, start)
+            if found >= 0:
+                self.offset = offsets[found + len(marker) - 1] + 1
+                return True
+            if self.expired() or self.exited():
+                self.problem(f"marker {marker!r} never appeared")
+                return False
+            self.pump(0.1)
+
+    def wait_for_stderr(self, marker: bytes) -> bool:
+        while marker not in self.result.stderr:
+            if self.expired() or self.exited():
+                self.problem(f"stderr {marker!r} never appeared")
+                return False
+            self.pump(0.1)
+        return True
+
+    def fresh(self) -> None:
+        """Only output published after this point may satisfy the next wait."""
+        self.pump(0)
+        self.offset = len(self.result.screen)
+
+    def hangup(self) -> None:
+        self.selector.unregister(self.master)
+        os.close(self.master)
+        self.master = None
+        self.hung_up = True
+        # The child attempts restoration of a terminal that no longer exists;
+        # its success is never claimed, so attributes are not compared.
+        self.before = None
+
+    def interrupt(self, route: str) -> bool:
+        """Deliver one interruption to the isolated child only.
+
+        The keyboard route requires the active terminal modes to generate
+        SIGINT from Ctrl+C; the signal route targets the child's own process
+        group, never the harness's.
+        """
+        self.fresh()
+        if route == "keyboard":
+            modes = termios.tcgetattr(self.slave)
+            if not modes[3] & termios.ISIG:
+                self.problem("the active terminal modes do not generate signals")
+                return False
+            if modes[6][termios.VINTR] != CTRL_C:
+                self.problem(f"VINTR is {modes[6][termios.VINTR]!r}, not Ctrl+C")
+                return False
+            self.interrupt_offset = len(self.result.screen)
+            self.interrupted_at = time.monotonic()
+            self.send(CTRL_C)
+        elif route == "signal":
+            group = os.getpgid(self.process.pid)
+            if group != self.process.pid or group == os.getpgrp():
+                self.problem("the child does not lead its own isolated process group")
+                return False
+            self.interrupt_offset = len(self.result.screen)
+            self.interrupted_at = time.monotonic()
+            os.killpg(group, signal.SIGINT)
+        else:
+            self.problem(f"unknown interruption route {route!r}")
+            return False
+        return True
+
+    def note_restoration(self) -> None:
+        """Record the first alternate-screen exit published after the interruption."""
+        if self.interrupt_offset is not None and self.restored_at is None \
+                and ALTERNATE_SCREEN_EXIT in self.result.screen[self.interrupt_offset:]:
+            self.restored_at = time.monotonic()
+
+    def run(self) -> None:
+        if not self.wait_for(TEST_TOOL_LIVE):
+            return
+        for step in self.steps:
+            kind = step[0]
+            if kind == "wait":
+                if not self.wait_for(step[1]):
+                    return
+            elif kind == "stderr":
+                if not self.wait_for_stderr(step[1]):
+                    return
+            elif kind == "key":
+                self.fresh()
+                self.send(step[1])
+            elif kind == "resize":
+                self.fresh()
+                set_size(self.master, *step[1])
+            elif kind == "disturb":
+                os.write(self.slave, DISTURBANCE)
+                if not self.wait_for(b"DISTURB-5U"):
+                    return
+            elif kind == "hangup":
+                self.hangup()
+            elif kind == "interrupt":
+                if not self.interrupt(step[1]):
+                    return
+        while not self.exited():
+            self.note_restoration()
+            if self.expired():
+                self.problem("timed out waiting for the Test Tool to exit")
+                return
+            self.pump(0.2)
+        self.settle(0.1)
+        self.note_restoration()
+
+
+def test_tool_presentation_problems(screen: bytes, scenario: str) -> list[str]:
+    """Check only active-Screen evidence, never the ordinary output protocol."""
+    if scenario not in ("failures-list", "failures-detail", "infra"):
+        return []
+    text, styles, _ = rendition_bytes(screen)
+    problems = []
+    if re.search(rb"(?:FAIL|INFRA) v1\.[0-9a-f]+", text):
+        problems.append("an opaque CaseRef was displayed as a failure heading")
+    if b"diagnostic: none" in text:
+        problems.append("a missing diagnostic consumed a presentation row")
+    required = [(b"FAIL first failure", (1, -1, False)),
+                (b"[stdout]", (6, -1, False)),
+                (b"[stderr empty]", (1, -1, False))]
+    if scenario == "infra":
+        required = [(b"INFRA signals a non-transferable error", (3, -1, False))]
+        if TEST_TOOL_INFRA_DIAGNOSTIC not in text:
+            problems.append("missing authoritative infrastructure diagnostic on Screen")
+    for marker, rendition in required:
+        # A heading spans a colored status followed by default identity text.
+        styled = marker
+        if marker.startswith((b"FAIL ", b"INFRA ")):
+            styled = marker.split(b" ", 1)[0]
+        found = text.find(marker)
+        witnessed = False
+        while found >= 0:
+            if all(style == rendition for style in styles[found:found + len(styled)]):
+                witnessed = True
+                break
+            found = text.find(marker, found + 1)
+        if not witnessed:
+            problems.append(f"missing styled Test Tool heading {marker!r}")
+    # Selection is visible in text and also requests reverse independently of color.
+    selected = b"> FAIL " + TEST_TOOL_FIRST_IDENTITY
+    rendition = (1, -1, True)
+    if scenario == "infra":
+        selected = b"> INFRA " + TEST_TOOL_INFRA_IDENTITY
+        rendition = (3, -1, True)
+    found = text.find(selected)
+    label_length = len(selected.split(b" ", 2)[1])
+    if found < 0 or not all(style == rendition
+                            for style in styles[found + 2:found + 2 + label_length]):
+        problems.append("missing reverse-video selected failure identity")
+    return problems
+
+
+def interruption_problems(session: "_TestToolSession", result: Result, group: str) -> list[str]:
+    """Evidence of an orderly restoration after one accepted interruption.
+
+    The terminal attributes themselves are compared by close(). Here: the
+    interruption was delivered, the alternate screen was left after it and
+    promptly, nothing was presented afterwards, the child exited by itself,
+    and no ordinary Case failure or Tool error was manufactured.
+    """
+    problems = []
+    if session.interrupted_at is None:
+        problems.append("the interruption was never delivered")
+        return problems
+    if session.forced_kill:
+        problems.append("the interrupted child had to be killed")
+    screen = result.screen
+    entered = screen.rfind(ALTERNATE_SCREEN_ENTER)
+    left = screen.rfind(ALTERNATE_SCREEN_EXIT)
+    if entered < 0:
+        problems.append("the alternate screen was never entered")
+    elif left < entered:
+        problems.append("no alternate-screen exit after the alternate-screen entry")
+    elif left < session.interrupt_offset:
+        problems.append("no alternate-screen exit after the interruption")
+    else:
+        after, _, _ = rendition_bytes(screen[left:])
+        if TEST_TOOL_LIVE in after or TEST_TOOL_FAILURES in after:
+            problems.append("a presentation frame was published after restoration")
+    if session.restored_at is None:
+        problems.append("terminal restoration was not observed after the interruption")
+    elif session.restored_at - session.interrupted_at > INTERRUPT_RESTORE_BOUND:
+        problems.append(f"terminal restoration took "
+                        f"{session.restored_at - session.interrupted_at:.1f}s")
+    for diagnostic in (b"Test tool runtime error", b"Test tool error", b"Test tool syntax error",
+                       TEST_TOOL_PRESENTATION_ERROR):
+        if diagnostic in result.stderr:
+            problems.append(f"unexpected Tool diagnostic {diagnostic!r} after interruption")
+    if group == "stalled":
+        # The only running Case passes when it completes: interruption is not a failure.
+        for line in result.stderr.splitlines():
+            if line.startswith((b"FAIL ", b"INFRA ")):
+                problems.append(f"interruption manufactured a Case failure: {line!r}")
+    return problems
+
+
+def run_test_tool_tui(launcher: list[str], scenario: str, cwd: Path, env: dict[str, str],
+                      timeout: float = 180) -> Result:
+    """Run one TEST_TOOL_SCENARIOS entry of protos test --tui on a controlling PTY.
+
+    Never adds --allow-library: the interactive Tool provisions its own fixed
+    libraries, and application grants remain unavailable to the Test Tool.
+    """
+    group, options, expected_exit, steps, evidence = TEST_TOOL_SCENARIOS[scenario]
+    result = Result()
+    hangup = any(step[0] == "hangup" for step in steps)
+    interrupted = any(step[0] == "interrupt" for step in steps)
+    session = _TestToolSession(result, timeout, steps, ignore_hup=hangup)
+    listener = _ProbeListener() if group == "probe" else None
+    with tempfile.TemporaryDirectory(prefix="protos-tui-") as raw:
+        try:
+            project = _private_project(Path(raw), listener)
+            session.start([*launcher, "test", "--tui", "--project", str(project),
+                           "--group", group, *options], cwd, env)
+            session.run()
+        except Exception as error:  # noqa: BLE001 - every failure is reported, then cleaned up.
+            result.problems.append(f"harness failure: {error!r}")
+        finally:
+            session.close()
+            if listener is not None:
+                listener.close()
+    if result.returncode != expected_exit:
+        result.problems.append(f"exit {result.returncode}, expected {expected_exit}")
+    if b"\x1b" in result.stdout:
+        result.problems.append("terminal control output reached standard output")
+    # An interrupted Tool unwinds cooperatively; its completion output is not owed.
+    if not interrupted and TEST_TOOL_BOOTSTRAP not in result.stdout:
+        result.problems.append("missing Test Tool completion output after the Screen closed")
+    if interrupted:
+        result.problems.extend(interruption_problems(session, result, group))
+    if b"] 0/" in result.stderr:
+        result.problems.append("live progress lines were written while the Screen was active")
+    for required in evidence:
+        if required not in result.stderr:
+            result.problems.append(f"missing stderr evidence {required!r}")
+    if expected_exit == 0 and TEST_TOOL_FAILURES in result.screen:
+        result.problems.append("a successful run opened the failure view")
+    if not hangup and TEST_TOOL_PRESENTATION_ERROR in result.stderr:
+        result.problems.append("unexpected presentation failure")
+    if listener is not None and TEST_TOOL_PROBE not in listener.received:
+        result.problems.append("the probe Case never reported its execution")
+    result.problems.extend(test_tool_presentation_problems(result.screen, scenario))
+    return result
+
+
+# Repository-route authority isolation. bin/protos always exports its own
+# installation as PROTOS_HOME, so these runs invoke the installed payload
+# directly (as the active-host scenario does) with PROTOS_HOME set to a
+# private toolchain tree: a copy of the installed protos/lib, protos/tools and
+# protos/tests plus the acceptance fixtures registered in that copy only. The
+# installation and the checkout are never modified.
+REPOSITORY_FIXTURES = TEST_TOOL_PROJECT / "repository"
+# (fixture, private corpus directory, manifest line, Actor module directory)
+REPOSITORY_ROUTES = (
+    ("conformance-tui-authority.protos", "conformance/integer",
+     "integer/conformance-tui-authority.protos\tsuite-native\t-", None),
+    ("process-tui-authority.protos", "conformance/process",
+     "process-tui-authority.protos\tsuite-native\t-", None),
+    ("actor-tui-authority.protos", "conformance/actor",
+     "actor-tui-authority.protos\tsuite-native\t-", "conformance/actor/modules"),
+    ("group-tui-authority.protos", "conformance/group",
+     "group-tui-authority.protos\tsuite-native\t-", "conformance/group/modules"),
+    ("package-tui-authority.protos", "package-tool/toml-syntax",
+     "package-tui-authority.protos\tsuite-native", None),
+)
+# Manifest owning each private corpus directory.
+REPOSITORY_MANIFESTS = {
+    "conformance/integer": "conformance/manifest.tsv",
+    "conformance/process": "conformance/process/manifest.tsv",
+    "conformance/actor": "conformance/actor/manifest.tsv",
+    "conformance/group": "conformance/group/manifest.tsv",
+    "package-tool/toml-syntax": "package-tool/toml-syntax/manifest.tsv",
+}
+REPOSITORY_SUMMARY = f"{len(REPOSITORY_ROUTES)} passed, 0 failed".encode()
+REPOSITORY_FINAL = f"completed {len(REPOSITORY_ROUTES)}".encode()
+
+
+def prepare_private_toolchain(install: Path, root: Path) -> tuple[Path, list[Path]]:
+    """A private PROTOS_HOME under root with the acceptance fixtures registered.
+
+    Answers the private home and the selected fixture paths, one per route.
+    Only Protos sources and corpus data are copied: no executable or provider.
+    """
+    home = root / "home"
+    for part in ("lib", "tools", "tests"):
+        source = install / "protos" / part
+        if not source.is_dir():
+            raise FileNotFoundError(f"installed toolchain has no protos/{part}: {source}")
+        shutil.copytree(source, home / "protos" / part, symlinks=False)
+    tests = home / "protos" / "tests"
+    selected = []
+    for fixture, directory, line, modules in REPOSITORY_ROUTES:
+        target = tests / directory
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPOSITORY_FIXTURES / fixture, target / fixture)
+        if modules is not None:
+            worker = tests / modules / "workers.protos"
+            extension = (REPOSITORY_FIXTURES / "tui-authority-worker.protos").read_text(
+                encoding="utf-8")
+            with worker.open("a", encoding="utf-8") as output:
+                output.write("\n" + extension + "\n")
+        manifest = tests / REPOSITORY_MANIFESTS[directory]
+        text = manifest.read_text(encoding="utf-8")
+        if line in text.splitlines():
+            raise ValueError(f"fixture already registered in {manifest}")
+        if not text.endswith("\n"):
+            text += "\n"
+        manifest.write_text(text + line + "\n", encoding="utf-8")
+        selected.append(target / fixture)
+    return home, selected
+
+
+def native_implementation_version(install: Path) -> str:
+    """The identity bin/protos would transport to the Native payload."""
+    for line in (install / "SOURCE.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith("implementation_version="):
+            return line[len("implementation_version="):]
+    raise ValueError("SOURCE.txt has no implementation_version")
+
+
+def repository_command(payload: list[str], files: list[Path]) -> list[str]:
+    """test --tui first, then exactly one --file per route; never --project."""
+    command = [*payload, "test", "--tui"]
+    for path in files:
+        command += ["--file", str(path)]
+    return command
+
+
+def run_test_tool_repository(payload: list[str], install: Path, cwd: Path,
+                             env: dict[str, str], timeout: float = 300) -> Result:
+    """Run the repository routes under protos test --tui from a private toolchain."""
+    result = Result()
+    session = _TestToolSession(result, timeout, (("wait", REPOSITORY_FINAL),))
+    with tempfile.TemporaryDirectory(prefix="protos-tui-repository-") as raw:
+        try:
+            home, files = prepare_private_toolchain(install, Path(raw))
+            private_env = dict(env)
+            private_env["PROTOS_HOME"] = str(home)
+            private_env.pop("PROTOS_REPOSITORY_TEST_SCOPE", None)
+            session.start(repository_command(payload, files), home, private_env)
+            session.run()
+        except Exception as error:  # noqa: BLE001 - every failure is reported, then cleaned up.
+            result.problems.append(f"harness failure: {error!r}")
+        finally:
+            session.close()
+    verify_repository_result(result)
+    return result
+
+
+def verify_repository_result(result: Result) -> None:
+    """Every route executed and passed; an empty or partial selection never counts."""
+    if result.returncode != 0:
+        result.problems.append(f"exit {result.returncode}, expected 0")
+    if REPOSITORY_SUMMARY not in result.stderr.splitlines():
+        result.problems.append(f"missing exact route summary {REPOSITORY_SUMMARY!r}")
+    if TEST_TOOL_BOOTSTRAP not in result.stdout:
+        result.problems.append("missing Test Tool completion output after the Screen closed")
+    if b"] 0/" in result.stderr:
+        result.problems.append("live progress lines were written while the Screen was active")
+    if TEST_TOOL_PRESENTATION_ERROR in result.stderr:
+        result.problems.append("unexpected presentation failure")
+
+
+def run_test_tool_without_terminal(launcher: list[str], cwd: Path, env: dict[str, str],
+                                   timeout: float = 120) -> Result:
+    """protos test --tui without a controlling terminal fails before any Case, without fallback.
+
+    The probe Case would connect to a harness listener; no connection proves
+    that no Case executed.
+    """
+    result = Result()
+    listener = _ProbeListener()
+    with tempfile.TemporaryDirectory(prefix="protos-tui-") as raw:
+        try:
+            project = _private_project(Path(raw), listener)
+            completed = subprocess.run(
+                [*launcher, "test", "--tui", "--project", str(project), "--group", "probe",
+                 "--allow-network", "--fixtures", "tests/fixtures"],
+                cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                start_new_session=True, timeout=timeout)
+            result.returncode = completed.returncode
+            result.stdout, result.stderr = completed.stdout, completed.stderr
+        except subprocess.TimeoutExpired as expired:
+            result.problems.append(f"timed out after {timeout}s")
+            result.stdout = expired.stdout or b""
+            result.stderr = expired.stderr or b""
+        finally:
+            listener.close()
+    if result.returncode != 1:
+        result.problems.append(f"exit {result.returncode}, expected 1")
+    if listener.received:
+        result.problems.append("a Case executed without a Screen")
+    if TEST_TOOL_BOOTSTRAP in result.stdout:
+        result.problems.append("the invocation completed without a Screen")
+    if b"] 0/" in result.stderr:
+        result.problems.append("fell back to plain live progress")
     return result
 
 

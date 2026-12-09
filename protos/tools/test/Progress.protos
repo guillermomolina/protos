@@ -74,8 +74,13 @@ selectedCount: (plan) => {
 }
 
 // Phase-state layout is private to this module:
-// [phaseName, total, completed, failed, step, nextMilestone, emitLine]
-begin: (phaseName, total, emitLine) => {
+// [phaseName, total, completed, failed, step, nextMilestone, emitLine, live]
+//
+// `live` (default true) controls only the emission made while the phase is
+// running: the initial line, intermediate milestones and per-Case failure
+// lines. Counters are maintained identically either way, suppressed lines are
+// never retained for replay, and finishPhase always emits the final summary.
+begin: (phaseName, total, emitLine, live: true) => {
     Integer.recognizes(total).ifFalse(() => {
         policyError()
     })
@@ -98,12 +103,15 @@ begin: (phaseName, total, emitLine) => {
         0,
         step,
         step,
-        emitLine
+        emitLine,
+        live
     )
 
-    emitLine(
-        "[" + phaseName + "] 0/" + countText(total)
-    )
+    if(live) {
+        emitLine(
+            "[" + phaseName + "] 0/" + countText(total)
+        )
+    }
 
     state
 }
@@ -269,9 +277,13 @@ observer: (state) => {
 
         state[2] = completed
 
+        live: state[7]
+
         if(failed) {
             state[3] = state[3] + 1
+        }
 
+        if(failed && live) {
             kind: "FAIL"
             if(infrastructureFailed) {
                 kind = "INFRA"
@@ -293,11 +305,13 @@ observer: (state) => {
             (completed >= state[5]) &&
             (completed < total)
         ) {
-            state[6](
-                "[" + phaseName + "] " +
-                countText(completed) + "/" +
-                countText(total)
-            )
+            if(live) {
+                state[6](
+                    "[" + phaseName + "] " +
+                    countText(completed) + "/" +
+                    countText(total)
+                )
+            }
 
             while(state[5] <= completed) {
                 state[5] = state[5] + state[4]

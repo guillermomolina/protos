@@ -180,6 +180,14 @@ def prepare_r1_public_api(source: Path, target: Path) -> Path:
 
 
 PASS, FAIL, UNSUPPORTED = "PASS", "FAIL", "UNSUPPORTED"
+# protos test --tui acceptance results: one per PTY scenario, plus no terminal.
+I202_KEYS = (
+    *("I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_")
+      for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS),
+    "I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
+    "I202_TEST_TOOL_TUI_NO_TTY",
+)
+
 RESULT_KEYS = (
     "PROTOS_CLASSFILE_BASELINE",
     "EXTERNAL_JAR_COMPILE",
@@ -233,6 +241,7 @@ RESULT_KEYS = (
     "LIB034_SCREEN_IGNORED_WINCH",
     "LIB034_SCREEN_HOST_HANDLER",
     "I201_UI_PTY",
+    *I202_KEYS,
     *(key for key, _, _ in LIB029_CASES),
     *(key for key, _, _ in LIB030_CASES),
     *(key for key, _ in LIB031_CASES),
@@ -620,7 +629,7 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_", "LIB034_", "I201_"))
+                                "LIB032_", "LIB034_", "I201_", "I202_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
 
@@ -743,7 +752,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
-                    "I201_UI_PTY"):
+                    "I201_UI_PTY", *I202_KEYS):
             runner.record(key, UNSUPPORTED,
                           f"no libncursesw.so.6 in {terminal_screen_pty.NCURSESW_CANDIDATES}")
         return
@@ -774,6 +783,25 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     plan.append(lambda: screen_case("I201_UI_PTY",
                   lambda: terminal_screen_pty.run_ui(
                       launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment())))
+    # protos test --tui: the provider path precedes "test"; no --allow-library.
+    for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
+        plan.append(lambda scenario=scenario: screen_case(
+            "I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_"),
+            lambda: terminal_screen_pty.run_test_tool_tui(
+                launcher, scenario, runner.work, runner.environment())))
+    # Repository routes from a private toolchain; the JVM payload is invoked
+    # directly because bin/protos exports its own installation as PROTOS_HOME.
+    payload = [runner.tool("java"), "--enable-native-access=ALL-UNNAMED",
+               "--sun-misc-unsafe-memory-access=allow", "-cp",
+               os.pathsep.join((str(install / "lib/protos.jar"), str(install / "lib/runtime/*"))),
+               "com.guillermomolina.protos.cli.ProtosCli",
+               "--foreign-provider-path", str(provider)]
+    plan.append(lambda: screen_case("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
+                  lambda: terminal_screen_pty.run_test_tool_repository(
+                      payload, install, runner.work, runner.environment())))
+    plan.append(lambda: screen_case("I202_TEST_TOOL_TUI_NO_TTY",
+                  lambda: terminal_screen_pty.run_test_tool_without_terminal(
+                      launcher, runner.work, runner.environment())))
     plan.append(lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal",

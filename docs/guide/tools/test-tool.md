@@ -1014,6 +1014,168 @@ passed, `1` for a guest failure or a configuration/project error (an invalid
 project, lock, descriptor, group, selector or grant), and `3` for an
 infrastructure abort.
 
+## Interactive presentation (`--tui`)
+
+`--tui` presents a run on the controlling terminal instead of the plain
+progress lines. It is always explicit: the Test Tool never selects it from
+terminal availability, environment variables, CI, an IDE or redirection.
+
+```text
+# Native executable: the foreign provider is integrated
+protos test --tui --jobs 4
+
+# Portable JVM distribution: load the official provider before "test"
+protos --foreign-provider-path /path/to/official-ffm.jar test --tui --jobs 4
+
+# External project
+protos test --tui --project . --group default
+```
+
+### Selection and prerequisites
+
+- `--tui` must be the **first argument after `test`**, given once, without a
+  value. Any other placement, a repetition or `--tui=...` is reported as
+  `Test tool error: ...` with exit `1` before any corpus, Screen or Case
+  exists. The operand of a value option, such as `--file --tui`, is an
+  ordinary value, never the selector.
+- `--tui` cannot be combined with `--list-cases` (also exit `1`, before
+  anything runs).
+- General launcher usage errors and prohibited application options keep exit
+  `2`.
+- The Screen needs the system `libncursesw.so.6` and `libc.so.6` and a
+  controlling terminal. The Native executable integrates the provider; the
+  portable JVM distribution needs `--foreign-provider-path` before `test`.
+  `--foreign-provider-path` is accepted for the Test Tool only together with
+  `--tui`; `--inspect`, `--allow-library` and the application grants stay
+  unavailable to the Test Tool.
+- There is no fallback. When the Screen cannot be acquired, for example
+  without a terminal or provider, the invocation fails with exit `1` before
+  any Case runs.
+
+### Independent authority
+
+The Test Tool itself receives the two fixed native libraries and the host
+Timing capability it needs for its own Screen. **Cases do not inherit these
+grants**: Case discovery, rematerialization and execution use a separate
+shared runtime host with the ordinary configuration, exactly as without
+`--tui`, so neither `ffi:ncursesw` nor `ffi:libc` is authorized for a Case.
+A Case still receives Timing when, and only when, its own explicit
+`--allow-timing` grant is given; `--allow-network`, `--allow-resolver` and
+`--fixtures` likewise stay independent and work as before.
+
+### Live view and inspection
+
+- During the run the view is read-only: the total, completed, PASS, FAIL and
+  INFRA counts and a bounded list of running Cases, refreshed at most about
+  four times a second and after each resize. Keys typed during the run are
+  ignored.
+- After every Case terminated, an unsuccessful run opens the failure view: the
+  unsuccessful Cases in logical Case order, by classification, human-readable
+  Case selector and logical source path, with corpus identity for context.
+  The selected row has both a `>` marker and reverse video. Selectors take
+  priority over paths when list rows are clipped; the detail view puts the
+  logical path on its own row and includes corpus context when space permits.
+  Up/down select, Enter inspects one, up/down scroll its evidence, Escape or
+  Backspace returns, and `q` dismisses from anywhere.
+- The detail view shows the diagnostic when one exists and the captured
+  stdout and stderr with the same escaping as `--show-output`; a capture that
+  does not exist is shown as unavailable, never as empty. No raw control byte
+  from a Case reaches the terminal.
+- PASS requests green, FAIL red and INFRA yellow. Stream headings request
+  cyan for stdout and red for stderr; identities and captured content use the
+  default foreground. Color is supplementary: status labels, selection markers
+  and keyboard navigation keep monochrome terminals usable.
+- A fully successful run publishes its final counters once and then closes
+  the Screen automatically, without waiting for input.
+- The Screen is closed before the usual group summaries, the failure list,
+  `--show-output` sections and the final summary are written, so those lines
+  are identical in content to a run without `--tui`. The initial and
+  intermediate progress lines are not written.
+
+Opaque CaseRefs remain the internal identities for selection and captured-output
+attribution. Their spelling and the existing machine-readable and captured-output
+protocols are unchanged; presentation identities come directly from the CasePlan.
+A missing diagnostic consumes no row. For example, the existing deliberately
+failing example can show this detail view when the geometry permits:
+
+```text
+FAIL reports a deliberate failure
+tests/FailingTest.protos
+corpus: project/corpus/test-tool-tui-example
+(up/down: scroll, escape: back, q: quit)
+[stdout]
+computed 1 + 1 = 2\n
+[stderr]
+\x1b[31mexpected 3\x1b[0m\n
+```
+
+From the checkout root, use an **already built Native distribution** explicitly:
+
+```sh
+/path/to/native-distribution/bin/protos test --tui --project protos/examples/test-tool-tui --group default
+```
+
+The checkout's `bin/protos` launcher selects the JVM path unless a Native
+distribution payload is present in the appropriate installation layout. For JVM
+execution, keep the explicit official `--foreign-provider-path` shown above.
+
+### Watchdog and limitations
+
+The stalled-Case diagnostic is written to standard error independently of the
+Screen. On an interactive terminal it may disturb the display; the next live
+frame repaints it, but a diagnostic written after the last frame is not
+repaired. Nothing is guaranteed in real time.
+
+### Presentation failures
+
+- **Before execution**: a selector error, an unavailable provider or
+  terminal, or a failure to publish the first frame stops the invocation with
+  exit `1` before any Case runs. There is no fallback to plain progress.
+- **During a run**: when the terminal fails while Cases are running, the
+  failure is recorded, no further frame is published and terminal restoration
+  is attempted immediately, while the already-started Cases keep running to
+  their end. A disconnected or broken terminal may not be restorable; a failed
+  restoration is reported as a secondary presentation error. The final
+  summaries are written as usual.
+
+### Interrupting with Ctrl+C
+
+Pressing Ctrl+C, or sending `SIGINT` to the `protos` process, while a `--tui`
+run is in progress or while the failure view is open interrupts the run in
+an orderly way:
+
+- The interrupt requests cooperative cancellation of the Test Tool's own run.
+  No further frame is published, the failure view stops waiting for keys
+  within its bounded input wait, and the Tool's ordinary cleanup restores
+  the terminal: the alternate screen is left and the original terminal modes
+  return, so no `stty sane` is needed.
+- Cases that were already started are not killed. Interrupting stops waiting
+  for them; the process exits once they have drained, which may happen after
+  the terminal was restored.
+- An interruption is not a Case result. It is never reported as a failed or
+  INFRA Case or as a presentation error. The exit status is `130`, as usual
+  for Ctrl+C, unless the Tool itself failed, in which case its own error and
+  exit status are reported.
+- A repeated Ctrl+C while cleanup is in progress is ignored; the terminal is
+  still restored first.
+
+Restoration relies on cooperative cancellation. Code that never suspends,
+such as a long native call, is not stopped immediately, and a process ended
+by a signal that cannot be handled (for example `SIGKILL`) or by a crash
+cannot restore the terminal. Without `--tui`, Ctrl+C keeps its existing
+behavior.
+
+### Exit status
+
+Case exit codes are unchanged: `3` when any Case is INFRA, otherwise `1` when
+any Case failed, otherwise `0`. A presentation failure, including a failed
+restoration, is reported separately on standard error as
+`Test tool presentation error: ...` (and `Test tool presentation secondary
+error: ...` for later failures). It turns an otherwise successful exit `0`
+into `1`; it never changes a Case result, never counts as a failed Case and
+never replaces an INFRA exit `3`. An accepted Ctrl+C interruption exits with
+`130` (see above).
+
 ## What `protos test` does not mean yet
 
 With the current published executable surface:

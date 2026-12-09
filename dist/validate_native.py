@@ -977,6 +977,11 @@ def compile_terminal_host_fixture(target: Path) -> Path:
     return library
 
 
+def test_tool_check_name(scenario: str) -> str:
+    """The upper-case check-name component of one interactive Test Tool scenario."""
+    return scenario.upper().replace("-", "_")
+
+
 def validate_native_terminal(
     launcher: Path,
     dist: Path,
@@ -1030,6 +1035,26 @@ def validate_native_terminal(
     if not ui.ok:
         fail("TERMINAL_UI_PTY failed:\n" + ui.diagnostics())
     print("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS")
+    # protos test --tui through the integrated provider: the interactive Tool
+    # provisions its own libraries, so no --allow-library is passed.
+    for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
+        tui = terminal_screen_pty.run_test_tool_tui([str(launcher)], scenario, cwd, env)
+        if not tui.ok:
+            fail(f"TEST_TOOL_TUI {scenario} failed:\n" + tui.diagnostics())
+        print(f"NATIVE_DIST_TEST_TOOL_TUI_{test_tool_check_name(scenario)}_CHECK: PASS")
+    # Repository routes from a private toolchain: the payload is invoked
+    # directly because bin/protos exports its own installation as PROTOS_HOME.
+    repository = terminal_screen_pty.run_test_tool_repository(
+        [str(dist / "libexec/protos-native")], dist, cwd,
+        {**env, "PROTOS_IMPLEMENTATION_VERSION":
+            terminal_screen_pty.native_implementation_version(dist)})
+    if not repository.ok:
+        fail("TEST_TOOL_TUI_REPOSITORY_ROUTES failed:\n" + repository.diagnostics())
+    print("NATIVE_DIST_TEST_TOOL_TUI_REPOSITORY_ROUTES_CHECK: PASS")
+    tui_no_tty = terminal_screen_pty.run_test_tool_without_terminal([str(launcher)], cwd, env)
+    if not tui_no_tty.ok:
+        fail("TEST_TOOL_TUI_NO_TTY failed:\n" + tui_no_tty.diagnostics())
+    print("NATIVE_DIST_TEST_TOOL_TUI_NO_TTY_CHECK: PASS")
     ignored = terminal_screen_pty.run_screen(
         [str(launcher)], FFM_CASES / "terminal/terminal-screen.protos", FFM_CASES / "terminal", env,
         ignore_winch=True)

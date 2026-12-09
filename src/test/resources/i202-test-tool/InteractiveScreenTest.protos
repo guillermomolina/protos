@@ -1,0 +1,677 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// The production InteractiveScreen presentation lifetime over the scripted
+// Screen and Timing doubles of PresentationDoubles.protos, which the Java
+// adapter prepends: forced initial frame, one cooperative child with one
+// one-shot timer per tick scheduled from the current monotonic time, no
+// catch-up, at most eight non-blocking events per tick, resize-only handling
+// while Cases run, latched Screen and Timing failures, explicit timer
+// retirement versus unexpected cancellation, the child-terminal barrier,
+// exactly-once restoration, keyboard inspection, dismissal, tiny geometry
+// and the exact displayed escaped evidence.
+
+tests: [
+    Test("styled live counters compose without overlap and wrap within current geometry", () => {
+        model: InteractiveProgress.create(3)
+        for(kind in Array("pass", "fail", "tool-error")) { InteractiveProgress.record(model, kind) }
+        for(columns in Array(1, 3, 7, 12, 25, 60)) {
+            fake: fakeScreen(12, columns)
+            presentation: InteractiveScreen.over(fake)
+            presentation.model = model
+            InteractiveScreen.renderLive(presentation)
+            requireDisjointWrites(fake)
+            if(columns >= 12) {
+                requireRendition(fake, "total 3", "default")
+                requireRendition(fake, "completed 3", "default")
+                requireRendition(fake, "PASS 1", "green")
+                requireRendition(fake, "FAIL 1", "red")
+                requireRendition(fake, "INFRA 1", "yellow")
+            }
+            if(columns == 60) {
+                require(fake.state.rowsWritten[1] == "total 3  completed 3  PASS 1  FAIL 1  INFRA 1")
+            }
+        }
+    }),
+    Test("failure rows retain readable source and corpus identities as selection moves", () => {
+        result: failingResults()[0]
+        identities: Array(identity("same selector", "tests/First.protos", "alpha"),
+            identity("same selector", "tests/Second.protos", "alpha"),
+            identity("same selector", "tests/First.protos", "beta"))
+        results: Array(result,
+            LogicalCaseResult.project({ phase: "case-execution"; observation: {
+                state: "failed"; stdout: Encoding.UTF8.encode("second output"); stderr: Encoding.UTF8.encode("")
+            } }),
+            LogicalCaseResult.project({ phase: "case-execution"; observation: {
+                state: "failed"; stdout: Encoding.UTF8.encode("third output"); stderr: Encoding.UTF8.encode("")
+            } }))
+        presentation: inspection(results, identities)
+        fake: presentation.screen
+        model: presentation.model
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[2] == "> FAIL same selector | tests/First.protos | alpha")
+        require(fake.state.rowsWritten[3] == "  FAIL same selector | tests/Second.protos | alpha")
+        require(fake.state.rowsWritten[4] == "  FAIL same selector | tests/First.protos | beta")
+        requireRendition(fake, "> ", "default", true)
+        for(put in fake.state.puts) {
+            if(put[0] == 2) { require(put[5]) }
+            if((put[0] == 3) || (put[0] == 4)) { require(!put[5]) }
+        }
+        requireDisjointWrites(fake)
+        InteractiveProgress.navigate(model, "down", 120)
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[2] == "  FAIL same selector | tests/First.protos | alpha")
+        require(fake.state.rowsWritten[3] == "> FAIL same selector | tests/Second.protos | alpha")
+        InteractiveProgress.navigate(model, "enter", 120)
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[1] == "tests/Second.protos")
+        require(fake.state.rowsWritten[5] == "second output")
+        InteractiveProgress.navigate(model, "back", 120)
+        InteractiveProgress.navigate(model, "down", 120)
+        InteractiveProgress.navigate(model, "enter", 120)
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[0] == "FAIL same selector")
+        require(fake.state.rowsWritten[1] == "tests/First.protos")
+        require(fake.state.rowsWritten[2] == "corpus: beta")
+        require(fake.state.rowsWritten[5] == "third output")
+        require(InteractiveProgress.failureAt(model, model.selected).caseRef === model.caseRefs[2])
+        require(InteractiveProgress.failureAt(model, model.selected).stdout ===
+            LogicalCaseResult.completion(results[2]).observation.stdout)
+        // The narrow list gives the selector precedence over source context.
+        InteractiveProgress.navigate(model, "back", 120)
+        fake.state.columns = 14
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[6] == "> FAIL same se")
+        requireDisjointWrites(fake)
+    }),
+    Test("null diagnostics allocate no row while authoritative diagnostics remain visible", () => {
+        ordinary: failingResults()[0]
+        diagnosed: LogicalCaseResult.project({
+            phase: "rematerialization-error"
+            observation: LogicalCaseResult.completion(ordinary).observation
+        })
+        for(result in Array(ordinary, diagnosed)) {
+            presentation: inspection(Array(result), Array(identity("selected Case", "tests/Selected.protos")), 5)
+            fake: presentation.screen
+            InteractiveProgress.navigate(presentation.model, "enter", 120)
+            InteractiveScreen.renderInspection(presentation)
+            require(fake.state.rowsWritten[1] == "tests/Selected.protos")
+            if(result === ordinary) {
+                require(fake.state.rowsWritten[2] == "[stdout]")
+                require(fake.state.rowsWritten[3] == "a")
+                require(fake.state.rowsWritten[4] == "[stderr]")
+                requireRendition(fake, "FAIL", "red")
+            } else {
+                require(fake.state.rowsWritten[2] == "diagnostic: case rematerialization failed")
+                require(fake.state.rowsWritten[3] == "[stdout]")
+                require(fake.state.rowsWritten[4] == "a")
+                requireRendition(fake, "INFRA", "yellow")
+            }
+        }
+    }),
+    Test("only semantic stream headings receive colors even when captured text matches", () => {
+        result: LogicalCaseResult.project({
+            phase: "case-execution"
+            observation: { state: "failed"; stdout: Encoding.UTF8.encode("[stdout]"); stderr: Encoding.UTF8.encode("[stderr]") }
+        })
+        presentation: inspection(Array(result), Array(identity("literal headings", "tests/Literal.protos")))
+        fake: presentation.screen
+        InteractiveProgress.navigate(presentation.model, "enter", 120)
+        InteractiveScreen.renderInspection(presentation)
+        for(row in Array(4, 5, 6, 7)) {
+            writes: Arrays.filter(fake.state.puts, (put) => put[0] == row)
+            require(writes.size() == 1)
+            expected: "default"
+            if(row == 4) { expected = "cyan" }
+            if(row == 6) { expected = "red" }
+            require((writes[0][3] == expected) && !writes[0][5])
+        }
+        require(fake.state.rowsWritten[4] == fake.state.rowsWritten[5])
+        require(fake.state.rowsWritten[6] == fake.state.rowsWritten[7])
+    }),
+    Test("untrusted identities and diagnostic text use the same single escaping", () => {
+        controls: "\u{1B}\u{0}\r\t\\"
+        selector: "name" + controls
+        sourcePath: "tests/" + controls + ".protos"
+        presentation: inspection(Array(failingResults()[0]), Array(identity(selector, sourcePath, "corpus" + controls)))
+        fake: presentation.screen
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[2] == "> FAIL name\\x1b\\x00\\r\\t\\\\ | tests/\\x1b\\x00\\r\\t\\\\.protos | corpus\\x1b\\x00\\r\\t\\\\")
+        InteractiveProgress.navigate(presentation.model, "enter", 120)
+        InteractiveScreen.renderInspection(presentation)
+        require(fake.state.rowsWritten[0] == "FAIL name\\x1b\\x00\\r\\t\\\\")
+        require(fake.state.rowsWritten[1] == "tests/\\x1b\\x00\\r\\t\\\\.protos")
+        // Authoritative diagnostics currently use fixed safe text; exercise the
+        // same drawing boundary with hostile text without inventing a result API.
+        fake.clear()
+        InteractiveScreen.putText(fake, fake.size(), 0, "diagnostic: " + controls + "\n")
+        require(fake.state.rowsWritten[0] == "diagnostic: \\x1b\\x00\\r\\t\\\\\\n")
+        requireRendition(fake, fake.state.rowsWritten[0], "default")
+    }),
+    Test("empty and unavailable stream headings retain semantic rendition", () => {
+        empty: LogicalCaseResult.project({ phase: "case-execution"; observation: {
+            state: "failed"; stdout: Encoding.UTF8.encode(""); stderr: Encoding.UTF8.encode("")
+        } })
+        for(result in Array(empty, failingResults()[2])) {
+            presentation: inspection(Array(result), Array(identity("stream state", "tests/Streams.protos")), 10)
+            InteractiveProgress.navigate(presentation.model, "enter", 120)
+            InteractiveScreen.renderInspection(presentation)
+            suffix: " empty]"
+            if(result !== empty) { suffix = " unavailable]" }
+            requireRendition(presentation.screen, "[stdout" + suffix, "cyan")
+            requireRendition(presentation.screen, "[stderr" + suffix, "red")
+        }
+    }),
+    Test("repeated tiny resizes preserve inspection selection and dismissal", () => {
+        presentation: inspection(failingResults(), failureIdentities(), 1, 1)
+        fake: presentation.screen
+        fake.state.events = Array(key("down"), key("enter"),
+            { kind: "resize"; rows: 2; columns: 3 }.freeze(), key("down"),
+            { kind: "resize"; rows: 8; columns: 80 }.freeze(), key("up"),
+            { kind: "resize"; rows: 1; columns: 1 }.freeze(), text("q"))
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        require(fake.state.eventIndex == fake.state.events.size())
+        require((presentation.model.selected == 1) && (presentation.model.view == "detail"))
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("one child schedules one deadline per tick from the current time", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        timing: fakeTiming(2)
+        InteractiveScreen.start(presentation, model, timing)
+        require((fake.state.presents == 1) && (fake.state.unforced == 0))
+        require(fake.state.rowsWritten[0] == "Protos Test Tool")
+        yieldUntil(() => timing.state.pending !== null)
+        // Two resolved timers, two ticks, no change: no further frame.
+        require(fake.state.presents == 1)
+        require(timing.state.deadlines.size() == 3)
+        index: 0
+        for(deadline in timing.state.deadlines) {
+            require(deadline == timing.state.samples[index] + 250000000)
+            index = index + 1
+        }
+        require(fake.state.polls == 2)
+        for(timeout in fake.state.timeouts) { require(timeout == 0) }
+        pending: timing.state.pending
+        InteractiveScreen.stop(presentation)
+        require((presentation.timer === null) && (presentation.child === null))
+        Assertions.signals(Cancelled, () => pending.value())
+        // No catch-up: nothing is scheduled after retirement.
+        require(timing.state.deadlines.size() == 3)
+        require(!InteractiveScreen.failed(presentation))
+        InteractiveScreen.close(presentation)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        require(InteractiveScreen.diagnostics(presentation).size() == 0)
+    }),
+    Test("a tick consumes at most eight events and recomposes after resize", () => {
+        fake: fakeScreen(6, 40)
+        events: Array()
+        count: 0
+        while(count < 10) {
+            events = Array(...events, text("q"))
+            count = count + 1
+        }
+        fake.state.events = Array(...events, { kind: "resize"; rows: 3; columns: 20 }.freeze())
+        model: InteractiveProgress.create(2)
+        presentation: InteractiveScreen.over(fake)
+        timing: fakeTiming(2)
+        InteractiveScreen.start(presentation, model, timing)
+        InteractiveProgress.record(model, "pass")
+        yieldUntil(() => timing.state.pending !== null)
+        // Eight events in the first tick, the remaining three and one empty
+        // poll in the second; each tick republished once.
+        require(fake.state.polls == 12)
+        require(fake.state.presents == 3)
+        require(fake.state.rowsWritten.size() <= 3)
+        // Keyboard input during execution never navigates.
+        require(model.view == "list")
+        InteractiveScreen.stop(presentation)
+        InteractiveScreen.close(presentation)
+    }),
+    Test("an initial frame failure signals before any child exists", () => {
+        fake: fakeScreen(6, 40)
+        fake.state.presentFailure = screenError("present", "render")
+        presentation: InteractiveScreen.over(fake)
+        timing: fakeTiming(0)
+        error: Assertions.signals(Error, () => InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing))
+        require(error.parent() === ScreenModule.ScreenError)
+        require((presentation.child === null) && (timing.state.deadlines.size() == 0))
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("a live Screen failure restores the Screen while Cases still run", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(2)
+        presentation: InteractiveScreen.over(fake)
+        timing: fakeTiming(5)
+        InteractiveScreen.start(presentation, model, timing)
+        fake.state.presentFailure = screenError("present", "render")
+        fake.state.closeFailure = screenError("close", "restore")
+        InteractiveProgress.record(model, "fail")
+        // The child restores the Screen itself, before any stop request.
+        yieldUntil(() => fake.state.closes == 1)
+        require(!presentation.stopping)
+        require(presentation.screen === null)
+        // The child stopped presenting after the latched failure.
+        require(timing.state.deadlines.size() == 1)
+        // A Case that completes afterwards is still counted.
+        InteractiveProgress.record(model, "pass")
+        require((model.completed == 2) && (model.failed == 1) && (model.passed == 1))
+        InteractiveScreen.stop(presentation)
+        require(presentation.childFinished)
+        InteractiveProgress.prepareFailures(model, Array(failingResults()[0], failingResults()[1]),
+            Array("v1.0a", "v1.0b"), Array(failureIdentities()[0], failureIdentities()[1]))
+        polls: fake.state.polls
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        require(fake.state.polls == polls)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        lines: InteractiveScreen.diagnostics(presentation)
+        require(lines.size() == 2)
+        require(lines[0] == "Test tool presentation error: screen present render")
+        require(lines[1] == "Test tool presentation secondary error: screen close restore")
+    }),
+    Test("known Timing failures latch and defects propagate", () => {
+        for(failure in Array(IOError, IOCapacityExhausted, IOLifecycleError)) {
+            fake: fakeScreen(6, 40)
+            presentation: InteractiveScreen.over(fake)
+            timing: fakeTiming(0)
+            timing.state.timers = () => {
+                (() => {
+                    error: failure {}
+                    error.signal()
+                }).future()
+            }
+            InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+            yieldUntil(() => InteractiveScreen.failed(presentation))
+            InteractiveScreen.stop(presentation)
+            InteractiveScreen.close(presentation)
+            require(InteractiveScreen.diagnostics(presentation)[0] != "")
+        }
+        sampled: InteractiveScreen.over(fakeScreen(6, 40))
+        sampleTiming: fakeTiming(0)
+        sampleTiming.state.sampleFailure = IOLifecycleError {}
+        InteractiveScreen.start(sampled, InteractiveProgress.create(1), sampleTiming)
+        yieldUntil(() => InteractiveScreen.failed(sampled))
+        InteractiveScreen.close(sampled)
+        require(InteractiveScreen.diagnostics(sampled)[0] ==
+            "Test tool presentation error: timing IOLifecycleError")
+        defect: InteractiveScreen.over(fakeScreen(6, 40))
+        defectTiming: fakeTiming(0)
+        defectTiming.state.sampleFailure = InvalidIOArgument {}
+        InteractiveScreen.start(defect, InteractiveProgress.create(1), defectTiming)
+        // Let the child reach the defective sample before retirement is requested.
+        yieldUntil(() => defect.childFinished)
+        Assertions.signals(InvalidIOArgument, () => InteractiveScreen.stop(defect))
+        require(!InteractiveScreen.failed(defect))
+    }),
+    Test("only the explicit retirement cancellation is suppressed", () => {
+        fake: fakeScreen(6, 40)
+        presentation: InteractiveScreen.over(fake)
+        timing: fakeTiming(0)
+        InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+        yieldUntil(() => timing.state.pending !== null)
+        // A cancellation nobody requested through retirement is not swallowed.
+        timing.state.pending.cancel()
+        settle()
+        Assertions.signals(Cancelled, () => InteractiveScreen.stop(presentation))
+        require(!InteractiveScreen.failed(presentation))
+    }),
+    Test("final inspection navigates failures and dismisses", () => {
+        fake: fakeScreen(8, 60)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(null, key("down"), key("enter"), key("down"),
+            { kind: "resize"; rows: 2; columns: 3 }.freeze(), key("escape"), key("left"), text("q"))
+        presents: fake.state.presents
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        // Initial frame plus one per handled event; q dismisses without a frame.
+        require(fake.state.presents == presents + 7)
+        for(timeout in fake.state.timeouts) { require(timeout == 500) }
+        require((model.view == "list") && (model.selected == 1))
+        require(fake.state.eventIndex == fake.state.events.size())
+        InteractiveScreen.close(presentation)
+        require(!InteractiveScreen.failed(presentation))
+    }),
+    Test("tiny geometry stays valid and dismissal remains available", () => {
+        fake: fakeScreen(1, 1)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(key("enter"), key("down"), key("backspace"), key("escape"))
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        require(fake.state.eventIndex == 4)
+        InteractiveScreen.close(presentation)
+    }),
+    Test("an all-success run is not inspected", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(1)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, Array(failingResults()[1]), Array("v1.01"), Array(failureIdentities()[1]))
+        polls: fake.state.polls
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        require(fake.state.polls == polls)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("distinct failure occurrences are kept and a repeated observation is not", () => {
+        presentation: InteractiveScreen.over(fakeScreen(6, 40))
+        first: screenError("present", "render")
+        second: screenError("present", "render")
+        InteractiveScreen.latch(presentation, first, "screen present render")
+        InteractiveScreen.latch(presentation, second, "screen present render")
+        InteractiveScreen.latch(presentation, first, "screen present render")
+        lines: InteractiveScreen.diagnostics(presentation)
+        require(lines.size() == 2)
+        require(lines[1] == "Test tool presentation secondary error: screen present render")
+    }),
+    Test("an unexpected child failure still restores the Screen exactly once", () => {
+        for(defect in Array(Error {}, Cancelled {})) {
+            fake: fakeScreen(6, 40)
+            presentation: InteractiveScreen.over(fake)
+            InteractiveScreen.start(presentation, InteractiveProgress.create(1), fakeTiming(3))
+            fake.state.eventFailure = defect
+            settle()
+            error: Assertions.signals(Error, () => InteractiveScreen.close(presentation))
+            require(error === defect)
+            require(presentation.childFinished && (presentation.child === null))
+            require(fake.state.closes == 1)
+            InteractiveScreen.close(presentation)
+            require(fake.state.closes == 1)
+            require(!InteractiveScreen.failed(presentation))
+        }
+    }),
+    Test("the main Task uses the Screen only after the child-terminal barrier", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(2))
+        yieldUntil(() => presentation.timer !== null)
+        fake.state.observer = (operation) => {
+            // Any main-Task Screen operation happens after the child ended.
+            require(presentation.childFinished)
+            null
+        }
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(text("q"))
+        InteractiveScreen.inspect(presentation, notInterrupted)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("a cancelled Task never establishes the barrier, and cleanup still restores", () => {
+        fake: fakeScreen(6, 40)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, InteractiveProgress.create(1), fakeTiming(0))
+        yieldUntil(() => presentation.timer !== null)
+        stopper: (() => InteractiveScreen.stop(presentation)).future()
+        stopper.cancel()
+        Assertions.signals(Cancelled, () => stopper.value())
+        require(fake.state.closes == 0)
+        InteractiveScreen.close(presentation)
+        require(presentation.childFinished && (fake.state.closes == 1))
+        require(!InteractiveScreen.failed(presentation))
+    }),
+    Test("displayed evidence is escaped exactly once without page-boundary loss", () => {
+        stdout: Encoding.UTF8.encode("")
+        for(octet in Array(65, 10, 13, 9, 92, 27, 91, 50, 74, 0, 195, 40, 255, 66, 10, 67)) {
+            stdout.add(octet)
+        }
+        stderr: Encoding.UTF8.encode("e\\")
+        results: Array(LogicalCaseResult.project({
+            phase: "case-execution"
+            observation: {
+                state: "failed"
+                stdout: stdout
+                stderr: stderr
+            }
+        }))
+        expected: ""
+        for(line in CapturedOutput.escapedLines(stdout)) { expected = expected + line }
+        require(expected == "A\\n\\r\\t\\\\\\x1b[2J\\x00\\xc3(\\xffB\\nC")
+        for(columns in Array(3, 4, 5, 80)) {
+            fake: fakeScreen(60, columns)
+            model: InteractiveProgress.create(1)
+            presentation: InteractiveScreen.over(fake)
+            InteractiveScreen.start(presentation, model, fakeTiming(0))
+            InteractiveScreen.stop(presentation)
+            InteractiveProgress.prepareFailures(model, results, Array("v1.0c"), Array(identity("escaped evidence", "tests/Escaped.protos")))
+            fake.state.events = Array(key("enter"), text("q"))
+            InteractiveScreen.inspect(presentation, notInterrupted)
+            evidence: Arrays.filter(fake.state.puts, (put) => put[0] >= 4)
+            shown: Arrays.map(evidence, (put) => put[2])
+            for(put in evidence) {
+                require(put[1] == 0)
+                require(Encoding.UTF8.encode(put[2]).size() <= columns)
+            }
+            // stdout marker, stdout fragments, stderr marker, stderr fragments.
+            stdoutMarker: CapturedOutput.escapedText("[stdout]", columns)
+            stderrMarker: CapturedOutput.escapedText("[stderr]", columns)
+            require(shown[0] == stdoutMarker)
+            joined: ""
+            index: 1
+            while(shown[index] != stderrMarker) {
+                joined = joined + shown[index]
+                index = index + 1
+            }
+            require(joined == expected)
+            tail: ""
+            index = index + 1
+            while(index < shown.size()) {
+                tail = tail + shown[index]
+                index = index + 1
+            }
+            require(tail == "e\\\\")
+            InteractiveScreen.close(presentation)
+        }
+    }),
+    Test("completion followed by immediate retirement still publishes the final counters", () => {
+        fake: fakeScreen(6, 60)
+        model: InteractiveProgress.create(1)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        yieldUntil(() => presentation.timer !== null)
+        // The last Case completes; retirement follows before any timer tick.
+        InteractiveProgress.record(model, "pass")
+        presents: fake.state.presents
+        InteractiveScreen.stop(presentation)
+        require(fake.state.presents == presents)
+        fake.state.observer = (operation) => {
+            // Published only after the child Future was observed terminal.
+            require(presentation.child === null)
+            null
+        }
+        polls: fake.state.polls
+        InteractiveScreen.publishFinal(presentation)
+        require(fake.state.presents == presents + 1)
+        require(fake.state.unforced == 0)
+        require(fake.state.rowsWritten[1] == "total 1  completed 1  PASS 1  FAIL 0  INFRA 0")
+        InteractiveScreen.close(presentation)
+        // Closed without waiting for input.
+        require(fake.state.polls == polls)
+        require(fake.state.closes == 1)
+        require(!InteractiveScreen.failed(presentation))
+    }),
+    Test("a final-frame failure latches without changing Case classifications", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(1)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveProgress.record(model, "pass")
+        InteractiveScreen.stop(presentation)
+        fake.state.presentFailure = screenError("present", "render")
+        InteractiveScreen.publishFinal(presentation)
+        require(InteractiveScreen.failed(presentation))
+        require((model.passed == 1) && (model.failed == 0) && (model.infrastructure == 0))
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        require(InteractiveScreen.diagnostics(presentation)[0] ==
+            "Test tool presentation error: screen present render")
+    }),
+    Test("nothing is published after a latched presentation failure", () => {
+        fake: fakeScreen(6, 40)
+        model: InteractiveProgress.create(1)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveScreen.latch(presentation, screenError("present", "render"), "screen present render")
+        presents: fake.state.presents
+        InteractiveScreen.publishFinal(presentation)
+        require(fake.state.presents == presents)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("cancelled parent cleanup and child-owned restoration close exactly once", () => {
+        fake: fakeScreen(6, 40)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, InteractiveProgress.create(1), fakeTiming(0))
+        yieldUntil(() => presentation.timer !== null)
+        closers: Array()
+        fake.state.observer = (operation) => {
+            if(operation == "close") {
+                // The parent may restore only after observing the child Future
+                // terminal; otherwise only the child, still running, restores.
+                closers = Array(...closers, presentation.child === null)
+            }
+            if(operation == "present") { Error().signal() }
+            null
+        }
+        cleanup: (() => InteractiveScreen.close(presentation)).future()
+        yieldUntil(() => presentation.closeOnExit)
+        cleanup.cancel()
+        Error.handle(() => {
+            cleanup.value()
+            null
+        }, (error) => null)
+        yieldUntil(() => presentation.childFinished)
+        settle()
+        require(fake.state.closes == 1)
+        require(closers.size() == 1)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    }),
+    Test("an interruption accepted before inspection renders and polls nothing", () => {
+        fake: fakeScreen(8, 60)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(key("down"))
+        presents: fake.state.presents
+        polls: fake.state.polls
+        interruption: interruptionFrom(1)
+        InteractiveScreen.inspect(presentation, interruption.observe)
+        require(interruption.state.calls == 1)
+        require((fake.state.presents == presents) && (fake.state.polls == polls))
+        require((model.view == "list") && (model.selected == 0))
+        InteractiveScreen.close(presentation)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        require(!InteractiveScreen.failed(presentation))
+        require(InteractiveScreen.diagnostics(presentation).size() == 0)
+    }),
+    Test("an interruption observed before the next wait stops polling the Screen", () => {
+        fake: fakeScreen(8, 60)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(key("down"), key("down"))
+        presents: fake.state.presents
+        polls: fake.state.polls
+        // Before inspection, before the first wait, after it, before the second.
+        interruption: interruptionFrom(4)
+        InteractiveScreen.inspect(presentation, interruption.observe)
+        require(interruption.state.calls == 4)
+        // The initial frame and the frame of the one handled event only.
+        require(fake.state.presents == presents + 2)
+        require(fake.state.polls == polls + 1)
+        require(fake.state.eventIndex == 1)
+        for(timeout in fake.state.timeouts) { require(timeout == 500) }
+        require(model.selected == 1)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        require(!InteractiveScreen.failed(presentation))
+    }),
+    Test("an interruption during a bounded wait handles and renders nothing further", () => {
+        fake: fakeScreen(8, 60)
+        model: InteractiveProgress.create(3)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        InteractiveScreen.stop(presentation)
+        InteractiveProgress.prepareFailures(model, failingResults(), Array("v1.01", "v1.02", "v1.03"), failureIdentities())
+        fake.state.events = Array(key("enter"), key("down"))
+        presents: fake.state.presents
+        polls: fake.state.polls
+        interruption: interruptionFrom(3)
+        InteractiveScreen.inspect(presentation, interruption.observe)
+        require(interruption.state.calls == 3)
+        // The event returned by the interrupted wait is neither handled nor drawn.
+        require(fake.state.presents == presents + 1)
+        require(fake.state.polls == polls + 1)
+        require((model.view == "list") && (model.selected == 0))
+        InteractiveScreen.close(presentation)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+        require(!InteractiveScreen.failed(presentation))
+        require(InteractiveScreen.diagnostics(presentation).size() == 0)
+    }),
+    Test("a cancelled invocation Task restores the Screen once and stays cancelled", () => {
+        fake: fakeScreen(6, 40)
+        presentation: InteractiveScreen.over(fake)
+        // The invocation shape: live presentation, a running Case suspended on
+        // its completion, and ordinary cleanup in the enclosing scope.
+        invocation: (() => {
+            (() => {
+                InteractiveScreen.start(presentation, InteractiveProgress.create(1), fakeTiming(0))
+                while(true) {
+                    (() => null).future().value()
+                }
+                null
+            }).ensure(() => InteractiveScreen.close(presentation))
+        }).future()
+        yieldUntil(() => presentation.timer !== null)
+        invocation.cancel()
+        // Genuine cancellation propagates; it is never a presentation failure.
+        first: Assertions.signals(Cancelled, () => invocation.value())
+        second: Assertions.signals(Cancelled, () => invocation.value())
+        require(first.parent() === Cancelled)
+        require(second.parent() === Cancelled)
+        require(first !== second)
+        yieldUntil(() => presentation.childFinished)
+        settle()
+        require(presentation.closeOnExit && presentation.stopping)
+        require(fake.state.closes == 1)
+        require(presentation.screen === null)
+        // No positive input wait ever happened during live presentation.
+        for(timeout in fake.state.timeouts) { require(timeout == 0) }
+        require(!InteractiveScreen.failed(presentation))
+        require(InteractiveScreen.diagnostics(presentation).size() == 0)
+        InteractiveScreen.close(presentation)
+        require(fake.state.closes == 1)
+    })
+]

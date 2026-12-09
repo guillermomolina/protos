@@ -17,7 +17,8 @@
 //! Importing this module loads no native library, acquires no terminal and
 //! grants no authority. openControlling() requires the RootActor and the
 //! host-authorized ncursesw and libc libraries. Drawing changes only a pending
-//! logical image; present() publishes it. nextEvent() polls synchronously.
+//! logical image; present(forceRedraw: false) publishes it, and
+//! present(forceRedraw: true) republishes the complete pending image. nextEvent() polls synchronously.
 //! close() restores the terminal once and answers a fresh Future per call.
 Resources: import("./internal/Resources.protos")
 UnicodeSource: import("./internal/Unicode.protos")

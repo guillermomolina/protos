@@ -40,7 +40,7 @@ screen.textWidth(text)
 screen.clear()
 screen.put(row, column, text, foreground: "default",
     background: "default", reverse: false)
-screen.present()
+screen.present(forceRedraw: false)
 screen.nextEvent(timeoutMs)
 screen.close()
 ```
@@ -185,6 +185,28 @@ presentation may already have emitted a prefix of its output and promises no
 rollback. After a presentation failure, `clear`, `put`, `textWidth` and `present` signal
 `ScreenError` with kind `"render"`; `size`, `nextEvent` and `close` remain
 available.
+
+`present` accepts one optional argument `forceRedraw`, positionally or by name,
+whose default is `false`. Open and drawable state is checked first, exactly as
+for `put`: after close cutover `present` signals `IOLifecycleError`, and after
+a failed presentation it signals `ScreenError` with kind `"render"`, whatever
+the argument. Then `forceRedraw` must be exactly `true` or `false`; any other
+value signals ordinary `Error` (immediate parent `Error`) before any physical
+output or backend operation.
+
+Omitted or `false`, presentation behaves exactly as described above. `true`
+additionally requests complete physical publication of the pending logical
+image: every cell of the terminal is republished from that image even when the
+implementation believes the physical terminal already shows it, so output
+written to the terminal by another writer before this presentation is
+repaired. A forced presentation does not change the pending cells, their
+styles, the logical geometry, pending or queued input, resize state or Screen
+ownership, and answers the receiver. Failure, the irreversible failed-render
+state and cleanup are exactly those of an ordinary presentation; there is no
+retry. A forced presentation is not atomic with respect to concurrent external
+writes to the terminal: output written while or after it is published is not
+prevented and is repaired only by a later complete presentation. The backend
+mechanism used to request complete publication is not part of this contract.
 
 ### 4.4 Text width
 

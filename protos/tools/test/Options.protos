@@ -217,6 +217,21 @@ showOutputOption: CommandLine.option(
     help: null
 )
 
+// Explicit interactive presentation selector. Its only admissible position is
+// the first argument after the test subcommand name (index 1 of the Tool
+// arguments); projectArguments enforces that placement.
+tuiOption: CommandLine.option(
+    key: "tui",
+    long: "tui",
+    short: null,
+    minValues: 0,
+    maxValues: 0,
+    minOccurrences: 0,
+    maxOccurrences: 1,
+    valueName: null,
+    help: null
+)
+
 commandSpec: CommandLine.command({
     name: "test"
     help: null
@@ -235,7 +250,8 @@ commandSpec: CommandLine.command({
         allowNetworkOption,
         allowResolverOption,
         fixturesOption,
-        showOutputOption
+        showOutputOption,
+        tuiOption
     ]
     positionals: []
     subcommands: []
@@ -254,7 +270,8 @@ attachedShardPrefixes: Array(
     Encoding.UTF8.encode("--allow-timing="),
     Encoding.UTF8.encode("--allow-network="),
     Encoding.UTF8.encode("--allow-resolver="),
-    Encoding.UTF8.encode("--show-output=")
+    Encoding.UTF8.encode("--show-output="),
+    Encoding.UTF8.encode("--tui=")
 )
 for(prefix in attachedShardPrefixes) {
     prefix.freeze()
@@ -274,9 +291,15 @@ attachedShardPrefixes.freeze()
 // ignored exactly as before, except unsupported attached shard options fail.
 // The selected value-less --list-cases, --allow-timing, --allow-network,
 // --allow-resolver and --show-output flags are projected alone.
+//
+// The value-less --tui selector is projected only from index 1, immediately
+// after the exact test subcommand token at index 0, when that token is not a
+// literal operand. Every other unconsumed --tui fails, so a misplaced or duplicate
+// selector is never ignored.
 projectArguments: (arguments) => {
     builder: ArrayAccumulator.create()
     expectingSelectedValue: false
+    position: 0
 
     for(argument in arguments) {
         wasExpectingSelectedValue: expectingSelectedValue
@@ -339,7 +362,14 @@ projectArguments: (arguments) => {
             if(argument === "--show-output") {
                 ArrayAccumulator.append(builder, argument)
             }
+
+            if(argument === "--tui") {
+                if(position != 1) { optionError() }
+                if(arguments[0] != "test") { optionError() }
+                ArrayAccumulator.append(builder, argument)
+            }
         })
+        position = position + 1
     }
 
     ArrayAccumulator.finish(builder)
@@ -371,6 +401,7 @@ parse: (arguments) => {
     showOutputValue: false
     allowNetworkValue: false
     allowResolverValue: false
+    tuiValue: false
 
     for(occurrence in parsed.command.options) {
         if(occurrence.key == "shardCount") {
@@ -432,7 +463,15 @@ parse: (arguments) => {
         if(occurrence.key == "allowResolver") {
             allowResolverValue = true
         }
+
+        if(occurrence.key == "tui") {
+            tuiValue = true
+        }
     }
+
+    // Interactive presentation executes the selected Cases; it never
+    // combines with the non-executing Case listing.
+    if(tuiValue && listCasesValue) { optionError() }
 
     // TOOL017: project selection is explicit and exact. An empty locator is
     // malformed; project-only grants and the group selector never authorize
@@ -488,7 +527,8 @@ parse: (arguments) => {
         fixturesPathValue,
         showOutputValue,
         allowNetworkValue,
-        allowResolverValue
+        allowResolverValue,
+        tuiValue
     ]
 }
 
@@ -569,4 +609,10 @@ allowNetwork: (arguments) => {
 // independent of the Network grant.
 allowResolver: (arguments) => {
     parse(arguments)[14]
+}
+
+// Explicit interactive Screen presentation of the run; independent of every
+// Case grant, including --allow-timing.
+tui: (arguments) => {
+    parse(arguments)[15]
 }

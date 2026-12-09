@@ -1,0 +1,277 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Shared scripted doubles of the I202 presentation fixtures. The Java adapter
+// prepends this source to each fixture; it contains no production algorithm.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+ScreenModule: import("std:terminal/screen")
+InteractiveScreen: import("./InteractiveScreen.protos")
+InteractiveProgress: import("./InteractiveProgress.protos")
+LogicalCaseResult: import("./LogicalCaseResult.protos")
+CapturedOutput: import("./CapturedOutput.protos")
+Progress: import("./Progress.protos")
+Arrays: import("std:collections/array")
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+screenError: (operation, kind) => {
+    ScreenModule.ScreenError {
+        operation: operation
+        kind: kind
+    }
+}
+
+// Scripted Screen double; every coordinate must be valid and every row fits.
+fakeScreen: (rows, columns) => {
+    state: {
+        rows: rows
+        columns: columns
+        events: Array()
+        eventIndex: 0
+        polls: 0
+        timeouts: Array()
+        presents: 0
+        unforced: 0
+        closes: 0
+        rowsWritten: Array()
+        // Exact pending writes: row, column, text, foreground, background, reverse.
+        puts: Array()
+        // Called on every Screen operation; tests use it to observe custody.
+        observer: null
+        presentFailure: null
+        eventFailure: null
+        closeFailure: null
+    }
+    screen: null
+    screen = {
+        state: state
+        size: () => { { rows: state.rows; columns: state.columns }.freeze() }
+        clear: () => {
+            state.rowsWritten = Array()
+            state.puts = Array()
+            screen
+        }
+        put: (row, column, text, foreground: "default", background: "default", reverse: false) => {
+            require((row >= 0) && (row < state.rows) && (column >= 0) && (column < state.columns))
+            written: Encoding.UTF8.encode(text)
+            require(column + written.size() <= state.columns)
+            colors: Array("default", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white")
+            require(Arrays.contains(colors, foreground))
+            require(Arrays.contains(colors, background))
+            require((reverse === true) || (reverse === false))
+            for(octet in written) {
+                require((octet >= 32) && (octet <= 126))
+            }
+            while(state.rowsWritten.size() <= row) {
+                state.rowsWritten = Array(...state.rowsWritten, "")
+            }
+            // Compose the actual pending row, preserving gaps and untouched suffixes.
+            previous: Encoding.UTF8.encode(state.rowsWritten[row])
+            extent: column + written.size()
+            if(previous.size() > extent) { extent = previous.size() }
+            composed: Encoding.UTF8.encode("")
+            index: 0
+            while(index < extent) {
+                octet: 32
+                if(index < previous.size()) { octet = previous[index] }
+                if((index >= column) && (index < column + written.size())) {
+                    octet = written[index - column]
+                }
+                composed.add(octet)
+                index = index + 1
+            }
+            state.rowsWritten[row] = Encoding.UTF8.decode(composed)
+            state.puts = Array(...state.puts, Array(row, column, text, foreground, background, reverse))
+            screen
+        }
+        present: (forceRedraw: false) => {
+            if(state.observer !== null) { state.observer("present") }
+            if(!forceRedraw) { state.unforced = state.unforced + 1 }
+            if(state.presentFailure !== null) { state.presentFailure.signal() }
+            state.presents = state.presents + 1
+            screen
+        }
+        nextEvent: (timeoutMs) => {
+            if(state.eventFailure !== null) { state.eventFailure.signal() }
+            state.polls = state.polls + 1
+            state.timeouts = Array(...state.timeouts, timeoutMs)
+            if(state.eventIndex >= state.events.size()) {
+                if(timeoutMs > 0) { Error().signal() }
+            }
+            event: null
+            if(state.eventIndex < state.events.size()) {
+                event = state.events[state.eventIndex]
+                state.eventIndex = state.eventIndex + 1
+                if((event !== null) && (event.kind == "resize")) {
+                    state.rows = event.rows
+                    state.columns = event.columns
+                }
+            }
+            event
+        }
+        close: () => {
+            if(state.observer !== null) { state.observer("close") }
+            state.closes = state.closes + 1
+            failure: state.closeFailure
+            (() => {
+                if(failure !== null) { failure.signal() }
+                screen
+            }).future()
+        }
+    }
+    screen
+}
+
+// Scripted Timing double: the first `immediate` timers resolve at once; later
+// timers stay pending until cancelled. `timers` returns custom Futures.
+fakeTiming: (immediate) => {
+    state: {
+        now: 0
+        samples: Array()
+        deadlines: Array()
+        pending: null
+        timers: null
+        sampleFailure: null
+    }
+    {
+        state: state
+        monotonicNanoseconds: () => {
+            if(state.sampleFailure !== null) { state.sampleFailure.signal() }
+            state.now = state.now + 1000
+            state.samples = Array(...state.samples, state.now)
+            state.now
+        }
+        atNanoseconds: (deadline) => {
+            state.deadlines = Array(...state.deadlines, deadline)
+            timer: null
+            if(state.timers !== null) { timer = state.timers() }
+            if((timer === null) && (state.deadlines.size() <= immediate)) {
+                timer = (() => null).future()
+            }
+            if(timer === null) {
+                // Pending until cancelled: it only ever suspends cooperatively,
+                // so cancellation is observed at its next suspension point. The
+                // tool harness runs outside an Actor incarnation, so no Actor
+                // termination Future is available to wait on.
+                timer = (() => {
+                    while(true) {
+                        (() => null).future().value()
+                    }
+                    null
+                }).future()
+                state.pending = timer
+            }
+            timer
+        }
+    }
+}
+
+yieldUntil: (condition) => {
+    rounds: 0
+    while(!condition() && (rounds < 1000)) {
+        (() => null).future().value()
+        rounds = rounds + 1
+    }
+    require(condition())
+}
+
+// Lets every ready Task of this Actor run for a bounded number of turns.
+settle: () => {
+    rounds: 0
+    while(rounds < 20) {
+        (() => null).future().value()
+        rounds = rounds + 1
+    }
+    null
+}
+
+// Private interruption observations for inspection: never interrupted, or
+// interrupted from the `from`-th observation on; `calls` counts observations.
+notInterrupted: () => false
+
+interruptionFrom: (from) => {
+    state: { calls: 0 }
+    {
+        state: state
+        observe: () => {
+            state.calls = state.calls + 1
+            state.calls >= from
+        }
+    }
+}
+
+key: (name) => { { kind: "key"; key: name }.freeze() }
+text: (value) => { { kind: "text"; text: value }.freeze() }
+
+identity: (selector, sourcePath, corpus: "fixture") => {
+    { selector: selector; sourcePath: sourcePath; corpus: corpus }.freeze()
+}
+
+failureIdentities: () => {
+    Array(identity("first failure", "tests/FirstTest.protos"),
+        identity("passing Case", "tests/PassingTest.protos"),
+        identity("infra failure", "tests/InfraTest.protos"))
+}
+
+inspection: (results, identities, rows: 8, columns: 120) => {
+    model: InteractiveProgress.create(results.size())
+    ordinal: 0
+    refs: Arrays.map(identities, (entry) => {
+        ordinal = ordinal + 1
+        "v1.0000000000000000000000000000000" + Progress.countText(ordinal)
+    })
+    InteractiveProgress.prepareFailures(model, results, refs, identities)
+    presentation: InteractiveScreen.over(fakeScreen(rows, columns))
+    presentation.model = model
+    presentation
+}
+
+requireRendition: (fake, text, foreground, reverse: false) => {
+    writes: Arrays.filter(fake.state.puts, (put) => put[2] == text)
+    require(writes.size() == 1)
+    require(writes[0][3] == foreground)
+    require(writes[0][4] == "default")
+    require(writes[0][5] == reverse)
+}
+
+requireDisjointWrites: (fake) => {
+    for(left in fake.state.puts) {
+        for(right in fake.state.puts) {
+            if((left !== right) && (left[0] == right[0])) {
+                require((left[1] + Encoding.UTF8.encode(left[2]).size() <= right[1]) ||
+                    (right[1] + Encoding.UTF8.encode(right[2]).size() <= left[1]))
+            }
+        }
+    }
+}
+
+failingResults: () => {
+    Array(
+        LogicalCaseResult.project({
+            phase: "case-execution"
+            observation: {
+                state: "failed"
+                stdout: Encoding.UTF8.encode("a")
+                stderr: Encoding.UTF8.encode("b")
+            }
+        }),
+        LogicalCaseResult.project({ phase: "case-execution"; observation: { state: "completed" } }),
+        LogicalCaseResult.project({ phase: "rematerialization-error"; observation: { state: "failed" } })
+    )
+}

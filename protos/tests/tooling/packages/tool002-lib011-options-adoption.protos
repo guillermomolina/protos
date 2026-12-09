@@ -250,4 +250,74 @@ for(literal in Array("--shard-count", "--shard-run", "--shard-count=4", "--shard
     Assertions.require(fileValue[6] === null)
 }
 
+// Interactive presentation selector: exact, first after the test subcommand,
+// valued at index 15 without moving any earlier field.
+Assertions.require(empty.size() == 16)
+Assertions.require(empty[15] == false)
+Assertions.require(Options.tui(Array("test")) == false)
+for(tail in Array(Array(), Array("--jobs", "4"), Array("--project", ".", "--group", "default"),
+    Array("--project", ".", "--allow-timing", "--show-output"),
+    Array("--file", "a.protos", "--shard-count", "2", "--shard-run", "1"))) {
+    selected: Options.parse(Array("test", "--tui", ...tail))
+    plain: Options.parse(Array("test", ...tail))
+    Assertions.require(selected[15] == true)
+    Assertions.require(plain[15] == false)
+    index: 0
+    while(index < 15) {
+        if((index != 2) && (index != 3) && (index != 5)) {
+            Assertions.require(selected[index] == plain[index])
+        }
+        index = index + 1
+    }
+}
+// Case Timing stays an independent grant.
+Assertions.require(Options.allowTiming(Array("test", "--tui", "--project", ".")) == false)
+Assertions.require(Options.allowTiming(Array("test", "--tui", "--project", ".", "--allow-timing")))
+
+// Every selected operand is literal, even when it spells the selector or --list-cases.
+for(literal in Array("--tui", "--tui=1", "--list-cases")) {
+    Assertions.require(Options.parse(Array("test", "--tui", "--case", literal))[5][0] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--resource-catalog", literal))[1] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--file", literal))[2][0] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--directory", literal))[3][0] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--project", literal))[8] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--project", ".", "--group", literal))[9] == literal)
+    Assertions.require(Options.parse(Array("test", "--tui", "--project", ".", "--fixtures", literal))[11] == literal)
+    Assertions.require(Options.parse(Array("test", "--resource-catalog", literal))[15] == false)
+    for(option in Array("--jobs", "--shard-count", "--shard-run")) {
+        // Numeric operands are literal too; their rejection is numeric, never a selector error.
+        Assertions.signals(Error, () => { Options.parse(Array("test", "--tui", option, literal)) })
+    }
+    listed: Options.parse(Array("test", "--case", literal, "--list-cases"))
+    Assertions.require(listed[15] == false)
+}
+
+// Misplaced, duplicate, attached-value and listing combinations fail.
+for(invalid in Array(
+    Array("test", "--jobs", "2", "--tui"),
+    Array("test", "--tui", "--tui"),
+    Array("test", "--tui", "--jobs", "2", "--tui"),
+    Array("test", "--project", ".", "--tui"),
+    Array("test", "--tui=1"),
+    Array("test", "--tui="),
+    Array("test", "--jobs", "2", "--tui=yes"),
+    Array("test", "--tui", "--list-cases"),
+    Array("test", "--tui", "--file", "a.protos", "--list-cases"),
+    Array("--tui"),
+    Array("--tui", "--jobs", "2"),
+    // Index 1 admits the selector only after the exact test subcommand token.
+    Array("other", "--tui"),
+    Array("--foreign", "--tui"),
+    Array("tests", "--tui"),
+    Array("--", "--tui"),
+    Array("", "--tui"),
+    Array("test", "--tui", "--resource-catalog"),
+    Array("test", "--tui", "--project", ".", "--tui"),
+    Array("test", "--tui", "--case", "v1.ab", "--tui=no"),
+    Array("test", "--tui", "--allow-timing"),
+    Array("test", "--tui", "--group", "g")
+)) {
+    Assertions.signals(Error, () => { Options.parse(invalid) })
+}
+
 true

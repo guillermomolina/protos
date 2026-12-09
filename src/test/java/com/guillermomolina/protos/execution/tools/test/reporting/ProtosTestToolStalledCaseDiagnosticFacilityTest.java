@@ -25,7 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
+import com.guillermomolina.protos.runtime.ProtosClosureValue;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -153,6 +159,150 @@ final class ProtosTestToolStalledCaseDiagnosticFacilityTest {
         facility.close();
 
         assertTrue(facility.reporterForTest().isClosed());
+    }
+
+    /** Logical watchdog threshold of the deterministic tests below. */
+    private static final long LOGICAL_THRESHOLD = TimeUnit.MILLISECONDS.toNanos(50L);
+
+    /**
+     * The guest RootActor observes a start and then never yields: it spins synchronously until
+     * the host has delivered the diagnostic or a bounded budget expires. The logical clock
+     * reaches the threshold only at the synchronization point, the first spin, and the budget
+     * starts there too, so setup and compilation never consume it. Only the independent host
+     * watchdog can report: no guest rendering or presentation progress is involved.
+     */
+    @Test
+    void watchdogReportsWhileTheGuestRootActorCannotAdvance() throws Exception {
+        ProtosActivation activation = newActivation();
+        LinkedBlockingQueue<String> snapshots = new LinkedBlockingQueue<>();
+        AtomicLong clock = new AtomicLong();
+        AtomicLong budget = new AtomicLong(Long.MIN_VALUE);
+
+        try (ProtosTestToolStalledCaseDiagnosticFacility facility =
+                ProtosTestToolStalledCaseDiagnosticFacility.install(
+                        activation, SLOT, snapshots::add, LOGICAL_THRESHOLD, clock::get)) {
+            activation.context().createLocalSlot(
+                    "blocked",
+                    ProtosClosureValue.nativeClosure(
+                            (caller, supplied) -> {
+                                if (budget.compareAndSet(
+                                        Long.MIN_VALUE,
+                                        System.nanoTime() + TimeUnit.SECONDS.toNanos(20L))) {
+                                    clock.set(LOGICAL_THRESHOLD);
+                                }
+                                return snapshots.isEmpty() && System.nanoTime() < budget.get();
+                            }));
+            ProtosTestExecutionSupport.evaluate(
+                    SLOT + "(\"started\", 0, \"corpus:a.protos::blocked\")\n"
+                            + "spins: 0\n"
+                            + "while(blocked()) { spins = spins + 1 }\n"
+                            + "spins",
+                    activation);
+            String snapshot = snapshots.poll(1L, TimeUnit.SECONDS);
+            assertNotNull(snapshot, "no report while the guest RootActor was blocked");
+            assertTrue(snapshot.contains("[stalled] - corpus:a.protos::blocked\n"), snapshot);
+            assertEquals(1, facility.reporterForTest().inFlightCountForTest());
+        }
+    }
+
+    /**
+     * A presentation failure is ordinary guest Error handling inside the Tool; it never reaches
+     * the host watchdog, which keeps reporting the running invocation to redirected stderr. Each
+     * inactivity episode reports once; a terminal completion re-arms it.
+     */
+    @Test
+    void presentationFailureNeitherDisablesNorRedirectsTheWatchdog() throws Exception {
+        ProtosActivation activation = newActivation();
+        ByteArrayOutputStream redirected = new ByteArrayOutputStream();
+        PrintStream stderr = new PrintStream(redirected, true, StandardCharsets.UTF_8);
+        LinkedBlockingQueue<String> delivered = new LinkedBlockingQueue<>();
+        AtomicLong clock = new AtomicLong();
+
+        try (ProtosTestToolStalledCaseDiagnosticFacility facility =
+                ProtosTestToolStalledCaseDiagnosticFacility.install(
+                        activation,
+                        SLOT,
+                        snapshot -> {
+                            stderr.print(snapshot);
+                            stderr.flush();
+                            delivered.add(snapshot);
+                        },
+                        LOGICAL_THRESHOLD,
+                        clock::get)) {
+            ProtosTestExecutionSupport.evaluate(
+                    SLOT + "(\"started\", 0, \"corpus:a.protos::first\")\n"
+                            + "PresentationFailure: Error {}\n"
+                            + "Error.handle(() => {\n"
+                            + "    failure: PresentationFailure {}\n"
+                            + "    failure.signal()\n"
+                            + "}, (error) => null)\n"
+                            + "null",
+                    activation);
+            clock.set(LOGICAL_THRESHOLD);
+            assertNotNull(delivered.poll(30L, TimeUnit.SECONDS), "watchdog disabled");
+            String text = redirected.toString(StandardCharsets.UTF_8);
+            assertTrue(text.startsWith("[stalled] no Case completed for "), text);
+            assertTrue(text.contains("[stalled] - corpus:a.protos::first\n"), text);
+
+            // A start inside the episode neither resets nor repeats it.
+            observe(activation, "\"started\", 1, \"corpus:a.protos::second\"");
+            clock.addAndGet(LOGICAL_THRESHOLD * 4L);
+            // A terminal completion re-arms; the next full interval reports again, once.
+            observe(activation, "\"terminal\", 0, null");
+            assertTrue(delivered.isEmpty(), "one report per inactivity episode");
+            clock.addAndGet(LOGICAL_THRESHOLD);
+            String rearmed = delivered.poll(30L, TimeUnit.SECONDS);
+            assertNotNull(rearmed, "a terminal completion must re-arm the diagnostic");
+            assertTrue(rearmed.contains("[stalled] - corpus:a.protos::second\n"), rearmed);
+            assertTrue(!rearmed.contains("corpus:a.protos::first"), rearmed);
+        }
+    }
+
+    /** More in-flight Cases than displayed: bounded identities and the omitted count. */
+    @Test
+    void reportsAreBoundedWithTheOmittedCount() throws Exception {
+        ProtosActivation activation = newActivation();
+        LinkedBlockingQueue<String> snapshots = new LinkedBlockingQueue<>();
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger references = new AtomicInteger();
+
+        try (ProtosTestToolStalledCaseDiagnosticFacility facility =
+                ProtosTestToolStalledCaseDiagnosticFacility.install(
+                        activation, SLOT, snapshots::add, LOGICAL_THRESHOLD, clock::get)) {
+            // The logical coordinate stays below the threshold until all eleven are admitted.
+            for (int token = 0; token < 11; token++) {
+                observe(activation, "\"started\", " + token + ", \"corpus:c" + token + "\"");
+            }
+            assertEquals(11, facility.reporterForTest().inFlightCountForTest());
+            assertTrue(snapshots.isEmpty());
+            clock.set(LOGICAL_THRESHOLD);
+            String snapshot = snapshots.poll(30L, TimeUnit.SECONDS);
+            assertNotNull(snapshot);
+            for (String line : snapshot.split("\n")) {
+                if (line.startsWith("[stalled] - ")) {
+                    references.incrementAndGet();
+                }
+            }
+            assertEquals(ProtosTestToolStalledCaseReporter.MAX_DISPLAYED_REFERENCES, references.get());
+            assertTrue(snapshot.contains("; 11 Cases in flight\n"), snapshot);
+            assertTrue(snapshot.contains("[stalled] +3 more\n"), snapshot);
+        }
+    }
+
+    /** The production installation keeps the 30-second threshold. */
+    @Test
+    void productionInstallationKeepsTheThirtySecondThreshold() throws Exception {
+        assertEquals(30_000_000_000L, ProtosTestToolStalledCaseReporter.STALL_THRESHOLD_NANOS);
+        ProtosActivation activation = newActivation();
+        ByteArrayOutputStream redirected = new ByteArrayOutputStream();
+
+        try (ProtosTestToolStalledCaseDiagnosticFacility facility =
+                ProtosTestToolStalledCaseDiagnosticFacility.install(
+                        activation, new PrintStream(redirected, true, StandardCharsets.UTF_8))) {
+            observe(activation, "\"started\", 0, \"corpus:a.protos::first\"");
+            assertEquals(1, facility.reporterForTest().inFlightCountForTest());
+            assertEquals("", redirected.toString(StandardCharsets.UTF_8));
+        }
     }
 
     private static void observe(ProtosActivation activation, String arguments) {
