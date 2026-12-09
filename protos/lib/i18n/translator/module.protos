@@ -1,0 +1,99 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Explicit ordered message translation over immutable Catalog snapshots.
+//! A Translator searches its catalogs in their supplied order and selects the
+//! first catalog containing the exact message identifier; a selected message
+//! of the wrong kind or with a missing argument signals an Error without
+//! searching further. Plural categories are always chosen with the selected
+//! catalog's own locale. There is no ambient locale, no implicit count
+//! argument and no automatic locale selection.
+
+Catalogs: import("../internal/Catalogs.protos")
+Templates: import("../internal/Templates.protos")
+Limits: import("../internal/Limits.protos")
+
+/// Answers a fresh frozen Translator for the Array `catalogs` of 1 through 64
+/// Catalog records or ordinary compatible records with exactly the own data
+/// slots `locale` and `messages`. Every record is validated and recaptured in
+/// Array index order and every occurrence is counted against the aggregate
+/// limits. The Translator answers:
+///
+/// - `translate(id, arguments: emptyArguments)`: the rendered singular
+///   message `id`.
+/// - `translatePlural(id, count, arguments: emptyArguments)`: the rendered
+///   variant of the plural message `id` whose cardinal category the selected
+///   catalog's locale assigns to the nonnegative Integer `count`.
+///
+/// `arguments` is a normal Map from parameter names to String values; every
+/// association is validated, and extra valid arguments are permitted.
+this.construct: (catalogs) => {
+    Array.recognizes(catalogs).ifFalse(() => { fail() })
+    Limits.within(catalogs.size(), 1, Limits.maxCatalogs)
+    snapshot: Array(...catalogs)
+    Limits.within(snapshot.size(), 1, Limits.maxCatalogs)
+
+    absent: () => { null }
+    aggregate: Limits.account()
+    // Exact id -> first containing catalog's locale and compiled message.
+    index: Map()
+    for(record in snapshot) {
+        admitted: Catalogs.admitRecord(record, aggregate)
+        admitted.descriptors.each((id, descriptor) => {
+            index.containsKey(id).ifFalse(() => {
+                entry: { locale: admitted.locale; descriptor: descriptor }
+                entry.freeze()
+                index[id] = entry
+            })
+        })
+    }
+    index.freeze()
+
+    emptyArguments: Map()
+    emptyArguments.freeze()
+
+    lookup: (id) => {
+        entry: index.atIfAbsent(id, absent)
+        if(entry === null) { fail() }
+        entry
+    }
+
+    translator: {
+        translate: (id, arguments: emptyArguments) => {
+            Catalogs.requireId(id)
+            captured: Templates.capture(arguments)
+            entry: lookup(id)
+            descriptor: entry.descriptor
+            if(descriptor.plural) { fail() }
+            Templates.render(descriptor.template, captured)
+        }
+
+        translatePlural: (id, count, arguments: emptyArguments) => {
+            Catalogs.requireId(id)
+            Integer.recognizes(count).ifFalse(() => { fail() })
+            if(count < 0) { fail() }
+            captured: Templates.capture(arguments)
+            entry: lookup(id)
+            descriptor: entry.descriptor
+            descriptor.plural.ifFalse(() => { fail() })
+            Rules: import("../internal/PluralRules.protos")
+            category: Rules.category(entry.locale, count)
+            template: descriptor.variants.atIfAbsent(category, absent)
+            if(template === null) { fail() }
+            Templates.render(template, captured)
+        }
+    }
+    translator.freeze()
+}

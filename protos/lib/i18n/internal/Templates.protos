@@ -1,0 +1,307 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The single private template parser and renderer.
+//!
+//! Grammar: ordinary scalars are copied unchanged, `{{` and `}}` denote one
+//! literal brace each, and `{name}` is a named placeholder whose name begins
+//! with an ASCII letter or underscore, continues with ASCII letters, digits or
+//! underscores, and has 1 through 64 scalars. Every other brace use is
+//! rejected. A compiled template is a frozen private record holding ordinary
+//! immutable fragments: a literal String or a frozen placeholder record.
+//! Substituted values are opaque literal data and are never rescanned.
+
+Arrays: import("std:collections/array")
+Limits: import("./Limits.protos")
+
+absent: () => { null }
+
+// An empty matcher Map recognizes exactly normal standard Maps without
+// invoking any behavior of the candidate.
+mapMatcher: %{}
+
+// Single-scalar ASCII String -> "start" (letter or underscore) or "digit".
+prepareNameScalars: () => {
+    letters: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    digits: "0123456789"
+    kinds: Map()
+    for(scalar in letters) { kinds[scalar] = "start" }
+    kinds["_"] = "start"
+    for(scalar in digits) { kinds[scalar] = "digit" }
+    kinds.freeze()
+}
+nameScalars: prepareNameScalars()
+
+// Signals unless `name` is a valid placeholder or argument name.
+requireName: (name) => {
+    String.recognizes(name).ifFalse(() => { fail() })
+    Limits.within(name.size(), 1, Limits.maxName)
+    first: true
+    for(scalar in name) {
+        kind: nameScalars.atIfAbsent(scalar, absent)
+        if(kind === null) { fail() }
+        if(first && (kind != "start")) { fail() }
+        first = false
+    }
+    name
+}
+
+// Bounded String accumulation. Fragments are composed with the ordinary
+// aggregate `String.concat`, at most one bounded group per composition, so no
+// whole-prefix concatenation is repeated.
+capacity: 64
+
+prepareBlank: () => {
+    result: Array("")
+    while(result.size() < capacity) { result = Array(...result, ...result) }
+    result.freeze()
+}
+blank: prepareBlank()
+
+textLevel: () => { { parts: Array(...blank); fill: 0; upper: null } }
+
+textCreate: () => { { count: 0; first: null; lowest: null } }
+
+textPlace: (lowest, text) => {
+    current: lowest
+    value: text
+    while(value !== null) {
+        fill: current.fill
+        current.parts[fill] = value
+        fill = fill + 1
+        value = null
+        if(fill == capacity) {
+            value = "".concat(...current.parts)
+            current.parts = Array(...blank)
+            fill = 0
+            if(current.upper === null) { current.upper = textLevel() }
+        }
+        current.fill = fill
+        if(value !== null) { current = current.upper }
+    }
+}
+
+textAdd: (output, text) => {
+    if(text.size() == 0) { ^output }
+    count: output.count
+    if(count == 0) {
+        output.first = text
+    } else {
+        if(count == 1) {
+            lowest: textLevel()
+            lowest.parts[0] = output.first
+            lowest.fill = 1
+            output.lowest = lowest
+            output.first = null
+        }
+        textPlace(output.lowest, text)
+    }
+    output.count = count + 1
+    output
+}
+
+textFinish: (output) => {
+    count: output.count
+    if(count == 0) { ^"" }
+    if(count == 1) { ^output.first }
+    pieces: Array()
+    current: output.lowest
+    while(current !== null) {
+        pieces = Array("".concat(...current.parts), ...pieces)
+        current = current.upper
+    }
+    if(pieces.size() == 1) { ^pieces[0] }
+    "".concat(...pieces)
+}
+
+// Bounded ordered fragment accumulation in chunks of `capacity` values.
+listCreate: () => { { chunks: Array(); current: Array(...blank); fill: 0 } }
+
+listAdd: (list, value) => {
+    list.current[list.fill] = value
+    list.fill = list.fill + 1
+    if(list.fill == capacity) {
+        list.chunks = Array(...list.chunks, list.current)
+        list.current = Array(...blank)
+        list.fill = 0
+    }
+}
+
+listFinish: (list) => {
+    all: Array(...list.chunks, Arrays.take(list.current, list.fill))
+    result: Arrays.flatMap(all, (chunk) => chunk)
+    result.freeze()
+}
+
+// Compiles `template` into a fresh frozen private record:
+// `fragments` is a frozen Array of literal Strings and frozen placeholder
+// records `{ name }`; `text` is the complete literal result when the
+// template has no placeholder, and null otherwise. A template without
+// braces answers its original String as `text`.
+compile: (template) => {
+    String.recognizes(template).ifFalse(() => { fail() })
+    Limits.within(template.size(), 0, Limits.maxTemplate)
+
+    // A template without braces is one literal fragment: its original String.
+    braced: false
+    for(scalar in template) {
+        if((scalar == "{") || (scalar == "}")) { braced = true }
+    }
+    if(braced == false) {
+        single: Array(template)
+        single.freeze()
+        literalOnly: {
+            fragments: single
+            text: template
+        }
+        ^literalOnly.freeze()
+    }
+
+    fragments: listCreate()
+    literal: textCreate()
+    nameText: textCreate()
+    nameSize: 0
+    placeholders: 0
+    // "text", "open" after `{`, "name" inside a placeholder, "close" after `}`
+    state: "text"
+
+    flush: () => {
+        if(literal.count > 0) {
+            listAdd(fragments, textFinish(literal))
+            literal = textCreate()
+        }
+    }
+
+    for(scalar in template) {
+        if(state == "text") {
+            if(scalar == "{") {
+                state = "open"
+            } else {
+                if(scalar == "}") {
+                    state = "close"
+                } else {
+                    textAdd(literal, scalar)
+                }
+            }
+        } else {
+            if(state == "open") {
+                if(scalar == "{") {
+                    textAdd(literal, "{")
+                    state = "text"
+                } else {
+                    (nameScalars.atIfAbsent(scalar, absent) == "start").ifFalse(() => { fail() })
+                    nameText = textCreate()
+                    textAdd(nameText, scalar)
+                    nameSize = 1
+                    state = "name"
+                }
+            } else {
+                if(state == "name") {
+                    if(scalar == "}") {
+                        flush()
+                        placeholder: { name: textFinish(nameText) }
+                        placeholder.freeze()
+                        listAdd(fragments, placeholder)
+                        placeholders = placeholders + 1
+                        state = "text"
+                    } else {
+                        (nameScalars.atIfAbsent(scalar, absent) === null).ifTrue(() => { fail() })
+                        nameSize = nameSize + 1
+                        if(nameSize > Limits.maxName) { fail() }
+                        textAdd(nameText, scalar)
+                    }
+                } else {
+                    // A single closing brace must be doubled.
+                    if(scalar != "}") { fail() }
+                    textAdd(literal, "}")
+                    state = "text"
+                }
+            }
+        }
+    }
+    if(state != "text") { fail() }
+
+    text: null
+    if(placeholders == 0) { text = textFinish(literal) }
+    flush()
+    compiled: {
+        fragments: listFinish(fragments)
+        text: text
+    }
+    compiled.freeze()
+}
+
+// The shared frozen empty argument snapshot.
+noArguments: Map()
+noArguments.freeze()
+
+// Validates every association of the normal Map `arguments` in its standard
+// insertion order, including unused ones, and answers a fresh frozen
+// snapshot. Names are valid parameter names and values are semantic Strings.
+capture: (arguments) => {
+    (mapMatcher.match(arguments) === true).ifFalse(() => { fail() })
+    Limits.within(arguments.size(), 0, Limits.maxArguments)
+    count: 0
+    scalars: 0
+    snapshot: Map()
+    arguments.each((name, value) => {
+        count = count + 1
+        if(count > Limits.maxArguments) { fail() }
+        requireName(name)
+        String.recognizes(value).ifFalse(() => { fail() })
+        scalars = scalars + name.size() + value.size()
+        if(scalars > Limits.maxArgumentScalars) { fail() }
+        snapshot[name] = value
+    })
+    if(count == 0) { ^noArguments }
+    snapshot.freeze()
+}
+
+// Renders `compiled` with the captured `arguments`. Missing arguments signal
+// in template order and the complete output is measured before anything is
+// materialized.
+render: (compiled, arguments) => {
+    fragments: compiled.fragments
+    total: 0
+    i: 0
+    while(i < fragments.size()) {
+        fragment: fragments[i]
+        size: 0
+        if(String.recognizes(fragment)) {
+            size = fragment.size()
+        } else {
+            value: arguments.atIfAbsent(fragment.name, absent)
+            if(value === null) { fail() }
+            size = value.size()
+        }
+        total = total + size
+        if(total > Limits.maxOutput) { fail() }
+        i = i + 1
+    }
+    if(compiled.text !== null) { ^compiled.text }
+
+    output: textCreate()
+    i = 0
+    while(i < fragments.size()) {
+        fragment: fragments[i]
+        if(String.recognizes(fragment)) {
+            textAdd(output, fragment)
+        } else {
+            textAdd(output, arguments[fragment.name])
+        }
+        i = i + 1
+    }
+    textFinish(output)
+}

@@ -1,0 +1,127 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Exact bounded language-tag profile and canonical normalization.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Locale: import("std:i18n/locale")
+Plural: import("std:i18n/plural")
+
+normalizes: (input, expected) => { Assertions.require(Locale.normalize(input) == expected) }
+rejects: (input) => { Assertions.signals(Error, () => { Locale.normalize(input) }) }
+
+// Builds `count` copies of `unit` by doubling and strict concat.
+repeat: (unit, count) => {
+    result: ""
+    piece: unit
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result.concat(piece) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { piece = piece.concat(piece) }
+    }
+    result
+}
+
+tests: [
+    Test("language, script, region and variant combinations", () => {
+        normalizes("en", "en")
+        normalizes("ast", "ast")
+        normalizes("zh-Hant", "zh-Hant")
+        normalizes("en-US", "en-US")
+        normalizes("es-419", "es-419")
+        normalizes("zh-Hant-TW", "zh-Hant-TW")
+        normalizes("sl-rozaj", "sl-rozaj")
+        normalizes("de-1996", "de-1996")
+        normalizes("ca-ES-valencia", "ca-ES-valencia")
+        normalizes("sr-Latn-RS-1994", "sr-Latn-RS-1994")
+        normalizes("en-Latn-US-fonipa-1606nict", "en-Latn-US-fonipa-1606nict")
+        normalizes("art-lojban", "art-lojban")
+    }),
+    Test("lowercase, uppercase and mixed-case canonicalization", () => {
+        normalizes("ES-es", "es-ES")
+        normalizes("zh-hant-tw", "zh-Hant-TW")
+        normalizes("ZH-HANT-TW", "zh-Hant-TW")
+        normalizes("ca-es-VALENCIA", "ca-ES-valencia")
+        normalizes("sR-lAtN-rS", "sr-Latn-RS")
+        normalizes("DE-1996", "de-1996")
+        normalizes("en-US-FONIPA", "en-US-fonipa")
+    }),
+    Test("numeric regions remain unchanged", () => {
+        normalizes("es-419", "es-419")
+        normalizes("en-001", "en-001")
+        normalizes("EN-150", "en-150")
+        rejects("en-41")
+        rejects("en-4A")
+        normalizes("en-4190", "en-4190")
+    }),
+    Test("multiple variants keep order and duplicates fold", () => {
+        normalizes("sl-ROZAJ-biske-1994", "sl-rozaj-biske-1994")
+        normalizes("en-1994-rozaj", "en-1994-rozaj")
+        rejects("sl-rozaj-ROZAJ")
+        rejects("de-1996-1996")
+        normalizes("en-abcd", "en-Abcd")
+        rejects("en-US-abcd")
+        rejects("en-US-abcdefghi")
+    }),
+    Test("invalid separators and ASCII grammar", () => {
+        for(input in Array("", "e", "en_US", "en--US", "-en", "en-", " en", "en ", "en US",
+            "e1", "english", "en-U$", "en.US", "en-US-", "123", "en-Latn-Latn", "en-US-US")) {
+            rejects(input)
+        }
+        true
+    }),
+    Test("non-ASCII scalars are rejected", () => {
+        for(input in Array("én", "en-ÜS", "en-\u{1F600}", "\u{FF45}\u{FF4E}", "en\u{2011}US", "e\u{301}n")) {
+            rejects(input)
+        }
+        true
+    }),
+    Test("extension, private-use, extlang and grandfathered forms are rejected", () => {
+        for(input in Array("en-US-u-nu-arab", "en-a-bbb", "x-private", "en-x-private",
+            "zh-yue-HK", "i-klingon", "en-GB-oed", "sgn-BE-FR", "en-US-x-twain")) {
+            rejects(input)
+        }
+        true
+    }),
+    Test("exact 128-scalar boundary", () => {
+        // Fourteen distinct eight-scalar variants add 126 scalars.
+        variants: Array()
+        for(lead in Array("1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e")) {
+            variants = Array(...variants, "-", lead.concat("abcdefg"))
+        }
+        accepted: "en".concat(...variants)
+        Assertions.require(accepted.size() == 128)
+        Assertions.require(Locale.normalize(accepted) == accepted)
+        oversized: "eng".concat(...variants)
+        Assertions.require(oversized.size() == 129)
+        rejects(oversized)
+        rejects(repeat("a", 129))
+    }),
+    Test("semantic String lookalikes and other values are rejected", () => {
+        for(input in Array(null, 1, 1.0, true, Array("en"), %{"en": "en"}, { size: () => 2 }, String)) {
+            rejects(input)
+        }
+        true
+    }),
+    Test("syntactically valid locales may lack plural data", () => {
+        Assertions.require(Locale.normalize("zz-ZZ") == "zz-ZZ")
+        Assertions.signals(Error, () => { Plural.category("zz-ZZ", 1) })
+        Assertions.signals(Error, () => { Plural.requiredCategories("qaa") })
+        true
+    })
+]
+tests.freeze()

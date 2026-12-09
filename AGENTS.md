@@ -204,6 +204,10 @@ Domain owners:
 - spec/semantics/HTML.md — std:html structured HTML generation, ordinary
   frozen node data, contextual escaping, compact serialization, conservative
   URI admission and deterministic resource limits (D267-C1-R1).
+- spec/semantics/INTERNATIONALIZATION.md — ordinary std:i18n/locale,
+  std:i18n/catalog, std:i18n/translator and std:i18n/plural Standard Library
+  language tags, immutable catalogs, ordered translation, strict templates,
+  CLDR 49 cardinal plurals and resource limits (D289-C1-R1).
 - spec/semantics/MATCHING.md — matching protocol, matcher outcomes,
   structural projection.
 - spec/semantics/OBSERVABLES.md — ordinary std:observable Standard Library

@@ -561,6 +561,17 @@ conformance corpus. They are included by `libraries` and `all`, excluded by
 `core`, and presented in separate per-source progress groups under
 `conformance/standard-library/source/<source-basename>`.
 
+The `library:i18n` scope selects the internationalization conformance sources
+under `library/i18n/`, including the generated
+`library/i18n/generated/cardinal-vectors.protos` suite. Like every ordinary
+library owner it is included by `libraries` and `all`, excluded by `core`, and
+presented in the single `conformance/standard-library/i18n` progress group:
+
+```sh
+make prepare-protos-tests
+make test-protos-suite PROTOS_REPOSITORY_TEST_SCOPE=library:i18n
+```
+
 Individual owners include hierarchical names such as `math/integer`,
 `math/linear-algebra`, `crypto/sha256`, `crypto/hmac_sha256`, `text/base64url`
 and `network/ip-addresses`. Explicit `math`, `crypto`, `network` and `auth`

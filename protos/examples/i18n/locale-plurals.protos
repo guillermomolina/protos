@@ -1,0 +1,50 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Independent cardinal plural selection with std:i18n/plural.
+//
+// The same counts select different grammatical categories in different
+// languages. Only exact category names are printed; formatting numbers for
+// display is the application's responsibility.
+
+Plural: import("std:i18n/plural")
+
+counts: Array(0, 1, 2, 3, 5, 11, 21, 1000000)
+locales: Array("es", "pt-BR", "pt-PT", "pt-AO", "ru", "ar", "ja")
+
+for(locale in locales) {
+    line: locale.concat(":")
+    for(count in counts) {
+        line = line.concat(" ", Plural.category(locale, count))
+    }
+    print(line)
+}
+// es: other one other other other other other many
+// pt-BR: one one other other other other other many
+// pt-PT: other one other other other other other many
+// pt-AO: other one other other other other other many
+// ru: many one few few many many one many
+// ar: zero one two few few many many other
+// ja: other other other other other other other other
+
+for(locale in Array("es", "ru", "ar", "ja")) {
+    line: locale.concat(" requires")
+    for(name in Plural.requiredCategories(locale)) { line = line.concat(" ", name) }
+    print(line)
+}
+// es requires one many other
+// ru requires one few many other
+// ar requires zero one two few many other
+// ja requires other

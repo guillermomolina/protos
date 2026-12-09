@@ -405,6 +405,26 @@ class ValidationImpactTest(unittest.TestCase):
         self.assertEqual("SELECTIVE", data["validation_impact"])
         self.assertEqual(["html", "http", "uri"], data["library_validation"])
 
+    def test_i18n_library_ownership_without_reverse_dependencies(self):
+        for path in ("protos/lib/i18n/locale/module.protos",
+                     "protos/lib/i18n/catalog/module.protos",
+                     "protos/lib/i18n/translator/module.protos",
+                     "protos/lib/i18n/plural/module.protos",
+                     "protos/lib/i18n/internal/Templates.protos",
+                     "protos/lib/i18n/internal/generated/CardinalData.protos",
+                     "protos/tests/conformance/library/i18n/plurals.protos",
+                     "protos/tests/conformance/library/i18n/generated/cardinal-vectors.protos"):
+            self.assertEqual("i18n", IMPACT.library_owner(path))
+            data = IMPACT.classify_paths([path], top_level_closure=True).to_dict()
+            self.assertEqual("SELECTIVE", data["validation_impact"])
+            self.assertEqual(["i18n"], data["library_validation"])
+            IMPACT.validate_requirements(data)
+        self.assertEqual(["i18n"], IMPACT.library_closure(["i18n"]))
+        self.assertNotIn("i18n", IMPACT.LIBRARY_DEPENDENTS)
+        for owner in ("datetime", "html", "terminal"):
+            self.assertNotIn("i18n", IMPACT.library_closure([owner]))
+        self.assertIsNone(IMPACT.library_owner("protos/lib/i18n-extra/module.protos"))
+
     def test_io_commands_library_ownership(self):
         for path in ("protos/lib/io/commands/module.protos",
                      "protos/lib/io/commands/internal/Run.protos",

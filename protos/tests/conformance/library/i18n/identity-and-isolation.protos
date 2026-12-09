@@ -1,0 +1,109 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Ordinary frozen snapshot structure, independence, Actor transfer of
+//! Catalog data and cooperative Tasks over immutable snapshots.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Catalog: import("std:i18n/catalog")
+Translator: import("std:i18n/translator")
+
+english: Catalog("en", %{
+    "hello": "Hello, {name}!"
+    "files": %{"one": "{count} file"; "other": "{count} files"}
+})
+spanish: Catalog("es", %{
+    "hello": "¡Hola, {name}!"
+    "files": %{"one": "{count} archivo"; "many": "{count} de archivos"; "other": "{count} archivos"}
+})
+
+withWorker: (block) => {
+    worker: Actor.spawn("./Transfer.protos", "translator")
+    result: null
+    (() => { result = block(worker) }).ensure(() => { worker.stop() })
+    result
+}
+
+tests: [
+    Test("catalog snapshots are ordinary frozen data without caller state", () => {
+        variants: %{"one": "a"; "other": "b"}
+        source: %{"n": variants; "s": "text"}
+        catalog: Catalog("en", source)
+        Assertions.require(catalog.parent() === Object)
+        Assertions.require(catalog.messages !== source)
+        Assertions.require(catalog.messages["n"] !== variants)
+        for(value in Array(catalog, catalog.messages, catalog.messages["n"])) {
+            Assertions.signals(Error, () => { value.extra: true })
+        }
+        Assertions.signals(Error, () => { catalog.messages["s"] = "x" })
+        Assertions.signals(Error, () => { catalog.messages["n"]["one"] = "x" })
+        source["s"] = "changed"
+        Assertions.require(catalog.messages["s"] == "text")
+    }),
+    Test("translators are frozen and hold no exposed state", () => {
+        translator: Translator([english])
+        Assertions.require(translator.slotNames().size() == 2)
+        Assertions.signals(Error, () => { translator.translate = () => "x" })
+        Assertions.signals(Error, () => { translator.catalogs: Array() })
+        Assertions.require(translator.translate("hello", arguments: %{"name": "Ada"}) == "Hello, Ada!")
+    }),
+    Test("independent translators with different catalog orders", () => {
+        first: Translator([english, spanish])
+        second: Translator([spanish, english])
+        Assertions.require(first !== second)
+        Assertions.require(first.translate("hello", arguments: %{"name": "Ana"}) == "Hello, Ana!")
+        Assertions.require(second.translate("hello", arguments: %{"name": "Ana"}) == "¡Hola, Ana!")
+        Assertions.require(first.translatePlural("files", 1000000, arguments: %{"count": "1000000"}) == "1000000 files")
+        Assertions.require(second.translatePlural("files", 1000000, arguments: %{"count": "1000000"}) == "1000000 de archivos")
+    }),
+    Test("Catalog data crosses Actor requests and Translators are rebuilt locally", () => {
+        withWorker((worker) => {
+            copy: worker.request("echo", english).value()
+            Assertions.require(copy !== english)
+            Assertions.require(copy.locale == "en")
+            Assertions.require(copy.messages["hello"] == "Hello, {name}!")
+            Assertions.signals(Error, () => { copy.messages["x"] = "y" })
+            Assertions.require(Translator([copy]).translate("hello", arguments: %{"name": "Ada"}) == "Hello, Ada!")
+            remote: worker.request("translate", Array(spanish, english), "hello", %{"name": "\u{1F600}e\u{301}"}).value()
+            Assertions.require(remote == "¡Hola, \u{1F600}e\u{301}!")
+            plural: worker.request("translatePlural", Array(spanish), "files", 2000000, %{"count": "2 000 000"}).value()
+            Assertions.require(plural == "2 000 000 de archivos")
+        })
+    }),
+    Test("Actor-local locale choices are independent", () => {
+        withWorker((worker) => {
+            Assertions.require(worker.request("normalize", "PT-ao").value() == "pt-AO")
+            englishResult: worker.request("translatePlural", Array(english), "files", 1, %{"count": "1"}).value()
+            spanishResult: worker.request("translatePlural", Array(spanish), "files", 1, %{"count": "1"}).value()
+            Assertions.require(englishResult == "1 file")
+            Assertions.require(spanishResult == "1 archivo")
+            Assertions.signals(Error, () => { worker.request("translate", Array(english), "missing", %{}).value() })
+            true
+        })
+    }),
+    Test("cooperative Tasks share immutable catalog snapshots", () => {
+        shared: Array(spanish, english)
+        work: (name) => {
+            () => { Translator(shared).translate("hello", arguments: %{"name": name}) }
+        }
+        first: work("Ana").future()
+        second: work("Luis").future()
+        Assertions.require(first.value() == "¡Hola, Ana!")
+        Assertions.require(second.value() == "¡Hola, Luis!")
+        Assertions.require(shared[0] === spanish)
+    })
+]
+tests.freeze()

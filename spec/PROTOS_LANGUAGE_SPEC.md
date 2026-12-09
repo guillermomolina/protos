@@ -42,6 +42,14 @@ logical cells, explicit presentation and synchronous input events) is
 normatively owned by [`io/TERMINAL.md`](io/TERMINAL.md); it introduces neither
 a Core type nor a Prelude binding nor ambient terminal authority.
 
+The independently importable ordinary Standard Library MODULEs
+`std:i18n/locale`, `std:i18n/catalog`, `std:i18n/translator` and
+`std:i18n/plural` (canonical language tags, immutable message catalogs,
+explicit ordered translation and CLDR cardinal plurals) are normatively owned
+by [`semantics/INTERNATIONALIZATION.md`](semantics/INTERNATIONALIZATION.md);
+they introduce neither a Core type nor a Prelude binding nor external
+authority.
+
 The ordinary Standard Library MODULEs `std:ui` (minimal semantic widget
 prototypes) and `std:ui/terminal` (keyboard-only modal presentation of those
 widgets on a terminal Screen) are normatively owned by

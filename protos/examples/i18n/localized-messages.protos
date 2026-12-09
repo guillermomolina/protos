@@ -1,0 +1,60 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Localized application messages with std:i18n.
+//
+// Stable message identifiers, two independent translators with ordered
+// fallback, an explicitly formatted count and ordinary Error handling for a
+// missing or wrong-kind message. The locale is always an explicit choice; no
+// ambient setting is read and no grant is needed.
+
+Catalog: import("std:i18n/catalog")
+Translator: import("std:i18n/translator")
+
+english: Catalog("en", %{
+    "app.title": "Task list"
+    "tasks.remaining": %{"one": "{count} task remaining"; "other": "{count} tasks remaining"}
+    "tasks.done": "Done: {title}"
+})
+portuguese: Catalog("pt-BR", %{
+    "app.title": "Lista de tarefas"
+    "tasks.remaining": %{"one": "{count} tarefa restante"; "many": "{count} de tarefas restantes"; "other": "{count} tarefas restantes"}
+})
+
+// Each user gets an explicit translator; English completes missing entries.
+forEnglish: Translator([english])
+forPortuguese: Translator([portuguese, english])
+
+render: (translator, remaining, shown) => {
+    print(translator.translate("app.title"))
+    print(translator.translatePlural("tasks.remaining", remaining, arguments: %{"count": shown}))
+    print(translator.translate("tasks.done", arguments: %{"title": "Write report"}))
+}
+
+render(forEnglish, 1, "1")
+// Task list
+// 1 task remaining
+// Done: Write report
+render(forPortuguese, 0, "0")
+// Lista de tarefas
+// 0 tarefa restante
+// Done: Write report
+
+// A missing or wrong-kind message is an ordinary Error, never the identifier.
+safely: (block) => {
+    Error.handle(block, (failure) => { "(missing translation)" })
+}
+print(safely(() => { forPortuguese.translate("tasks.archived") }))       // (missing translation)
+print(safely(() => { forPortuguese.translate("tasks.remaining") }))      // (missing translation)
