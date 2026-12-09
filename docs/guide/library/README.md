@@ -86,6 +86,7 @@ is not a module; import `std:datetime/date`, `std:datetime/instant`, and so on.
 | [Markdown semantic parsing](markdown.md) | `std:markdown` | CommonMark 0.31.2 and selected published GFM parsing into mutable semantic trees |
 | [XML processing](xml.md) | `std:xml/xml` | DTD-free namespace-aware XML trees, queries, incremental events, serialization, and borrowed text adapters |
 | [Source analysis](source.md) | `std:source/lexer`, `std:source/highlight`, `std:source/parser` | Lossless pieces, presentation runs and written Surface ASTs |
+| [Internationalization](i18n/README.md) | `std:i18n/locale`, `std:i18n/catalog`, `std:i18n/translator`, `std:i18n/plural` | Canonical locale tags, immutable message catalogs, explicit ordered translation with strict named templates, and CLDR 49 cardinal plurals (no aggregate `std:i18n` module) |
 | [Structured HTML](html.md) | `std:html` | Composing frozen HTML node data with tag constructors and rendering it to compact, escaped HTML within deterministic limits |
 | [Semantic versions](semver.md) | `std:semver/sem_ver` | Strict Semantic Versioning 2.0.0 parsing, formatting, equality, and precedence |
 | [HTTP/1.1](http.md) | `std:http/server`, `std:http/host`, `std:http/client`, `std:http/router`, `std:http/url_client` | One request on a supplied duplex, continuous hosting on an owned `TcpListener`, one client exchange on a supplied duplex, authority-free route dispatch, and one URL request from explicit capabilities |

@@ -1,0 +1,96 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The single private cardinal plural rule resolution authority. The
+//! generated cardinal data carrier is imported only when an operation needs
+//! rule data. Resolution uses only the generated direct and explicit parent
+//! tables; there is no root, ambient or host locale fallback.
+
+Tags: import("./Tags.protos")
+
+absent: () => { null }
+
+dataVersion: "49"
+
+// The generated carrier, imported on first use through ordinary import.
+cardinalData: () => {
+    data: import("./generated/CardinalData.protos")
+    (data.version == dataVersion).ifFalse(() => { fail() })
+    data
+}
+
+// Resolves the canonical language/script/region `candidate` record to a
+// group index, or null when no rule resolves.
+resolve: (candidate) => {
+    data: cardinalData()
+    key: Tags.base(candidate.language, candidate.script, candidate.region)
+    group: data.direct.atIfAbsent(key, absent)
+    if(group !== null) { ^group }
+    parent: data.parents.atIfAbsent(key, absent)
+    if(parent !== null) { ^resolve(Tags.parse(parent)) }
+    if((candidate.script !== null) && (candidate.region !== null)) {
+        regional: Tags.base(candidate.language, null, candidate.region)
+        if(data.direct.containsKey(regional) || data.parents.containsKey(regional)) {
+            found: resolve({ language: candidate.language; script: null; region: candidate.region })
+            if(found !== null) { ^found }
+        }
+    }
+    if(candidate.region !== null) {
+        ^resolve({ language: candidate.language; script: candidate.script; region: null })
+    }
+    if(candidate.script !== null) {
+        ^resolve({ language: candidate.language; script: null; region: null })
+    }
+    null
+}
+
+// Answers the group index for `locale`; unavailable rules signal Error.
+groupFor: (locale) => {
+    parsed: Tags.parse(locale)
+    group: resolve(parsed)
+    if(group === null) { fail() }
+    group
+}
+
+// Answers the internal frozen required-category Array for `locale`. Callers
+// never publish it directly.
+required: (locale) => {
+    group: groupFor(locale)
+    cardinalData().required[group]
+}
+
+// Answers the cardinal category of the plain nonnegative Integer `count`.
+// The locale is validated first, then the count, then rule data resolves.
+category: (locale, count) => {
+    parsed: Tags.parse(locale)
+    Integer.recognizes(count).ifFalse(() => { fail() })
+    if(count < 0) { fail() }
+    group: resolve(parsed)
+    if(group === null) { fail() }
+    rules: cardinalData().groups[group]
+    result: "other"
+    i: 0
+    while(i < rules.size()) {
+        rule: rules[i]
+        predicate: rule[1]
+        if(predicate(count)) {
+            result = rule[0]
+            i = rules.size()
+        } else {
+            i = i + 1
+        }
+    }
+    result
+}

@@ -73,6 +73,8 @@ instead.
 | Resolve a document's relative links against its base URI (`std:uri`) | [data/uri-links.protos](data/uri-links.protos) |
 | Build an escaped HTML article preview from Markdown (not a full renderer; `std:markdown`, `std:html`, `std:uri`) | [markdown/article-preview.protos](markdown/article-preview.protos) |
 | Build a reusable page with Open Graph and Twitter Card metadata (`std:html`) | [html/social-card.protos](html/social-card.protos) |
+| Translate stable message identifiers with two explicit translators, ordered fallback and plurals (`std:i18n/*`, [guide](../../docs/guide/library/i18n/README.md)) | [i18n/localized-messages.protos](i18n/localized-messages.protos) |
+| Compare cardinal plural categories across es, pt-BR, pt-PT, pt-AO, ru, ar and ja (`std:i18n/plural`, [guide](../../docs/guide/library/i18n/README.md)) | [i18n/locale-plurals.protos](i18n/locale-plurals.protos) |
 | Render highlighted source code as classed HTML spans (`std:source/highlight`, `std:html`) | [source/highlighted-html.protos](source/highlighted-html.protos) |
 | Outline the written top-level structure of a source without executing it (`std:source/parser`) | [source/source-summary.protos](source/source-summary.protos) |
 | Bootstrap a worker Actor from a resolved SOURCE reference | [modules/resolved-actor/main.protos](modules/resolved-actor/main.protos) |

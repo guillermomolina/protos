@@ -93,7 +93,7 @@ PROTOS_CLI_TEST_TOOL_METHOD = "    private int runBundledTestTool("
 # Host-side impact routing only. Actual test membership remains owned by Protos.
 LIBRARY_OWNERS = (
     "auth/jwt", "cli", "collections", "crypto/hmac_sha256", "crypto/password",
-    "crypto/sha256", "csv", "datetime", "ffi", "html", "http", "inspect", "io/commands", "io/files", "io/paths", "json",
+    "crypto/sha256", "csv", "datetime", "ffi", "html", "http", "i18n", "inspect", "io/commands", "io/files", "io/paths", "json",
     "logging", "markdown", "math/integer", "math/linear-algebra",
     "network/ip-addresses", "network/ip-endpoints", "network/resolvers", "observable",
     "regex", "runtime", "semver", "source", "terminal", "test", "text", "text/base64url", "tls", "toml", "uri",

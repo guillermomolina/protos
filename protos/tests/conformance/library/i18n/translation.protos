@@ -1,0 +1,141 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Explicit ordered Translator lookup, rendering and plural selection.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Catalog: import("std:i18n/catalog")
+Translator: import("std:i18n/translator")
+
+russian: Catalog("ru", %{
+    "files": %{"one": "{count} файл"; "few": "{count} файла"; "many": "{count} файлов"; "other": "{count} файла"}
+    "only.ru": "Только русский"
+})
+english: Catalog("en", %{
+    "files": %{"one": "{count} file"; "other": "{count} files"}
+    "greeting": "Hello, {name}!"
+    "only.en": "English only"
+    "items": %{"one": "one item"; "other": "{count} items"}
+})
+
+tests: [
+    Test("explicit ordered fallback selects the first containing catalog", () => {
+        spanish: Catalog("es", %{"greeting": "¡Hola, {name}!"})
+        translator: Translator([spanish, english])
+        Assertions.require(translator.translate("greeting", arguments: %{"name": "Ana"}) == "¡Hola, Ana!")
+        Assertions.require(translator.translate("only.en") == "English only")
+        reversed: Translator([english, spanish])
+        Assertions.require(reversed.translate("greeting", arguments: %{"name": "Ana"}) == "Hello, Ana!")
+    }),
+    Test("an empty first translation is present and stops lookup", () => {
+        first: Catalog("es", %{"greeting": ""})
+        Assertions.require(Translator([first, english]).translate("greeting") == "")
+    }),
+    Test("a missing identifier signals and never answers the identifier", () => {
+        translator: Translator([english])
+        Assertions.signals(Error, () => { translator.translate("missing") })
+        Assertions.signals(Error, () => { translator.translatePlural("missing", 1) })
+        Assertions.signals(Error, () => { translator.translate("") })
+        Assertions.signals(Error, () => { translator.translate(null) })
+        true
+    }),
+    Test("a wrong-kind first entry prevents fallback", () => {
+        first: Catalog("es", %{"greeting": %{"one": "x"; "many": "y"; "other": "z"}; "files": "singular"})
+        translator: Translator([first, english])
+        Assertions.signals(Error, () => { translator.translate("greeting", arguments: %{"name": "Ana"}) })
+        Assertions.signals(Error, () => { translator.translatePlural("files", 2, arguments: %{"count": "2"}) })
+        true
+    }),
+    Test("a missing parameter in the selected message prevents fallback", () => {
+        first: Catalog("es", %{"greeting": "¡Hola, {nombre}!"})
+        translator: Translator([first, english])
+        Assertions.signals(Error, () => { translator.translate("greeting", arguments: %{"name": "Ana"}) })
+        true
+    }),
+    Test("ordinary compatible catalog records are accepted", () => {
+        record: { locale: "EN"; messages: %{"hello": "Hello"} }
+        Assertions.require(Translator([record]).translate("hello") == "Hello")
+        frozen: { locale: "en"; messages: %{"n": %{"one": "one"; "other": "many"}} }
+        frozen.freeze()
+        Assertions.require(Translator([frozen]).translatePlural("n", 1) == "one")
+    }),
+    Test("invalid record shapes and catalog sequences are rejected", () => {
+        for(catalogs in Array(
+            Array(),
+            Array(null),
+            Array({ locale: "en" }),
+            Array({ locale: "en"; messages: %{}; extra: 1 }),
+            Array({ language: "en"; messages: %{} }),
+            Array({ locale: "en_US"; messages: %{} }),
+            Array({ locale: "en"; messages: { hello: "Hello" } }),
+            Array("en"),
+            Array(Array("en", %{}))
+        )) {
+            Assertions.signals(Error, () => { Translator(catalogs) })
+        }
+        Assertions.signals(Error, () => { Translator(null) })
+        Assertions.signals(Error, () => { Translator(english) })
+        Assertions.signals(Error, () => { Translator(%{"en": english}) })
+        true
+    }),
+    Test("later mutation of source Arrays and records has no effect", () => {
+        messages: %{"hello": "Hello"}
+        record: { locale: "en"; messages: messages }
+        catalogs: Array(record)
+        translator: Translator(catalogs)
+        catalogs[0] = { locale: "en"; messages: %{"hello": "Changed"} }
+        record.messages = %{"hello": "Changed"}
+        messages["hello"] = "Changed"
+        messages["added"] = "Added"
+        Assertions.require(translator.translate("hello") == "Hello")
+        Assertions.signals(Error, () => { translator.translate("added") })
+    }),
+    Test("fallback from Russian to English selects English grammar", () => {
+        translator: Translator([russian, english])
+        Assertions.require(translator.translatePlural("items", 1, arguments: %{"count": "1"}) == "one item")
+        Assertions.require(translator.translatePlural("items", 21, arguments: %{"count": "21"}) == "21 items")
+        Assertions.require(translator.translatePlural("files", 21, arguments: %{"count": "21"}) == "21 файл")
+        Assertions.require(translator.translatePlural("files", 5, arguments: %{"count": "5"}) == "5 файлов")
+    }),
+    Test("fallback from English to Russian selects Russian grammar", () => {
+        translator: Translator([english, russian])
+        Assertions.require(translator.translatePlural("files", 21, arguments: %{"count": "21"}) == "21 files")
+        Assertions.require(translator.translate("only.ru") == "Только русский")
+        ruPlural: Catalog("ru", %{"days": %{"one": "{count} день"; "few": "{count} дня"; "many": "{count} дней"; "other": "{count} дня"}})
+        mixed: Translator([english, ruPlural])
+        Assertions.require(mixed.translatePlural("days", 22, arguments: %{"count": "22"}) == "22 дня")
+        Assertions.require(mixed.translatePlural("days", 11, arguments: %{"count": "11"}) == "11 дней")
+    }),
+    Test("variants are never mixed across catalogs", () => {
+        // Russian 21 selects "one"; English must not be consulted for it.
+        partial: Catalog("ja", %{"files": %{"other": "{count} ファイル"}})
+        translator: Translator([partial, russian, english])
+        Assertions.require(translator.translatePlural("files", 1, arguments: %{"count": "1"}) == "1 ファイル")
+        Assertions.require(translator.translatePlural("files", 21, arguments: %{"count": "21"}) == "21 ファイル")
+    }),
+    Test("the displayed count is independent of the grammar count", () => {
+        translator: Translator([english])
+        Assertions.require(translator.translatePlural("files", 1, arguments: %{"count": "1.0"}) == "1.0 file")
+        Assertions.require(translator.translatePlural("files", 1000, arguments: %{"count": "1,000"}) == "1,000 files")
+        // No implicit count argument is injected.
+        Assertions.signals(Error, () => { translator.translatePlural("files", 2) })
+        Assertions.signals(Error, () => { translator.translatePlural("files", -1, arguments: %{"count": "-1"}) })
+        Assertions.signals(Error, () => { translator.translatePlural("files", 1.0, arguments: %{"count": "1"}) })
+        Assertions.signals(Error, () => { translator.translate("greeting", arguments: null) })
+        true
+    })
+]
+tests.freeze()

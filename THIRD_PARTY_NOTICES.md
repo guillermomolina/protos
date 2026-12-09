@@ -106,3 +106,31 @@ into source code. The cmark 0.31.2 entity table at commit
 whose actual upstream notices must accompany it. The generator requires local
 original licenses before emitting data, provenance or fixture sources. These
 materials must not be relabeled as original Protos APL material.
+
+## Unicode CLDR 49 plural data
+
+The internationalization library's cardinal plural data is projected from
+Unicode CLDR (Common Locale Data Repository) version 49, at upstream commit
+`96e54b273d2da4ec6fbad350ba19ff23fa24a588`. This is separate from the Unicode
+Character Database 17.0.0 data above, whose version and notice are unchanged.
+
+The exact original inputs are retained unchanged under
+`protos/tests/conformance/library/i18n/upstream/cldr-49/`:
+
+| Retained file | Upstream path | Git blob |
+|---|---|---|
+| `plurals.xml` | `common/supplemental/plurals.xml` | `b59084796f7bf0c21f56800e98da464d336d2c49` |
+| `supplementalData.xml` | `common/supplemental/supplementalData.xml` | `6eb247fa4dfd19465f48d845316c78dff2ee10e5` |
+| `LICENSE` | `LICENSE` | `b4132054a5d2b95b6f1a4c8b511a211086023e55` |
+
+`tools/i18n/cldr_data_projection.py` generates
+`protos/lib/i18n/internal/generated/CardinalData.protos` (the runtime cardinal
+data carrier) and
+`protos/tests/conformance/library/i18n/generated/cardinal-vectors.protos` (a
+generated conformance projection) from those inputs. Both generated files
+contain Unicode CLDR data only, carry upstream attribution, and are subject to
+the Unicode License V3 terms in the retained `LICENSE` (the notice in the
+Unicode Character Database section above reproduces those terms); the Protos
+Adaptive Public License notice does not apply to them, to the original XML or
+to the retained upstream `LICENSE`. See
+[`protos/tests/conformance/library/i18n/upstream/README.md`](protos/tests/conformance/library/i18n/upstream/README.md).

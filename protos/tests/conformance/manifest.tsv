@@ -338,6 +338,15 @@ library/html/uri-admission.protos	suite-native	-
 library/html/social-metadata.protos	suite-native	-
 library/html/limits.protos	suite-native	-
 library/html/stress.protos	suite-native	-
+library/i18n/import-surface.protos	suite-native	-
+library/i18n/locale.protos	suite-native	-
+library/i18n/catalogs.protos	suite-native	-
+library/i18n/templates.protos	suite-native	-
+library/i18n/translation.protos	suite-native	-
+library/i18n/plurals.protos	suite-native	-
+library/i18n/limits.protos	suite-native	-
+library/i18n/identity-and-isolation.protos	suite-native	-
+library/i18n/generated/cardinal-vectors.protos	suite-native	-
 library/io/commands/descriptions.protos	suite-native	-
 library/io/commands/admission.protos	suite-native	-
 library/io/commands/streaming.protos	suite-native	-

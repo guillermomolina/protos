@@ -67,6 +67,9 @@ specific task. These are useful next steps after the first program:
 - [Build a page with social metadata](../../protos/examples/html/social-card.protos)
   or an [article preview from Markdown](../../protos/examples/markdown/article-preview.protos).
 - [Render highlighted source as HTML](../../protos/examples/source/highlighted-html.protos).
+- [Translate messages with explicit catalogs](../../protos/examples/i18n/localized-messages.protos)
+  and [compare plural categories](../../protos/examples/i18n/locale-plurals.protos); see the
+  [internationalization lesson](../../protos/tutorials/18-application-libraries/07-internationalization.protos).
 - [Parse, inspect and format portable paths](../../protos/examples/paths/library-paths.protos).
 - [Create, copy and remove files and temporary resources](../../protos/examples/filesystem/library-files.protos).
 - [Draw on an interactive terminal Screen](../../protos/examples/terminal/screen.protos)
@@ -117,7 +120,8 @@ see the [tutorial overview](../../protos/tutorials/README.md).
   for external commands and streaming byte pipelines over an explicit
   execution grant.
 - [Markdown](library/markdown.md), [XML](library/xml.md),
-  [structured HTML](library/html.md) and [source analysis](library/source.md).
+  [structured HTML](library/html.md), [source analysis](library/source.md) and
+  [internationalization](library/i18n/README.md).
 - [Regular expressions](library/regex.md) — `std:regex/regex`.
 - [Dates, times, and durations](library/datetime.md) — `std:datetime/*`.
 - [Structured logging](library/logging.md) — `std:logging/*`.

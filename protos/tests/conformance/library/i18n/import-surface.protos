@@ -1,0 +1,91 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Exact public surfaces of the four internationalization modules.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Locale: import("std:i18n/locale")
+Catalog: import("std:i18n/catalog")
+Translator: import("std:i18n/translator")
+Plural: import("std:i18n/plural")
+
+requireExactSlots: (module, names) => {
+    Assertions.require(module.slotNames().size() == names.size())
+    for(name in names) { Assertions.require(module.hasSlot(name)) }
+    for(name in module.slotNames()) {
+        known: false
+        for(candidate in names) { if(candidate == name) { known = true } }
+        Assertions.require(known)
+    }
+    true
+}
+
+tests: [
+    Test("exact public own slot names of every module", () => {
+        requireExactSlots(Locale, Array("normalize"))
+        requireExactSlots(Catalog, Array("construct"))
+        requireExactSlots(Translator, Array("construct"))
+        requireExactSlots(Plural, Array("category", "requiredCategories", "dataVersion"))
+    }),
+    Test("ordinary module import identity", () => {
+        Assertions.require(import("std:i18n/locale") === Locale)
+        Assertions.require(import("std:i18n/catalog") === Catalog)
+        Assertions.require(import("std:i18n/translator") === Translator)
+        Assertions.require(import("std:i18n/plural") === Plural)
+    }),
+    Test("no private implementation state is exported", () => {
+        for(module in Array(Locale, Catalog, Translator, Plural)) {
+            for(name in Array("Tags", "Templates", "Catalogs", "Limits", "Rules", "PluralRules",
+                "CardinalData", "parse", "compile", "render", "capture", "admit", "groups",
+                "direct", "parents", "required", "mapMatcher")) {
+                Assertions.require(module.hasSlot(name) == false)
+            }
+        }
+        Assertions.signals(SlotNotFound, () => { Translator.translate })
+        true
+    }),
+    Test("no aggregate module or Prelude binding exists", () => {
+        Assertions.signals(Error, () => { import("std:i18n") })
+        Assertions.signals(SlotNotFound, () => { Catalogs })
+        Assertions.signals(SlotNotFound, () => { normalize })
+        true
+    }),
+    Test("plural data version is the read-only String 49", () => {
+        Assertions.require(Plural.dataVersion == "49")
+        Assertions.require(String.recognizes(Plural.dataVersion))
+        Assertions.signals(Error, () => { Plural.dataVersion = "50" })
+        Assertions.signals(Error, () => { Plural.extra: true })
+        Assertions.require(Plural.dataVersion == "49")
+    }),
+    Test("factory results expose exactly their documented slots", () => {
+        catalog: Catalog("en", %{"hello": "Hello"})
+        Assertions.require(catalog.slotNames().size() == 2)
+        Assertions.require(catalog.hasSlot("locale") && catalog.hasSlot("messages"))
+        Assertions.require(catalog.parent() === Object)
+        translator: Translator([catalog])
+        Assertions.require(translator.slotNames().size() == 2)
+        Assertions.require(translator.hasSlot("translate") && translator.hasSlot("translatePlural"))
+        Assertions.require(translator.parent() === Object)
+        Assertions.signals(Error, () => { translator.extra: true })
+        Assertions.signals(Error, () => { catalog.extra: true })
+    }),
+    Test("singular use needs no host locale, grant or plural data", () => {
+        Assertions.require(Locale.normalize("EN-us") == "en-US")
+        translator: Translator([Catalog("zz-ZZ", %{"hello": "Hi {name}"})])
+        Assertions.require(translator.translate("hello", arguments: %{"name": "Ada"}) == "Hi Ada")
+    })
+]
+tests.freeze()

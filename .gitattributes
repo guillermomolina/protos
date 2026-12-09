@@ -1,0 +1,2 @@
+# Preserve original upstream CLDR indentation.
+protos/tests/conformance/library/i18n/upstream/cldr-49/supplementalData.xml whitespace=-space-before-tab

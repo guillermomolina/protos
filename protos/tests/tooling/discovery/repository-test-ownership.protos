@@ -388,6 +388,45 @@ tests: Array(
         coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
         Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
     }),
+    // std:i18n conformance sources, including the generated cardinal suite,
+    // belong to the i18n library owner only.
+    Test("i18n library ownership and scope membership", () => {
+        i18nSource: "library/i18n/translation.protos"
+        generatedSource: "library/i18n/generated/cardinal-vectors.protos"
+        htmlSource: "library/html/construction.protos"
+        coreSource: "boolean/if-true-if-false.protos"
+        Assertions.require(Ownership.knownOwner("i18n"))
+        for(path in Array(i18nSource, generatedSource)) {
+            Assertions.require(Ownership.classify(conformance, path) == "i18n")
+            for(scope in Array("all", "libraries", "library:i18n")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+            }
+            for(scope in Array("core", "library:html", "library:datetime", "library:ui", "library:terminal")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path) == false)
+            }
+            Assertions.require(Suite.progressGroupName(conformanceLeaf, path, "case") == libraryGroup("i18n"))
+        }
+        Assertions.require(libraryGroup("i18n") == "conformance/standard-library/i18n")
+        Assertions.require(Ownership.normalizeScope("library:i18n") == "library:i18n")
+        Assertions.require(Ownership.classify("protos/corpus/library/i18n", "i18n/locale.protos") == "i18n")
+        Assertions.require(Ownership.sourceInScope("library:i18n", conformance, htmlSource) == false)
+        Assertions.signals(Error, () => {
+            Ownership.classify(conformance, "library/i18n-extra/a.protos")
+        })
+        i18n: source(i18nSource)
+        generated: source(generatedSource)
+        html: source(htmlSource)
+        core: source(coreSource)
+        plan: Array(Array(core, html, i18n, generated))
+        i18nOnly: Manifest.planCases(Ownership.selectPlan("library:i18n", conformance, plan))
+        Assertions.require((i18nOnly.size() == 2) && (i18nOnly[0] === i18n) && (i18nOnly[1] === generated))
+        Assertions.require(Manifest.casePath(i18nOnly[0]) == i18nSource)
+        libraries: Manifest.planCases(Ownership.selectPlan("libraries", conformance, plan))
+        Assertions.require((libraries.size() == 3) && (libraries[0] === html) && (libraries[1] === i18n) &&
+            (libraries[2] === generated))
+        coreOnly: Manifest.planCases(Ownership.selectPlan("core", conformance, plan))
+        Assertions.require((coreOnly.size() == 1) && (coreOnly[0] === core))
+    }),
     Test("io/paths library ownership and scope membership", () => {
         path: "library/io/paths/paths.protos"
         Assertions.require(Ownership.knownOwner("io/paths"))

@@ -1,0 +1,209 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The single private authority for the exact bounded language-tag profile:
+//! `language[-Script][-REGION](-variant)*` over ASCII letters and digits with
+//! single hyphen separators. Classification and case conversion use explicit
+//! ASCII tables; no ambient locale, Unicode normalization or host case mapping
+//! participates. Structural validity is independent of any registry and of
+//! plural data availability.
+
+Limits: import("./Limits.protos")
+
+absent: () => { null }
+
+// Single-scalar ASCII String -> class, lowercase and uppercase spelling.
+// Every String absent from `kinds` is outside the profile alphabet.
+prepareTables: () => {
+    upperLetters: "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    lowerLetters: "abcdefghijklmnopqrstuvwxyz"
+    digits: "0123456789"
+    kinds: Map()
+    lower: Map()
+    upper: Map()
+    i: 0
+    while(i < 26) {
+        big: upperLetters[i]
+        small: lowerLetters[i]
+        kinds[big] = "letter"
+        kinds[small] = "letter"
+        lower[big] = small
+        lower[small] = small
+        upper[big] = big
+        upper[small] = big
+        i = i + 1
+    }
+    i = 0
+    while(i < 10) {
+        digit: digits[i]
+        kinds[digit] = "digit"
+        lower[digit] = digit
+        upper[digit] = digit
+        i = i + 1
+    }
+    kinds.freeze()
+    lower.freeze()
+    upper.freeze()
+    tables: { kinds: kinds; lower: lower; upper: upper }
+    tables.freeze()
+}
+tables: prepareTables()
+
+isLetter: (scalar) => { tables.kinds.atIfAbsent(scalar, absent) == "letter" }
+isDigit: (scalar) => { tables.kinds.atIfAbsent(scalar, absent) == "digit" }
+isAlphanumeric: (scalar) => { tables.kinds.atIfAbsent(scalar, absent) !== null }
+
+allOf: (scalars, test) => {
+    result: true
+    for(scalar in scalars) {
+        if(test(scalar) == false) { result = false }
+    }
+    result
+}
+
+// Joins single-scalar Strings through one aggregate composition after each
+// scalar has been mapped through `table`.
+spell: (scalars, table) => {
+    mapped: Array()
+    for(scalar in scalars) { mapped = Array(...mapped, table[scalar]) }
+    "".concat(...mapped)
+}
+
+titleCase: (scalars) => {
+    mapped: Array(tables.upper[scalars[0]])
+    i: 1
+    while(i < scalars.size()) {
+        mapped = Array(...mapped, tables.lower[scalars[i]])
+        i = i + 1
+    }
+    "".concat(...mapped)
+}
+
+// Joins canonical subtags with single hyphens.
+join: (parts) => {
+    pieces: Array()
+    for(part in parts) {
+        if(pieces.size() > 0) { pieces = Array(...pieces, "-") }
+        pieces = Array(...pieces, part)
+    }
+    "".concat(...pieces)
+}
+
+// Splits the validated original input into nonempty subtags, each an Array
+// of single-scalar Strings. Every scalar must be an ASCII letter, digit or
+// hyphen; empty subtags, including leading, trailing and repeated
+// separators, are rejected.
+split: (tag) => {
+    subtags: Array()
+    current: Array()
+    for(scalar in tag) {
+        if(scalar == "-") {
+            if(current.size() == 0) { fail() }
+            subtags = Array(...subtags, current)
+            current = Array()
+        } else {
+            isAlphanumeric(scalar).ifFalse(() => { fail() })
+            current = Array(...current, scalar)
+        }
+    }
+    if(current.size() == 0) { fail() }
+    Array(...subtags, current)
+}
+
+isVariant: (scalars) => {
+    size: scalars.size()
+    if(allOf(scalars, isAlphanumeric) == false) { ^false }
+    if((size >= 5) && (size <= 8)) { ^true }
+    (size == 4) && isDigit(scalars[0])
+}
+
+// Answers a fresh frozen private record of the canonical components:
+// `language`, `script` (or null), `region` (or null), a frozen `variants`
+// Array and the complete `canonical` String.
+parse: (tag) => {
+    String.recognizes(tag).ifFalse(() => { fail() })
+    Limits.within(tag.size(), 2, Limits.maxTag)
+    subtags: split(tag)
+    count: subtags.size()
+
+    primary: subtags[0]
+    if((primary.size() < 2) || (primary.size() > 3)) { fail() }
+    allOf(primary, isLetter).ifFalse(() => { fail() })
+    language: spell(primary, tables.lower)
+    index: 1
+
+    script: null
+    if(index < count) {
+        candidate: subtags[index]
+        if((candidate.size() == 4) && allOf(candidate, isLetter)) {
+            script = titleCase(candidate)
+            index = index + 1
+        }
+    }
+
+    region: null
+    if(index < count) {
+        candidate: subtags[index]
+        if((candidate.size() == 2) && allOf(candidate, isLetter)) {
+            region = spell(candidate, tables.upper)
+            index = index + 1
+        } else {
+            if((candidate.size() == 3) && allOf(candidate, isDigit)) {
+                region = spell(candidate, tables.upper)
+                index = index + 1
+            }
+        }
+    }
+
+    variants: Array()
+    seen: Map()
+    while(index < count) {
+        candidate: subtags[index]
+        isVariant(candidate).ifFalse(() => { fail() })
+        variant: spell(candidate, tables.lower)
+        if(seen.containsKey(variant)) { fail() }
+        seen[variant] = true
+        variants = Array(...variants, variant)
+        index = index + 1
+    }
+    variants.freeze()
+
+    parts: Array(language)
+    if(script !== null) { parts = Array(...parts, script) }
+    if(region !== null) { parts = Array(...parts, region) }
+    parts = Array(...parts, ...variants)
+    canonical: join(parts)
+
+    record: {
+        language: language
+        script: script
+        region: region
+        variants: variants
+        canonical: canonical
+    }
+    record.freeze()
+}
+
+// Answers the canonical String of a valid tag.
+normalize: (tag) => { parse(tag).canonical }
+
+// Answers the canonical String of the language, script and region
+// components of `parsed`, without variants.
+base: (language, script, region) => {
+    parts: Array(language)
+    if(script !== null) { parts = Array(...parts, script) }
+    if(region !== null) { parts = Array(...parts, region) }
+    join(parts)
+}

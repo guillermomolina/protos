@@ -1,0 +1,77 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! The single private authority for the exact inclusive internationalization
+//! resource limits. Every count is an exact semantic Integer of Unicode
+//! scalars or entries; no time, memory or instruction measure participates.
+//! Every violation signals a fresh ordinary generic Error.
+
+// Locale input and canonical tag length.
+maxTag: 128
+// Message identifier length; identifiers also require at least one scalar.
+maxId: 256
+// Placeholder and argument name length.
+maxName: 64
+// Catalogs per Translator; a Translator also requires at least one.
+maxCatalogs: 64
+// Message entries per Catalog and aggregate entries per Translator.
+maxCatalogEntries: 65536
+maxTranslatorEntries: 65536
+// Raw String template length.
+maxTemplate: 65536
+// Aggregate source scalars per Catalog and per Translator.
+maxCatalogSource: 8388608
+maxTranslatorSource: 8388608
+// Argument entries per translation and their aggregate name/value scalars.
+maxArguments: 256
+maxArgumentScalars: 1048576
+// Rendered String scalars.
+maxOutput: 1048576
+
+// Signals unless `value` lies within the inclusive range.
+within: (value, minimum, maximum) => {
+    if((value < minimum) || (value > maximum)) { fail() }
+    value
+}
+
+// A fresh source accounting state: per-Catalog counters and an optional
+// aggregate Translator account shared by every catalog occurrence.
+account: () => { { entries: 0; scalars: 0 } }
+
+// Charges one message entry against the Catalog and, when present, the
+// aggregate account, before the entry is admitted.
+chargeEntry: (local, aggregate) => {
+    entries: local.entries + 1
+    if(entries > maxCatalogEntries) { fail() }
+    if(aggregate !== null) {
+        total: aggregate.entries + 1
+        if(total > maxTranslatorEntries) { fail() }
+        aggregate.entries = total
+    }
+    local.entries = entries
+}
+
+// Charges source scalars against the Catalog and, when present, the
+// aggregate account, before the data is admitted.
+chargeSource: (local, aggregate, scalars) => {
+    next: local.scalars + scalars
+    if(next > maxCatalogSource) { fail() }
+    if(aggregate !== null) {
+        total: aggregate.scalars + scalars
+        if(total > maxTranslatorSource) { fail() }
+        aggregate.scalars = total
+    }
+    local.scalars = next
+}

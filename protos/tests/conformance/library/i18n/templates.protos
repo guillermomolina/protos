@@ -1,0 +1,125 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Strict template grammar, argument admission and literal substitution.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Catalog: import("std:i18n/catalog")
+Translator: import("std:i18n/translator")
+
+render: (template, arguments) => {
+    Translator([Catalog("en", %{"t": template})]).translate("t", arguments: arguments)
+}
+renders: (template, arguments, expected) => { Assertions.require(render(template, arguments) == expected) }
+malformed: (template) => { Assertions.signals(Error, () => { Catalog("en", %{"t": template}) }) }
+failsWith: (template, arguments) => {
+    translator: Translator([Catalog("en", %{"t": template})])
+    Assertions.signals(Error, () => { translator.translate("t", arguments: arguments) })
+}
+
+tests: [
+    Test("ordinary literal templates", () => {
+        renders("Hello, world.", %{}, "Hello, world.")
+        renders("", %{}, "")
+        Assertions.require(Translator([Catalog("en", %{"t": "plain"})]).translate("t") == "plain")
+    }),
+    Test("adjacent and repeated placeholders", () => {
+        renders("{a}{b}", %{"a": "1"; "b": "2"}, "12")
+        renders("{a}-{a}-{a}", %{"a": "x"}, "x-x-x")
+        renders("{_x9}{A_b}", %{"_x9": "p"; "A_b": "q"}, "pq")
+    }),
+    Test("escaped braces and literal braces around placeholders", () => {
+        renders("{{", %{}, "{")
+        renders("}}", %{}, "}")
+        renders("{{literal}}", %{}, "{literal}")
+        renders("{{{name}}}", %{"name": "v"}, "{v}")
+        renders("a {{b}} {c}", %{"c": "d"}, "a {b} d")
+    }),
+    Test("empty and nonempty substitutions", () => {
+        renders("[{a}]", %{"a": ""}, "[]")
+        renders("[{a}]", %{"a": "value"}, "[value]")
+    }),
+    Test("supplementary, combining and control scalars are exact", () => {
+        renders("\u{1F600}{a}\u{1F600}", %{"a": "e\u{301}"}, "\u{1F600}e\u{301}\u{1F600}")
+        renders("\u{0}\u{1}\t\n{a}\u{7F}", %{"a": "\u{200D}"}, "\u{0}\u{1}\t\n\u{200D}\u{7F}")
+        renders("A\u{30A}{{\u{212B}}}", %{}, "A\u{30A}{\u{212B}}")
+        result: render("{a}", %{"a": "\u{1F468}\u{200D}\u{1F469}"})
+        Assertions.require(result.size() == 3)
+        Assertions.require(result[1] == "\u{200D}")
+    }),
+    Test("backslashes and dollar signs have no template meaning", () => {
+        renders("\\{{x}}", %{}, "\\{x}")
+        renders("${a}", %{"a": "v"}, "$v")
+        renders("\\{a}", %{"a": "v"}, "\\v")
+    }),
+    Test("invalid placeholder names are rejected at catalog construction", () => {
+        for(template in Array("{}", "{1a}", "{a.b}", "{a b}", "{ a}", "{a }", "{a-b}", "{a:x}",
+            "{a!r}", "{a+b}", "{é}", "{a\u{1F600}}", "{$a}", "{a()}")) {
+            malformed(template)
+        }
+        true
+    }),
+    Test("escaped opening brace followed by a placeholder", () => {
+        renders("{{{a}", %{"a": "x"}, "{x")
+        renders("{a}}}", %{"a": "x"}, "x}")
+    }),
+    Test("nested, unmatched and unterminated braces are rejected", () => {
+        for(template in Array("{", "}", "{a", "a}", "{{a}", "{a}}", "{{{a", "{a{b}}", "x}y", "{a}{", "}}}")) {
+            malformed(template)
+        }
+        true
+    }),
+    Test("missing arguments signal in template order", () => {
+        failsWith("{a}", %{})
+        failsWith("{a} {b}", %{"a": "x"})
+        failsWith("{a}", %{"A": "x"})
+        true
+    }),
+    Test("extra valid arguments are permitted", () => {
+        renders("{a}", %{"a": "x"; "unused": "y"; "_": ""}, "x")
+        renders("literal", %{"unused": "y"}, "literal")
+    }),
+    Test("every argument is validated, including unused ones", () => {
+        failsWith("{a}", %{"a": "x"; "bad name": "y"})
+        failsWith("{a}", %{"a": "x"; "": "y"})
+        failsWith("{a}", %{"a": "x"; 1: "y"})
+        failsWith("plain", %{"unused": 1})
+        failsWith("{a}", %{"a": 1})
+        failsWith("{a}", %{"a": 1.5})
+        failsWith("{a}", %{"a": null})
+        failsWith("{a}", %{"a": true})
+        failsWith("{a}", %{"a": Array("x")})
+        failsWith("{a}", %{"a": { toString: () => "x" }})
+        true
+    }),
+    Test("null, IdentityMap and other argument containers are rejected", () => {
+        identity: IdentityMap()
+        identity["a"] = "x"
+        failsWith("{a}", null)
+        failsWith("{a}", identity)
+        failsWith("{a}", Array("a", "x"))
+        failsWith("{a}", { a: "x" })
+        true
+    }),
+    Test("substituted values are opaque literal data", () => {
+        renders("{a}", %{"a": "{b}"; "b": "no"}, "{b}")
+        renders("{a}", %{"a": "{{"}, "{{")
+        renders("{a}", %{"a": "<b>&amp;</b>"}, "<b>&amp;</b>")
+        renders("{a}", %{"a": "${1 + 2}"}, "${1 + 2}")
+        renders("{a}", %{"a": "}"}, "}")
+    })
+]
+tests.freeze()

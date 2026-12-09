@@ -1,0 +1,125 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Direct human-readable cardinal plural expectations. The generated
+//! cardinal-vectors suite covers every upstream group, direct key and
+//! explicit parent edge.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Plural: import("std:i18n/plural")
+
+expect: (locale, pairs) => {
+    for(pair in pairs) { Assertions.require(Plural.category(locale, pair[0]) == pair[1]) }
+    true
+}
+requireCategories: (locale, expected) => {
+    actual: Plural.requiredCategories(locale)
+    Assertions.require(actual.size() == expected.size())
+    i: 0
+    while(i < expected.size()) {
+        Assertions.require(actual[i] == expected[i])
+        i = i + 1
+    }
+    true
+}
+big: 1000000000000000000000000000000
+
+tests: [
+    Test("English one and other", () => {
+        expect("en", [[0, "other"], [1, "one"], [2, "other"], [11, "other"], [21, "other"], [101, "other"]])
+        requireCategories("en", ["one", "other"])
+        requireCategories("en-US", ["one", "other"])
+    }),
+    Test("Japanese other only", () => {
+        expect("ja", [[0, "other"], [1, "other"], [2, "other"], [1000000, "other"]])
+        requireCategories("ja", ["other"])
+    }),
+    Test("Spanish one, many and other including millions", () => {
+        expect("es", [[0, "other"], [1, "one"], [2, "other"], [1000, "other"], [999999, "other"],
+            [1000000, "many"], [1000001, "other"], [2000000, "many"], [big, "many"]])
+        requireCategories("es", ["one", "many", "other"])
+        requireCategories("es-419", ["one", "many", "other"])
+    }),
+    Test("Brazilian versus European Portuguese zero", () => {
+        expect("pt", [[0, "one"], [1, "one"], [2, "other"], [1000000, "many"]])
+        expect("pt-BR", [[0, "one"], [1, "one"], [2, "other"]])
+        expect("pt-PT", [[0, "other"], [1, "one"], [2, "other"], [1000000, "many"]])
+        requireCategories("pt", ["one", "many", "other"])
+        requireCategories("pt-PT", ["one", "many", "other"])
+    }),
+    Test("Portuguese regional inheritance and explicit script and region", () => {
+        for(locale in Array("pt-AO", "pt-MZ", "pt-Latn-PT", "pt-Latn-AO", "PT-ao", "pt-PT-fonipa")) {
+            expect(locale, [[0, "other"], [1, "one"]])
+        }
+        expect("pt-Latn-BR", [[0, "one"], [1, "one"]])
+        expect("pt-Latn", [[0, "one"]])
+    }),
+    Test("Russian and Polish modulo boundaries", () => {
+        expect("ru", [[0, "many"], [1, "one"], [2, "few"], [4, "few"], [5, "many"], [11, "many"],
+            [12, "many"], [14, "many"], [21, "one"], [22, "few"], [101, "one"], [111, "many"],
+            [112, "many"], [big + 1, "one"], [big + 22, "few"]])
+        expect("pl", [[0, "many"], [1, "one"], [2, "few"], [5, "many"], [12, "many"], [21, "many"],
+            [22, "few"], [101, "many"], [112, "many"], [122, "few"]])
+        requireCategories("ru", ["one", "few", "many", "other"])
+        requireCategories("pl", ["one", "few", "many", "other"])
+    }),
+    Test("Czech decimal-only many is not reachable for Integers", () => {
+        expect("cs", [[0, "other"], [1, "one"], [2, "few"], [4, "few"], [5, "other"], [1000000, "other"]])
+        requireCategories("cs", ["one", "few", "other"])
+        requireCategories("sk", ["one", "few", "other"])
+    }),
+    Test("Arabic reaches all six categories", () => {
+        expect("ar", [[0, "zero"], [1, "one"], [2, "two"], [3, "few"], [10, "few"], [11, "many"],
+            [99, "many"], [100, "other"], [102, "other"], [103, "few"], [111, "many"], [big + 3, "few"]])
+        requireCategories("ar", ["zero", "one", "two", "few", "many", "other"])
+    }),
+    Test("explicit data parents and script removal", () => {
+        expect("hi-Latn", [[0, "other"], [1, "one"]])
+        expect("zh-Hant-MO", [[1, "other"]])
+        expect("kok-Latn-IN", [[1, Plural.category("kok-Latn", 1)]])
+        requireCategories("zh-Hant-MO", ["other"])
+    }),
+    Test("unknown languages are rejected without fallback", () => {
+        for(locale in Array("zz-ZZ", "qaa", "und", "xx-Latn")) {
+            Assertions.signals(Error, () => { Plural.category(locale, 1) })
+            Assertions.signals(Error, () => { Plural.requiredCategories(locale) })
+        }
+        Assertions.signals(Error, () => { Plural.category("root", 1) })
+        Assertions.signals(Error, () => { Plural.category("en_US", 1) })
+        true
+    }),
+    Test("negative and non-Integer counts are rejected", () => {
+        for(count in Array(-1, 0 - big, 1.0, 0.0, 1 / 2, null, "1", true, Array(1))) {
+            Assertions.signals(Error, () => { Plural.category("en", count) })
+        }
+        true
+    }),
+    Test("small and arbitrarily large Integers are exact", () => {
+        expect("en", [[1, "one"], [big, "other"], [big * big + 1, "other"]])
+        expect("ru", [[big * big + 21, "one"], [big * big + 15, "many"]])
+        expect("es", [[big * big, "many"], [big * big + 1000000, "many"], [big * big + 1, "other"]])
+    }),
+    Test("required categories are fresh, frozen and canonically ordered", () => {
+        first: Plural.requiredCategories("ar")
+        second: Plural.requiredCategories("ar")
+        Assertions.require(first !== second)
+        Assertions.signals(Error, () => { first[0] = "other" })
+        Assertions.signals(Error, () => { first.extra: true })
+        Assertions.require(Array.recognizes(first))
+        requireCategories("ar", ["zero", "one", "two", "few", "many", "other"])
+    })
+]
+tests.freeze()

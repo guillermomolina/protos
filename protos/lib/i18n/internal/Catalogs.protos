@@ -1,0 +1,130 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Common Catalog admission and capture shared by Catalog and Translator.
+//!
+//! Admitted data is copied into fresh normal Maps that are individually
+//! frozen; the caller's collections are never frozen, mutated, retained or
+//! exposed. Plural rule data is resolved only when a plural message is
+//! admitted, so singular-only catalogs never need it.
+
+Tags: import("./Tags.protos")
+Templates: import("./Templates.protos")
+Limits: import("./Limits.protos")
+
+absent: () => { null }
+
+// An empty matcher Map recognizes exactly normal standard Maps without
+// invoking any behavior of the candidate.
+mapMatcher: %{}
+
+// The six cardinal category names in canonical order.
+categoryNames: %{ "zero": 0; "one": 1; "two": 2; "few": 3; "many": 4; "other": 5 }
+categoryNames.freeze()
+
+// Signals unless `id` is a valid message identifier.
+requireId: (id) => {
+    String.recognizes(id).ifFalse(() => { fail() })
+    Limits.within(id.size(), 1, Limits.maxId)
+    id
+}
+
+// Admits `locale` and the normal Map `messages` in standard insertion order.
+// `aggregate` is the shared Translator account, or null for a Catalog.
+// Answers a fresh frozen private record: canonical `locale`, frozen
+// `messages` snapshot and frozen `descriptors` (id -> compiled message).
+admit: (locale, messages, aggregate) => {
+    canonical: Tags.normalize(locale)
+    (mapMatcher.match(messages) === true).ifFalse(() => { fail() })
+    Limits.within(messages.size(), 0, Limits.maxCatalogEntries)
+    local: Limits.account()
+    Limits.chargeSource(local, aggregate, canonical.size())
+
+    required: null
+    requiredCategories: () => {
+        if(required === null) {
+            Rules: import("./PluralRules.protos")
+            required = Rules.required(canonical)
+        }
+        required
+    }
+
+    snapshot: Map()
+    descriptors: Map()
+    messages.each((id, value) => {
+        requireId(id)
+        Limits.chargeEntry(local, aggregate)
+        Limits.chargeSource(local, aggregate, id.size())
+        descriptor: null
+        if(String.recognizes(value)) {
+            Limits.within(value.size(), 0, Limits.maxTemplate)
+            Limits.chargeSource(local, aggregate, value.size())
+            descriptor = { plural: false; template: Templates.compile(value) }
+            snapshot[id] = value
+        } else {
+            (mapMatcher.match(value) === true).ifFalse(() => { fail() })
+            Limits.within(value.size(), 0, 6)
+            variants: Map()
+            compiled: Map()
+            count: 0
+            value.each((category, template) => {
+                count = count + 1
+                if(count > 6) { fail() }
+                String.recognizes(category).ifFalse(() => { fail() })
+                categoryNames.containsKey(category).ifFalse(() => { fail() })
+                String.recognizes(template).ifFalse(() => { fail() })
+                Limits.within(template.size(), 0, Limits.maxTemplate)
+                Limits.chargeSource(local, aggregate, category.size() + template.size())
+                compiled[category] = Templates.compile(template)
+                variants[category] = template
+            })
+            variants.containsKey("other").ifFalse(() => { fail() })
+            for(category in requiredCategories()) {
+                variants.containsKey(category).ifFalse(() => { fail() })
+            }
+            variants.freeze()
+            compiled.freeze()
+            descriptor = { plural: true; variants: compiled }
+            snapshot[id] = variants
+        }
+        descriptor.freeze()
+        descriptors[id] = descriptor
+    })
+    snapshot.freeze()
+    descriptors.freeze()
+    admitted: { locale: canonical; messages: snapshot; descriptors: descriptors }
+    admitted.freeze()
+}
+
+// Answers the fresh frozen public Catalog data record.
+catalog: (locale, messages) => {
+    admitted: admit(locale, messages, null)
+    record: { locale: admitted.locale; messages: admitted.messages }
+    record.freeze()
+}
+
+// Admits an ordinary compatible record with exactly the own data slots
+// `locale` and `messages`, without requiring factory provenance.
+admitRecord: (record, aggregate) => {
+    if(record === null) { fail() }
+    if(String.recognizes(record) || Array.recognizes(record)) { fail() }
+    names: record.slotNames()
+    if(names.size() != 2) { fail() }
+    for(name in names) {
+        ((name == "locale") || (name == "messages")).ifFalse(() => { fail() })
+    }
+    (record.hasSlot("locale") && record.hasSlot("messages")).ifFalse(() => { fail() })
+    admit(record.slotValue("locale"), record.slotValue("messages"), aggregate)
+}
