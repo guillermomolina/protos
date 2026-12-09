@@ -1,4 +1,0 @@
-- **PERF060.** Adopt immutable TruffleString with canonical UTF-32 logical encoding for Core String values, preserving Unicode scalar validation and immutable transfer semantics.
-- Specialize standard scalar indexing, length, concatenation, equality, identity, hashing and structured traversal using the existing Truffle Bytecode DSL execution architecture.
-- Preserve dynamic behavior selection, overridden operations, exact Integer indexing, callback control semantics and host interoperability.
-- Extend Unicode, indexed quickening, mutable selection, concatenation, iteration, Map, IdentityMap and transfer regression coverage.

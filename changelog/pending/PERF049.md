@@ -1,1 +1,0 @@
-- Extend typed Truffle root-node invocation to captured-home, owned-home, builtin and indirect Closure calls, reducing interpreter call-boundary overhead while preserving caller identity, return ownership and suspension semantics.

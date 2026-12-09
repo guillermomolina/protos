@@ -1,4 +1,0 @@
-- **PERF075.** Optimize the Protos-first SHA-256 implementation by deferring redundant 32-bit reductions, fusing message schedule generation with compression rounds, and consuming generated words directly.
-- Replace division-based octet emission with shifts and masks and eliminate per-octet input copying through the existing optimized Latin1 encoding operations.
-- Implement D291-A: compute SHA-256 over actual standard Bytes contents and length, independently of caller-defined slots, preserving exact domain admission and independent digest ownership.
-- Extend regression coverage for high-bit binary inputs, padding boundaries, shadowed Bytes behavior and invalid structural facades. No Java production changes.

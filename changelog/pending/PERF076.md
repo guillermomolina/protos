@@ -1,4 +1,0 @@
-- Optimize Markdown ordinary inline text scanning and conservative GFM admission with descriptor-oriented source traversal, maximal whitespace-aware intervals, and direct raw-text projection.
-- Prepare physical lines during shared UTF-8 decoding, reuse unchanged dense LF intervals and complete immutable source Strings, and construct flat line descriptors directly.
-- Defer text buffers, small Array chunks, block-frame builders, and reference destination/title commitment; retain exact final-tree accounting and independent resource verification.
-- Reduce repeated destination, marker, entity, code-span, table, autolink, delimiter, HTML, and Unicode-classification work. Add semantic, source-position, resource, and isolation regressions plus deterministic workload definitions; no measured speedup is claimed.

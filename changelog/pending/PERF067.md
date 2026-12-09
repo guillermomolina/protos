@@ -1,1 +1,0 @@
-- Handle ASCII leads directly during private source UTF-8 traversal while preserving scalar lookahead, exact byte intervals and independent Unicode scalar coordinates.

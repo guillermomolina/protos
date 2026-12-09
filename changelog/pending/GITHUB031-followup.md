@@ -1,1 +1,0 @@
-- Compare queued pull requests against the actual current main reference before requesting an automatic rebase.

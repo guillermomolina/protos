@@ -31,6 +31,113 @@ entry text:
 - [0.1.100–0.1.199](changelog/PROTOS_SPEC_CHANGELOG-0.1.100-0.1.199.md)
 - [0.1.041–0.1.099](changelog/PROTOS_SPEC_CHANGELOG-0.1.041-0.1.099.md)
 
+## [0.1.526] - 2026-12-09
+
+### D260 — Publish the interactive terminal Screen contract
+
+- Publish D260-B1 as the new normative owner `io/TERMINAL.md` for the ordinary
+  Standard Library MODULE `std:terminal/screen`: inert import, explicit
+  controlling-terminal acquisition without standard-stream or ANSI fallback,
+  zero-based geometry, pending logical cells with validated placement, right
+  clipping and wide-grapheme footprint replacement, Unicode 17 grapheme
+  admission, the nine foreground values, explicit presentation, synchronous
+  `nextEvent` polling with text, key and resize events, `ScreenError` kinds and
+  Closable close.
+- Include the explicitly approved PLAT078-A1 amendment: only the Process's
+  RootActor acquires a Screen, at most one Screen is active per Protos Process
+  (`busy`), and a Screen is non-transferable and never automatically proxied.
+- `io/IO_CORE.md`: list `TERMINAL.md` among the modular I/O documents and keep
+  raw terminal control and general curses-style APIs outside Core while
+  referencing the Standard Library Screen.
+- `PROTOS_LANGUAGE_SPEC.md`: reference the owner of `std:terminal/screen`.
+- `semantics/ERRORS.md`: add the Standard Library `ScreenError` prototype.
+- `concurrency/ACTORS.md`: list the Screen among non-transferable resources.
+- Close distinguishes restoration and retirement of the controlling terminal from
+  auxiliary releases: confirmed terminal release ends exclusivity even when an
+  auxiliary release fails; uncertain terminal restoration may keep later
+  acquisitions `busy`. Screen geometry is always positive.
+
+### D276-L2-R1 / LIB033 — Capability-confined Filesystem and Path Standard Library
+
+- Extend `io/FILESYSTEM.md` §20.2.1 with the eight synchronous, authority-free `std:io/paths` operations: `components`, `parent`, `name`, `extension`, `stem`, `join`, `parse` and `format`, including exact component preservation and portable relative-text admission.
+- Define the seventeen additional `std:io/files` operations in §20.5, preserving the four existing whole-file helpers: exact no-follow metadata and predicates, exclusive directory and file creation, bounded streaming copy, planned tree copy, bounded traversal, removal and portable glob matching, exclusive temporary resources and explicit timestamps.
+- Require genuine capabilities and Paths, provider-specific guarantees, confined entry selection and fail-closed admission without weaker pathname or ambient-authority fallback. Preserve bounded work, partial progress, cancellation and acquired File custody without rollback or retries.
+- Define temporary names from exactly sixteen bytes of explicit Entropy and one exclusive creation attempt; ownership of a successfully published live File transfers to the caller, with no automatic removal.
+- Define `setTimes` on an already selected writable File using exact Integer epoch nanoseconds, descriptor-based mutation and exact provider readback, preserving File queue ordering, cancellation, position and contents without implicit Clock authority.
+- Preserve the public Core surface, existing authority model and Path semantics; archive decoding and compression remain outside this contract.
+
+### D280-P1 — Ordinary controlled-namespace live read-only Filesystem authorization
+
+- `io/FILESYSTEM.md` §20.1: define explicit ordinary physical controlled-namespace authorization and its host preconditions for the grant lifetime: a stable selected root, external ancestor and authorized mount bindings; no actor (guest, host, overlapping grant or external process) introducing or rebinding a traversed symbolic link, junction, device, pseudo-resource or other incompatible resource during a dependent operation; no traversed directory moved across the authority boundary while an operation resolves or commits; a final name that may change only among absence and ordinary regular resources between regular-file classification and acquisition, with analogous type stability for directory selection; and host exclusion of unwanted mounts, aliases and pseudo filesystems. These are environmental preconditions, not runtime proof of adversarial confinement; explicit authority, exact component mapping, stable resource selection, atomicity and commitment, provider mediation, rejection of static link or reparse indirection, stronger grants and embedding authority are preserved.
+- `io/FILESYSTEM.md` §20.5: supply library observation guarantees through the operations a provider actually implements under its authority model, so genuine ordinary controlled-namespace read-only providers support metadata, predicates, walk, glob, strict reads and copy sources; entries that cannot be classified as a known kind fail; no mutation authority is gained.
+- Metadata answers `null` only for proven absence of the final entry or a necessary ancestor; a final dangling symbolic link remains a link; invalid names, denial, intermediate links or non-directories, ambiguous classification, unsupported providers and revocation fail and are never absence. Both parts of a timestamp describe one observation, and an observation identifies only the entry selected at that moment. Captured Filesystems keep their observation guarantees and verification.
+- Replace the unconditional mount-crossing prohibition with the authorized-namespace rule: authorized stable mounts and hardlink aliases belong to the namespace, and providers whose contracts exclude mount crossings keep that restriction.
+
+### D281-C — Explicit generic variadic C downcalls for std:ffi
+
+- `semantics/FFI.md` Public declarations: the MODULE exports thirteen scalar descriptors and thirty-one ordinary Closures, adding `bindVariadic` and `bindVariadicPreserving`.
+- `semantics/FFI.md` Explicit variadic declarations: define the five-argument declarations with two shallowly copied ordinary descriptor Arrays, at least one fixed C position and a possibly empty variadic part that remains variadic; fresh Closures with `bind` invocation, publication, custody and failure semantics; no type inference from invocation values; `bind` and `bindPreserving` unchanged.
+- Restrict the variadic part to `i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `sizeT`, `f32`, `f64`, `utf8z`, typed pointers and opaque descriptors, plain or nullable; fixed positions keep every existing admission, including by-value groups and `out` positions, which count toward the C boundary but never toward Closure arity.
+- Admit every argument against its original descriptor, then apply the C default argument promotions: sign- or zero-extension of 8- and 16-bit integers to `int`, and one binary32 rounding of `f32` followed by exact widening to binary64; descriptors and ranges are never changed.
+- Distinguish logical identity (descriptors, boundary, borrow policy) from physical identity (promoted carriers and boundary); fixed and variadic shapes, and distinct boundaries, never admit one another. Preserving and non-preserving variadic bindings follow the existing borrow-epoch rule; refusals are ordinary pre-entry Errors that enter no C, change no region and do not advance the epoch.
+- `semantics/FFI.md` Native Image signature admission: a variadic declaration is admitted only through its exactly registered promoted shape and boundary; a JVM validates variadic declarations with the native linker before symbol lookup.
+- `semantics/FFI.md` Exclusions: replace the absolute variadic ABI exclusion with the exclusion of variadic group, array, `out` and owned positions, public `va_list`, inferred variadic types and unsupported variadic ABIs; correct C declarations remain the responsibility of trusted code, and pointer guarantees are not widened.
+
+### D282-B1 — External-project Test Tool Case Network and Resolver grants
+
+- `io/PROCESS_IO.md`: add the narrowly scoped external-project Test Tool exception. After the `test` subcommand, `--allow-network` and `--allow-resolver` are independent, valueless, default-off Test Tool options, accepted at most once each and only with an explicit `--project`; they are interpreted by the Test Tool option parser, a token consumed as another option's literal value is never a grant, and before `test` the same spellings remain application permissions unavailable to bundled Tools.
+- The options grant nothing to the Test Tool Process, declaration evaluation, rematerialization, signature validation, imported modules or Actors created by a Case, and neither implies the other. Each Case admitted for execution receives its own authentic capability only as the `network`/`resolver` slot of its frozen environment after successful selection; without the option the slot is absent, not `null`. Host-private preparation performs no connect, listen or lookup; listing, valid empty shards and unadmitted Cases receive no grant.
+- Case grants are bound to the Case's fresh Process incarnation and retired with it under the existing Process termination and host custody rules. Ordinary application `--allow-network`/`--allow-resolver` bootstrap, syntax and classification, and the `NETWORK.md`, `IO_CORE.md`, `TIMING.md`, `FILESYSTEM.md`, `ACTORS.md` and `FUTURES_AND_TASKS.md` contracts are unchanged.
+
+### D283 — Admit bounded modern Hangul graphemes in terminal Screen
+
+- Update `io/TERMINAL.md` to admit exactly modern L+V, L+V+T and LV+T graphemes when the first scalar has native width two, subsequent scalars have width zero and every original scalar is representable in one cell occupant. Preserve two-column occupancy, exact scalar identity and complete atomic rejection; the extension admits no additional marks.
+
+### D284 — Screen background colors and reverse video
+
+- Extend `io/TERMINAL.md` with independent basic foreground/background colors
+  and exact Boolean reverse on `put`, preserving positional foreground calls.
+- Define complete style per grapheme, occupied styled spaces, whole-footprint
+  overwrite, complete admission before mutation, and style removal on clear
+  and resize while preserving explicit, non-consuming presentation.
+- Preserve mandatory foreground setup and foreign error categories; define
+  stable additional-combination degradation to foreground over the default
+  background, independent monochrome reverse requests and backend rendition
+  limits without changing Unicode, ownership, lifecycle or StyledText.
+
+### D285-B1-R1 — Deadline-preserving elementary Screen mouse input
+
+- Extend `io/TERMINAL.md` with optional lifetime-scoped mouse admission, exact frozen mouse event data and logical cell coordinates, deadline-preserving partial input, and restoration of reporting and input configuration.
+
+### D286 — Add exact terminal Screen text width measurement
+
+- Extend `io/TERMINAL.md` with `screen.textWidth(text)`, returning
+  the exact logical column width of the complete admitted String
+  before clipping, using the same Unicode segmentation, admission
+  and backend width policy as `put()`.
+- Preserve geometry independence, explicit presentation, RootActor
+  custody, lifecycle and existing Error categories.
+- Add no Core String metric, detached policy API or public grapheme
+  boundary representation.
+
+### D290-C1-R1 — Minimal semantic widgets and terminal presentation
+
+- Add `ui/WIDGETS.md` as the normative owner of the ordinary Standard Library MODULEs `std:ui` (seven ordinary widget prototypes, argument domains, receiver-local state, callback invocation and validator result domain) and `std:ui/terminal` (role protocol, structural validation, cell layout with cumulative-quotient allocation, focus, printable-ASCII editing, validation and acceptance, owned and borrowed Screen custody, Actor-local presentation guard, errors and cleanup).
+- Add a navigation reference in `PROTOS_LANGUAGE_SPEC.md`. No Core type, Prelude binding, Screen operation or native authority is added.
+
+### D291-A — Define SHA-256 over actual standard Bytes octets
+
+- Update `semantics/CRYPTO.md` to define the existing unkeyed SHA-256
+  operation over actual standard Bytes contents and length, independently
+  of caller-defined slots.
+- Preserve exact domain rejection, synchronous deterministic operation,
+  input ownership and fresh independent digest results. No public API,
+  Core primitive or HMAC contract is added or changed.
+
+### LIB034 — Physical terminal resize independent of signal delivery
+
+- Reconcile `io/TERMINAL.md` §7.5: synchronous input observes physical terminal geometry independently of native resize notifications, preserves host signal handlers, suppresses unchanged geometry events without discarding pending content, and retains the existing timeout and observation-coalescing contracts.
+
 ## [0.1.525] - 2026-12-03
 
 ### D274-C1 / LIB027 — Standard Library external commands and byte pipelines
