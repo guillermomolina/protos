@@ -1,0 +1,8 @@
+test-manifest-version = 1
+
+[groups]
+default = ["tests/PricingTest.protos", "tests/OutputTest.protos"]
+fixtures = ["tests/FixtureTest.protos"]
+timing = ["tests/TimingTest.protos"]
+network = ["tests/NetworkTest.protos"]
+resolver = ["tests/ResolverTest.protos"]

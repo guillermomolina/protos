@@ -681,6 +681,31 @@ protos test --project . --fixtures tests/fixtures
 protos test --project . --show-output
 ```
 
+### A complete walkthrough
+
+The checked-in
+[pricing project](../../../protos/examples/modules/public-module-pricing/README.md#testing-the-package)
+is the canonical runnable example. It adds a `tests.toml` to an existing
+package without changing its `package.toml` or `protos.lock`, and each of its
+test sources demonstrates one part of this section:
+
+| Source | Group and grant | Demonstrates |
+|---|---|---|
+| `tests/PricingTest.protos` | `default` | `self:Prices` imports, several Tests in one SOURCE, a Test receiving `environment`, absent optional slots |
+| `tests/OutputTest.protos` | `default` | Captured `environment.stdout`/`environment.stderr`, shown with `--show-output` |
+| `tests/FixtureTest.protos` | `fixtures`, `--fixtures tests/fixtures` | Read-only fixture reads, metadata, `null` for absence, rejected creation |
+| `tests/TimingTest.protos` | `timing`, `--allow-timing` | Monotonic samples without thresholds |
+| `tests/NetworkTest.protos` | `network`, `--allow-network` | Loopback TCP on an automatically allocated port |
+| `tests/ResolverTest.protos` | `resolver`, `--allow-resolver` | Host-local `localhost` resolution without Network |
+
+Run the default group from the project directory with
+`protos test --project .`; its two sources appear as two progress groups,
+`root/default/tests/PricingTest.protos` and
+`root/default/tests/OutputTest.protos`. Each optional group is run with its
+own grant, for example `protos test --project . --group network --allow-network`.
+These grants belong to the external-project Cases; they are not application
+permissions of the Test Tool Process.
+
 ### Project requirements
 
 The project root must contain:

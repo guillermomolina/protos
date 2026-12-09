@@ -115,6 +115,15 @@ instead.
 | Create directories, write and copy exclusively, glob, create temporary resources and set descriptor timestamps (`std:io/files`, requires `--allow-filesystem` and `--allow-entropy`) | `filesystem/library-files.protos` |
 | Import a neighboring SOURCE context and pass output behavior explicitly | `modules/direct-file-import/main.protos` |
 | Publish a pricing MODULE with an encapsulated discount helper | `modules/public-module-pricing/` (`protos run Main`) |
+| Test a package project with registered test groups, captured output and per-source progress (Test Tool, package project) | [`modules/public-module-pricing/`](modules/public-module-pricing/README.md#testing-the-package) (`protos test --project .`) |
+| Read test data from a read-only fixture directory in a test Case (`--fixtures`, package project) | [`modules/public-module-pricing/tests/FixtureTest.protos`](modules/public-module-pricing/tests/FixtureTest.protos) |
+| Give a test Case explicit Network or Resolver authority (`--allow-network`, `--allow-resolver`, package project) | [`tests/NetworkTest.protos`](modules/public-module-pricing/tests/NetworkTest.protos), [`tests/ResolverTest.protos`](modules/public-module-pricing/tests/ResolverTest.protos) |
+| Draw text, colors and keyboard input on an interactive terminal Screen (`std:terminal/screen`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
+| Place Unicode text by measured display width and apply styles (`textWidth()`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
+| Read elementary mouse presses, releases and scrolling (`mouse: "buttons"`, manual terminal) | [`terminal/mouse-events.protos`](terminal/mouse-events.protos) |
+| Ask a yes/no question in an owned modal dialog (`std:ui/terminal`, manual terminal) | [`ui/confirmation.protos`](ui/confirmation.protos) |
+| Edit and validate server settings in a modal form (`std:ui`, manual terminal) | [`ui/server-configuration.protos`](ui/server-configuration.protos) |
+| Present a dialog on a Screen the application owns (`showOn`, manual terminal) | [`ui/borrowed-screen.protos`](ui/borrowed-screen.protos) |
 | Compose a real invoice across root and dependency MODULE exports | `modules/package-invoice/` (`protos run Main`) |
 
 The three matching examples above run through the normal CLI without imports
@@ -278,3 +287,24 @@ current `main` (newer than the 0.4.252 distribution).
 
   It prints three confirmation lines and a final "peer and listener closed",
   exiting with status 0.
+- The `terminal/` and `ui/` examples are interactive and run manually in a
+  real terminal (not with redirected output). They need the RootActor's
+  controlling terminal and the host-authorized system libraries; they contain
+  no `print` call, so the print-based regression does not launch them:
+
+  ```sh
+  bin/protos --allow-library ncursesw=libncursesw.so.6 \
+             --allow-library libc=libc.so.6 \
+             protos/examples/terminal/mouse-events.protos
+  ```
+
+  On the portable JVM also pass the FFM provider JAR with
+  `--foreign-provider-path`, as described in the
+  [terminal and UI tutorials](../tutorials/19-terminal-and-ui/README.md).
+  `terminal/mouse-events.protos` explicitly requests mouse reporting; a
+  terminal that cannot provide it fails with `ScreenError` kind
+  `"unsupported"`. Every example exits with Escape and restores the terminal.
+- `modules/public-module-pricing/tests/` holds Test Tool sources of a package
+  project, not standalone programs. Run them from `modules/public-module-pricing/` with
+  `protos test --project .` as described in its
+  [README](modules/public-module-pricing/README.md#testing-the-package).

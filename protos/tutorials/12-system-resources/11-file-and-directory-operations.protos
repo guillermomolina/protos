@@ -1,0 +1,110 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// File and directory operations with std:io/files.
+//
+// Every operation receives the granted `filesystem` capability explicitly and
+// answers a Future; `.value()` waits for it. Paths are relative to the
+// granted directory, never to the host's current directory. Grant only a
+// disposable directory, which must already exist; the CLI never creates it:
+//
+//     mkdir -p ./files-lesson
+//     bin/protos --allow-filesystem=./files-lesson \
+//         protos/tutorials/12-system-resources/11-file-and-directory-operations.protos
+//
+// Expected output, written through the Process standard output stream:
+//
+//     created lesson-files/notes/today.txt
+//     read: Buy apples
+//     a second exclusive write was refused
+//     today.txt is a regular file of 10 bytes
+//     a missing entry answers null
+//     copied 10 bytes
+//     removed lesson-files
+//
+// The lesson creates `lesson-files` exclusively and removes only that
+// subtree. When `lesson-files` already exists (for example after an
+// interrupted run), the exclusive creation fails before any cleanup is
+// installed, so a directory the lesson did not create is never removed.
+// Remove it yourself and run the lesson again.
+
+Files: import("std:io/files")
+Paths: import("std:io/paths")
+ProcessStreams: import("std:io/process_streams")
+Assertions: import("std:test/assertions")
+
+out: ProcessStreams.stdoutWriter(process)
+say: (text) => { out.writeLine(text).value() }
+
+root: Paths.parse("lesson-files")
+notes: Paths.join(root, Paths.parse("notes"))
+today: Paths.join(notes, Paths.parse("today.txt"))
+backup: Paths.join(root, Paths.parse("backup/today.txt"))
+
+// Acquire the lesson-owned directory first: exactly one exclusive creation.
+Files.createDirectory(filesystem, root).value()
+
+(() => {
+    // Every missing directory of the path is created; existing ones are kept.
+    Files.createDirectories(filesystem, notes).value()
+    Files.createDirectories(filesystem, Paths.parent(backup)).value()
+
+    // writeNewText creates the file exclusively: it never replaces an entry.
+    Files.writeNewText(filesystem, today, "Buy apples", Encoding.UTF8).value()
+    say("created " + Paths.format(today))
+
+    text: Files.readAllText(filesystem, today, Encoding.UTF8).value()
+    Assertions.require(text == "Buy apples")
+    say("read: " + text)
+
+    refused: Error.handle(
+        () => {
+            Files.writeNewText(filesystem, today, "replaced?", Encoding.UTF8).value()
+            false
+        },
+        (error) => { true }
+    )
+    Assertions.require(refused)
+    Assertions.require(Files.readAllText(filesystem, today, Encoding.UTF8).value() == "Buy apples")
+    say("a second exclusive write was refused")
+
+    // metadata describes an existing entry, or answers null when the entry
+    // is proven absent. Any other failure fails the Future instead.
+    found: Files.metadata(filesystem, today).value()
+    Assertions.require(found.kind == "regular")
+    Assertions.require(found.size == 10)
+    Assertions.require(Files.isFile(filesystem, today).value())
+    Assertions.require(Files.isDirectory(filesystem, notes).value())
+    Assertions.require(!Files.isDirectory(filesystem, today).value())
+    say("today.txt is a regular file of 10 bytes")
+
+    missing: Paths.join(notes, Paths.parse("tomorrow.txt"))
+    Assertions.require(Files.metadata(filesystem, missing).value() === null)
+    Assertions.require(!Files.isFile(filesystem, missing).value())
+    say("a missing entry answers null")
+
+    // copy streams the bytes into a new file and answers the byte count. The
+    // maxBytes limit makes a larger source fail instead of being copied.
+    copied: Files.copy(filesystem, today, filesystem, backup, maxBytes: 1024).value()
+    Assertions.require(copied == 10)
+    Assertions.require(Files.readAllText(filesystem, backup, Encoding.UTF8).value() == "Buy apples")
+    say("copied 10 bytes")
+}).ensure(() => {
+    // Remove the lesson-owned subtree, children before their directories.
+    Files.removeTree(filesystem, root).value()
+})
+
+Assertions.require(Files.metadata(filesystem, root).value() === null)
+say("removed " + Paths.format(root))

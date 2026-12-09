@@ -14,8 +14,8 @@ developer-tool policy out of the language itself without pushing all developer
 experience into Java, Truffle, a particular operating system, or another current
 implementation detail.
 
-The maintained architecture behind this model is
-[`TOOLCHAIN_TOOL_ARCHITECTURE.md`](../../design/TOOLCHAIN_TOOL_ARCHITECTURE.md).
+The historical architecture document behind this model is
+[`TOOLCHAIN_TOOL_ARCHITECTURE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/TOOLCHAIN_TOOL_ARCHITECTURE.md).
 
 ## The four boundaries to keep separate
 
@@ -78,19 +78,25 @@ The current distribution contains two actual bundled Tools under
 | `protos package ...` | Package Tool (`TOOL001`) | Package metadata, resolution/lock/workspace policy and related package operations as they are published |
 | `protos test ...` | Test Tool (`TOOL002`) | Protos-language test planning, execution, expectations, resource-aware scheduling and reporting |
 
-The directory [`protos/tools/shared/`](../../../protos/tools/shared/) is shared
-private toolchain support. It is **not** a third bundled Tool.
+Private support shared by bundled Tools is an internal toolchain
+mechanism, **not** a separate bundled Tool.
 
 The Package Tool is still evolving under
 [`TOOL001`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL001/TOOL001_PACKAGE_TOOL.md), so this overview
 does not pretend that every future package operation already exists. The
 [Package Tool guide](package-tool.md) lists the commands that work today.
 
-The Test Tool's durable lower architecture is closed under
-[`TOOL002`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md). A separate current
-work item is extending which repository-owned Protos corpora the Test Tool can
-reach. Until that implementation is published, an architectural decision about a
-future suite graph is not the same thing as current executable user behavior.
+The [Test Tool guide](test-tool.md) describes the supported repository corpora,
+Case selection and execution. The current source can also test an
+ordinary package project: `protos test --project PATH` runs the sources
+registered in that project's `tests.toml`, each Test as its own Case, with
+explicitly granted per-Case capabilities. The checked-in
+[pricing project](../../../protos/examples/modules/public-module-pricing/README.md#testing-the-package) is a complete,
+runnable walkthrough; the [Test Tool guide](test-tool.md#testing-an-external-project)
+owns the exact contract.
+
+For implementation architecture and historical work, see
+[`TOOL002`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/work/TOOL002/TOOL002_TEST_TOOL.md).
 
 ## What is *not* a bundled Tool
 
@@ -237,7 +243,8 @@ Continue with the per-command guides:
 - [Language server](language-server.md) — `protos language-server`
   capabilities, configuration, and limits;
 - [Package Tool](package-tool.md) — what `protos package` does today;
-- [Test Tool](test-tool.md) — `protos test`.
+- [Test Tool](test-tool.md) — `protos test`, including
+  [external package projects](test-tool.md#testing-an-external-project).
 
 Use the [Test Tool guide](test-tool.md) to define a test corpus, run cases
 in isolation, choose `--jobs`, and interpret results and exit codes.

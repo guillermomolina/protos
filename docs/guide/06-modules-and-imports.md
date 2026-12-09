@@ -747,6 +747,15 @@ concrete host mode, lock prerequisites and structural fields; there is no
 package registry CLI today. The newest source-tree behavior should not be
 assumed to be available in older published distributions.
 
+Test sources of an external project follow the same rules: the Test Tool
+evaluates each registered test file as a SOURCE of the root package, so it
+imports public MODULEs with `self:Prices`, locked dependencies with
+`dep:alias/Export` and the Standard Library with `std:`. The
+[pricing project](../../protos/examples/modules/public-module-pricing/package.toml)
+includes [such tests](../../protos/examples/modules/public-module-pricing/README.md#testing-the-package); the
+[Test Tool guide](tools/test-tool.md#modules-and-dependencies) defines
+discovery and execution.
+
 ## Host-supplied domains: `app:` and foreign providers
 
 Two further resolver domains exist only when a host sets them up. Both reuse

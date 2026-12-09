@@ -388,20 +388,18 @@ mvn test -Dtest=ProtosI185LexerDifferentialTest -Dprotos.sourceLexer.exhaustive=
 mvn test -Dtest=ProtosI189ParserDifferentialTest -Dprotos.sourceParser.exhaustive=true
 ```
 
-The differential fixtures deliberately retain two currently known Java-oracle
-discrepancies found by source inspection: `return[0].true = x` and
-`return[0].\nname = x` must be ordinary Assignments under the grammar's contextual
-return mutation-target exclusion. The existing Java `TokenCursor` only skips a
-DOT followed immediately by IDENTIFIER in that lookahead, and consequently
-recognizes a NonLocalReturn for these cases. The library parser handles reserved
-member names and the grammatical continuation after DOT. These inputs remain
-in the bounded full-tree comparison, with no mismatch allowlist; acceptance
-cannot be declared green while the discrepancy persists. Production Java is
-outside this change's authorized scope. The specification is unchanged.
+The differential fixtures retain `return[0].true = x` and
+`return[0].\nname = x`: both are ordinary Assignments under the grammar's
+contextual return mutation-target exclusion. BUG047 corrected the Java oracle's
+lookahead to accept reserved member names and continuation newlines after DOT,
+matching the library parser. The earlier discrepancy is no longer present in
+the inspected source. The [Surface AST lesson](../../../protos/tutorials/17-source-analysis/03-surface-ast.protos)
+demonstrates both forms without executing them.
 
-These discrepancies remain a separate unresolved strict-differential acceptance
-blocker. Passing public contracts or installed smoke does not discharge it or
-constitute complete I189 acceptance.
+These inputs remain in the bounded full-tree comparison without a mismatch
+allowlist. Source inspection is not a passing differential run: execute the
+applicable gates above for the candidate being accepted. Passing public
+contracts or installed smoke alone does not constitute complete I189 acceptance.
 
 Installed acceptance uses existing distributions outside the checkout, without
 copying the frontend or overriding the library root:

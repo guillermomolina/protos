@@ -1,0 +1,115 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Elementary mouse input with std:terminal/screen. Run it in a real terminal
+// with the host-authorized system libraries:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 protos/examples/terminal/mouse-events.protos
+//
+// Press and release mouse buttons, scroll the wheel, hold Shift, Alt or Ctrl
+// while doing so, and resize the window. The most recent event is shown on
+// the Screen itself; Escape exits and the terminal, including its mouse
+// reporting, is restored by ensure.
+//
+// Mouse reporting is requested explicitly for this Screen's lifetime. When
+// the terminal or its terminfo description cannot provide it, acquisition
+// signals ScreenError kind "unsupported" and the program stops with that
+// Error; it is deliberately not retried without the mouse. Only press,
+// release, scrollUp and scrollDown are reported: there are no click,
+// double-click, drag, motion or horizontal-wheel events. Not every emulator
+// or multiplexer is compatible.
+
+Screen: import("std:terminal/screen")
+
+digitText: Array("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
+// Decimal text of a nonnegative Integer, for display on the Screen.
+decimal: (value) => {
+    text: digitText[value.mod(10)]
+    rest: value.div(10)
+    while(rest > 0) {
+        text = digitText[rest.mod(10)] + text
+        rest = rest.div(10)
+    }
+    text
+}
+
+describe: (event) => {
+    // button is null for scrolling or an unidentified release.
+    button: "none"
+    if(event.button !== null) { button = event.button }
+    modifiers: ""
+    if(event.shift) { modifiers = modifiers + " shift" }
+    if(event.alt) { modifiers = modifiers + " alt" }
+    if(event.ctrl) { modifiers = modifiers + " ctrl" }
+    if(modifiers == "") { modifiers = " none" }
+    Array(
+        "action:    " + event.action,
+        "row:       " + decimal(event.row),
+        "column:    " + decimal(event.column),
+        "button:    " + button,
+        "modifiers:" + modifiers
+    )
+}
+
+screen: Screen.openControlling(mouse: "buttons")
+
+compose: (lines, marker) => {
+    size: screen.size()
+    show: (row, column, text, foreground: "default", reverse: false) => {
+        if((row < size.rows) && (column < size.columns)) {
+            screen.put(row, column, text, foreground, reverse: reverse)
+        }
+    }
+    screen.clear()
+    show(0, 0, "Mouse events: press, release, scroll; Escape exits", "cyan")
+    row: 2
+    for(line in lines) {
+        show(row, 2, line)
+        row = row + 1
+    }
+    // Mark the cell of the last mouse report; coordinates are zero-based.
+    if(marker !== null) {
+        show(marker.row, marker.column, "+", "yellow", reverse: true)
+    }
+    screen.present()
+}
+
+(() => {
+    lines: Array("No mouse event yet")
+    marker: null
+    compose(lines, marker)
+    running: true
+    while(running) {
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) {
+                running = false
+            } else {
+                if(event.kind == "mouse") {
+                    lines = describe(event)
+                    marker = event
+                }
+                if(event.kind == "resize") {
+                    lines = Array("Resized to " + decimal(event.rows) + " rows and " +
+                        decimal(event.columns) + " columns")
+                    // The old position may lie outside the new geometry.
+                    marker = null
+                }
+                compose(lines, marker)
+            }
+        }
+    }
+}).ensure(() => { screen.close().value() })

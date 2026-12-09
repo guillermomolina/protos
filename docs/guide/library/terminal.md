@@ -32,6 +32,39 @@ validation) built from semantic widgets instead of individual cells, use the
 higher-level [`std:ui` and `std:ui/terminal`](ui.md) library, which presents
 on this Screen.
 
+## Learning progression
+
+The [terminal and UI tutorials](../../../protos/tutorials/19-terminal-and-ui/README.md)
+build up the Screen step by step; each needs a real controlling terminal and
+the library grants shown below:
+
+1. [A first Screen](../../../protos/tutorials/19-terminal-and-ui/02-first-screen.protos)
+   — acquisition, `size()`, `clear()`, `put()`, `present()`, Escape, close.
+2. [Unicode and presentation](../../../protos/tutorials/19-terminal-and-ui/03-unicode-and-presentation.protos)
+   — `textWidth()` versus String size, wide, combining and bounded modern
+   Hangul text, colors, reverse video and styled spaces.
+3. [Keyboard and resize](../../../protos/tutorials/19-terminal-and-ui/04-keyboard-and-resize.protos)
+   — text, key and resize events, timeouts and recomposition.
+
+The cookbook adds the complete
+[interactive demonstration](../../../protos/examples/terminal/screen.protos)
+and an [elementary mouse example](../../../protos/examples/terminal/mouse-events.protos).
+Dialogs on a Screen are covered by the [UI guide](ui.md).
+
+Keep these points in mind throughout:
+
+- Default acquisition does not enable mouse reporting; explicit
+  `mouse: "buttons"` can fail with `ScreenError` kind `"unsupported"`.
+- `textWidth()` measures logical columns of the whole text before clipping;
+  it is not `String.size()`.
+- Unicode admission is bounded: modern Hangul is admitted only in the forms
+  listed below, and other complex sequences are rejected.
+- Observing a resize does not present pending content.
+- Drawing, measurement and input are synchronous in the RootActor.
+  Closing answers a Future whose completion must be observed.
+- `close()` restores the terminal state the Screen changed, within the
+  limitations described under [Closing](#closing).
+
 ## Acquiring the terminal
 
 Importing the module does nothing: it loads no native library and changes no
@@ -206,20 +239,27 @@ Request mouse input explicitly for one Screen's lifetime:
 Screen: import("std:terminal/screen")
 screen: Screen.openControlling(mouse: "buttons")
 (() => {
-    event: screen.nextEvent(1000)
-    if(event !== null) {
-        if(event.kind == "mouse") {
-            print(event.action)
-            print(event.row)
-            print(event.column)
-            print(event.button)
-            print(event.shift)
-            print(event.alt)
-            print(event.ctrl)
+    screen.put(0, 0, "Press a mouse button; Escape exits")
+    screen.present()
+    running: true
+    while(running) {
+        event: screen.nextEvent(500)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { running = false }
+            if((event.kind == "mouse") && (event.action == "press")) {
+                // Mark the pressed cell on the Screen itself.
+                screen.put(event.row, event.column, "+", reverse: true)
+                screen.present()
+            }
         }
     }
 }).ensure(() => screen.close().value())
 ```
+
+Do not print event fields to standard output while the Screen is active; draw
+them on the Screen instead. The complete
+[mouse example](../../../protos/examples/terminal/mouse-events.protos) shows
+every action, button and modifier and handles resize.
 
 The default `mouse: "none"` leaves existing behavior unchanged. The only other
 admitted value is `"buttons"`; invalid arguments signal an ordinary Error.

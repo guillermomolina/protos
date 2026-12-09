@@ -22,6 +22,7 @@
 // the canonicalized executable AST, and parsing never executes the source.
 
 Parser: import("std:source/parser")
+Assertions: import("std:test/assertions")
 
 source: "total: (price + 0.50) * 2\nif(total > 3) { print(total) }\n"
 parsed: Parser.parse(source)
@@ -46,6 +47,16 @@ conditional: program.expressions[1]
 print(conditional.kind)                                 // ContextualIf
 print(conditional.falseBody === null)                   // true
 print(conditional.trueBody.kind)                        // BracedBody
+
+// A complete mutation target rooted at an ordinary binding named `return`
+// keeps its assignment meaning, including reserved member names and a
+// continuation newline after the dot. Parsing these Strings executes nothing.
+for(sample in Array("return[0].true = x", "return[0].\nname = x")) {
+    assignment: Parser.parse(sample).root.expressions[0]
+    Assertions.require(assignment.kind == "Assignment")
+    Assertions.require(assignment.target.kind == "Member")
+    print(assignment.kind)                              // Assignment (twice)
+}
 
 // Every record has a half-open scalar span.
 print(creation.start)                                   // 0

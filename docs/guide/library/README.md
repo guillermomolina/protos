@@ -33,6 +33,13 @@ need authority that already exists:
 - `std:terminal/screen` acquires nothing by import; `openControlling()` needs
   the RootActor and the host-authorized `ncursesw` and `libc` libraries. See
   [Terminal screens](terminal.md).
+- `std:ui` needs no authority at all: constructing, reading and changing
+  semantic widgets uses no terminal and no native-library grant. Importing
+  `std:ui/terminal` grants nothing either; only presenting a widget on a
+  terminal needs a Screen, so owned presentation (`showModal`, `confirm`,
+  `message`) requires the same RootActor and library authorization as
+  `openControlling()`, and `showOn` uses a Screen the caller already owns.
+  Neither module adds authority because the other can display its widgets.
 - `std:inspect` requires authority the host must already have granted to the
   Context (the `protos.Inspect` option). Without it, the import itself signals
   an ordinary `Error`; importing never creates that authority.
@@ -86,8 +93,8 @@ is not a module; import `std:datetime/date`, `std:datetime/instant`, and so on.
 | [Command-line specifications](cli.md) | `std:cli/command_line` | Named-parameter options and positionals, command trees, argument parsing, and help text |
 | [TLS client](tls.md) | `std:tls/client` | Authenticating a connected duplex with explicit trust and the original hostname |
 | [SQLite](sqlite.md) | `std:sqlite` | Memory/file connections, manual transactions, native lock waits, prepared parameters and copied rows over the authorized FFM provider; examples: [durable transactions](../../../protos/examples/ffi/sqlite-durable.protos), [numeric queries](../../../protos/examples/ffi/sqlite-prepared-numeric.protos), [copied TEXT/BLOB values](../../../protos/examples/ffi/sqlite-copied-values.protos) |
-| [Terminal screens](terminal.md) | `std:terminal/screen` | Controlling-terminal acquisition, pending logical cells with explicit `present()`, basic foreground/background colors and reverse video, Unicode cells, key and resize events over the authorized system ncursesw; example: [interactive screen](../../../protos/examples/terminal/screen.protos) |
-| [Semantic widgets and terminal dialogs](ui.md) | `std:ui`, `std:ui/terminal` | Label, Button, TextBox, CheckBox, Row, Column and Dialog prototypes, presented as keyboard-only modal dialogs on a terminal Screen; examples: [confirmation](../../../protos/examples/ui/confirmation.protos), [server configuration](../../../protos/examples/ui/server-configuration.protos) |
+| [Terminal screens](terminal.md) | `std:terminal/screen` | Explicit controlling-terminal acquisition, pending logical cells with explicit `present()`, Unicode logical widths and `textWidth()`, independent foreground/background colors and reverse video, text, key and resize events, and explicitly requested elementary mouse reporting over the authorized system ncursesw; tutorials: [terminal and UI lessons 02–04](../../../protos/tutorials/19-terminal-and-ui/README.md); examples: [interactive screen](../../../protos/examples/terminal/screen.protos), [mouse events](../../../protos/examples/terminal/mouse-events.protos) |
+| [Semantic widgets and terminal dialogs](ui.md) | `std:ui`, `std:ui/terminal` | Authority-free Label, Button, TextBox, CheckBox, Row, Column and Dialog objects (`std:ui`); keyboard-only modal presentation on an owned Screen (`showModal`, `confirm`, `message`) or on a borrowed one (`showOn`) (`std:ui/terminal`); tutorials: [semantic widgets](../../../protos/tutorials/19-terminal-and-ui/01-semantic-widgets.protos), [modal dialog](../../../protos/tutorials/19-terminal-and-ui/05-modal-dialog.protos); examples: [confirmation](../../../protos/examples/ui/confirmation.protos), [server configuration](../../../protos/examples/ui/server-configuration.protos), [borrowed Screen](../../../protos/examples/ui/borrowed-screen.protos) |
 | [Native C declarations](ffi.md) | `std:ffi` | Public ABI descriptors, ordinary Closure bindings, output parameters and owned-resource release over an explicitly authorized provider |
 | [Explicit foreign operations](interop.md) | `std:interop` | `invoke`, `instantiate`, `readMember`, and `writeMember` on foreign values |
 | [Runtime metadata](runtime.md) | `std:runtime` | Four read-only String fields: `implementation`, `implementationVersion`, `engineVersion`, `platform` (no Context mode) |
@@ -116,15 +123,16 @@ API. See the [inspection guide](inspect.md) and the
 
 ## Availability
 
-The guides describe the **current `main` source**. The most recent published
-distribution is 0.4.252. Everything listed above is in that distribution
-except the following, which were added on `main` afterwards and will first ship
-in the next distribution: `std:xml/xml`, `std:html` (including its social
-metadata vocabulary), `std:io/commands`, and the `std:source/lexer`,
-`std:source/highlight` and `std:source/parser` modules. Source analysis initially existed in later
-main revisions as the former first-party `protos-source` package before
-moving into the Standard Library. The core Timing
-capability (`--allow-timing`) is likewise newer than 0.4.252.
+The guides describe the **current source checkout**, not a fixed published
+distribution. Check the version and release notes of your installed toolchain
+before using newer APIs. For example, `std:io/commands` and the Path and file
+extensions were added after the 0.4.272 release baseline; current Screen,
+semantic UI and external-project Test Tool facilities also require a compatible
+toolchain. The [changelog](../../../CHANGELOG.md) and its
+[pending fragments](../../../changelog/pending/) distinguish consolidated
+implementation history from changes awaiting release consolidation. Source
+analysis initially existed as the former first-party `protos-source` package
+before moving into the Standard Library; use the canonical `std:source/` imports.
 
 ## Native and portable JVM distributions
 

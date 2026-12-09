@@ -68,11 +68,20 @@ specific task. These are useful next steps after the first program:
   or an [article preview from Markdown](../../protos/examples/markdown/article-preview.protos).
 - [Render highlighted source as HTML](../../protos/examples/source/highlighted-html.protos).
 - [Parse, inspect and format portable paths](../../protos/examples/paths/library-paths.protos).
+- [Create, copy and remove files and temporary resources](../../protos/examples/filesystem/library-files.protos).
+- [Draw on an interactive terminal Screen](../../protos/examples/terminal/screen.protos)
+  and [read elementary mouse events](../../protos/examples/terminal/mouse-events.protos).
+- [Ask for a confirmation](../../protos/examples/ui/confirmation.protos),
+  [edit validated server settings](../../protos/examples/ui/server-configuration.protos)
+  and [show a dialog on a Screen you already own](../../protos/examples/ui/borrowed-screen.protos).
+- [Test a package project with the Test Tool](../../protos/examples/modules/public-module-pricing/README.md#testing-the-package).
 
 Later tutorial directories cover application topics: structured data
 (`15-structured-data/`), documents (`16-documents/`), source analysis
-(`17-source-analysis/`) and application libraries
-(`18-application-libraries/`); see the [tutorial overview](../../protos/tutorials/README.md).
+(`17-source-analysis/`), application libraries
+(`18-application-libraries/`) and terminal screens with semantic user
+interfaces ([`19-terminal-and-ui/`](../../protos/tutorials/19-terminal-and-ui/README.md));
+see the [tutorial overview](../../protos/tutorials/README.md).
 
 ## Toolchain guides
 
@@ -87,7 +96,12 @@ Later tutorial directories cover application topics: structured data
   current boundary of package operations.
 - [Test Tool](tools/test-tool.md) — current `protos test` corpus and
   expectation model, isolated case execution, deterministic reporting,
-  bounded `--jobs` parallelism, and Case selection/listing.
+  bounded `--jobs` parallelism, and Case selection/listing. For your own
+  package, `protos test --project PATH` selects the project explicitly and
+  adds named test groups, captured output (`--show-output`), explicit
+  per-Case capabilities (`--fixtures`, `--allow-timing`, `--allow-network`,
+  `--allow-resolver`) and progress grouped by source; see the
+  [complete example project](../../protos/examples/modules/public-module-pricing/README.md#testing-the-package).
 
 ## Standard Library guides
 
@@ -111,6 +125,10 @@ Later tutorial directories cover application topics: structured data
 - [Cryptography: SHA-256, HMAC-SHA256 and passwords](library/crypto.md) — exact Bytes,
   keyed full-tag verification, limits, and key handling.
 - [Semantic versions](library/semver.md) — `std:semver/sem_ver`.
+- [Strict JWT authentication](library/jwt.md) — `std:auth/jwt`, explicit-policy
+  HS256 issue and verification.
+- [Command-line specifications](library/cli.md) — `std:cli/command_line`
+  options, positionals, command trees and help text.
 - [HTTP/1.1](library/http.md) — `std:http/server`, `std:http/host`,
   `std:http/client`, `std:http/router`, and `std:http/url_client`, with their
   Network authority and lifetime rules.
@@ -125,6 +143,14 @@ Later tutorial directories cover application topics: structured data
   [persistent transactions tutorial](../../protos/tutorials/12-system-resources/07-sqlite-durable-transactions.protos).
 - [Native C declarations](library/ffi.md) — optional, explicitly authorized
   `std:ffi` interoperability through an external provider.
+- [Terminal screens](library/terminal.md) — `std:terminal/screen`: low-level
+  drawing of styled Unicode text at row/column cells, explicit `present()`,
+  and keyboard, resize and optional elementary mouse events on the
+  controlling terminal.
+- [Semantic widgets and terminal dialogs](library/ui.md) — `std:ui` widget
+  objects that need no authority, and `std:ui/terminal` keyboard-only modal
+  presentation of them on an owned or borrowed Screen. Start with the
+  [terminal and UI tutorials](../../protos/tutorials/19-terminal-and-ui/README.md).
 - [Vectors and matrices](library/linear-algebra.md) — `std:math/linear_algebra`.
 - [Explicit foreign operations](library/interop.md) — `std:interop`.
 - [Numeric functions](library/README.md) — `std:math/math` and `std:math/integer`;
