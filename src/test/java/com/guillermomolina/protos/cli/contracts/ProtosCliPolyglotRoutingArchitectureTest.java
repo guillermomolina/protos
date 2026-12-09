@@ -45,13 +45,18 @@ final class ProtosCliPolyglotRoutingArchitectureTest {
         assertTrue(source.contains("processContext.execute("));
         assertTrue(source.contains("processContext.evaluatePersistent("));
         assertTrue(source.matches(
-                "(?s).*bundledToolOutcomeExitCode\\(\\s*toolName,\\s*diagnosticName,"
-                        + "\\s*session\\.executeModuleSource\\(source\\),.*"));
+                "(?s).*ProtosExecutionOutcome outcome = "
+                        + "session\\.executeModuleSource\\(source\\);"
+                        + "\\s*if \\(acceptedInterruptionExit\\(interruption, outcome\\.state\\(\\)\\)\\) \\{"
+                        + "\\s*return INTERRUPTED_EXIT_CODE;"
+                        + "\\s*\\}"
+                        + "\\s*return bundledToolOutcomeExitCode\\("
+                        + "toolName, diagnosticName, outcome, err\\);.*"));
         assertTrue(
                 source.matches(
                         "(?s).*ProtosTestToolAsyncExecutionScope\\.installWithProjectTreeAuthorities\\("
                                 + "\\s*session\\.activation,"
-                                + "\\s*session\\.runtimeHost,"
+                                + "\\s*resources\\.caseRuntimeHost\\(session\\.runtimeHost\\),"
                                 + ".*"));
         assertFalse(source.contains("legacyToolSession("));
         assertFalse(source.contains("ProtosSourceCompiler"));
