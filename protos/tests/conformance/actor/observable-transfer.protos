@@ -1,0 +1,63 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// I203: std:observable values are Actor-local. An Observable whose graph
+// holds a registered callback Closure is not transferable; data answered by
+// value() crosses by ordinary value copy; and no notification propagates
+// between the sender's Observable and a copy held by another Actor.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observable: import("std:observable").Observable
+
+tests: [
+    Test("an observable holding a callback is not transferable", () => {
+        worker: Actor.spawn("workers", "echo")
+        calls: { count: 0 }
+        source: Observable(1)
+        source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        Assertions.signals(NonTransferableValue, () => worker.request("echo", source))
+        Assertions.signals(NonTransferableValue, () => worker.send("echo", { nested: [source] }))
+        worker.stop()
+        Assertions.require(source.value() == 1)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("data answered by value crosses as an independent copy", () => {
+        worker: Actor.spawn("workers", "echo")
+        calls: { count: 0 }
+        box: { amount: 1 }
+        source: Observable(box)
+        source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        copy: worker.request("echo", source.value()).value()
+        worker.stop()
+        Assertions.require(copy !== box)
+        Assertions.require(copy.amount == 1)
+        copy.amount = 2
+        Assertions.require(box.amount == 1)
+        Assertions.require(source.value() === box)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("no notification propagates to another Actor", () => {
+        worker: Actor.spawn("workers", "mailbox")
+        source: Observable(7)
+        worker.send("set", source.value())
+        source.set(8)
+        stored: worker.request("get").value()
+        worker.stop()
+        Assertions.require(stored == 7)
+        Assertions.require(source.value() == 8)
+    })
+]
+tests.freeze()

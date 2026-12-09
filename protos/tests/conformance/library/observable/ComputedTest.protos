@@ -1,0 +1,330 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: Computed values: explicit frozen source snapshots, admitted argument
+//! domains, ordered capture and evaluation on every request without caching,
+//! exact results, invalidation without calculation, grouped subscription
+//! lifetime, and the visibility of intermediate states.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observables: import("std:observable")
+Observable: Observables.Observable
+Computed: Observables.Computed
+
+Boom: Error {}
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+tests: [
+    Test("construction does not evaluate the calculation", () => {
+        calls: { count: 0 }
+        source: Observable(1)
+        Computed(Array(source), (value) => {
+            calls.count = calls.count + 1
+            value
+        })
+        Assertions.require(calls.count == 0)
+    }),
+    Test("value captures sources in declaration order", () => {
+        first: Observable("a")
+        second: Observable("b")
+        third: Observable("c")
+        joined: Computed(Array(first, second, third), (x, y, z) => x + y + z)
+        Assertions.require(joined.value() == "abc")
+        reversed: Computed(Array(third, second, first), (x, y, z) => x + y + z)
+        Assertions.require(reversed.value() == "cba")
+        empty: Computed(Array(), () => "none")
+        Assertions.require(empty.value() == "none")
+    }),
+    Test("the supplied Array is snapshotted shallowly", () => {
+        first: Observable(1)
+        second: Observable(10)
+        sources: Array(first)
+        computed: Computed(sources, (...values) => values)
+        sources[0] = second
+        captured: computed.value()
+        Assertions.require(captured.size() == 1)
+        Assertions.require(captured[0] == 1)
+    }),
+    Test("duplicate source identities are rejected", () => {
+        source: Observable(0)
+        rejects(() => Computed(Array(source, source), (a, b) => a))
+    }),
+    Test("invalid source and calculation domains are rejected", () => {
+        source: Observable(0)
+        calculate: (value) => value
+        rejects(() => Computed(null, calculate))
+        rejects(() => Computed(source, calculate))
+        rejects(() => Computed({ size: () => 0 }, calculate))
+        rejects(() => Computed(Array(5), calculate))
+        rejects(() => Computed(Array(null), calculate))
+        rejects(() => Computed(Array(Observable), calculate))
+        rejects(() => Computed(Array(Observable {}), calculate))
+        rejects(() => Computed(Array(source {}), calculate))
+        rejects(() => Computed(Array(Computed(Array(source), calculate)), calculate))
+        rejects(() => Computed(Array(source), null))
+        rejects(() => Computed(Array(source), { call: (value) => value }))
+        Assertions.require(Computed(Array(source), calculate).value() == 0)
+    }),
+    Test("every value request evaluates the calculation again", () => {
+        calls: { count: 0 }
+        source: Observable(2)
+        squared: Computed(Array(source), (value) => {
+            calls.count = calls.count + 1
+            value * value
+        })
+        Assertions.require(squared.value() == 4)
+        Assertions.require(squared.value() == 4)
+        Assertions.require(calls.count == 2)
+    }),
+    Test("source changes do not recompute automatically", () => {
+        calls: { count: 0 }
+        source: Observable(1)
+        counted: Computed(Array(source), (value) => {
+            calls.count = calls.count + 1
+            value
+        })
+        source.set(2)
+        source.set(3)
+        Assertions.require(calls.count == 0)
+        Assertions.require(counted.value() == 3)
+        Assertions.require(calls.count == 1)
+    }),
+    Test("value answers the exact normal result", () => {
+        result: { marker: true }
+        source: Observable(0)
+        Assertions.require(Computed(Array(source), (value) => result).value() === result)
+        Assertions.require(Computed(Array(source), (value) => null).value() === null)
+    }),
+    Test("calculation Errors propagate with their exact identity", () => {
+        thrown: Boom {}
+        source: Observable(0)
+        failing: Computed(Array(source), (value) => thrown.signal())
+        Assertions.require(Assertions.signals(Boom, () => failing.value()) === thrown)
+    }),
+    Test("a Future result is not awaited", () => {
+        future: (() => 41).future()
+        source: Observable(0)
+        Assertions.require(Computed(Array(source), (value) => future).value() === future)
+        Assertions.require(future.value() == 41)
+    }),
+    Test("invalidation does not evaluate the calculation", () => {
+        calls: {
+            calculate: 0
+            invalidate: 0
+        }
+        source: Observable(1)
+        computed: Computed(Array(source), (value) => {
+            calls.calculate = calls.calculate + 1
+            value
+        })
+        computed.onInvalidate(() => { calls.invalidate = calls.invalidate + 1 })
+        source.set(2)
+        Assertions.require(calls.invalidate == 1)
+        Assertions.require(calls.calculate == 0)
+    }),
+    Test("invalidation is reported even when the result would not change", () => {
+        calls: { count: 0 }
+        source: Observable(3)
+        sign: Computed(Array(source), (value) => value > 0)
+        sign.onInvalidate(() => { calls.count = calls.count + 1 })
+        source.set(4)
+        Assertions.require(calls.count == 1)
+        Assertions.require(sign.value() == true)
+    }),
+    Test("an inactive branch source still invalidates", () => {
+        calls: { count: 0 }
+        useLeft: Observable(true)
+        left: Observable("L")
+        right: Observable("R")
+        choice: Computed(Array(useLeft, left, right), (pick, l, r) => {
+            chosen: r
+            if(pick) { chosen = l }
+            chosen
+        })
+        choice.onInvalidate(() => { calls.count = calls.count + 1 })
+        right.set("R2")
+        Assertions.require(calls.count == 1)
+        Assertions.require(choice.value() == "L")
+    }),
+    Test("invalidation callbacks are validated as Closures", () => {
+        source: Observable(0)
+        computed: Computed(Array(source), (value) => value)
+        rejects(() => computed.onInvalidate(null))
+        rejects(() => computed.onInvalidate({ call: () => null }))
+        Assertions.require(source.set(1) === source)
+    }),
+    Test("grouped subscriptions are independent", () => {
+        order: Array()
+        first: Observable(0)
+        second: Observable(0)
+        computed: Computed(Array(first, second), (a, b) => a + b)
+        one: computed.onInvalidate(() => { order = Array(...order, "one") })
+        two: computed.onInvalidate(() => { order = Array(...order, "two") })
+        Assertions.require(one !== two)
+        one.unsubscribe()
+        second.set(1)
+        Assertions.require(order.size() == 1)
+        Assertions.require(order[0] == "two")
+    }),
+    Test("grouped removal detaches from every source and is idempotent", () => {
+        calls: { count: 0 }
+        callback: () => { calls.count = calls.count + 1 }
+        first: Observable(0)
+        second: Observable(0)
+        computed: Computed(Array(first, second), (a, b) => a + b)
+        group: computed.onInvalidate(callback)
+        first.set(1)
+        second.set(1)
+        Assertions.require(calls.count == 2)
+        Assertions.require(group.unsubscribe() === null)
+        Assertions.require(group.unsubscribe() === null)
+        first.set(2)
+        second.set(2)
+        Assertions.require(calls.count == 2)
+        for(name in group.slotNames()) {
+            value: group.slotValue(name)
+            Assertions.require(value !== first)
+            Assertions.require(value !== callback)
+        }
+        true
+    }),
+    Test("grouped removal during a notification prevents the pending invalidation", () => {
+        order: Array()
+        holder: { group: null }
+        source: Observable(0)
+        computed: Computed(Array(source), (value) => value)
+        source.subscribe((previous, value) => {
+            order = Array(...order, "observer")
+            holder.group.unsubscribe()
+        })
+        holder.group = computed.onInvalidate(() => { order = Array(...order, "invalidated") })
+        source.set(1)
+        Assertions.require(order.size() == 1)
+        Assertions.require(order[0] == "observer")
+    }),
+    Test("independent sequential writes expose intermediate states", () => {
+        seen: Array()
+        width: Observable(1)
+        height: Observable(1)
+        area: Computed(Array(width, height), (w, h) => w * h)
+        area.onInvalidate(() => { seen = Array(...seen, area.value()) })
+        width.set(2)
+        height.set(3)
+        Assertions.require(seen.size() == 2)
+        Assertions.require(seen[0] == 2)
+        Assertions.require(seen[1] == 6)
+    }),
+    Test("replacing a composite state object notifies once", () => {
+        seen: Array()
+        size: Observable({
+            width: 1
+            height: 1
+        })
+        area: Computed(Array(size), (current) => current.width * current.height)
+        area.onInvalidate(() => { seen = Array(...seen, area.value()) })
+        size.set({
+            width: 2
+            height: 3
+        })
+        Assertions.require(seen.size() == 1)
+        Assertions.require(seen[0] == 6)
+    }),
+    Test("capture does not invoke an overridden value method", () => {
+        calls: { count: 0 }
+        source: Observable(3)
+        source.createSlot("value", () => {
+            calls.count = calls.count + 1
+            -1
+        })
+        computed: Computed(Array(source), (value) => value)
+        Assertions.require(source.value() == -1)
+        calls.count = 0
+        Assertions.require(computed.value() == 3)
+        source.set(4)
+        Assertions.require(computed.value() == 4)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("evaluation sends no reflection message to admitted sources", () => {
+        calls: { count: 0 }
+        invalidations: { count: 0 }
+        source: Observable(1)
+        computed: Computed(Array(source), (value) => value)
+        first: computed.onInvalidate(() => { invalidations.count = invalidations.count + 1 })
+        source.set(2)
+        Assertions.require(invalidations.count == 1)
+        // Observable's own operations use reflection on their receiver, so the
+        // counting overrides are installed only after the last write.
+        for(name in Array("value", "hasSlot", "slotValue", "parent", "subscribe")) {
+            source.createSlot(name, (...arguments) => {
+                calls.count = calls.count + 1
+                false
+            })
+        }
+        Assertions.require(computed.value() == 2)
+        Assertions.require(computed.value() == 2)
+        second: computed.onInvalidate(() => null)
+        Assertions.require(second.unsubscribe() === null)
+        Assertions.require(first.unsubscribe() === null)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("an empty-source grouped subscription is removable and idempotent", () => {
+        computed: Computed(Array(), () => "constant")
+        group: computed.onInvalidate(() => null)
+        Assertions.require(group.unsubscribe() === null)
+        Assertions.require(group.unsubscribe() === null)
+        Assertions.require(computed.value() == "constant")
+    }),
+    Test("a Closure payload reaches the calculation with its exact identity", () => {
+        payload: () => 1
+        source: Observable(payload)
+        Assertions.require(Computed(Array(source), (value) => value).value() === payload)
+    }),
+    Test("a failing earlier observer prevents a later invalidation", () => {
+        calls: { count: 0 }
+        source: Observable(0)
+        source.subscribe((previous, value) => { Boom().signal() })
+        computed: Computed(Array(source), (value) => value)
+        computed.onInvalidate(() => { calls.count = calls.count + 1 })
+        Assertions.signals(Boom, () => source.set(1))
+        Assertions.require(calls.count == 0)
+        Assertions.require(source.value() == 1)
+    }),
+    // White-box: freezing a source's private registration Map is not a
+    // supported application operation; it only induces an insertion failure
+    // after the first source has been registered.
+    Test("a grouped registration failure removes earlier registrations", () => {
+        calls: { count: 0 }
+        first: Observable(0)
+        second: Observable(0)
+        second.subscribe((previous, value) => null)
+        registrations: second.slotValue("observableState").subscriptions
+        registrations.freeze()
+        direct: Assertions.signals(Error, () => { registrations[Object {}] = true })
+        computed: Computed(Array(first, second), (a, b) => a + b)
+        failure: Assertions.signals(Error, () => {
+            computed.onInvalidate(() => { calls.count = calls.count + 1 })
+        })
+        Assertions.require(failure.parent() === direct.parent())
+        first.set(1)
+        Assertions.require(calls.count == 0)
+        Assertions.require(first.slotValue("observableState").subscriptions.size() == 0)
+    })
+]
+tests.freeze()

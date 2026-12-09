@@ -206,6 +206,10 @@ Domain owners:
   URI admission and deterministic resource limits (D267-C1-R1).
 - spec/semantics/MATCHING.md — matching protocol, matcher outcomes,
   structural projection.
+- spec/semantics/OBSERVABLES.md — ordinary std:observable Standard Library
+  explicit Actor-local Observable values, identity-based synchronous
+  subscriptions, per-source emission guard and on-demand Computed values with
+  explicit invalidation (D288-C1).
 - spec/io/IO_CORE.md — cross-cutting I/O capability, commitment, lifecycle,
   wrapper semantics.
 - spec/io/BYTE_IO.md — byte-I/O protocol semantics.

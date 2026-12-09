@@ -1,0 +1,192 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: Observable value storage and change detection: exact stored
+//! identities, receiver-local state, primitive semantic identity (===) as the
+//! only change test, and no observation of mutation inside a stored object.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observable: import("std:observable").Observable
+
+// Answers an Observable holding `initial` plus the current Array
+// of recorded (previous, new) notifications.
+recorded: (initial) => {
+    created: Observable(initial)
+    result: {
+        source: created
+        log: Array()
+    }
+    created.subscribe((previous, value) => {
+        result.log = Array(...result.log, Array(previous, value))
+    })
+    result
+}
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+tests: [
+    Test("value answers the exact initial and stored objects", () => {
+        initial: { marker: 1 }
+        source: Observable(initial)
+        Assertions.require(source.value() === initial)
+        replacement: Array(1, 2)
+        source.set(replacement)
+        Assertions.require(source.value() === replacement)
+    }),
+    Test("set answers the receiver", () => {
+        source: Observable(0)
+        Assertions.require(source.set(1) === source)
+        Assertions.require(source.set(1) === source)
+    }),
+    Test("instances keep independent receiver state", () => {
+        first: Observable("a")
+        second: Observable("a")
+        calls: { count: 0 }
+        first.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        second.set("b")
+        Assertions.require(first.value() == "a")
+        Assertions.require(calls.count == 0)
+    }),
+    Test("uninitialized receivers and descendants signal", () => {
+        rejects(() => Observable.value())
+        rejects(() => Observable.set(1))
+        rejects(() => Observable.subscribe((previous, value) => null))
+        initialized: Observable(7)
+        descendant: initialized {}
+        rejects(() => descendant.value())
+        rejects(() => descendant.set(8))
+        rejects(() => descendant.subscribe((previous, value) => null))
+        bare: Observable {}
+        rejects(() => bare.value())
+        Assertions.require(initialized.value() == 7)
+    }),
+    Test("repeated identical scalars do not notify", () => {
+        subject: recorded(1)
+        subject.source.set(1)
+        subject.source.set(2)
+        subject.source.set(2)
+        Assertions.require(subject.log.size() == 1)
+        Assertions.require(subject.log[0][0] == 1)
+        Assertions.require(subject.log[0][1] == 2)
+    }),
+    Test("separately produced identical Strings do not notify", () => {
+        subject: recorded("ab")
+        built: "a" + "b"
+        subject.source.set(built)
+        Assertions.require(subject.log.size() == 0)
+    }),
+    Test("distinct objects with equal contents notify", () => {
+        subject: recorded(Array(1, 2))
+        subject.source.set(Array(1, 2))
+        Assertions.require(subject.log.size() == 1)
+    }),
+    Test("user-defined equality is never invoked", () => {
+        calls: { count: 0 }
+        lenient: {
+            equals: (other) => {
+                calls.count = calls.count + 1
+                true
+            }
+        }
+        equalView: lenient.alias("equals", "==")
+        first: equalView {}
+        second: equalView {}
+        subject: recorded(first)
+        subject.source.set(second)
+        subject.source.set(second)
+        Assertions.require(subject.log.size() == 1)
+        Assertions.require(subject.log[0][0] === first)
+        Assertions.require(subject.log[0][1] === second)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("null and Boolean transitions follow identity", () => {
+        subject: recorded(null)
+        subject.source.set(null)
+        subject.source.set(false)
+        subject.source.set(false)
+        subject.source.set(true)
+        subject.source.set(null)
+        Assertions.require(subject.log.size() == 3)
+        Assertions.require(subject.log[0][0] === null)
+        Assertions.require(subject.log[0][1] === false)
+        Assertions.require(subject.log[1][1] === true)
+        Assertions.require(subject.log[2][1] === null)
+    }),
+    Test("Integer and Float values are distinct identities", () => {
+        subject: recorded(1)
+        subject.source.set(1.0)
+        subject.source.set(1.0)
+        subject.source.set(-0.0)
+        subject.source.set(0.0)
+        Assertions.require(subject.log.size() == 3)
+        Assertions.require(subject.log[0][0] === 1)
+        Assertions.require(subject.log[0][1] === 1.0)
+    }),
+    Test("Arrays, Maps and mutable objects are stored by reference", () => {
+        list: Array(1)
+        table: Map()
+        record: { count: 0 }
+        subject: recorded(list)
+        subject.source.set(table)
+        subject.source.set(record)
+        Assertions.require(subject.source.value() === record)
+        Assertions.require(subject.log.size() == 2)
+        Assertions.require(subject.log[0][0] === list)
+        Assertions.require(subject.log[1][0] === table)
+    }),
+    Test("Closure values are stored and answered exactly", () => {
+        callback: () => 42
+        subject: recorded(null)
+        subject.source.set(callback)
+        Assertions.require(subject.source.value() === callback)
+        subject.source.set(callback)
+        Assertions.require(subject.log.size() == 1)
+        Assertions.require(subject.log[0][1] === callback)
+    }),
+    Test("Future values are stored without observation", () => {
+        future: (() => 41).future()
+        subject: recorded(null)
+        subject.source.set(future)
+        Assertions.require(subject.source.value() === future)
+        Assertions.require(subject.log[0][1] === future)
+        Assertions.require(future.value() == 41)
+    }),
+    Test("mutation inside a stored object is not observed", () => {
+        record: { count: 0 }
+        list: Array(1)
+        subject: recorded(record)
+        record.count = 5
+        subject.source.set(record)
+        Assertions.require(subject.log.size() == 0)
+        subject.source.set(list)
+        list[0] = 2
+        subject.source.set(list)
+        Assertions.require(subject.log.size() == 1)
+    }),
+    Test("replacing with a different object notifies", () => {
+        before: { name: "old" }
+        after: { name: "old" }
+        subject: recorded(before)
+        subject.source.set(after)
+        Assertions.require(subject.log.size() == 1)
+        Assertions.require(subject.log[0][0] === before)
+        Assertions.require(subject.log[0][1] === after)
+    })
+]
+tests.freeze()

@@ -95,7 +95,7 @@ LIBRARY_OWNERS = (
     "auth/jwt", "cli", "collections", "crypto/hmac_sha256", "crypto/password",
     "crypto/sha256", "csv", "datetime", "ffi", "html", "http", "inspect", "io/commands", "io/files", "io/paths", "json",
     "logging", "markdown", "math/integer", "math/linear-algebra",
-    "network/ip-addresses", "network/ip-endpoints", "network/resolvers",
+    "network/ip-addresses", "network/ip-endpoints", "network/resolvers", "observable",
     "regex", "runtime", "semver", "source", "terminal", "test", "text", "text/base64url", "tls", "toml", "uri",
 )
 # Conservative reverse dependencies. Shared foundational libraries have unknown

@@ -1,0 +1,288 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: Observable subscriptions: semantic-Closure admission without
+//! invocation, fresh subscription identities, registration order, exact
+//! callback arguments, idempotent removal, removal and registration during an
+//! emission, receiver and capture preservation, and released references.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observable: import("std:observable").Observable
+
+rejects: (body) => {
+    Assertions.signals(Error, body)
+    true
+}
+
+// Whether `value` is, or is an Array directly holding, `target`.
+holds: (value, target) => {
+    found: value === target
+    if(Array.recognizes(value)) {
+        for(element in value) {
+            if(element === target) { found = true }
+        }
+    }
+    found
+}
+
+// Whether no own slot of `handle` still references `target`.
+releases: (handle, target) => {
+    released: true
+    for(name in handle.slotNames()) {
+        if(holds(handle.slotValue(name), target)) { released = false }
+    }
+    released
+}
+
+tests: [
+    Test("registration never invokes the callback", () => {
+        calls: { count: 0 }
+        source: Observable(0)
+        source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        Assertions.require(calls.count == 0)
+    }),
+    Test("invalid callbacks are rejected before registration", () => {
+        source: Observable(0)
+        for(value in Array(null, 5, "callback", Array(), { call: 5 })) {
+            rejects(() => source.subscribe(value))
+        }
+        // Nothing was registered: a change completes with no callback.
+        Assertions.require(source.set(1) === source)
+    }),
+    Test("a merely invokable ordinary object is rejected", () => {
+        calls: { count: 0 }
+        invokable: {
+            call: (previous, value) => {
+                calls.count = calls.count + 1
+                null
+            }
+        }
+        source: Observable(0)
+        rejects(() => source.subscribe(invokable))
+        source.set(1)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("each registration creates a fresh subscription", () => {
+        source: Observable(0)
+        callback: (previous, value) => null
+        first: source.subscribe(callback)
+        second: source.subscribe(callback)
+        Assertions.require(first !== second)
+        Assertions.require(first.parent() === second.parent())
+    }),
+    Test("duplicate registrations of one Closure are independent", () => {
+        calls: { count: 0 }
+        callback: (previous, value) => { calls.count = calls.count + 1 }
+        source: Observable(0)
+        first: source.subscribe(callback)
+        source.subscribe(callback)
+        source.set(1)
+        Assertions.require(calls.count == 2)
+        first.unsubscribe()
+        source.set(2)
+        Assertions.require(calls.count == 3)
+    }),
+    Test("callbacks receive the exact previous and new values", () => {
+        before: { name: "before" }
+        after: { name: "after" }
+        seen: {
+            previous: null
+            value: null
+            count: 0
+        }
+        source: Observable(before)
+        source.subscribe((previous, value) => {
+            seen.previous = previous
+            seen.value = value
+            seen.count = seen.count + 1
+        })
+        source.set(after)
+        Assertions.require(seen.count == 1)
+        Assertions.require(seen.previous === before)
+        Assertions.require(seen.value === after)
+    }),
+    Test("callbacks run synchronously in registration order", () => {
+        order: Array()
+        source: Observable(0)
+        source.subscribe((previous, value) => { order = Array(...order, "first") })
+        source.subscribe((previous, value) => { order = Array(...order, "second") })
+        source.subscribe((previous, value) => { order = Array(...order, "third") })
+        source.set(1)
+        Assertions.require(order.size() == 3)
+        Assertions.require(order[0] == "first")
+        Assertions.require(order[1] == "second")
+        Assertions.require(order[2] == "third")
+    }),
+    Test("unsubscribe answers null and is idempotent", () => {
+        calls: { count: 0 }
+        source: Observable(0)
+        subscription: source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        Assertions.require(subscription.unsubscribe() === null)
+        Assertions.require(subscription.unsubscribe() === null)
+        source.set(1)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("a subscription removed before an emission is not invoked", () => {
+        order: Array()
+        source: Observable(0)
+        source.subscribe((previous, value) => { order = Array(...order, "kept") })
+        removed: source.subscribe((previous, value) => { order = Array(...order, "removed") })
+        removed.unsubscribe()
+        source.set(1)
+        Assertions.require(order.size() == 1)
+        Assertions.require(order[0] == "kept")
+    }),
+    Test("a callback may remove its own subscription", () => {
+        calls: { count: 0 }
+        holder: { subscription: null }
+        source: Observable(0)
+        holder.subscription = source.subscribe((previous, value) => {
+            holder.subscription.unsubscribe()
+            calls.count = calls.count + 1
+        })
+        source.set(1)
+        source.set(2)
+        Assertions.require(calls.count == 1)
+    }),
+    Test("removing a later subscription prevents its pending invocation", () => {
+        order: Array()
+        holder: { later: null }
+        source: Observable(0)
+        source.subscribe((previous, value) => {
+            order = Array(...order, "first")
+            holder.later.unsubscribe()
+        })
+        holder.later = source.subscribe((previous, value) => { order = Array(...order, "later") })
+        source.set(1)
+        Assertions.require(order.size() == 1)
+        Assertions.require(order[0] == "first")
+    }),
+    Test("a registration during an emission joins only later emissions", () => {
+        order: Array()
+        state: { added: false }
+        source: Observable(0)
+        source.subscribe((previous, value) => {
+            order = Array(...order, value)
+            if(!state.added) {
+                state.added = true
+                source.subscribe((before, after) => { order = Array(...order, after * 10) })
+            }
+        })
+        source.set(1)
+        Assertions.require(order.size() == 1)
+        source.set(2)
+        Assertions.require(order.size() == 3)
+        Assertions.require(order[1] == 2)
+        Assertions.require(order[2] == 20)
+    }),
+    Test("remove and register during the same emission", () => {
+        order: Array()
+        holder: {
+            old: null
+            done: false
+        }
+        source: Observable(0)
+        source.subscribe((previous, value) => {
+            if(!holder.done) {
+                holder.done = true
+                holder.old.unsubscribe()
+                source.subscribe((before, after) => { order = Array(...order, "new") })
+            }
+        })
+        holder.old = source.subscribe((previous, value) => { order = Array(...order, "old") })
+        source.set(1)
+        Assertions.require(order.size() == 0)
+        source.set(2)
+        Assertions.require(order.size() == 1)
+        Assertions.require(order[0] == "new")
+    }),
+    Test("an extracted callback keeps its receiver", () => {
+        holder: {
+            total: 0
+            add: (previous, value) => { this.total = this.total + value }
+        }
+        source: Observable(0)
+        source.subscribe(holder.add)
+        source.set(3)
+        source.set(4)
+        Assertions.require(holder.total == 7)
+    }),
+    Test("a callback keeps its lexical captures", () => {
+        makeCounter: () => {
+            count: 0
+            {
+                callback: (previous, value) => { count = count + value }
+                read: () => count
+            }
+        }
+        counter: makeCounter()
+        source: Observable(0)
+        source.subscribe(counter.slotValue("callback"))
+        source.set(2)
+        source.set(5)
+        Assertions.require(counter.read() == 7)
+    }),
+    Test("a removed subscription releases its source and callback", () => {
+        source: Observable(0)
+        callback: (previous, value) => null
+        subscription: source.subscribe(callback)
+        subscription.unsubscribe()
+        Assertions.require(releases(subscription, source))
+        Assertions.require(releases(subscription, callback))
+    }),
+    Test("a Future answered by a callback is not awaited", () => {
+        holder: {
+            future: null
+            count: 0
+        }
+        source: Observable(0)
+        source.subscribe((previous, value) => {
+            holder.future = (() => {
+                holder.count = holder.count + 1
+                value
+            }).future()
+            holder.future
+        })
+        source.set(9)
+        Assertions.require(holder.future.value() == 9)
+        Assertions.require(holder.count == 1)
+    }),
+    // White-box: the handle's private state record is inspected only to show
+    // that removal releases it; it is not a supported application protocol.
+    Test("freezing a handle exterior does not prevent removal", () => {
+        calls: { count: 0 }
+        source: Observable(0)
+        subscription: source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        subscription.freeze()
+        Assertions.require(subscription.unsubscribe() === null)
+        Assertions.require(subscription.unsubscribe() === null)
+        source.set(1)
+        Assertions.require(calls.count == 0)
+        Assertions.require(subscription.slotValue("subscriptionState").sources === null)
+    }),
+    Test("grouped removal releases every source state reference", () => {
+        Computed: import("std:observable").Computed
+        first: Observable(0)
+        second: Observable(0)
+        group: Computed(Array(first, second), (a, b) => a + b).onInvalidate(() => null)
+        state: group.slotValue("subscriptionState")
+        Assertions.require(state.sources.size() == 2)
+        Assertions.require(group.unsubscribe() === null)
+        Assertions.require(state.sources === null)
+        Assertions.require(group.unsubscribe() === null)
+    })
+]
+tests.freeze()

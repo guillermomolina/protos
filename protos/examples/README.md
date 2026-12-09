@@ -122,6 +122,9 @@ instead.
 | Place Unicode text by measured display width and apply styles (`textWidth()`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
 | Read elementary mouse presses, releases and scrolling (`mouse: "buttons"`, manual terminal) | [`terminal/mouse-events.protos`](terminal/mouse-events.protos) |
 | Ask a yes/no question in an owned modal dialog (`std:ui/terminal`, manual terminal) | [`ui/confirmation.protos`](ui/confirmation.protos) |
+| Derive a configuration endpoint and watch it with an explicit invalidation subscription (`std:observable`, no grant) | [`observable/configuration.protos`](observable/configuration.protos) |
+| Report progress counts through a Computed value with a bounded subscription lifetime (`std:observable`, no grant) | [`observable/progress.protos`](observable/progress.protos) |
+| Keep an inventory stock value coherent by replacing a composite record (`std:observable`, no grant) | [`observable/inventory.protos`](observable/inventory.protos) |
 | Edit and validate server settings in a modal form (`std:ui`, manual terminal) | [`ui/server-configuration.protos`](ui/server-configuration.protos) |
 | Present a dialog on a Screen the application owns (`showOn`, manual terminal) | [`ui/borrowed-screen.protos`](ui/borrowed-screen.protos) |
 | Compose a real invoice across root and dependency MODULE exports | `modules/package-invoice/` (`protos run Main`) |

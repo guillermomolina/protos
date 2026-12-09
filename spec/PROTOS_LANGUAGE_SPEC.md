@@ -48,6 +48,11 @@ widgets on a terminal Screen) are normatively owned by
 [`ui/WIDGETS.md`](ui/WIDGETS.md); they introduce neither a Core type nor a
 Prelude binding nor ambient terminal authority.
 
+The independently importable ordinary Standard Library MODULE `std:observable`
+(explicit Actor-local observable values and on-demand computed values) is
+normatively owned by [`semantics/OBSERVABLES.md`](semantics/OBSERVABLES.md); it
+introduces neither a Core type nor a Prelude binding nor any authority.
+
 Normative concurrency-domain semantics are defined by the modular specifications
 under `concurrency/`. Non-normative unresolved concurrency design notes live in
 `../docs/design/CONCURRENCY_DESIGN.md` and are not a source of observable behavior.

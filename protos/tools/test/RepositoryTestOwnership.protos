@@ -57,7 +57,8 @@ canonicalOwners: Array(
     "io/commands",
     "io/paths",
     "io/files",
-    "ui"
+    "ui",
+    "observable"
 )
 canonicalOwners.freeze()
 coreCorpora: Array(

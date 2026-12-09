@@ -1,0 +1,62 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Observable values with std:observable.
+//
+// An Observable holds one value by exact reference. value() answers it and
+// set(value) replaces it. A write counts as a change only when the new value
+// is not semantically identical (===) to the stored one; equal contents in a
+// different object are a change, and the same object is never a change. No
+// grant is needed. Run from the product root:
+//
+//     bin/protos protos/tutorials/21-observables/01-observable-values.protos
+
+Observables: import("std:observable")
+Observable: Observables.Observable
+
+count: Observable(1)
+print(count.value())                         // 1
+
+// set answers the receiver, so writes can be chained.
+count.set(2).set(3)
+print(count.value())                         // 3
+
+changes: { total: 0 }
+count.subscribe((previous, value) => { changes.total = changes.total + 1 })
+
+// Writing an identical value does not notify.
+count.set(3)
+print(changes.total)                         // 0
+count.set(4)
+print(changes.total)                         // 1
+
+// Strings are compared by their exact text, wherever they were produced.
+name: Observable("ada")
+name.subscribe((previous, value) => { changes.total = changes.total + 1 })
+name.set("a" + "da")
+print(changes.total)                         // 1
+
+// Integer 4 and Float 4.0 are different identities.
+count.set(4.0)
+print(changes.total)                         // 2
+
+// Mutating the stored object is not a write and is not observed.
+settings: { theme: "light" }
+current: Observable(settings)
+current.subscribe((previous, value) => { changes.total = changes.total + 1 })
+settings.theme = "dark"
+current.set(settings)
+print(changes.total)                         // 2
+print(current.value().theme)                 // dark

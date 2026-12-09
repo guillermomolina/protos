@@ -1,0 +1,229 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private implementation of `std:observable`: the Observable and Computed
+//! prototypes and the private subscription handles they answer.
+//!
+//! Every public object owns one receiver-local slot created by its own init.
+//! Observables and subscription handles keep their mutable state in a separate
+//! ordinary state record held by that slot, and normal operations mutate only
+//! the record, never the public object's own slot table. Freezing is shallow,
+//! so freezing a public object does not freeze its record. Inherited behavior
+//! on an uninitialized descendant, or on a descendant of an initialized
+//! instance, signals an ordinary Error instead of using another object's
+//! state. The records are ordinary objects, not a security boundary. There is
+//! no module-global registry, no Task, no scheduler and no authority.
+
+fail: () => {
+    Error().signal()
+}
+
+// Answers the receiver-local slot `name`, or signals an ordinary Error for an
+// object whose own init never created it. slotValue answers the exact stored
+// value, never a receiver-bound extraction.
+local: (receiver, name) => {
+    receiver.hasSlot(name).ifFalse(() => fail())
+    receiver.slotValue(name)
+}
+
+// Answers `value` when it is a semantic Closure. The Closure-only argument
+// validation of Error.handle admits it without invoking it: the protected body
+// completes normally, so the handler never runs.
+closure: (value) => {
+    Error.handle(() => null, value)
+    value
+}
+
+// Removes every association `handle` still owns and forgets the owned source
+// states. A recorded source state whose insertion never happened, or whose
+// association is already gone, is skipped. No callback runs.
+release: (handle) => {
+    state: local(handle, "subscriptionState")
+    owned: state.sources
+    if(owned !== null) {
+        state.sources = null
+        for(sourceState in owned) {
+            registrations: sourceState.subscriptions
+            if((registrations !== null) && registrations.containsKey(handle)) {
+                registrations.remove(handle)
+            }
+        }
+    }
+    null
+}
+
+// A subscription handle. Its own identity is the association key in the
+// registrations of every source state it owns; a grouped invalidation handle
+// owns one association per declared source.
+Subscription: {
+    init: (ownedSources) => {
+        this.subscriptionState: {
+            sources: ownedSources
+        }
+    }
+    /// Removes every registration this handle still owns and releases its
+    /// source and callback references; answers null. Later calls have no
+    /// effect.
+    unsubscribe: () => release(this)
+}
+
+// Registers `callback` on `sourceState` under `handle`.
+// The handle already owns the complete fixed Array of source states,
+// so cleanup can locate every association installed before a failure.
+register: (sourceState, handle, callback) => {
+    registrations: sourceState.subscriptions
+    if(registrations === null) {
+        registrations = IdentityMap()
+        sourceState.subscriptions = registrations
+    }
+    registrations[handle] = callback
+    null
+}
+
+// Delivers one change synchronously in registration order. IdentityMap.each
+// visits a shallow insertion-order snapshot, so registrations added during
+// the emission are not visited; a registration removed before its turn is
+// skipped. The guard lives on the state record retained by the cleanup
+// binding, so freezing the public Observable cannot prevent its release.
+emit: (state, registrations, previous, value) => {
+    state.emitting = true
+    (() => {
+        registrations.each((handle, callback) => {
+            if(registrations.containsKey(handle)) {
+                callback(previous, value)
+            }
+        })
+    }).ensure(() => {
+        state.emitting = false
+    })
+    null
+}
+
+/// A mutable Actor-local value with explicit synchronous subscriptions.
+Observable: {
+    init: (initialValue) => {
+        this.observableState: {
+            payload: initialValue
+            subscriptions: null
+            emitting: false
+        }
+    }
+    /// Answers the exact current value.
+    value: () => local(this, "observableState").slotValue("payload")
+    /// Stores `value` and, when it is not semantically identical (===) to the
+    /// previous value, invokes every registered callback with
+    /// (previousValue, newValue). Signals before any effect while the
+    /// receiver is emitting. Answers the receiver.
+    set: (value) => {
+        state: local(this, "observableState")
+        if(state.emitting) { fail() }
+        previous: state.slotValue("payload")
+        if(previous !== value) {
+            state.payload = value
+            registrations: state.subscriptions
+            if((registrations !== null) && (registrations.size() > 0)) {
+                emit(state, registrations, previous, value)
+            }
+        }
+        this
+    }
+    /// Registers the semantic Closure `callback` without invoking it and
+    /// answers a fresh subscription handle.
+    subscribe: (callback) => {
+        state: local(this, "observableState")
+        closure(callback)
+        handle: Subscription(Array(state))
+        register(state, handle, callback)
+        handle
+    }
+}
+
+// Answers the library state record of an admitted source, or null. A source
+// delegates to Observable and owns a complete state record. Inspection uses
+// ordinary reflection, which objects may override; it is not a privileged
+// recognizer.
+stateOf: (value) => {
+    found: null
+    if((value !== null) && (value !== Object) && value.hasSlot("observableState")) {
+        state: value.slotValue("observableState")
+        complete: ((state !== null) && state.hasSlot("payload") &&
+            state.hasSlot("subscriptions") && state.hasSlot("emitting"))
+        ancestor: value.parent()
+        while(complete && (found === null) && (ancestor !== Object)) {
+            if(ancestor === Observable) { found = state }
+            ancestor = ancestor.parent()
+        }
+    }
+    found
+}
+
+/// An on-demand calculation over an explicit, fixed list of Observables.
+Computed: {
+    init: (sources, calculate) => {
+        Array.recognizes(sources).ifFalse(() => fail())
+        snapshot: Array(...sources)
+        seen: IdentityMap()
+        states: Array(...snapshot)
+        index: 0
+        for(source in snapshot) {
+            state: stateOf(source)
+            if(state === null) { fail() }
+            if(seen.containsKey(source)) { fail() }
+            seen[source] = true
+            states[index] = state
+            index = index + 1
+        }
+        closure(calculate)
+        this.computedSources: snapshot.freeze()
+        this.computedStates: states.freeze()
+        this.computedCalculate: calculate
+    }
+    /// Captures the stored value of every source state in declaration order,
+    /// then invokes the calculation once with them as positional arguments
+    /// and answers its exact normal result. The source objects receive no
+    /// message. Nothing is cached or awaited.
+    value: () => {
+        states: local(this, "computedStates")
+        calculate: local(this, "computedCalculate")
+        captured: Array(...states)
+        index: 0
+        for(state in states) {
+            captured[index] = state.slotValue("payload")
+            index = index + 1
+        }
+        calculate(...captured)
+    }
+    /// Registers the semantic Closure `callback` on every source state; each
+    /// source change invokes it with no arguments. Answers one grouped
+    /// subscription handle. A registration that does not complete removes
+    /// what it added before its failure propagates.
+    onInvalidate: (callback) => {
+        states: local(this, "computedStates")
+        closure(callback)
+        adapter: (previous, value) => {
+            callback()
+            null
+        }
+        handle: Subscription(states)
+        complete: false
+        (() => {
+            for(state in states) { register(state, handle, adapter) }
+            complete = true
+        }).ensure(() => {
+            if(!complete) { release(handle) }
+        })
+        handle
+    }
+}
