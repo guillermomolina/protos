@@ -269,6 +269,10 @@ abi: () => {
             record("scrollok", target.name, enabled)
             status("scrollok")
         }
+        clearok: (target, enabled) => {
+            record("clearok", target.name, enabled)
+            status("clearok")
+        }
         maxRows: (target) => state.windowRows
         maxColumns: (target) => state.windowColumns
         newWinsize: () => {

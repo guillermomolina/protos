@@ -731,6 +731,21 @@ Timing authority has its own lifecycle: service READY preserves the grant;
 Process termination, Context shutdown or host revocation retires it and its
 registrations without guest execution (`TIMING.md` §7).
 
+### Bundled Test Tool interactive presentation authority (D292-C1-R1)
+
+When the bundled Test Tool's interactive presentation is explicitly selected
+(`protos test --tui`), the CLI may provision the Test Tool's own Process with
+exactly the authority its presentation needs: the host-authorized native
+libraries of its terminal Screen (`ncursesw` and `libc`) and the existing
+monotonic Timing grant as its initial RootActor `timing` slot. These grants
+belong exclusively to the explicitly selected Tool presentation. They never
+extend to Case discovery, rematerialization, execution or Process snapshots,
+which keep the authority they have without the selection, and they neither
+imply nor are implied by any explicit Case grant, such as the Test Tool's
+`--allow-timing`. Without the selection no such grant exists. This introduces
+no general bundled Tool authority mechanism and does not change the embedding
+or native-access permission contract.
+
 ### Root external execution capability provisioning (D229-B1)
 
 `EXTERNAL_PROCESS.md` owns the independently host-granted external OS execution

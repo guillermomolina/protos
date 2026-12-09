@@ -21,6 +21,9 @@
 //
 // Type to see each key, resize the window to recompose, press Escape to exit.
 // Mouse reporting stays disabled: see mouse-events.protos for explicit mouse input.
+// Ordinary frames use the default present(); typing "r" republishes the
+// unchanged pending image with present(forceRedraw: true), which repaints the
+// whole terminal after something else wrote over it.
 // ensure observes close and attempts to restore the Screen-owned terminal state.
 
 Screen: import("std:terminal/screen")
@@ -64,7 +67,9 @@ compose: (screen, last) => {
     // Typed text may not be drawable on its own (a lone combining mark, say).
     Error.handle(() => show(6, 2, "Last event: " + last, "yellow"),
         (error) => show(6, 2, "Last event: (not drawable)", "yellow"))
-    show(size.rows - 1, 0, "Escape exits; resize to recompose", "green", reverse: true)
+    show(size.rows - 1, 0, "Escape exits; r redraws; resize recomposes", "green", reverse: true)
+    // Default presentation publishes the pending image; how much physical
+    // output that takes is up to the backend.
     screen.present()
 }
 
@@ -83,11 +88,17 @@ screen: Screen.openControlling()
     while(running) {
         event: screen.nextEvent(500)
         if(event !== null) {
+            redraw: (event.kind == "text") && (event.text == "r")
             if((event.kind == "key") && (event.key == "escape")) {
                 running = false
             } else {
-                last = describe(event)
-                compose(screen, last)
+                if(redraw) {
+                    // The pending image is unchanged; force its complete republication.
+                    screen.present(forceRedraw: true)
+                } else {
+                    last = describe(event)
+                    compose(screen, last)
+                }
             }
         }
     }

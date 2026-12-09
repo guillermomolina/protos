@@ -1,0 +1,7 @@
+# Deterministic sample external project for the interactive Test Tool.
+test-manifest-version = 1
+
+[groups]
+default = ["tests/PassingTest.protos", "tests/FailingTest.protos"]
+# A source is registered at most once across all groups.
+passing = ["tests/AuthorityTest.protos"]

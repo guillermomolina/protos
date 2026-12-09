@@ -1,0 +1,11 @@
+# PTY acceptance project of protos test --tui. Driven only by
+# dist/terminal_screen_pty.py, which copies it to a private directory first.
+test-manifest-version = 1
+
+[groups]
+default = ["tests/PassingTest.protos", "tests/FailingTest.protos"]
+infra = ["tests/InfraTest.protos"]
+authority = ["tests/AuthorityTest.protos"]
+granted = ["tests/GrantedTest.protos"]
+probe = ["tests/ProbeTest.protos"]
+stalled = ["tests/StalledTest.protos"]

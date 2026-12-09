@@ -1,0 +1,596 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private Test Tool interactive Screen presentation (--tui).
+//!
+//! Imported only when --tui was explicitly selected. It owns the Tool's
+//! Screen and the single cooperative presentation child Task of the Tool
+//! RootActor; it never executes, classifies, aborts or reorders Cases. The
+//! authoritative runner keeps executing independently, and a presentation
+//! failure never becomes a Case outcome.
+//!
+//! Lifetime: open() acquires the Screen; start() publishes the initial frame
+//! and creates the child, which repeatedly waits on exactly one outstanding
+//! one-shot Timing deadline, polls at most eight events without blocking,
+//! handles only resize and republishes only when the model changed or the
+//! geometry was replaced. Responsibilities stay separate:
+//!
+//! - requestRetirement() sets the stop flag and cancels the exact
+//!   outstanding timer, recording that timer as the one whose cancellation
+//!   is expected; only the child observes timer outcomes;
+//! - joinChild() observes the child's terminal state and keeps its reference
+//!   until that terminality is established;
+//! - retireScreen() is the Screen-only restoration, attempted once, by the
+//!   child as its last Screen operation after a live presentation failure,
+//!   or by the main Task only once no child can still use the Screen.
+//!
+//! Known ScreenError and Timing operational failures are latched as
+//! presentation failures, one record per actual failure occurrence; every
+//! other Error and every genuine cancellation propagates unchanged.
+Screen: import("std:terminal/screen")
+Progress: import("./Progress.protos")
+InteractiveProgress: import("./InteractiveProgress.protos")
+CapturedOutput: import("./CapturedOutput.protos")
+
+/// Nominal live refresh interval.
+intervalNanoseconds: 250000000
+/// Most events consumed by one live presentation tick.
+eventsPerTick: 8
+/// Bounded input wait of the final inspection, after every Case terminated.
+inspectionTimeoutMs: 500
+
+ScreenError: Screen.ScreenError
+
+/// Answers whether `error` is a known operational ScreenError.
+screenFailure: (error) => {
+    error.parent() === ScreenError
+}
+
+/// Answers whether `error` is a known operational Timing failure. An invalid
+/// argument is an implementation defect, never an ordinary presentation failure.
+timingFailure: (error) => {
+    parent: error.parent()
+    (parent === IOError) || (parent === IOCapacityExhausted) ||
+        (parent === IOLifecycleError)
+}
+
+/// Records one known presentation failure occurrence. The first occurrence
+/// is primary; every later distinct occurrence is secondary, even when its
+/// description is identical. Observing the same occurrence again records
+/// nothing.
+latch: (presentation, error, description) => {
+    recorded: false
+    for(known in presentation.occurrences) {
+        if(known === error) { recorded = true }
+    }
+    recorded.ifFalse(() => {
+        presentation.occurrences = Array(...presentation.occurrences, error)
+        if(presentation.failure === null) {
+            presentation.failure = description
+        } else {
+            presentation.secondary = Array(...presentation.secondary, description)
+        }
+    })
+    presentation.usable = false
+    null
+}
+
+screenDescription: (error) => {
+    "screen " + error.operation + " " + error.kind
+}
+
+timingDescription: (error) => {
+    category: "IOError"
+    if(error.parent() === IOCapacityExhausted) { category = "IOCapacityExhausted" }
+    if(error.parent() === IOLifecycleError) { category = "IOLifecycleError" }
+    "timing " + category
+}
+
+/// Runs `body`; latches a known ScreenError and answers false; true otherwise.
+screenOperation: (presentation, body) => {
+    succeeded: true
+    Error.handle(body, (error) => {
+        screenFailure(error).ifFalse(() => error.signal())
+        latch(presentation, error, screenDescription(error))
+        succeeded = false
+        null
+    })
+    succeeded
+}
+
+/// Runs one Timing operation or Timing Future observation `body`; latches a
+/// known operational Timing failure and answers false; true otherwise.
+timingOperation: (presentation, body) => {
+    succeeded: true
+    Error.handle(body, (error) => {
+        timingFailure(error).ifFalse(() => error.signal())
+        latch(presentation, error, timingDescription(error))
+        succeeded = false
+        null
+    })
+    succeeded
+}
+
+/// The presentation state over an already acquired `screen`.
+over: (screen) => {
+    {
+        screen: screen
+        model: null
+        timing: null
+        // The exact outstanding timer, and the exact timer whose
+        // cancellation retirement requested.
+        timer: null
+        retiredTimer: null
+        child: null
+        childFinished: false
+        // Set only by exceptional cleanup: the child restores the Screen
+        // itself when the main Task cannot establish its terminality.
+        closeOnExit: false
+        stopping: false
+        usable: true
+        failure: null
+        secondary: Array()
+        occurrences: Array()
+    }
+}
+
+/// Acquires the controlling terminal for an explicitly selected interactive
+/// presentation. Acquisition failure signals; no Case has run yet.
+open: () => {
+    over(Screen.openControlling())
+}
+
+/// Writes one row of unescaped presentation text, escaped exactly once and
+/// clipped to the geometry.
+putText: (screen, size, row, text, column: 0, foreground: "default", reverse: false) => {
+    width: 0
+    if((row >= 0) && (row < size.rows) && (column >= 0) && (column < size.columns)) {
+        shown: CapturedOutput.escapedText(text, size.columns - column)
+        width = putEscaped(screen, size, row, shown, column, foreground, reverse)
+    }
+    width
+}
+
+/// Writes one row of already escaped, width-bounded ASCII text unchanged.
+putEscaped: (screen, size, row, text, column: 0, foreground: "default", reverse: false) => {
+    // Both callers supply bounded ASCII, so byte length is rendered width.
+    width: Encoding.UTF8.encode(text).size()
+    if((row >= 0) && (row < size.rows) && (column >= 0) && (column < size.columns) &&
+            (width > 0) && (width <= size.columns - column)) {
+        screen.put(row, column, text, foreground: foreground, reverse: reverse)
+    }
+    width
+}
+
+statusForeground: (classification) => {
+    foreground: "default"
+    if(classification == "pass") { foreground = "green" }
+    if(classification == "fail") { foreground = "red" }
+    if(classification == "tool-error") { foreground = "yellow" }
+    foreground
+}
+
+/// Adjacent counters wrap between segments, retaining their textual order.
+/// The returned row is the first row available for the rest of the frame.
+putCounts: (screen, size, model, row, endRow) => {
+    segments: Array(
+        Array("total " + Progress.countText(model.total), "default"),
+        Array("completed " + Progress.countText(model.completed), "default"),
+        Array("PASS " + Progress.countText(model.passed), "green"),
+        Array("FAIL " + Progress.countText(model.failed), "red"),
+        Array("INFRA " + Progress.countText(model.infrastructure), "yellow")
+    )
+    column: 0
+    for(segment in segments) {
+        text: segment[0]
+        if((row < endRow) && (column > 0)) {
+            if(column + 2 + Encoding.UTF8.encode(text).size() > size.columns) {
+                row = row + 1
+                column = 0
+            } else {
+                column = column + putText(screen, size, row, "  ", column)
+            }
+        }
+        if(row < endRow) {
+            column = column + putText(screen, size, row, text, column, segment[1])
+        }
+    }
+    next: row + 1
+    if(next > endRow) { next = endRow }
+    next
+}
+
+/// Composes and force-publishes the live frame from the current geometry.
+/// Work is bounded by the geometry and the bounded running population.
+renderLive: (presentation) => {
+    screen: presentation.screen
+    model: presentation.model
+    size: screen.size()
+    screen.clear()
+    putText(screen, size, 0, "Protos Test Tool")
+    row: putCounts(screen, size, model, 1, size.rows)
+    putText(screen, size, row, "running:")
+    row = row + 1
+    limit: size.rows - row - 1
+    if(limit < 0) { limit = 0 }
+    running: InteractiveProgress.running(model, limit)
+    for(reference in running.shown) {
+        putText(screen, size, row, "  " + reference)
+        row = row + 1
+    }
+    if(running.omitted > 0) {
+        putText(screen, size, row,
+            "  ... " + Progress.countText(running.omitted) + " more running")
+    }
+    screen.present(forceRedraw: true)
+    null
+}
+
+/// One live tick: at most eight non-blocking events, resize only, then a
+/// forced frame only when the model changed or the image was replaced.
+tick: (presentation) => {
+    screen: presentation.screen
+    recompose: false
+    polled: 0
+    drained: false
+    while((polled < eventsPerTick) && !drained) {
+        event: screen.nextEvent(0)
+        if(event === null) { drained = true }
+        if(event !== null) {
+            if(event.kind == "resize") { recompose = true }
+        }
+        polled = polled + 1
+    }
+    dirty: InteractiveProgress.consumeDirty(presentation.model)
+    if(dirty || recompose) { renderLive(presentation) }
+    null
+}
+
+/// Whether `first`, a Cancelled occurrence observed from `future`, reflects
+/// the Future's own cancelled state: each observation of a cancelled Future
+/// creates a fresh occurrence, while a Future failed with a stored Error
+/// signals that same Error again.
+cancelledState: (future, first) => {
+    again: Error.handle(() => {
+        future.value()
+        null
+    }, (error) => error)
+    (again !== null) && (again !== first) && (again.parent() === Cancelled)
+}
+
+/// The child's single observation of the exact timer Future. A resolution,
+/// including one whose deadline won before retirement, simply returns. Its
+/// cancelled state is expected only when retirement cancelled this exact
+/// timer; any other cancellation is re-signalled. A cancellation of the
+/// observing Task itself is an unwind no handler here intercepts.
+awaitTimer: (presentation, timer) => {
+    timingOperation(presentation, () => {
+        Cancelled.handle(() => {
+            timer.value()
+            null
+        }, (cancelled) => {
+            expected: (presentation.retiredTimer === timer) && cancelledState(timer, cancelled)
+            expected.ifFalse(() => cancelled.signal())
+            null
+        })
+    })
+}
+
+/// Screen-only restoration, attempted at most once. It never stops, cancels
+/// or joins anything; callers guarantee no other Task can still use the Screen.
+retireScreen: (presentation) => {
+    screen: presentation.screen
+    if(screen !== null) {
+        presentation.screen = null
+        Error.handle(() => {
+            screen.close().value()
+            null
+        }, (error) => {
+            screenFailure(error).ifFalse(() => error.signal())
+            latch(presentation, error, screenDescription(error))
+            null
+        })
+    }
+    null
+}
+
+/// The single presentation child body. After a latched live failure it
+/// publishes no further frame and restores the Screen as its last Screen
+/// operation, while the Case runner keeps running.
+presentationLoop: (presentation) => {
+    timing: presentation.timing
+    while(!presentation.stopping && presentation.usable) {
+        timer: null
+        scheduled: timingOperation(presentation, () => {
+            deadline: timing.monotonicNanoseconds() + intervalNanoseconds
+            timer = timing.atNanoseconds(deadline)
+            null
+        })
+        if(scheduled) {
+            presentation.timer = timer
+            awaitTimer(presentation, timer)
+            presentation.timer = null
+        }
+        if(!presentation.stopping && presentation.usable) {
+            screenOperation(presentation, () => tick(presentation))
+        }
+    }
+    presentation.usable.ifFalse(() => retireScreen(presentation))
+    null
+}
+
+// The child's own cleanup: when exceptional parent cleanup could not observe
+// the child's termination, the child keeps Screen custody and restores it
+// itself. childFinished is diagnostic only and set last; it is never a
+// substitute for observing the child Future.
+childBody: (presentation) => {
+    (() => presentationLoop(presentation)).ensure(() => {
+        if(presentation.closeOnExit) { retireScreen(presentation) }
+        presentation.childFinished = true
+    })
+}
+
+/// Publishes the initial live frame for `model` and creates the presentation
+/// child using the Tool's own `timing`. A failure of the initial frame
+/// signals, so no Case executes.
+start: (presentation, model, timing) => {
+    presentation.model = model
+    presentation.timing = timing
+    renderLive(presentation)
+    InteractiveProgress.consumeDirty(model)
+    presentation.child = (() => childBody(presentation)).future()
+    null
+}
+
+/// Requests retirement: the stop flag first, then cancellation of the exact
+/// outstanding timer, recorded as the one expected cancellation. A known
+/// Timing failure of the cancellation itself is latched.
+requestRetirement: (presentation) => {
+    presentation.stopping = true
+    timer: presentation.timer
+    if((timer !== null) && (presentation.retiredTimer !== timer)) {
+        presentation.retiredTimer = timer
+        timingOperation(presentation, () => {
+            timer.cancel()
+            null
+        })
+    }
+    null
+}
+
+/// Observes the child's terminal state before releasing its reference.
+/// Final retirement accepts a genuinely cancelled child Future, but never
+/// a failed Future storing a Cancelled Error. Ordinary stop remains strict.
+/// Cancellation of the observing Task unwinds with the reference retained.
+joinChild: (presentation, retiring: false) => {
+    child: presentation.child
+    if(child !== null) {
+        failure: null
+        Error.handle(() => {
+            child.value()
+            null
+        }, (error) => {
+            failure = error
+            null
+        })
+        presentation.child = null
+        if(failure !== null) {
+            expected: retiring &&
+                (failure.parent() === Cancelled) &&
+                cancelledState(child, failure)
+            expected.ifFalse(() => failure.signal())
+        }
+    }
+    null
+}
+
+/// Stops live presentation and establishes the child-terminal barrier.
+/// Only afterwards may the main Task use the Screen. Idempotent.
+stop: (presentation) => {
+    requestRetirement(presentation)
+    joinChild(presentation)
+    null
+}
+
+/// Publishes the final live counters of an entirely successful invocation
+/// once, after the child-terminal barrier and before the Screen closes. A
+/// known failure latches; nothing is published after a latched failure or
+/// once the Screen was retired. No timer, delay or input wait is involved.
+publishFinal: (presentation) => {
+    usable: presentation.usable && (presentation.screen !== null) &&
+        (presentation.child === null)
+    if(usable) {
+        InteractiveProgress.consumeDirty(presentation.model)
+        screenOperation(presentation, () => renderLive(presentation))
+    }
+    null
+}
+
+renderInspection: (presentation) => {
+    screen: presentation.screen
+    model: presentation.model
+    size: screen.size()
+    screen.clear()
+    count: InteractiveProgress.failureCount(model)
+    if(model.view == "list") {
+        putText(screen, size, 0, "Protos Test Tool - " + Progress.countText(count) +
+            " unsuccessful Cases")
+        endRow: size.rows
+        if(size.rows >= 5) { endRow = endRow - 1 }
+        countsEnd: endRow - 1
+        if(countsEnd < 1) { countsEnd = 1 }
+        row: putCounts(screen, size, model, 1, countsEnd)
+        visible: endRow - row
+        top: InteractiveProgress.listWindow(model, visible)
+        position: top
+        while((row < endRow) && (position < count)) {
+            failure: InteractiveProgress.failureAt(model, position)
+            marker: "  "
+            selected: position == model.selected
+            if(selected) { marker = "> " }
+            column: putText(screen, size, row, marker, reverse: selected)
+            column = column + putText(screen, size, row,
+                InteractiveProgress.label(failure.classification), column,
+                statusForeground(failure.classification), selected)
+            // The selector precedes the path and corpus, so it wins clipping.
+            putText(screen, size, row, " " + failure.selector + " | " +
+                failure.sourcePath + " | " + failure.corpus, column, reverse: selected)
+            row = row + 1
+            position = position + 1
+        }
+        if(size.rows >= 5) {
+            putText(screen, size, endRow, "Up/down: select | Enter: inspect | Q: quit")
+        }
+    }
+    if(model.view == "detail") {
+        failure: InteractiveProgress.failureAt(model, model.selected)
+        column: putText(screen, size, 0, InteractiveProgress.label(failure.classification),
+            foreground: statusForeground(failure.classification))
+        putText(screen, size, 0, " " + failure.selector, column)
+        row: 1
+        if(row < size.rows) {
+            putText(screen, size, row, failure.sourcePath)
+            row = row + 1
+        }
+        if((failure.diagnostic !== null) && (row < size.rows)) {
+            putText(screen, size, row, "diagnostic: " + failure.diagnostic)
+            row = row + 1
+        }
+        // Optional context must leave room for at least both stream headings.
+        if(size.rows - row >= 5) {
+            putText(screen, size, row, "corpus: " + failure.corpus)
+            row = row + 1
+        }
+        if(size.rows - row >= 4) {
+            putText(screen, size, row, "(up/down: scroll, escape: back, q: quit)")
+            row = row + 1
+        }
+        rows: size.rows - row
+        if(rows > 0) {
+            // Evidence lines are already escaped and bounded to the width.
+            for(line in InteractiveProgress.evidenceLines(model, rows, size.columns)) {
+                foreground: "default"
+                if(line.heading) {
+                    if(line.stream == "stdout") { foreground = "cyan" }
+                    if(line.stream == "stderr") { foreground = "red" }
+                }
+                putEscaped(screen, size, row, line.text, foreground: foreground)
+                row = row + 1
+            }
+        }
+    }
+    screen.present(forceRedraw: true)
+    null
+}
+
+/// Translates one Screen event into a navigation action, or null.
+action: (event) => {
+    answer: null
+    if(event.kind == "key") {
+        if(event.key == "up") { answer = "up" }
+        if(event.key == "down") { answer = "down" }
+        if(event.key == "enter") { answer = "enter" }
+        if((event.key == "escape") || (event.key == "backspace")) { answer = "back" }
+    }
+    if(event.kind == "text") {
+        if(event.text == "q") { answer = "quit" }
+    }
+    answer
+}
+
+/// Keyboard inspection of the prepared failures, after the child-terminal
+/// barrier. Runs only while presentation remains usable, the Screen is
+/// still held and there is a failure; answers on dismissal, failure or an
+/// accepted interruption. `interrupted` is the caller's private observation,
+/// consulted before inspection begins, before each bounded input wait and
+/// right after it: once it answers true no further event is processed, no
+/// frame is rendered and the Screen is not polled again, so the caller's
+/// ordinary cleanup restores the Screen.
+inspect: (presentation, interrupted) => {
+    model: presentation.model
+    usable: presentation.usable && (presentation.screen !== null) &&
+        (presentation.child === null)
+    if(usable && (InteractiveProgress.failureCount(model) > 0) && !interrupted()) {
+        screen: presentation.screen
+        done: !screenOperation(presentation, () => renderInspection(presentation))
+        if(!done && interrupted()) { done = true }
+        while(!done) {
+            succeeded: screenOperation(presentation, () => {
+                event: screen.nextEvent(inspectionTimeoutMs)
+                if(interrupted()) {
+                    done = true
+                    event = null
+                }
+                if(event !== null) {
+                    if(event.kind == "resize") {
+                        InteractiveProgress.relayout(model)
+                    }
+                    selected: action(event)
+                    if(selected == "quit") { done = true }
+                    if((selected !== null) && (selected != "quit")) {
+                        width: screen.size().columns
+                        if(InteractiveProgress.navigate(model, selected, width) == "dismiss") {
+                            done = true
+                        }
+                    }
+                    done.ifFalse(() => renderInspection(presentation))
+                }
+                null
+            })
+            succeeded.ifFalse(() => { done = true })
+            if(!done && interrupted()) { done = true }
+        }
+    }
+    null
+}
+
+/// Ordinary and exceptional cleanup. Requests retirement and establishes the
+/// child-terminal barrier by observing the child Future; the Screen is then
+/// restored exactly once, including after an unexpected child failure, which
+/// still propagates. When that observation did not complete, for example
+/// because the main Task is being cancelled, the child still holds Screen
+/// custody: the main Task never touches the Screen, and the child restores it
+/// itself on termination. Idempotent.
+close: (presentation) => {
+    (() => {
+        presentation.closeOnExit = true
+        requestRetirement(presentation)
+        joinChild(presentation, retiring: true)
+    }).ensure(() => {
+        // Cleared only by joinChild after the child Future was observed
+        // terminal, or never set because no child was created.
+        if(presentation.child === null) {
+            retireScreen(presentation)
+        }
+    })
+    null
+}
+
+/// Whether a known presentation failure was latched.
+failed: (presentation) => {
+    presentation.failure !== null
+}
+
+/// The explicit primary and secondary presentation diagnostics, safe ASCII.
+diagnostics: (presentation) => {
+    lines: Array()
+    if(presentation.failure !== null) {
+        lines = Array("Test tool presentation error: " + presentation.failure)
+        for(secondary in presentation.secondary) {
+            lines = Array(...lines, "Test tool presentation secondary error: " + secondary)
+        }
+    }
+    lines
+}

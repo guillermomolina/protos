@@ -64,11 +64,11 @@ gate: (screen) => {
 }
 
 // One harness-observed presentation: the offset is fixed on "before".
-presentation: (screen, name, draw) => {
+presentation: (screen, name, draw, forceRedraw: false) => {
     stage("before " + name)
     gate(screen)
     draw()
-    screen.present()
+    check("presentation answers the Screen", screen.present(forceRedraw: forceRedraw) === screen)
     stage("after " + name)
     gate(screen)
 }
@@ -226,6 +226,19 @@ first: screen
         screen.put(14, 0, "STY-CORNER-CL", "white", "red", true)
         screen.put(rows - 1, columns - 1, "o\u{302}", "white", "red", true)
     })
+
+    // ---- forced republication of an unchanged pending image. The harness
+    // disturbs the physical terminal out of band; an ordinary presentation of
+    // the unchanged image would emit nothing, a forced one repaints it.
+    check("redraw admission",
+        caught(Error, () => screen.present(forceRedraw: 1)) !== null)
+    presentation(screen, "forced-initial", () => {
+        screen.clear()
+        screen.put(15, 0, "FORCED-REDRAW-6T", "green", "blue", true)
+    })
+    stage("disturb")
+    gate(screen)
+    presentation(screen, "forced-redraw", () => null, forceRedraw: true)
 
     // ---- keyboard input; F1 is unrecognized and skipped
     stage("keys")

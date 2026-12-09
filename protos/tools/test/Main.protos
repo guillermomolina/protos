@@ -53,19 +53,7 @@ fixturesPath: options[11]
 showOutput: options[12]
 allowNetwork: options[13]
 allowResolver: options[14]
-
-// TOOL017: an explicit --project selects one external project as the complete
-// invocation corpus. Without it the official repository corpus is selected.
-// Both acquire their host bindings lazily and converge before logical Case
-// planning; neither ever falls back to the other.
-projectMode: (projectPath === null) == false
-
-resourceCatalog: ResourceCatalog.empty()
-(resourceCatalogPath === null).ifFalse(() => {
-    resourceCatalogBytes: catalogAcquirer(resourceCatalogPath)
-    resourceCatalogText: Encoding.UTF8.decode(resourceCatalogBytes)
-    resourceCatalog = ResourceCatalog.parse(resourceCatalogText)
-})
+tui: options[15]
 
 progressWriter:
     TextWriter(process.stderr(), process.stderrEncoding())
@@ -75,190 +63,322 @@ emitProgress: (line) => {
     null
 }
 
-progressPhases: Array()
+// Explicit interactive presentation (--tui). The Screen is acquired inside
+// the invocation cleanup scope below, after successful option parsing and
+// before corpus acquisition, planning or any Case execution, and stays under
+// its deterministic cleanup through all of them. Without --tui no Screen,
+// Timing, interruption observation or presentation resource exists.
+InteractiveProgress: null
+InteractiveScreen: null
+presentation: null
+presentationReported: false
+// The private interruption observation of this invocation only; it is never
+// exposed to project declarations or Cases.
+interruption: null
+if(tui) {
+    InteractiveProgress = import("./InteractiveProgress.protos")
+    InteractiveScreen = import("./InteractiveScreen.protos")
+}
 
-startProgress: (
-    groupName,
-    totalLogicalCases
-) => {
-    state: Progress.begin(
+finalOutcome: null
+
+// The complete invocation once the Screen, if any, was acquired.
+invocationBody: () => {
+    // TOOL017: an explicit --project selects one external project as the complete
+    // invocation corpus. Without it the official repository corpus is selected.
+    // Both acquire their host bindings lazily and converge before logical Case
+    // planning; neither ever falls back to the other.
+    projectMode: (projectPath === null) == false
+
+    resourceCatalog: ResourceCatalog.empty()
+    (resourceCatalogPath === null).ifFalse(() => {
+        resourceCatalogBytes: catalogAcquirer(resourceCatalogPath)
+        resourceCatalogText: Encoding.UTF8.decode(resourceCatalogBytes)
+        resourceCatalog = ResourceCatalog.parse(resourceCatalogText)
+    })
+
+    progressPhases: Array()
+
+    startProgress: (
         groupName,
-        totalLogicalCases,
-        emitProgress
-    )
-    progressPhases = Array(...progressPhases, state)
-    state
-}
-
-invocation: null
-plannedSuites: null
-projectPackageId: null
-
-if(projectMode) {
-    // TOOL017: the complete tests.toml descriptor and every registration are
-    // validated before the group is selected or any declaration evaluated.
-    selectedProject:
-        ProjectSuite.plannedSuites(
-            projectTestAcquisition(
-                projectPath,
-                fixturesPath,
-                allowTiming,
-                allowNetwork,
-                allowResolver
-            ),
-            projectGroup
+        totalLogicalCases
+    ) => {
+        state: Progress.begin(
+            groupName,
+            totalLogicalCases,
+            emitProgress,
+            live: !tui
         )
-    invocation = selectedProject.invocation
-    plannedSuites = selectedProject.suites
-    projectPackageId = selectedProject.packageId
-}
-
-if(projectMode == false) {
-    invocation = repositoryTestAcquisition()
-
-    leaves: SuiteGraph.flattenLeaves(RepositorySuite.root)
-
-    // D126/D125: resolve and validate the complete invocation corpus + execution
-    // binding set before any TestPlan case may be scheduled. SuiteId selects neither
-    // source authority nor host execution route.
-    resolvedSuites: ArrayAccumulator.create()
-    resolveIndex: 0
-    while(resolveIndex < leaves.size()) {
-        leaf: leaves[resolveIndex]
-        corpus: leaf.corpus
-        requirement: leaf.executionRequirement
-
-        invocation.corpusBindings.hasSlot(corpus).ifFalse(() => {
-            Error().signal()
-        })
-        corpusBinding: invocation.corpusBindings.slotValue(corpus)
-        for(slotName in Array(
-            "filesystem",
-            "planLoader"
-        )) {
-            corpusBinding.hasSlot(slotName).ifFalse(() => {
-                Error().signal()
-            })
-        }
-
-        planLoader: corpusBinding.planLoader
-        supportedLoader: planLoader === "manifest"
-        if(planLoader === "package-toml") {
-            supportedLoader = true
-        }
-        if(planLoader === "repository-explicit") {
-            supportedLoader = true
-        }
-        if(planLoader === "case-outcomes") {
-            supportedLoader = true
-            // D132: the CorpusBinding supplies the explicit logical case
-            // namespace; a case-outcomes binding without one fails closed
-            // before scheduling.
-            corpusBinding.hasSlot("caseNamespace").ifFalse(() => {
-                Error().signal()
-            })
-        }
-        if(planLoader === "project-tree") {
-            supportedLoader = true
-            corpusBinding.hasSlot("caseNamespace").ifFalse(() => {
-                Error().signal()
-            })
-        }
-        supportedLoader.ifFalse(() => {
-            Error().signal()
-        })
-
-        invocation.executionRequirementBindings.hasSlot(requirement).ifFalse(() => {
-            Error().signal()
-        })
-        binding: invocation.executionRequirementBindings.slotValue(requirement)
-        binding.hasSlot("executionAsync").ifFalse(() => {
-            Error().signal()
-        })
-
-        resolved: {
-            leaf: leaf
-            corpusBinding: corpusBinding
-            binding: binding
-        }
-        resolved.freeze()
-        ArrayAccumulator.append(resolvedSuites, resolved)
-        resolveIndex = resolveIndex + 1
+        progressPhases = Array(...progressPhases, state)
+        state
     }
-    resolvedSuites = ArrayAccumulator.finish(resolvedSuites)
-    resolvedSuites.freeze()
 
-    // D126: materialize every current TestPlan through its CorpusBinding before
-    // scheduling begins. Loader/source mechanics never come from ExecutionBinding.
-    plannedSuites = ArrayAccumulator.create()
-    planIndex: 0
-    while(planIndex < resolvedSuites.size()) {
-        resolved: resolvedSuites[planIndex]
-        corpusBinding: resolved.corpusBinding
-        planLoader: corpusBinding.planLoader
-        suitePlan: null
+    invocation: null
+    plannedSuites: null
+    projectPackageId: null
 
-        if(planLoader === "manifest") {
-            suitePlan = Manifest.load(corpusBinding.filesystem)
-        }
-        if(planLoader === "package-toml") {
-            suitePlan = Manifest.loadPackageToml(corpusBinding.filesystem)
-        }
-        if(planLoader === "repository-explicit") {
-            suitePlan = RepositoryCorpusPlans.load(resolved.leaf.corpus)
-        }
-        if(planLoader === "case-outcomes") {
-            suitePlan = Manifest.loadCaseOutcomes(
-                corpusBinding.filesystem,
-                corpusBinding.caseNamespace
+    if(projectMode) {
+        // TOOL017: the complete tests.toml descriptor and every registration are
+        // validated before the group is selected or any declaration evaluated.
+        selectedProject:
+            ProjectSuite.plannedSuites(
+                projectTestAcquisition(
+                    projectPath,
+                    fixturesPath,
+                    allowTiming,
+                    allowNetwork,
+                    allowResolver
+                ),
+                projectGroup
             )
-        }
-        if(planLoader === "project-tree") {
-            suitePlan = Manifest.loadProjectTreeCases(
-                corpusBinding.filesystem,
-                corpusBinding.caseNamespace
-            )
-        }
-        if(suitePlan === null) {
-            Error().signal()
-        }
-
-        resourceRequirementsApplies: planLoader === "manifest"
-        if(planLoader === "package-toml") {
-            resourceRequirementsApplies = true
-        }
-        if(resourceRequirementsApplies) {
-            suitePlan = ResourceRequirements.loadFromCorpus(
-                corpusBinding.filesystem,
-                suitePlan
-            )
-        }
-
-        for(spec in Manifest.planCases(suitePlan)) {
-            RepositorySuite.sourceOwner(resolved.leaf, spec)
-        }
-
-        planned: {
-            leaf: resolved.leaf
-            corpusBinding: corpusBinding
-            binding: resolved.binding
-            plan: suitePlan
-        }
-        planned.freeze()
-        ArrayAccumulator.append(plannedSuites, planned)
-        planIndex = planIndex + 1
+        invocation = selectedProject.invocation
+        plannedSuites = selectedProject.suites
+        projectPackageId = selectedProject.packageId
     }
-    plannedSuites = ArrayAccumulator.finish(plannedSuites)
-    plannedSuites.freeze()
 
-    // Repository automation selects authoritative sources before logical discovery.
-    // The absent input retains the original complete plan, without a Case-scale pass.
-    repositoryScopeInput: process.environment().get("PROTOS_REPOSITORY_TEST_SCOPE")
-    repositoryScope: RepositoryTestOwnership.normalizeScope(repositoryScopeInput)
-    if(repositoryScope != "all") {
-        scopedSuites: ArrayAccumulator.create()
+    if(projectMode == false) {
+        invocation = repositoryTestAcquisition()
+
+        leaves: SuiteGraph.flattenLeaves(RepositorySuite.root)
+
+        // D126/D125: resolve and validate the complete invocation corpus + execution
+        // binding set before any TestPlan case may be scheduled. SuiteId selects neither
+        // source authority nor host execution route.
+        resolvedSuites: ArrayAccumulator.create()
+        resolveIndex: 0
+        while(resolveIndex < leaves.size()) {
+            leaf: leaves[resolveIndex]
+            corpus: leaf.corpus
+            requirement: leaf.executionRequirement
+
+            invocation.corpusBindings.hasSlot(corpus).ifFalse(() => {
+                Error().signal()
+            })
+            corpusBinding: invocation.corpusBindings.slotValue(corpus)
+            for(slotName in Array(
+                "filesystem",
+                "planLoader"
+            )) {
+                corpusBinding.hasSlot(slotName).ifFalse(() => {
+                    Error().signal()
+                })
+            }
+
+            planLoader: corpusBinding.planLoader
+            supportedLoader: planLoader === "manifest"
+            if(planLoader === "package-toml") {
+                supportedLoader = true
+            }
+            if(planLoader === "repository-explicit") {
+                supportedLoader = true
+            }
+            if(planLoader === "case-outcomes") {
+                supportedLoader = true
+                // D132: the CorpusBinding supplies the explicit logical case
+                // namespace; a case-outcomes binding without one fails closed
+                // before scheduling.
+                corpusBinding.hasSlot("caseNamespace").ifFalse(() => {
+                    Error().signal()
+                })
+            }
+            if(planLoader === "project-tree") {
+                supportedLoader = true
+                corpusBinding.hasSlot("caseNamespace").ifFalse(() => {
+                    Error().signal()
+                })
+            }
+            supportedLoader.ifFalse(() => {
+                Error().signal()
+            })
+
+            invocation.executionRequirementBindings.hasSlot(requirement).ifFalse(() => {
+                Error().signal()
+            })
+            binding: invocation.executionRequirementBindings.slotValue(requirement)
+            binding.hasSlot("executionAsync").ifFalse(() => {
+                Error().signal()
+            })
+
+            resolved: {
+                leaf: leaf
+                corpusBinding: corpusBinding
+                binding: binding
+            }
+            resolved.freeze()
+            ArrayAccumulator.append(resolvedSuites, resolved)
+            resolveIndex = resolveIndex + 1
+        }
+        resolvedSuites = ArrayAccumulator.finish(resolvedSuites)
+        resolvedSuites.freeze()
+
+        // D126: materialize every current TestPlan through its CorpusBinding before
+        // scheduling begins. Loader/source mechanics never come from ExecutionBinding.
+        plannedSuites = ArrayAccumulator.create()
+        planIndex: 0
+        while(planIndex < resolvedSuites.size()) {
+            resolved: resolvedSuites[planIndex]
+            corpusBinding: resolved.corpusBinding
+            planLoader: corpusBinding.planLoader
+            suitePlan: null
+
+            if(planLoader === "manifest") {
+                suitePlan = Manifest.load(corpusBinding.filesystem)
+            }
+            if(planLoader === "package-toml") {
+                suitePlan = Manifest.loadPackageToml(corpusBinding.filesystem)
+            }
+            if(planLoader === "repository-explicit") {
+                suitePlan = RepositoryCorpusPlans.load(resolved.leaf.corpus)
+            }
+            if(planLoader === "case-outcomes") {
+                suitePlan = Manifest.loadCaseOutcomes(
+                    corpusBinding.filesystem,
+                    corpusBinding.caseNamespace
+                )
+            }
+            if(planLoader === "project-tree") {
+                suitePlan = Manifest.loadProjectTreeCases(
+                    corpusBinding.filesystem,
+                    corpusBinding.caseNamespace
+                )
+            }
+            if(suitePlan === null) {
+                Error().signal()
+            }
+
+            resourceRequirementsApplies: planLoader === "manifest"
+            if(planLoader === "package-toml") {
+                resourceRequirementsApplies = true
+            }
+            if(resourceRequirementsApplies) {
+                suitePlan = ResourceRequirements.loadFromCorpus(
+                    corpusBinding.filesystem,
+                    suitePlan
+                )
+            }
+
+            for(spec in Manifest.planCases(suitePlan)) {
+                RepositorySuite.sourceOwner(resolved.leaf, spec)
+            }
+
+            planned: {
+                leaf: resolved.leaf
+                corpusBinding: corpusBinding
+                binding: resolved.binding
+                plan: suitePlan
+            }
+            planned.freeze()
+            ArrayAccumulator.append(plannedSuites, planned)
+            planIndex = planIndex + 1
+        }
+        plannedSuites = ArrayAccumulator.finish(plannedSuites)
+        plannedSuites.freeze()
+
+        // Repository automation selects authoritative sources before logical discovery.
+        // The absent input retains the original complete plan, without a Case-scale pass.
+        repositoryScopeInput: process.environment().get("PROTOS_REPOSITORY_TEST_SCOPE")
+        repositoryScope: RepositoryTestOwnership.normalizeScope(repositoryScopeInput)
+        if(repositoryScope != "all") {
+            scopedSuites: ArrayAccumulator.create()
+            for(planned in plannedSuites) {
+                selectedPlan: RepositoryTestOwnership.selectPlan(repositoryScope, planned.leaf.corpus, planned.plan)
+                if(Manifest.planCases(selectedPlan).size() > 0) {
+                    selected: {
+                        leaf: planned.leaf
+                        corpusBinding: planned.corpusBinding
+                        binding: planned.binding
+                        plan: selectedPlan
+                    }
+                    selected.freeze()
+                    ArrayAccumulator.append(scopedSuites, selected)
+                }
+            }
+            plannedSuites = ArrayAccumulator.finish(scopedSuites)
+            (plannedSuites.size() > 0).ifFalse(() => { Error().signal() })
+            plannedSuites.freeze()
+        }
+
+    }
+
+    // TOOL009 selection remains a projection over fully materialized authoritative
+    // TestPlans. Host resolver output supplies only logical source associations;
+    // neither file nor directory selection performs filesystem test discovery.
+    selectorMatchesAnyPlan: (
+        selectedFileAssociations,
+        selectedDirectoryAssociations
+    ) => {
+        matched: false
+
         for(planned in plannedSuites) {
-            selectedPlan: RepositoryTestOwnership.selectPlan(repositoryScope, planned.leaf.corpus, planned.plan)
+            if(FileSelection.planHasMatch(
+                planned.leaf.corpus,
+                planned.plan,
+                selectedFileAssociations,
+                selectedDirectoryAssociations
+            )) {
+                matched = true
+            }
+        }
+
+        matched
+    }
+
+    fileAssociations: []
+    for(filePath in filePaths) {
+        resolvedAssociations: invocation.fileSourceResolver(filePath)
+
+        selectorMatchesAnyPlan(
+            resolvedAssociations,
+            []
+        ).ifFalse(() => {
+            Error().signal()
+        })
+
+        fileAssociations = [
+            ...fileAssociations,
+            ...resolvedAssociations
+        ]
+    }
+    fileAssociations.freeze()
+
+    directoryAssociations: []
+    for(directoryPath in directoryPaths) {
+        resolvedAssociations:
+            invocation.directorySourceResolver(directoryPath)
+
+        selectorMatchesAnyPlan(
+            [],
+            resolvedAssociations
+        ).ifFalse(() => {
+            Error().signal()
+        })
+
+        directoryAssociations = [
+            ...directoryAssociations,
+            ...resolvedAssociations
+        ]
+    }
+    directoryAssociations.freeze()
+
+    selectorsActive:
+        (filePaths.size() > 0) ||
+        (directoryPaths.size() > 0)
+
+    // Unfiltered execution retains the exact pre-selection TestPlan set.
+    executionSuites: plannedSuites
+
+    if(selectorsActive) {
+        selectedSuites: ArrayAccumulator.create()
+
+        for(planned in plannedSuites) {
+            selectedPlan:
+                FileSelection.selectPlanWithDirectories(
+                    planned.leaf.corpus,
+                    planned.plan,
+                    fileAssociations,
+                    directoryAssociations
+                )
+
             if(Manifest.planCases(selectedPlan).size() > 0) {
                 selected: {
                     leaf: planned.leaf
@@ -267,737 +387,747 @@ if(projectMode == false) {
                     plan: selectedPlan
                 }
                 selected.freeze()
-                ArrayAccumulator.append(scopedSuites, selected)
+                ArrayAccumulator.append(selectedSuites, selected)
             }
         }
-        plannedSuites = ArrayAccumulator.finish(scopedSuites)
-        (plannedSuites.size() > 0).ifFalse(() => { Error().signal() })
-        plannedSuites.freeze()
-    }
+        selectedSuites = ArrayAccumulator.finish(selectedSuites)
 
-}
-
-// TOOL009 selection remains a projection over fully materialized authoritative
-// TestPlans. Host resolver output supplies only logical source associations;
-// neither file nor directory selection performs filesystem test discovery.
-selectorMatchesAnyPlan: (
-    selectedFileAssociations,
-    selectedDirectoryAssociations
-) => {
-    matched: false
-
-    for(planned in plannedSuites) {
-        if(FileSelection.planHasMatch(
-            planned.leaf.corpus,
-            planned.plan,
-            selectedFileAssociations,
-            selectedDirectoryAssociations
-        )) {
-            matched = true
+        // Every explicit selector was already required to match independently.
+        // Retain this as a fail-closed aggregate invariant before progress or
+        // scheduling begins.
+        if(selectedSuites.size() == 0) {
+            Error().signal()
         }
+
+        selectedSuites.freeze()
+        executionSuites = selectedSuites
     }
 
-    matched
-}
+    // TOOL009-B: repository production is logical-only. Every corpus's TestPlan is
+    // required to be suite-native; there is no legacy CaseSpec partition, no D108
+    // repository execution branch and no legacy/logical outcome merge. A plan
+    // carrying anything other than a suite-native Case fails closed here rather
+    // than falling back to D108.
+    // PERF048-A: discovery, validation and selection below are common to listing
+    // and execution; only the execution-only structures (suites, metadata,
+    // failure references, progress keys and execution requirements) are built
+    // exclusively when not listing, and stay null otherwise.
+    logicalExecutionSuites: null
+    // PERF031-I: the Case-scale results (projections, metadata, references and
+    // each suite's progress keys) are accumulated without re-copying their prefix
+    // for every element, and materialized in discovery order once discovery and
+    // selection completed.
+    logicalProjectionsAccumulator: ArrayAccumulator.create()
+    logicalCaseMetadataAccumulator: null
+    // BUG020: aligned with logicalCaseMetadata; the exact Case reference each
+    // failure report names.
+    logicalCaseReferencesAccumulator: null
+    // TOOL017: aligned with logicalCaseMetadata only when --show-output or --tui
+    // is selected; the opaque CaseRef attributing each Case's captured output.
+    outputCaseRefsAccumulator: null
+    // Interactive identities share the retained Case traversal and logical order.
+    presentationIdentitiesAccumulator: null
+    // TOOL012: aligned with logicalExecutionSuites; each retained suite's
+    // retained Cases, in plan order, as Array(casePath, selector), the
+    // presentation-only input of RepositorySuite progress grouping.
+    // PERF031-F: collected per suite during discovery, so progress grouping never
+    // refilters every retained Case for each suite.
+    logicalSuiteProgressCaseKeys: null
+    // Common to both modes: it enforces the duplicate source-association invariant.
+    logicalSourceSpecs: Map()
 
-fileAssociations: []
-for(filePath in filePaths) {
-    resolvedAssociations: invocation.fileSourceResolver(filePath)
+    // TOOL009-D: the D125 ExecutionRequirementId a logical Case must execute
+    // under is authoritative on its SuiteGraph leaf, not on the inert CasePlan
+    // entry produced by discovery. Recording it here by corpusId lets the single
+    // flat LogicalCaseRunner.run() call below still dispatch each Case to its
+    // own corpus's execution requirement.
+    corpusExecutionRequirements: null
 
-    selectorMatchesAnyPlan(
-        resolvedAssociations,
-        []
-    ).ifFalse(() => {
-        Error().signal()
+    if(listCases == false) {
+        logicalExecutionSuites = ArrayAccumulator.create()
+        logicalCaseMetadataAccumulator = ArrayAccumulator.create()
+        logicalCaseReferencesAccumulator = ArrayAccumulator.create()
+        if(tui) { presentationIdentitiesAccumulator = ArrayAccumulator.create() }
+        logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
+        if(showOutput || tui) {
+            outputCaseRefsAccumulator = ArrayAccumulator.create()
+        }
+        corpusExecutionRequirements = Map()
+    }
+
+    // D185 exact selection intersects the source-scoped discovery below. The
+    // complete --case set is validated here; each ref is then resolved only
+    // against CaseRefs derived from the Cases this invocation discovers.
+    caseSelection: CaseSelection.beginWithShard(caseRefs, shardCount, shardRun)
+    // PERF048-A: a listing reuses the CaseRef each retention decision derived.
+    listCases.ifTrue(() => {
+        CaseSelection.enableListingReferences(caseSelection)
     })
 
-    fileAssociations = [
-        ...fileAssociations,
-        ...resolvedAssociations
-    ]
-}
-fileAssociations.freeze()
+    executionSuiteIndex: 0
+    for(planned in executionSuites) {
+        logicalCaseCount: 0
+        suiteProgressCaseKeysAccumulator: null
+        if(listCases == false) {
+            corpusExecutionRequirements[planned.leaf.corpus] =
+                planned.leaf.executionRequirement
+            suiteProgressCaseKeysAccumulator = ArrayAccumulator.create()
+        }
 
-directoryAssociations: []
-for(directoryPath in directoryPaths) {
-    resolvedAssociations:
-        invocation.directorySourceResolver(directoryPath)
+        for(spec in Manifest.planCases(planned.plan)) {
+            (Manifest.caseExpectation(spec) == "suite-native").ifFalse(() => {
+                Error().signal()
+            })
 
-    selectorMatchesAnyPlan(
-        [],
-        resolvedAssociations
-    ).ifFalse(() => {
-        Error().signal()
-    })
+            // D153 case-environment provisioning remains separately deferred for
+            // D077 resource requirements: a suite-native Case may still carry
+            // none of those. TOOL009 Package Non-TOML Publication 2 additionally
+            // permits a well-formed D133 project-tree CaseAuthority descriptor to
+            // accompany a suite-native spec; the descriptor travels onward
+            // through sourceAssociation below rather than being rejected here.
+            (Manifest.caseRequirements(spec).size() == 0).ifFalse(() => {
+                Error().signal()
+            })
 
-    directoryAssociations = [
-        ...directoryAssociations,
-        ...resolvedAssociations
-    ]
-}
-directoryAssociations.freeze()
+            descriptor: Manifest.caseAuthorityDescriptor(spec)
+            (descriptor === null).ifFalse(() => {
+                (Manifest.caseAuthorityKind(descriptor) == "project-tree").ifFalse(() => {
+                    Error().signal()
+                })
+                (Manifest.caseAuthorityIsolation(descriptor) == "case").ifFalse(() => {
+                    Error().signal()
+                })
+                (Manifest.caseAuthorityLifecycle(descriptor) == "case").ifFalse(() => {
+                    Error().signal()
+                })
+            })
 
-selectorsActive:
-    (filePaths.size() > 0) ||
-    (directoryPaths.size() > 0)
+            corpusId: planned.leaf.corpus
+            sourcePath: Manifest.casePath(spec)
 
-// Unfiltered execution retains the exact pre-selection TestPlan set.
-executionSuites: plannedSuites
+            // TOOL009 Package Non-TOML Publication 2: distinct project-tree
+            // project identities may reuse the same fixture source path value.
+            // The per-corpus source-spec lookup is therefore keyed by that
+            // source path and then by fixtureKey ("" when the spec carries no
+            // D133 CaseAuthority descriptor, otherwise the descriptor's fixture
+            // identity), so distinct authorities never collapse into one
+            // logical record.
+            fixtureKey: ""
+            (descriptor === null).ifFalse(() => {
+                fixtureKey = Manifest.caseAuthorityFixtureIdentity(descriptor)
+            })
 
-if(selectorsActive) {
-    selectedSuites: ArrayAccumulator.create()
+            corpusSpecs: null
 
-    for(planned in plannedSuites) {
-        selectedPlan:
-            FileSelection.selectPlanWithDirectories(
-                planned.leaf.corpus,
-                planned.plan,
-                fileAssociations,
-                directoryAssociations
-            )
+            if(logicalSourceSpecs.containsKey(corpusId)) {
+                corpusSpecs = logicalSourceSpecs[corpusId]
+            }
 
-        if(Manifest.planCases(selectedPlan).size() > 0) {
-            selected: {
+            logicalSourceSpecs.containsKey(corpusId).ifFalse(() => {
+                corpusSpecs = Map()
+                logicalSourceSpecs[corpusId] = corpusSpecs
+            })
+
+            sourceSpecs: null
+
+            if(corpusSpecs.containsKey(sourcePath)) {
+                sourceSpecs = corpusSpecs[sourcePath]
+            }
+
+            corpusSpecs.containsKey(sourcePath).ifFalse(() => {
+                sourceSpecs = Map()
+                corpusSpecs[sourcePath] = sourceSpecs
+            })
+
+            if(sourceSpecs.containsKey(fixtureKey)) {
+                Error().signal()
+            }
+            sourceSpecs[fixtureKey] = spec
+
+            association:
+                LogicalCaseDispatch.sourceAssociation(
+                    corpusId,
+                    spec
+                )
+
+            discoverySource:
+                Runner.readSource(
+                    spec,
+                    planned.corpusBinding.filesystem
+                )
+
+            projection:
+                invocation.discovery(
+                    association,
+                    discoverySource
+                )
+
+            projectionCases:
+                Discovery.projectionPlan(
+                    projection
+                )
+
+            // A suite-native Case must transfer at least one logical Case.
+            if(projectionCases.size() == 0) {
+                Error().signal()
+            }
+
+            retainedCases:
+                CaseSelection.retain(
+                    caseSelection,
+                    projectionCases
+                )
+
+            selectedProjection: projection
+            if(caseSelection.active || caseSelection.shardActive) {
+                selectedProjection =
+                    CaseSelection.projection(
+                        projection,
+                        retainedCases
+                    )
+            }
+
+            if(retainedCases.size() > 0) {
+                ArrayAccumulator.append(
+                    logicalProjectionsAccumulator,
+                    selectedProjection
+                )
+            }
+
+            logicalCaseCount =
+                logicalCaseCount + retainedCases.size()
+
+            if(listCases == false) {
+                for(retainedCase in retainedCases) {
+                    if(tui) {
+                        association: CasePlan.sourceAssociation(retainedCase)
+                        ArrayAccumulator.append(presentationIdentitiesAccumulator, {
+                            selector: CasePlan.selector(retainedCase)
+                            sourcePath: association[1]
+                            corpus: association[0]
+                        }.freeze())
+                    }
+                    ArrayAccumulator.append(
+                        logicalCaseReferencesAccumulator,
+                        CaseRef.display(retainedCase)
+                    )
+
+                    if(showOutput || tui) {
+                        ArrayAccumulator.append(
+                            outputCaseRefsAccumulator,
+                            CaseRef.ref(retainedCase)
+                        )
+                    }
+
+                    metadata:
+                        Array(
+                            executionSuiteIndex,
+                            spec
+                        )
+                    metadata.freeze()
+
+                    ArrayAccumulator.append(
+                        logicalCaseMetadataAccumulator,
+                        metadata
+                    )
+
+                    progressCaseKey:
+                        Array(
+                            Manifest.casePath(spec),
+                            CasePlan.selector(retainedCase)
+                        )
+                    progressCaseKey.freeze()
+
+                    ArrayAccumulator.append(
+                        suiteProgressCaseKeysAccumulator,
+                        progressCaseKey
+                    )
+                }
+            }
+        }
+
+        // A suite none of whose Cases survived selection takes no part in
+        // progress or scheduling, as with source scopes.
+        retainSuite: logicalCaseCount > 0
+        (caseSelection.active || caseSelection.shardActive).ifFalse(() => {
+            retainSuite = true
+        })
+
+        if(retainSuite && (listCases == false)) {
+            suite: {
                 leaf: planned.leaf
                 corpusBinding: planned.corpusBinding
                 binding: planned.binding
-                plan: selectedPlan
+                logicalCaseCount: logicalCaseCount
             }
-            selected.freeze()
-            ArrayAccumulator.append(selectedSuites, selected)
-        }
-    }
-    selectedSuites = ArrayAccumulator.finish(selectedSuites)
+            suite.freeze()
 
-    // Every explicit selector was already required to match independently.
-    // Retain this as a fail-closed aggregate invariant before progress or
-    // scheduling begins.
-    if(selectedSuites.size() == 0) {
-        Error().signal()
-    }
+            ArrayAccumulator.append(logicalExecutionSuites, suite)
 
-    selectedSuites.freeze()
-    executionSuites = selectedSuites
-}
-
-// TOOL009-B: repository production is logical-only. Every corpus's TestPlan is
-// required to be suite-native; there is no legacy CaseSpec partition, no D108
-// repository execution branch and no legacy/logical outcome merge. A plan
-// carrying anything other than a suite-native Case fails closed here rather
-// than falling back to D108.
-// PERF048-A: discovery, validation and selection below are common to listing
-// and execution; only the execution-only structures (suites, metadata,
-// failure references, progress keys and execution requirements) are built
-// exclusively when not listing, and stay null otherwise.
-logicalExecutionSuites: null
-// PERF031-I: the Case-scale results (projections, metadata, references and
-// each suite's progress keys) are accumulated without re-copying their prefix
-// for every element, and materialized in discovery order once discovery and
-// selection completed.
-logicalProjectionsAccumulator: ArrayAccumulator.create()
-logicalCaseMetadataAccumulator: null
-// BUG020: aligned with logicalCaseMetadata; the exact Case reference each
-// failure report names.
-logicalCaseReferencesAccumulator: null
-// TOOL017: aligned with logicalCaseMetadata only when --show-output is
-// selected; the opaque CaseRef attributing each Case's captured output.
-outputCaseRefsAccumulator: null
-// TOOL012: aligned with logicalExecutionSuites; each retained suite's
-// retained Cases, in plan order, as Array(casePath, selector), the
-// presentation-only input of RepositorySuite progress grouping.
-// PERF031-F: collected per suite during discovery, so progress grouping never
-// refilters every retained Case for each suite.
-logicalSuiteProgressCaseKeys: null
-// Common to both modes: it enforces the duplicate source-association invariant.
-logicalSourceSpecs: Map()
-
-// TOOL009-D: the D125 ExecutionRequirementId a logical Case must execute
-// under is authoritative on its SuiteGraph leaf, not on the inert CasePlan
-// entry produced by discovery. Recording it here by corpusId lets the single
-// flat LogicalCaseRunner.run() call below still dispatch each Case to its
-// own corpus's execution requirement.
-corpusExecutionRequirements: null
-
-if(listCases == false) {
-    logicalExecutionSuites = ArrayAccumulator.create()
-    logicalCaseMetadataAccumulator = ArrayAccumulator.create()
-    logicalCaseReferencesAccumulator = ArrayAccumulator.create()
-    logicalSuiteProgressCaseKeys = ArrayAccumulator.create()
-    if(showOutput) {
-        outputCaseRefsAccumulator = ArrayAccumulator.create()
-    }
-    corpusExecutionRequirements = Map()
-}
-
-// D185 exact selection intersects the source-scoped discovery below. The
-// complete --case set is validated here; each ref is then resolved only
-// against CaseRefs derived from the Cases this invocation discovers.
-caseSelection: CaseSelection.beginWithShard(caseRefs, shardCount, shardRun)
-// PERF048-A: a listing reuses the CaseRef each retention decision derived.
-listCases.ifTrue(() => {
-    CaseSelection.enableListingReferences(caseSelection)
-})
-
-executionSuiteIndex: 0
-for(planned in executionSuites) {
-    logicalCaseCount: 0
-    suiteProgressCaseKeysAccumulator: null
-    if(listCases == false) {
-        corpusExecutionRequirements[planned.leaf.corpus] =
-            planned.leaf.executionRequirement
-        suiteProgressCaseKeysAccumulator = ArrayAccumulator.create()
-    }
-
-    for(spec in Manifest.planCases(planned.plan)) {
-        (Manifest.caseExpectation(spec) == "suite-native").ifFalse(() => {
-            Error().signal()
-        })
-
-        // D153 case-environment provisioning remains separately deferred for
-        // D077 resource requirements: a suite-native Case may still carry
-        // none of those. TOOL009 Package Non-TOML Publication 2 additionally
-        // permits a well-formed D133 project-tree CaseAuthority descriptor to
-        // accompany a suite-native spec; the descriptor travels onward
-        // through sourceAssociation below rather than being rejected here.
-        (Manifest.caseRequirements(spec).size() == 0).ifFalse(() => {
-            Error().signal()
-        })
-
-        descriptor: Manifest.caseAuthorityDescriptor(spec)
-        (descriptor === null).ifFalse(() => {
-            (Manifest.caseAuthorityKind(descriptor) == "project-tree").ifFalse(() => {
-                Error().signal()
-            })
-            (Manifest.caseAuthorityIsolation(descriptor) == "case").ifFalse(() => {
-                Error().signal()
-            })
-            (Manifest.caseAuthorityLifecycle(descriptor) == "case").ifFalse(() => {
-                Error().signal()
-            })
-        })
-
-        corpusId: planned.leaf.corpus
-        sourcePath: Manifest.casePath(spec)
-
-        // TOOL009 Package Non-TOML Publication 2: distinct project-tree
-        // project identities may reuse the same fixture source path value.
-        // The per-corpus source-spec lookup is therefore keyed by that
-        // source path and then by fixtureKey ("" when the spec carries no
-        // D133 CaseAuthority descriptor, otherwise the descriptor's fixture
-        // identity), so distinct authorities never collapse into one
-        // logical record.
-        fixtureKey: ""
-        (descriptor === null).ifFalse(() => {
-            fixtureKey = Manifest.caseAuthorityFixtureIdentity(descriptor)
-        })
-
-        corpusSpecs: null
-
-        if(logicalSourceSpecs.containsKey(corpusId)) {
-            corpusSpecs = logicalSourceSpecs[corpusId]
-        }
-
-        logicalSourceSpecs.containsKey(corpusId).ifFalse(() => {
-            corpusSpecs = Map()
-            logicalSourceSpecs[corpusId] = corpusSpecs
-        })
-
-        sourceSpecs: null
-
-        if(corpusSpecs.containsKey(sourcePath)) {
-            sourceSpecs = corpusSpecs[sourcePath]
-        }
-
-        corpusSpecs.containsKey(sourcePath).ifFalse(() => {
-            sourceSpecs = Map()
-            corpusSpecs[sourcePath] = sourceSpecs
-        })
-
-        if(sourceSpecs.containsKey(fixtureKey)) {
-            Error().signal()
-        }
-        sourceSpecs[fixtureKey] = spec
-
-        association:
-            LogicalCaseDispatch.sourceAssociation(
-                corpusId,
-                spec
-            )
-
-        discoverySource:
-            Runner.readSource(
-                spec,
-                planned.corpusBinding.filesystem
-            )
-
-        projection:
-            invocation.discovery(
-                association,
-                discoverySource
-            )
-
-        projectionCases:
-            Discovery.projectionPlan(
-                projection
-            )
-
-        // A suite-native Case must transfer at least one logical Case.
-        if(projectionCases.size() == 0) {
-            Error().signal()
-        }
-
-        retainedCases:
-            CaseSelection.retain(
-                caseSelection,
-                projectionCases
-            )
-
-        selectedProjection: projection
-        if(caseSelection.active || caseSelection.shardActive) {
-            selectedProjection =
-                CaseSelection.projection(
-                    projection,
-                    retainedCases
-                )
-        }
-
-        if(retainedCases.size() > 0) {
+            suiteProgressCaseKeys:
+                ArrayAccumulator.finish(suiteProgressCaseKeysAccumulator)
+            suiteProgressCaseKeys.freeze()
             ArrayAccumulator.append(
-                logicalProjectionsAccumulator,
-                selectedProjection
+                logicalSuiteProgressCaseKeys,
+                suiteProgressCaseKeys
             )
-        }
 
-        logicalCaseCount =
-            logicalCaseCount + retainedCases.size()
-
-        if(listCases == false) {
-            for(retainedCase in retainedCases) {
-                ArrayAccumulator.append(
-                    logicalCaseReferencesAccumulator,
-                    CaseRef.display(retainedCase)
-                )
-
-                if(showOutput) {
-                    ArrayAccumulator.append(
-                        outputCaseRefsAccumulator,
-                        CaseRef.ref(retainedCase)
-                    )
-                }
-
-                metadata:
-                    Array(
-                        executionSuiteIndex,
-                        spec
-                    )
-                metadata.freeze()
-
-                ArrayAccumulator.append(
-                    logicalCaseMetadataAccumulator,
-                    metadata
-                )
-
-                progressCaseKey:
-                    Array(
-                        Manifest.casePath(spec),
-                        CasePlan.selector(retainedCase)
-                    )
-                progressCaseKey.freeze()
-
-                ArrayAccumulator.append(
-                    suiteProgressCaseKeysAccumulator,
-                    progressCaseKey
-                )
-            }
+            executionSuiteIndex =
+                executionSuiteIndex + 1
         }
     }
 
-    // A suite none of whose Cases survived selection takes no part in
-    // progress or scheduling, as with source scopes.
-    retainSuite: logicalCaseCount > 0
-    (caseSelection.active || caseSelection.shardActive).ifFalse(() => {
-        retainSuite = true
-    })
+    CaseSelection.requireComplete(caseSelection)
 
-    if(retainSuite && (listCases == false)) {
-        suite: {
-            leaf: planned.leaf
-            corpusBinding: planned.corpusBinding
-            binding: planned.binding
-            logicalCaseCount: logicalCaseCount
+    logicalProjections: ArrayAccumulator.finish(logicalProjectionsAccumulator)
+    logicalProjections.freeze()
+
+    logicalCaseMetadata: null
+    logicalCaseReferences: null
+    outputCaseRefs: null
+    presentationIdentities: null
+
+    if(listCases == false) {
+        logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)
+        if(tui) {
+            presentationIdentities = ArrayAccumulator.finish(presentationIdentitiesAccumulator)
+            presentationIdentities.freeze()
         }
-        suite.freeze()
+        logicalCaseMetadata = ArrayAccumulator.finish(logicalCaseMetadataAccumulator)
+        logicalCaseReferences =
+            ArrayAccumulator.finish(logicalCaseReferencesAccumulator)
+        if(showOutput || tui) {
+            outputCaseRefs = ArrayAccumulator.finish(outputCaseRefsAccumulator)
+            outputCaseRefs.freeze()
+        }
+        logicalSuiteProgressCaseKeys =
+            ArrayAccumulator.finish(logicalSuiteProgressCaseKeys)
 
-        ArrayAccumulator.append(logicalExecutionSuites, suite)
+        logicalExecutionSuites.freeze()
+        logicalCaseMetadata.freeze()
+        logicalCaseReferences.freeze()
+        logicalSuiteProgressCaseKeys.freeze()
+        executionSuites = logicalExecutionSuites
+    }
 
-        suiteProgressCaseKeys:
-            ArrayAccumulator.finish(suiteProgressCaseKeysAccumulator)
-        suiteProgressCaseKeys.freeze()
-        ArrayAccumulator.append(
-            logicalSuiteProgressCaseKeys,
-            suiteProgressCaseKeys
+    // D185 --list-cases projects the final selected authoritative CasePlan as the
+    // protos.test.cases/v1 document on stdout and stops before progress state,
+    // LogicalCaseRunner scheduling, fresh Case Processes or Test body invocation.
+    if(listCases) {
+        listingWriter: TextWriter(process.stdout(), process.stdoutEncoding())
+        CaseSelection.writeListing(
+            logicalProjections,
+            CaseSelection.listingReferences(caseSelection),
+            listingWriter
         )
+        listingWriter.writeLine("").value()
 
-        executionSuiteIndex =
-            executionSuiteIndex + 1
-    }
-}
-
-CaseSelection.requireComplete(caseSelection)
-
-logicalProjections: ArrayAccumulator.finish(logicalProjectionsAccumulator)
-logicalProjections.freeze()
-
-logicalCaseMetadata: null
-logicalCaseReferences: null
-outputCaseRefs: null
-
-if(listCases == false) {
-    logicalExecutionSuites = ArrayAccumulator.finish(logicalExecutionSuites)
-    logicalCaseMetadata = ArrayAccumulator.finish(logicalCaseMetadataAccumulator)
-    logicalCaseReferences =
-        ArrayAccumulator.finish(logicalCaseReferencesAccumulator)
-    if(showOutput) {
-        outputCaseRefs = ArrayAccumulator.finish(outputCaseRefsAccumulator)
-        outputCaseRefs.freeze()
-    }
-    logicalSuiteProgressCaseKeys =
-        ArrayAccumulator.finish(logicalSuiteProgressCaseKeys)
-
-    logicalExecutionSuites.freeze()
-    logicalCaseMetadata.freeze()
-    logicalCaseReferences.freeze()
-    logicalSuiteProgressCaseKeys.freeze()
-    executionSuites = logicalExecutionSuites
-}
-
-finalOutcome: null
-
-// D185 --list-cases projects the final selected authoritative CasePlan as the
-// protos.test.cases/v1 document on stdout and stops before progress state,
-// LogicalCaseRunner scheduling, fresh Case Processes or Test body invocation.
-if(listCases) {
-    listingWriter: TextWriter(process.stdout(), process.stdoutEncoding())
-    CaseSelection.writeListing(
-        logicalProjections,
-        CaseSelection.listingReferences(caseSelection),
-        listingWriter
-    )
-    listingWriter.writeLine("").value()
-
-    finalOutcome =
-        Runner.testRunOutcomeCompletedWithExit(
-            null,
-            0
-        )
-}
-
-listCases.ifFalse(() => {
-    // TOOL011: progress groups are a presentation projection over the final
-    // retained Logical Cases, established only after selection completed and
-    // only outside --list-cases. RepositorySuite owns the repository grouping
-    // policy and ProjectSuite owns the external project per-source grouping;
-    // executionSuiteIndex in logicalCaseMetadata remains the sole execution
-    // authority, and the progress-group index below is presentation only.
-    // TOOL012: each suite's group names are derived from its own retained
-    // Logical Cases, in plan order.
-    // PERF031-F: one assignment per suite, from RepositorySuite or
-    // ProjectSuite, answers both the group names and each retained Case's
-    // group index.
-    suiteGroupAssignments: Array()
-    namesSuiteIndex: 0
-    for(suite in executionSuites) {
-        suiteCaseKeys: logicalSuiteProgressCaseKeys[namesSuiteIndex]
-        assignment: null
-        if(projectMode) {
-            assignment = ProjectSuite.progressGroupAssignment(
-                projectPackageId,
-                projectGroup,
-                suiteCaseKeys
-            )
-        }
-        if(projectMode == false) {
-            assignment = RepositorySuite.progressGroupAssignment(suite.leaf, suiteCaseKeys)
-        }
-        suiteGroupAssignments =
-            Array(
-                ...suiteGroupAssignments,
-                assignment
-            )
-        namesSuiteIndex = namesSuiteIndex + 1
-    }
-    suiteGroupNames: Arrays.map(
-        suiteGroupAssignments,
-        (assignment) => assignment.names
-    )
-    suiteGroupTotals: Arrays.map(
-        suiteGroupNames,
-        (names) => Arrays.map(names, (ignored) => 0)
-    )
-
-    // logicalCaseMetadata and each suite's progress keys hold the suite's
-    // retained Cases in the same plan order, so a per-suite cursor aligns them.
-    suiteCaseCursors: Arrays.map(executionSuites, (ignored) => 0)
-    logicalGroupKeys: Arrays.map(logicalCaseMetadata, (metadata) => {
-        caseSuiteIndex: metadata[0]
-        cursor: suiteCaseCursors[caseSuiteIndex]
-        localIndex:
-            suiteGroupAssignments[caseSuiteIndex].caseGroupIndexes[cursor]
-        suiteCaseCursors[caseSuiteIndex] = cursor + 1
-        totals: suiteGroupTotals[caseSuiteIndex]
-        totals[localIndex] = totals[localIndex] + 1
-        Array(caseSuiteIndex, localIndex)
-    })
-
-    // BUG010: every progress group's D120 state/observer is created here, before
-    // any logical Case is scheduled, so the first "[group] 0/N" line and every
-    // later milestone are observable while the invocation is still running
-    // rather than only after the logical Case runner has fully drained. Groups
-    // are emitted in repository leaf order, then RepositorySuite group order;
-    // groups without a retained Logical Case are omitted.
-    groupProgressStates: Array()
-    groupObservers: Array()
-    groupInfrastructureFailed: Array()
-    suiteProgressGroupIndexes: Array()
-
-    suiteIndex: 0
-    while(suiteIndex < executionSuites.size()) {
-        names: suiteGroupNames[suiteIndex]
-        totals: suiteGroupTotals[suiteIndex]
-        progressGroupIndexes: Array()
-
-        localIndex: 0
-        while(localIndex < names.size()) {
-            progressGroupIndex: null
-
-            if(totals[localIndex] > 0) {
-                suiteProgress:
-                    startProgress(
-                        names[localIndex],
-                        totals[localIndex]
-                    )
-
-                progressGroupIndex = groupProgressStates.size()
-                groupProgressStates =
-                    Array(...groupProgressStates, suiteProgress)
-                groupObservers =
-                    Array(
-                        ...groupObservers,
-                        Progress.observer(suiteProgress)
-                    )
-                groupInfrastructureFailed =
-                    Array(...groupInfrastructureFailed, false)
-            }
-
-            progressGroupIndexes =
-                Array(...progressGroupIndexes, progressGroupIndex)
-            localIndex = localIndex + 1
-        }
-
-        suiteProgressGroupIndexes =
-            Array(...suiteProgressGroupIndexes, progressGroupIndexes)
-        suiteIndex = suiteIndex + 1
-    }
-
-    // Aligned with logicalCaseMetadata: every retained Logical Case belongs to
-    // exactly one created progress group.
-    logicalProgressGroupIndexes: Arrays.map(logicalGroupKeys, (key) => {
-        (caseSuiteIndex, localIndex): key
-        suiteProgressGroupIndexes[caseSuiteIndex][localIndex]
-    })
-    logicalProgressGroupIndexes.freeze()
-
-    logicalResults: Array()
-    logicalResults.freeze()
-
-    // D174: lifecycle observation exists before suite-native Case execution.
-    // Presentation policy is deliberately separate and remains unchanged here.
-    //
-    // D176: `caseLifecycleSink` is the Test-Tool-internal host watchdog. It owns
-    // the stalled in-flight diagnostic entirely, so normal Tool output stays the
-    // compact D120 aggregate progress above.
-    invocationLifecycle:
-        Progress.beginLifecycle(
-            caseLifecycleSink
-        )
-
-    logicalCaseDisplayReference: (entry) => {
-        CaseRef.display(entry)
-    }
-
-    logicalLifecycleObserver:
-        Progress.lifecycleObserver(
-            invocationLifecycle,
-            logicalCaseDisplayReference
-        )
-
-    // BUG020: every FAIL/INFRA Case, in completion order, listed again after
-    // the run so parallel progress output does not hide which Cases failed.
-    failedCaseLines: Array()
-
-    // BUG010: the narrow completion hook LogicalCaseRunner exposes alongside its
-    // D174 lifecycle observer. It fires the instant one logical Case's physical
-    // execution crosses the terminal barrier, at that Case's stable logical
-    // index, independently of when the remaining Cases complete. It only
-    // classifies that one completion and forwards it to its progress group's
-    // already-created D120 observer; it never reorders or reprojects
-    // `logicalResults`.
-    logicalCompletionObserver: (index, completion) => {
-        metadata: logicalCaseMetadata[index]
-        (ignoredSuiteIndex, spec): metadata
-        targetGroupIndex: logicalProgressGroupIndexes[index]
-
-        projected: LogicalCaseResult.project(completion)
-        classification: LogicalCaseResult.classification(projected)
-
-        evaluation: null
-        resultInfrastructureFailed: false
-
-        if(classification == "pass") {
-            evaluation =
-                Runner.resultTuple(
-                    true,
-                    null
-                )
-        }
-
-        if(classification == "fail") {
-            evaluation =
-                Runner.resultTuple(
-                    false,
-                    null
-                )
-        }
-
-        if(classification == "tool-error") {
-            resultInfrastructureFailed = true
-            groupInfrastructureFailed[targetGroupIndex] = true
-        }
-
-        groupObservers[targetGroupIndex](
-            spec,
-            evaluation,
-            resultInfrastructureFailed,
-            logicalCaseReferences[index]
-        )
-
-        (classification == "pass").ifFalse(() => {
-            kind: "FAIL"
-            if(resultInfrastructureFailed) {
-                kind = "INFRA"
-            }
-
-            line: kind + " " + logicalCaseReferences[index]
-
-            // BUG039: an INFRA line names its safe completion-derived reason
-            // when one exists; otherwise it stays compact.
-            if(resultInfrastructureFailed) {
-                reason: LogicalCaseResult.diagnostic(completion)
-                (reason === null).ifFalse(() => {
-                    line = line + " (" + reason + ")"
-                })
-            }
-
-            failedCaseLines =
-                Array(
-                    ...failedCaseLines,
-                    line
-                )
-        })
-
-        null
-    }
-
-    if(logicalProjections.size() > 0) {
-        logicalCompletions:
-            LogicalCaseRunner.run(
-                logicalProjections,
-                LogicalCaseDispatch.logicalCaseExecutorAsync(
-                    corpusExecutionRequirements,
-                    invocation.executionRequirementBindings
-                ),
-                jobs,
-                logicalLifecycleObserver,
-                logicalCompletionObserver
-            ).value()
-
-        logicalResults =
-            LogicalCaseResult.projectAll(
-                logicalCompletions
-            )
-    }
-
-    (Progress.inFlightCount(invocationLifecycle) == 0).ifFalse(() => {
-        Error().signal()
-    })
-
-    (logicalResults.size() == logicalCaseMetadata.size()).ifFalse(() => {
-        Error().signal()
-    })
-
-    // Every progress group's D120 state was already driven to completion above,
-    // incrementally, by logicalCompletionObserver as each logical Case reached
-    // its terminal event. Only the per-group terminal summary remains.
-    groupFinishIndex: 0
-    while(groupFinishIndex < groupProgressStates.size()) {
-        Progress.finishPhase(
-            groupProgressStates[groupFinishIndex],
-            groupInfrastructureFailed[groupFinishIndex]
-        )
-
-        groupFinishIndex = groupFinishIndex + 1
-    }
-
-    (Progress.inFlightCount(invocationLifecycle) == 0).ifFalse(() => {
-        Error().signal()
-    })
-
-    // D155 precedence, derived solely from the current Logical Case result
-    // projection: any tool error => infrastructure-aborted/3; otherwise any guest
-    // failure => completed/1; otherwise completed/0.
-    logicalExitCode: LogicalCaseResult.exitCode(logicalResults)
-
-    if(logicalExitCode == 3) {
-        finalOutcome =
-            Runner.testRunOutcome(
-                "infrastructure-aborted",
-                null,
-                null,
-                3
-            )
-    }
-
-    (logicalExitCode == 3).ifFalse(() => {
         finalOutcome =
             Runner.testRunOutcomeCompletedWithExit(
                 null,
-                logicalExitCode
+                0
             )
+    }
+
+    listCases.ifFalse(() => {
+        // TOOL011: progress groups are a presentation projection over the final
+        // retained Logical Cases, established only after selection completed and
+        // only outside --list-cases. RepositorySuite owns the repository grouping
+        // policy and ProjectSuite owns the external project per-source grouping;
+        // executionSuiteIndex in logicalCaseMetadata remains the sole execution
+        // authority, and the progress-group index below is presentation only.
+        // TOOL012: each suite's group names are derived from its own retained
+        // Logical Cases, in plan order.
+        // PERF031-F: one assignment per suite, from RepositorySuite or
+        // ProjectSuite, answers both the group names and each retained Case's
+        // group index.
+        suiteGroupAssignments: Array()
+        namesSuiteIndex: 0
+        for(suite in executionSuites) {
+            suiteCaseKeys: logicalSuiteProgressCaseKeys[namesSuiteIndex]
+            assignment: null
+            if(projectMode) {
+                assignment = ProjectSuite.progressGroupAssignment(
+                    projectPackageId,
+                    projectGroup,
+                    suiteCaseKeys
+                )
+            }
+            if(projectMode == false) {
+                assignment = RepositorySuite.progressGroupAssignment(suite.leaf, suiteCaseKeys)
+            }
+            suiteGroupAssignments =
+                Array(
+                    ...suiteGroupAssignments,
+                    assignment
+                )
+            namesSuiteIndex = namesSuiteIndex + 1
+        }
+        suiteGroupNames: Arrays.map(
+            suiteGroupAssignments,
+            (assignment) => assignment.names
+        )
+        suiteGroupTotals: Arrays.map(
+            suiteGroupNames,
+            (names) => Arrays.map(names, (ignored) => 0)
+        )
+
+        // logicalCaseMetadata and each suite's progress keys hold the suite's
+        // retained Cases in the same plan order, so a per-suite cursor aligns them.
+        suiteCaseCursors: Arrays.map(executionSuites, (ignored) => 0)
+        logicalGroupKeys: Arrays.map(logicalCaseMetadata, (metadata) => {
+            caseSuiteIndex: metadata[0]
+            cursor: suiteCaseCursors[caseSuiteIndex]
+            localIndex:
+                suiteGroupAssignments[caseSuiteIndex].caseGroupIndexes[cursor]
+            suiteCaseCursors[caseSuiteIndex] = cursor + 1
+            totals: suiteGroupTotals[caseSuiteIndex]
+            totals[localIndex] = totals[localIndex] + 1
+            Array(caseSuiteIndex, localIndex)
+        })
+
+        // BUG010: every progress group's D120 state/observer is created here, before
+        // any logical Case is scheduled, so the first "[group] 0/N" line and every
+        // later milestone are observable while the invocation is still running
+        // rather than only after the logical Case runner has fully drained. Groups
+        // are emitted in repository leaf order, then RepositorySuite group order;
+        // groups without a retained Logical Case are omitted.
+        groupProgressStates: Array()
+        groupObservers: Array()
+        groupInfrastructureFailed: Array()
+        suiteProgressGroupIndexes: Array()
+
+        suiteIndex: 0
+        while(suiteIndex < executionSuites.size()) {
+            names: suiteGroupNames[suiteIndex]
+            totals: suiteGroupTotals[suiteIndex]
+            progressGroupIndexes: Array()
+
+            localIndex: 0
+            while(localIndex < names.size()) {
+                progressGroupIndex: null
+
+                if(totals[localIndex] > 0) {
+                    suiteProgress:
+                        startProgress(
+                            names[localIndex],
+                            totals[localIndex]
+                        )
+
+                    progressGroupIndex = groupProgressStates.size()
+                    groupProgressStates =
+                        Array(...groupProgressStates, suiteProgress)
+                    groupObservers =
+                        Array(
+                            ...groupObservers,
+                            Progress.observer(suiteProgress)
+                        )
+                    groupInfrastructureFailed =
+                        Array(...groupInfrastructureFailed, false)
+                }
+
+                progressGroupIndexes =
+                    Array(...progressGroupIndexes, progressGroupIndex)
+                localIndex = localIndex + 1
+            }
+
+            suiteProgressGroupIndexes =
+                Array(...suiteProgressGroupIndexes, progressGroupIndexes)
+            suiteIndex = suiteIndex + 1
+        }
+
+        // Aligned with logicalCaseMetadata: every retained Logical Case belongs to
+        // exactly one created progress group.
+        logicalProgressGroupIndexes: Arrays.map(logicalGroupKeys, (key) => {
+            (caseSuiteIndex, localIndex): key
+            suiteProgressGroupIndexes[caseSuiteIndex][localIndex]
+        })
+        logicalProgressGroupIndexes.freeze()
+
+        logicalResults: Array()
+        logicalResults.freeze()
+
+        // D174: lifecycle observation exists before suite-native Case execution.
+        // Presentation policy is deliberately separate and remains unchanged here.
+        //
+        // D176: `caseLifecycleSink` is the Test-Tool-internal host watchdog. It owns
+        // the stalled in-flight diagnostic entirely, so normal Tool output stays the
+        // compact D120 aggregate progress above.
+        invocationLifecycle:
+            Progress.beginLifecycle(
+                caseLifecycleSink
+            )
+
+        logicalCaseDisplayReference: (entry) => {
+            CaseRef.display(entry)
+        }
+
+        logicalLifecycleObserver:
+            Progress.lifecycleObserver(
+                invocationLifecycle,
+                logicalCaseDisplayReference
+            )
+
+        // --tui: a presentation-only model over the final selected count. The
+        // authoritative lifecycle observer is wrapped only to mark the model
+        // dirty after forwarding each event; it performs no Screen I/O. The
+        // initial frame is published and the single presentation child started
+        // before any Case executes, with the Tool's own Timing grant.
+        interactiveModel: null
+        if(tui) {
+            interactiveModel = InteractiveProgress.create(logicalCaseMetadata.size())
+            logicalLifecycleObserver =
+                InteractiveProgress.observeLifecycle(
+                    interactiveModel,
+                    invocationLifecycle,
+                    logicalCaseDisplayReference,
+                    logicalLifecycleObserver
+                )
+            InteractiveScreen.start(presentation, interactiveModel, timing)
+        }
+
+        // BUG020: every FAIL/INFRA Case, in completion order, listed again after
+        // the run so parallel progress output does not hide which Cases failed.
+        failedCaseLines: Array()
+
+        // BUG010: the narrow completion hook LogicalCaseRunner exposes alongside its
+        // D174 lifecycle observer. It fires the instant one logical Case's physical
+        // execution crosses the terminal barrier, at that Case's stable logical
+        // index, independently of when the remaining Cases complete. It only
+        // classifies that one completion and forwards it to its progress group's
+        // already-created D120 observer; it never reorders or reprojects
+        // `logicalResults`.
+        logicalCompletionObserver: (index, completion) => {
+            metadata: logicalCaseMetadata[index]
+            (ignoredSuiteIndex, spec): metadata
+            targetGroupIndex: logicalProgressGroupIndexes[index]
+
+            projected: LogicalCaseResult.project(completion)
+            classification: LogicalCaseResult.classification(projected)
+
+            if(tui) {
+                InteractiveProgress.record(interactiveModel, classification)
+            }
+
+            evaluation: null
+            resultInfrastructureFailed: false
+
+            if(classification == "pass") {
+                evaluation =
+                    Runner.resultTuple(
+                        true,
+                        null
+                    )
+            }
+
+            if(classification == "fail") {
+                evaluation =
+                    Runner.resultTuple(
+                        false,
+                        null
+                    )
+            }
+
+            if(classification == "tool-error") {
+                resultInfrastructureFailed = true
+                groupInfrastructureFailed[targetGroupIndex] = true
+            }
+
+            groupObservers[targetGroupIndex](
+                spec,
+                evaluation,
+                resultInfrastructureFailed,
+                logicalCaseReferences[index]
+            )
+
+            (classification == "pass").ifFalse(() => {
+                kind: "FAIL"
+                if(resultInfrastructureFailed) {
+                    kind = "INFRA"
+                }
+
+                line: kind + " " + logicalCaseReferences[index]
+
+                // BUG039: an INFRA line names its safe completion-derived reason
+                // when one exists; otherwise it stays compact.
+                if(resultInfrastructureFailed) {
+                    reason: LogicalCaseResult.diagnostic(completion)
+                    (reason === null).ifFalse(() => {
+                        line = line + " (" + reason + ")"
+                    })
+                }
+
+                failedCaseLines =
+                    Array(
+                        ...failedCaseLines,
+                        line
+                    )
+            })
+
+            null
+        }
+
+        if(logicalProjections.size() > 0) {
+            logicalCompletions:
+                LogicalCaseRunner.run(
+                    logicalProjections,
+                    LogicalCaseDispatch.logicalCaseExecutorAsync(
+                        corpusExecutionRequirements,
+                        invocation.executionRequirementBindings
+                    ),
+                    jobs,
+                    logicalLifecycleObserver,
+                    logicalCompletionObserver
+                ).value()
+
+            logicalResults =
+                LogicalCaseResult.projectAll(
+                    logicalCompletions
+                )
+        }
+
+        (Progress.inFlightCount(invocationLifecycle) == 0).ifFalse(() => {
+            Error().signal()
+        })
+
+        (logicalResults.size() == logicalCaseMetadata.size()).ifFalse(() => {
+            Error().signal()
+        })
+
+        // --tui: every admitted Case terminated. The presentation child is
+        // stopped and joined before the main Task uses the Screen; unsuccessful
+        // runs are inspected in logical order while presentation is usable; the
+        // Screen closes before any final summary or captured output is written.
+        if(tui) {
+            InteractiveScreen.stop(presentation)
+            InteractiveProgress.prepareFailures(
+                interactiveModel,
+                logicalResults,
+                outputCaseRefs,
+                presentationIdentities
+            )
+            if(LogicalCaseResult.exitCode(logicalResults) != 0) {
+                InteractiveScreen.inspect(presentation, interruption)
+            } else {
+                // A successful run publishes its final counters, then closes
+                // without waiting for input.
+                InteractiveScreen.publishFinal(presentation)
+            }
+            InteractiveScreen.close(presentation)
+        }
+
+        // Every progress group's D120 state was already driven to completion above,
+        // incrementally, by logicalCompletionObserver as each logical Case reached
+        // its terminal event. Only the per-group terminal summary remains.
+        groupFinishIndex: 0
+        while(groupFinishIndex < groupProgressStates.size()) {
+            Progress.finishPhase(
+                groupProgressStates[groupFinishIndex],
+                groupInfrastructureFailed[groupFinishIndex]
+            )
+
+            groupFinishIndex = groupFinishIndex + 1
+        }
+
+        (Progress.inFlightCount(invocationLifecycle) == 0).ifFalse(() => {
+            Error().signal()
+        })
+
+        // D155 precedence, derived solely from the current Logical Case result
+        // projection: any tool error => infrastructure-aborted/3; otherwise any guest
+        // failure => completed/1; otherwise completed/0.
+        logicalExitCode: LogicalCaseResult.exitCode(logicalResults)
+
+        if(logicalExitCode == 3) {
+            finalOutcome =
+                Runner.testRunOutcome(
+                    "infrastructure-aborted",
+                    null,
+                    null,
+                    3
+                )
+        }
+
+        (logicalExitCode == 3).ifFalse(() => {
+            finalOutcome =
+                Runner.testRunOutcomeCompletedWithExit(
+                    null,
+                    logicalExitCode
+                )
+        })
+
+        // A known presentation failure changes only an otherwise successful exit
+        // to 1; Case classifications, group counters and INFRA precedence stay.
+        if(tui) {
+            if(InteractiveScreen.failed(presentation) && (logicalExitCode == 0)) {
+                finalOutcome =
+                    Runner.testRunOutcomeCompletedWithExit(
+                        null,
+                        1
+                    )
+            }
+        }
+
+        for(line in failedCaseLines) {
+            emitProgress(line)
+        }
+
+        if(tui) {
+            presentationReported = true
+            for(line in InteractiveScreen.diagnostics(presentation)) {
+                emitProgress(line)
+            }
+        }
+
+        // TOOL017: captured output is presented only after every admitted Case
+        // reached its terminal barrier, in logical Case order.
+        if(showOutput) {
+            CapturedOutput.write(
+                TextWriter(process.stdout(), process.stdoutEncoding()),
+                outputCaseRefs,
+                logicalResults
+            )
+        }
+
+        Progress.finishInvocation(
+            progressPhases,
+            Runner.testRunOutcomeStatus(finalOutcome),
+            emitProgress
+        )
+
+        writer: TextWriter(process.stdout(), process.stdoutEncoding())
+        writer.writeLine("Protos test tool bootstrap").value()
+        writer.writeLine(process.args()[0]).value()
     })
 
-    for(line in failedCaseLines) {
-        emitProgress(line)
+}
+
+// The complete invocation runs inside this cleanup scope, so an explicitly
+// acquired Screen is restored on every ordinary or cancellation path. The
+// current RootTask registers for interruption before the Screen exists; an
+// interrupt accepted before acquisition acquires no Screen and admits no Case.
+(() => {
+    acquired: true
+    if(tui) {
+        interruption = testToolInterruption
+        acquired = !interruption()
+        if(acquired) {
+            presentation = InteractiveScreen.open()
+        }
     }
-
-    // TOOL017: captured output is presented only after every admitted Case
-    // reached its terminal barrier, in logical Case order.
-    if(showOutput) {
-        CapturedOutput.write(
-            TextWriter(process.stdout(), process.stdoutEncoding()),
-            outputCaseRefs,
-            logicalResults
-        )
+    if(acquired) {
+        invocationBody()
     }
-
-    Progress.finishInvocation(
-        progressPhases,
-        Runner.testRunOutcomeStatus(finalOutcome),
-        emitProgress
-    )
-
-    writer: TextWriter(process.stdout(), process.stdoutEncoding())
-    writer.writeLine("Protos test tool bootstrap").value()
-    writer.writeLine(process.args()[0]).value()
+}).ensure(() => {
+    if(presentation !== null) {
+        InteractiveScreen.close(presentation)
+        presentationReported.ifFalse(() => {
+            presentationReported = true
+            for(line in InteractiveScreen.diagnostics(presentation)) {
+                emitProgress(line)
+            }
+        })
+    }
 })
 
 finalOutcome

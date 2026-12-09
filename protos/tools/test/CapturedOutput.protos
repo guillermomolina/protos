@@ -46,46 +46,56 @@ appendEscape: (line, letter) => {
     line.add(letter)
 }
 
+/// Appends the escaped representation of one octet to the Bytes `target`.
+/// This is the single escaping policy of every captured-output presentation.
+appendEscapedOctet: (target, octet) => {
+    handled: false
+
+    if(octet == backslash) {
+        appendEscape(target, backslash)
+        handled = true
+    }
+
+    if(octet == lineFeed) {
+        appendEscape(target, 110)
+        handled = true
+    }
+
+    if(octet == carriageReturn) {
+        appendEscape(target, 114)
+        handled = true
+    }
+
+    if(octet == tab) {
+        appendEscape(target, 116)
+        handled = true
+    }
+
+    handled.ifFalse(() => {
+        printable: (octet >= 32) && (octet <= 126)
+        if(printable) {
+            target.add(octet)
+        }
+        printable.ifFalse(() => {
+            appendEscape(target, 120)
+            LowercaseHex.appendOctet(target, octet)
+        })
+    })
+    null
+}
+
 /// The escaped presentation lines of one captured byte stream.
 escapedLines: (bytes) => {
     lines: ArrayAccumulator.create()
     line: Encoding.UTF8.encode("")
 
     for(octet in bytes) {
-        handled: false
-
-        if(octet == backslash) {
-            appendEscape(line, backslash)
-            handled = true
-        }
+        appendEscapedOctet(line, octet)
 
         if(octet == lineFeed) {
-            appendEscape(line, 110)
             ArrayAccumulator.append(lines, Encoding.UTF8.decode(line))
             line = Encoding.UTF8.encode("")
-            handled = true
         }
-
-        if(octet == carriageReturn) {
-            appendEscape(line, 114)
-            handled = true
-        }
-
-        if(octet == tab) {
-            appendEscape(line, 116)
-            handled = true
-        }
-
-        handled.ifFalse(() => {
-            printable: (octet >= 32) && (octet <= 126)
-            if(printable) {
-                line.add(octet)
-            }
-            printable.ifFalse(() => {
-                appendEscape(line, 120)
-                LowercaseHex.appendOctet(line, octet)
-            })
-        })
     }
 
     if(line.size() > 0) {
@@ -94,6 +104,54 @@ escapedLines: (bytes) => {
 
     result: ArrayAccumulator.finish(lines)
     result.freeze()
+}
+
+/// The cursor at the beginning of a byte stream for `fragment`.
+fragmentStart: { offset: 0; skip: 0 }.freeze()
+
+/// One bounded visible fragment of the escaped representation of `bytes`,
+/// starting at `cursor` ({ offset, skip }: the next source octet and the
+/// number of characters of its escape already shown). The fragment holds at
+/// most `budget` (a positive Integer) ASCII characters and ends after a `\n`
+/// escape, like an escapedLines line. Only the octets the fragment shows are
+/// examined, and an escape cut by the budget continues in the next fragment.
+/// Answers a frozen { text, next } where next is null at the end of `bytes`.
+fragment: (bytes, cursor, budget) => {
+    Integer.recognizes(budget).ifFalse(() => Error().signal())
+    if(budget < 1) { Error().signal() }
+    total: bytes.size()
+    offset: cursor.offset
+    skip: cursor.skip
+    line: Encoding.UTF8.encode("")
+    stopped: false
+
+    while((offset < total) && !stopped) {
+        octet: bytes[offset]
+        piece: Encoding.UTF8.encode("")
+        appendEscapedOctet(piece, octet)
+        while((skip < piece.size()) && (line.size() < budget)) {
+            line.add(piece[skip])
+            skip = skip + 1
+        }
+        if(skip == piece.size()) {
+            offset = offset + 1
+            skip = 0
+            if(octet == lineFeed) { stopped = true }
+        }
+        if(line.size() >= budget) { stopped = true }
+    }
+
+    next: null
+    if(offset < total) {
+        next = { offset: offset; skip: skip }.freeze()
+    }
+    { text: Encoding.UTF8.decode(line); next: next }.freeze()
+}
+
+/// The safely escaped single visible line of untrusted `text`, clipped to
+/// `budget` characters with the same escaping policy as captured output.
+escapedText: (text, budget) => {
+    fragment(Encoding.UTF8.encode(text), fragmentStart, budget).text
 }
 
 writeSection: (writer, caseRef, streamName, bytes) => {

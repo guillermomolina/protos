@@ -47,7 +47,92 @@ presented: (screen, double) => {
 
 moves: (double) => Arrays.map(Support.entries(double, "move"), (entry) => Array(entry[1], entry[2]))
 
+// Operation names of the recorded log, in order.
+names: (double) => Arrays.map(double.state.log, (entry) => entry[0])
+
+// Force-presents and answers the native cells written by that presentation;
+// exactly one clearok(window, true) immediately precedes the single refresh.
+forced: (screen, double, invoke) => {
+    Support.reset(double)
+    require(invoke(screen) === screen)
+    require(double.state.localeDepth == 0)
+    clears: Support.entries(double, "clearok")
+    require(clears.size() == 1)
+    require((clears[0][1] == "window") && (clears[0][2] == true))
+    require(Support.entries(double, "refresh").size() == 1)
+    order: names(double)
+    clear: Arrays.findIndex(order, (name) => name == "clearok")
+    require(order[clear + 1] == "refresh")
+    // Every cell write, if any, precedes the complete-redraw request.
+    index: 0
+    for(name in order) {
+        if(name == "cell") { require(index < clear) }
+        index = index + 1
+    }
+    Support.writes(double)
+}
+
 tests: [
+    Test("default and false presentation never request a complete redraw", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "AB", "red")
+        expected: Array(Array("A", 2, false), Array("B", 2, false))
+        require(Support.same(presented(screen, double), expected))
+        require(Support.entries(double, "clearok").size() == 0)
+        Support.reset(double)
+        require(screen.present(false) === screen)
+        require(Support.entries(double, "clearok").size() == 0)
+        require(Support.same(Support.writes(double), expected))
+        Support.reset(double)
+        require(screen.present(forceRedraw: false) === screen)
+        require(Support.entries(double, "clearok").size() == 0)
+        require(Support.entries(double, "refresh").size() == 1)
+        require(Support.same(Support.writes(double), expected))
+    }),
+    Test("forced presentation republishes the identical pending image", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "e\u{301}", "green", "blue", true)
+        screen.put(1, 0, "\u{4E2D}x", "yellow")
+        screen.put(2, 3, "Z")
+        expected: presented(screen, double)
+        require(expected.size() == 4)
+        require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)), expected))
+        require(Support.same(forced(screen, double, (target) => target.present(true)), expected))
+        // Repeated forced frames each request exactly one complete redraw.
+        require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)), expected))
+        require(Support.same(Support.released(double), Array("characters", "cell")))
+        // A forced frame neither consumes the pending image nor input or geometry.
+        require(Support.same(presented(screen, double), expected))
+        require((screen.size().rows == 3) && (screen.size().columns == 4))
+        require(Support.entries(double, "getWideChar").size() == 0)
+        require(Support.entries(double, "poll").size() == 0)
+    }),
+    Test("redraw admission accepts only exact Booleans before native work", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "A")
+        Support.reset(double)
+        for(invalid in Array(0, 1, null, "true", Array(), {}, 1.0)) {
+            Assertions.signals(Error, () => screen.present(invalid))
+            Assertions.signals(Error, () => screen.present(forceRedraw: invalid))
+        }
+        require(double.state.log.size() == 0)
+        require(double.state.localeDepth == 0)
+        // Invalid arguments do not break presentation.
+        require(Support.same(presented(screen, double), Array(Array("A", 0, false))))
+    }),
+    Test("resize recomposition is republished by a forced frame", () => {
+        (screen, double, counts): fresh()
+        screen.put(0, 0, "OLD")
+        double.state.rows = 4
+        double.state.columns = 5
+        event: screen.nextEvent(0)
+        require((event.kind == "resize") && (event.rows == 4))
+        require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)), Array()))
+        screen.put(3, 4, "N", "red")
+        require(Support.same(forced(screen, double, (target) => target.present(forceRedraw: true)),
+            Array(Array("N", 2, false))))
+        require(Support.same(moves(double), Array(Array(3, 4))))
+    }),
     Test("geometry is a fresh frozen coherent observation", () => {
         (screen, double, counts): fresh()
         first: screen.size()

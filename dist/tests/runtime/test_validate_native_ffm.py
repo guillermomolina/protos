@@ -689,8 +689,9 @@ class TerminalScreenValidationTest(unittest.TestCase):
         ordinary, ignored, active = harness.Result(), harness.Result(), harness.Result()
         self.ui_result = harness.Result()
         self.unsupported_result = harness.Result()
+        self.tui_result = harness.Result()
         for result in (ordinary, ignored, active, self.ui_result,
-                       self.unsupported_result):
+                       self.unsupported_result, self.tui_result):
             result.returncode = 0
         active.stderr = self.HOST_READY + self.HOST_SIGNAL * 3 + self.HOST_PASS
         output, environment = io.StringIO(), {"PATH": "/usr/bin"}
@@ -712,6 +713,14 @@ class TerminalScreenValidationTest(unittest.TestCase):
                 harness, "run_unsupported", return_value=self.unsupported_result))
             self.ui_run = stack.enter_context(mock.patch.object(
                 harness, "run_ui", return_value=self.ui_result))
+            self.tui_run = stack.enter_context(mock.patch.object(
+                harness, "run_test_tool_tui", return_value=self.tui_result))
+            self.tui_no_tty_run = stack.enter_context(mock.patch.object(
+                harness, "run_test_tool_without_terminal", return_value=self.tui_result))
+            self.repository_run = stack.enter_context(mock.patch.object(
+                harness, "run_test_tool_repository", return_value=self.tui_result))
+            stack.enter_context(mock.patch.object(
+                harness, "native_implementation_version", return_value="1.2.3-test"))
             compiled = stack.enter_context(mock.patch.object(
                 validate_native, "compile_terminal_host_fixture", side_effect=compile_fixture))
             stack.enter_context(mock.patch.object(validate_native.shutil, "which", return_value="/usr/bin/env"))
@@ -758,6 +767,37 @@ class TerminalScreenValidationTest(unittest.TestCase):
             self.assertEqual(validate_native.FFM_CASES / "terminal/terminal-ui.protos", ui.args[1])
             self.assertEqual({"PATH": "/usr/bin"}, ui.args[3])
             self.assertIn("NATIVE_DIST_TERMINAL_UI_PTY_CHECK: PASS", output.getvalue())
+            # protos test --tui: every PTY scenario and the no-terminal case,
+            # always without application library grants.
+            scenarios = tuple(validate_native.terminal_screen_pty.TEST_TOOL_SCENARIOS)
+            self.assertEqual(list(scenarios), [call.args[1] for call in self.tui_run.call_args_list])
+            for call in self.tui_run.call_args_list:
+                self.assertEqual([str(installation / "bin/protos")], call.args[0])
+            self.tui_no_tty_run.assert_called_once()
+            for scenario in scenarios:
+                self.assertIn(
+                    "NATIVE_DIST_TEST_TOOL_TUI_"
+                    + validate_native.test_tool_check_name(scenario) + "_CHECK: PASS",
+                    output.getvalue())
+            self.assertIn("NATIVE_DIST_TEST_TOOL_TUI_NO_TTY_CHECK: PASS", output.getvalue())
+            # Repository routes: the Native payload directly, from a private toolchain.
+            self.repository_run.assert_called_once()
+            repository = self.repository_run.call_args
+            self.assertEqual([str(installation / "libexec/protos-native")], repository.args[0])
+            self.assertEqual(installation, repository.args[1])
+            self.assertEqual("1.2.3-test", repository.args[3]["PROTOS_IMPLEMENTATION_VERSION"])
+            self.assertNotIn("PROTOS_HOME", repository.args[3])
+            self.assertIn("NATIVE_DIST_TEST_TOOL_TUI_REPOSITORY_ROUTES_CHECK: PASS", output.getvalue())
+
+    def test_native_test_tool_tui_failure_stops_terminal_validation(self) -> None:
+        with self.host_validation() as data:
+            installation, environment, screen, active, output, compiled = data
+            self.tui_result.problems.append("marker b'unsuccessful Cases' never appeared")
+            with self.assertRaises(SystemExit):
+                validate_native.validate_native_terminal(
+                    installation / "bin/protos", installation, "libc.so.6", installation, environment)
+            self.assertNotIn("NATIVE_DIST_TEST_TOOL_TUI_FAILURES_LIST_CHECK: PASS", output.getvalue())
+            self.assertNotIn("NATIVE_DIST_TERMINAL=PASS", output.getvalue())
 
     def test_native_unsupported_mouse_failure_stops_terminal_validation(self) -> None:
         with self.host_validation() as data:

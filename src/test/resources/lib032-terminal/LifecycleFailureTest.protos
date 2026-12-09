@@ -219,7 +219,9 @@ tests: [
         screen.close()
         Support.reset(double)
         for(body in Array(() => screen.size(), () => screen.clear(), () => screen.put(0, 0, "A"),
-                () => screen.present(), () => screen.nextEvent(0), () => screen.put(99, 0, null),
+                () => screen.present(), () => screen.present(forceRedraw: true),
+                () => screen.present(forceRedraw: 0), () => screen.present(null),
+                () => screen.nextEvent(0), () => screen.put(99, 0, null),
                 () => screen.put(99, 0, null, background: {}, reverse: 0),
                 () => screen.textWidth("A"), () => screen.textWidth(null))) {
             first: Assertions.signals(IOLifecycleError, body)
@@ -379,6 +381,74 @@ tests: [
             require(double.state.localeDepth == 0)
             once(double)
         }
+    }),
+    Test("a failed complete-redraw request prevents refresh and keeps cleanup", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        screen.put(0, 0, "A", "red", "blue", true)
+        Support.reset(double)
+        double.state.statuses["clearok"] = -1
+        error: Assertions.signals(Error, () => screen.present(forceRedraw: true))
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "present") && (error.kind == "render"))
+        require(Support.entries(double, "clearok").size() == 1)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(Support.released(double), Array("characters", "cell")))
+        require(double.state.localeDepth == 0)
+        // The failed presentation is the existing render cutover.
+        for(body in Array(() => screen.present(), () => screen.present(forceRedraw: true),
+                () => screen.present(forceRedraw: 0))) {
+            later: Assertions.signals(Error, body)
+            require((later.parent() === Support.TestScreenError) && (later.kind == "render"))
+        }
+        require(Support.entries(double, "clearok").size() == 1)
+        require(screen.nextEvent(0) === null)
+        require(screen.close().state == "resolved")
+        require(double.state.localeDepth == 0)
+        once(double)
+    }),
+    Test("a signalled complete-redraw request keeps its exact error and releases storage", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        screen.put(0, 0, "A")
+        marker: Marker {}
+        double.state.signals["clearok"] = marker
+        Support.reset(double)
+        error: Assertions.signals(Error, () => screen.present(forceRedraw: true))
+        require(error === marker)
+        require(Support.entries(double, "refresh").size() == 0)
+        require(Support.same(Support.released(double), Array("characters", "cell")))
+        require(double.state.localeDepth == 0)
+        later: Assertions.signals(Error, () => screen.present())
+        require((later.parent() === Support.TestScreenError) && (later.kind == "render"))
+        require(screen.close().state == "resolved")
+        once(double)
+    }),
+    Test("a release failure after a failed forced presentation keeps the primary error", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        screen.put(0, 0, "A")
+        double.state.statuses["clearok"] = -1
+        double.state.signals["release cell"] = Marker {}
+        Support.reset(double)
+        error: Assertions.signals(Error, () => screen.present(forceRedraw: true))
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "present") && (error.kind == "render"))
+        require(Support.same(Support.released(double), Array("characters", "cell")))
+        require(double.state.localeDepth == 0)
+    }),
+    Test("a forced refresh failure is the existing render failure", () => {
+        double: Support.abi()
+        (screen, ignored, counts): Support.open(double)
+        screen.put(0, 0, "A")
+        double.state.statuses["refresh"] = -1
+        Support.reset(double)
+        error: Assertions.signals(Error, () => screen.present(forceRedraw: true))
+        require((error.parent() === Support.TestScreenError) && (error.kind == "render"))
+        require(Support.entries(double, "clearok").size() == 1)
+        require(Support.same(Support.released(double), Array("characters", "cell")))
+        require(screen.close().state == "resolved")
+        once(double)
     }),
     Test("measurement locale installation failure leaves drawing available", () => {
         (screen, double, counts): Support.open(Support.abi())

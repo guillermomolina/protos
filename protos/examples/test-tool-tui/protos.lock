@@ -1,0 +1,5 @@
+lock-format 1
+resolver-version 1
+resolution-input protos-resolution-input-v1 sha256:5ac723f04cd2fcbd6cb0ffa575600d249df4f4ad8e29a09188514e55455c04c2
+
+root workspace "test-tool-tui-example"

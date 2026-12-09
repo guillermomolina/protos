@@ -100,6 +100,7 @@ Current progression:
 17. `17-source-analysis/`
 18. `18-application-libraries/`
 19. [`19-terminal-and-ui/`](19-terminal-and-ui/README.md)
+20. [`20-interactive-tools/`](20-interactive-tools/README.md)
 
 ## Lessons added for the current Standard Library and Core
 
@@ -148,6 +149,7 @@ Availability: `16-documents/01`, `03`–`05` (HTML and XML), all of
 | [`19-terminal-and-ui/03-unicode-and-presentation.protos`](19-terminal-and-ui/03-unicode-and-presentation.protos) | Unicode logical widths, colors and styled spaces | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [terminal](../../docs/guide/library/terminal.md) |
 | [`19-terminal-and-ui/04-keyboard-and-resize.protos`](19-terminal-and-ui/04-keyboard-and-resize.protos) | Synchronous keyboard input, timeout and resize recomposition | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [terminal](../../docs/guide/library/terminal.md) |
 | [`19-terminal-and-ui/05-modal-dialog.protos`](19-terminal-and-ui/05-modal-dialog.protos) | Owned modal presentation, validation and draft configuration | manual: controlling terminal and library grants; [invocations](19-terminal-and-ui/README.md#the-terminal-lessons) | [UI](../../docs/guide/library/ui.md) |
+| [`20-interactive-tools/01-forced-redraw.protos`](20-interactive-tools/01-forced-redraw.protos) | Explicit native prerequisites, default versus forced Screen presentation, `ensure` restoration; the [lesson README](20-interactive-tools/README.md) also walks through `protos test --tui` on a sample project | `--allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6` (plus `--foreign-provider-path` on the JVM) and a real terminal; it prints nothing, so the print-based regression does not launch it | [terminal](../../docs/guide/library/terminal.md), [Test Tool](../../docs/guide/tools/test-tool.md#interactive-presentation---tui) |
 
 After the tests-and-assertions lesson, continue with a real external project:
 the [pricing package](../examples/modules/public-module-pricing/README.md#testing-the-package)

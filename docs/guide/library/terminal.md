@@ -156,6 +156,28 @@ If presentation fails, `present()` signals `ScreenError` with kind
 `"render"`; afterwards drawing and text measurement are unavailable, but `close()` still restores
 the terminal.
 
+### Forcing a complete redraw
+
+`present(forceRedraw: false)` takes one optional Boolean. Omitted or `false`,
+presentation behaves exactly as described above. `true` republishes the
+complete pending image physically, even when nothing in it changed:
+
+```protos
+// Something outside this Screen wrote over the terminal.
+screen.present(forceRedraw: true)
+```
+
+A forced redraw changes neither the pending cells and their styles nor the
+geometry, queued input or Screen ownership, and it answers the same Screen.
+`forceRedraw` accepts exactly `true` or `false`; any other value signals an
+ordinary `Error` before anything is written. A closed or failed Screen reports
+its existing lifecycle or `"render"` failure first. A forced redraw that fails
+is an ordinary presentation failure with kind `"render"`.
+
+A forced redraw repairs earlier disturbance only. Output written by another
+writer while or after the frame is published is not prevented, so the display
+is restored by the next complete presentation that follows the disturbance.
+
 ## Unicode text
 
 Text is split into user-perceived characters (Unicode 17 grapheme clusters).

@@ -36,7 +36,7 @@ rejects: (arguments) => {
 // Absent project options keep the eight existing positions, the five project
 // positions and append the Network and Resolver grant defaults.
 absent: Options.parse(Array("test"))
-Assertions.require(absent.size() == 15)
+Assertions.require(absent.size() == 16)
 Assertions.require(absent[0] == 1)
 Assertions.require(absent[1] === null)
 Assertions.require(absent[8] === null)
@@ -87,7 +87,7 @@ Assertions.require(literal[9] == "default")
 // Explicit Network and Resolver grants are independent, valueless and
 // default-off; positions 0-12 are unchanged by them.
 networkOnly: Options.parse(Array("test", "--project", ".", "--allow-network"))
-Assertions.require(networkOnly.size() == 15)
+Assertions.require(networkOnly.size() == 16)
 Assertions.require(networkOnly[8] == ".")
 Assertions.require(networkOnly[10] == false)
 Assertions.require(networkOnly[13] == true)
