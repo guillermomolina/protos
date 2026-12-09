@@ -33,6 +33,15 @@ SPEC.loader.exec_module(IMPACT)
 
 
 class ValidationImpactTest(unittest.TestCase):
+
+    def test_observable_library_ownership(self):
+        for path in (
+            "protos/lib/observable/module.protos",
+            "protos/lib/observable/internal/Observables.protos",
+            "protos/tests/conformance/library/observable/ComputedTest.protos",
+        ):
+            self.assertEqual("observable", IMPACT.library_owner(path))
+
     def assert_package(self, paths):
         result = IMPACT.classify_paths(paths)
         self.assertEqual("TOOL_LOCAL:PACKAGE", result.impact)

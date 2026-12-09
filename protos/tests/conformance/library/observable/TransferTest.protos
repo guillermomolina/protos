@@ -1,0 +1,67 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: std:observable under isolated parallel (P) execution. Data answered
+//! by value() crosses by ordinary value copy; a callback Closure supplied to P
+//! is projected without its caller captures, so it cannot reach caller state.
+//! Actor transfer is covered separately by the Actor corpus
+//! (actor/observable-transfer.protos), because its rules differ from P.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observable: import("std:observable").Observable
+
+tests: [
+    Test("data answered by value crosses P as an isolated copy", () => {
+        calls: { count: 0 }
+        list: Array(1, 2)
+        source: Observable(list)
+        source.subscribe((previous, value) => { calls.count = calls.count + 1 })
+        result: ((received) => {
+            received[0] = 99
+            received
+        }).parallel(source.value()).value()
+        Assertions.require(result[0] == 99)
+        Assertions.require(result !== list)
+        Assertions.require(list[0] == 1)
+        Assertions.require(source.value() === list)
+        Assertions.require(calls.count == 0)
+    }),
+    Test("a P result is ordinary data that notifies only when explicitly stored", () => {
+        log: Array()
+        source: Observable(0)
+        source.subscribe((previous, value) => { log = Array(...log, value) })
+        future: ((n) => n * 2).parallel(21)
+        Assertions.require(log.size() == 0)
+        source.set(future.value())
+        Assertions.require(log.size() == 1)
+        Assertions.require(log[0] == 42)
+    }),
+    Test("a callback supplied to P is projected without caller captures", () => {
+        calls: { count: 0 }
+        callback: (previous, value) => { calls.count = calls.count + 1 }
+        source: Observable(0)
+        source.subscribe(callback)
+        future: ((projected) => {
+            projected(0, 1)
+            true
+        }).parallel(callback)
+        Assertions.signals(SlotNotFound, () => { future.value() })
+        Assertions.require(calls.count == 0)
+        source.set(1)
+        Assertions.require(calls.count == 1)
+    })
+]
+tests.freeze()

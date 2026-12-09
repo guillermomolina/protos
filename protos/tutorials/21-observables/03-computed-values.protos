@@ -1,0 +1,56 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Computed values and invalidation with std:observable.
+//
+// A Computed names its source Observables explicitly. value() reads every
+// source and runs the calculation each time it is asked; nothing is cached
+// and nothing is recomputed automatically. onInvalidate(callback) reports
+// that a source changed without running the calculation. No grant is needed.
+// Run from the product root:
+//
+//     bin/protos protos/tutorials/21-observables/03-computed-values.protos
+
+Observables: import("std:observable")
+Observable: Observables.Observable
+Computed: Observables.Computed
+
+price: Observable(12)
+quantity: Observable(3)
+runs: { count: 0 }
+
+total: Computed(Array(price, quantity), (unitPrice, units) => {
+    runs.count = runs.count + 1
+    unitPrice * units
+})
+
+// Construction runs nothing.
+print(runs.count)                            // 0
+print(total.value())                         // 36
+print(runs.count)                            // 1
+
+stale: { flag: false }
+watch: total.onInvalidate(() => { stale.flag = true })
+
+// A source change invalidates but does not calculate.
+quantity.set(4)
+print(stale.flag)                            // true
+print(runs.count)                            // 1
+
+// The application decides when to ask again.
+print(total.value())                         // 48
+print(runs.count)                            // 2
+
+watch.unsubscribe()

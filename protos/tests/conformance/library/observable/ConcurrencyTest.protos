@@ -1,0 +1,143 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: Actor-local Task interleaving at explicit suspension points. A
+//! notification callback starts a child Task and explicitly awaits it while
+//! the emission is active; a calculation suspends while another Task changes
+//! a source. Every created Future is joined; nothing sleeps or polls.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Observables: import("std:observable")
+Observable: Observables.Observable
+Computed: Observables.Computed
+
+tests: [
+    Test("a child Task interleaved with an emission sees the guard and the snapshot", () => {
+        log: Array()
+        source: Observable(0)
+        other: Observable("x")
+        holder: {
+            self: null
+            later: null
+            read: null
+            rejected: null
+        }
+        holder.self = source.subscribe((previous, value) => {
+            log = Array(...log, "first-start")
+            child: (() => {
+                holder.read = source.value()
+                source.subscribe((before, after) => { log = Array(...log, "new") })
+                holder.later.unsubscribe()
+                holder.self.unsubscribe()
+                other.set("y")
+                holder.rejected = Assertions.signals(Error, () => source.set(99))
+                null
+            }).future()
+            child.value()
+            log = Array(...log, "first-end")
+        })
+        holder.later = source.subscribe((previous, value) => { log = Array(...log, "later") })
+        source.set(1)
+        // The child read the committed value and changed an independent source.
+        Assertions.require(holder.read == 1)
+        Assertions.require(other.value() == "y")
+        // The child could not write the emitting source.
+        Assertions.require(holder.rejected !== null)
+        Assertions.require(source.value() == 1)
+        // The executing callback was not interrupted, the removed pending
+        // callback did not start and the new registration did not join.
+        Assertions.require(log.size() == 2)
+        Assertions.require(log[0] == "first-start")
+        Assertions.require(log[1] == "first-end")
+        // The guard was released; only the new registration remains.
+        source.set(2)
+        Assertions.require(log.size() == 3)
+        Assertions.require(log[2] == "new")
+    }),
+    Test("a child Task started by a suspended callback cannot write an identical value", () => {
+        holder: {
+            rejected: null
+        }
+        source: Observable(0)
+        subscription: source.subscribe((previous, value) => {
+            writer: (() => {
+                holder.rejected = Assertions.signals(Error, () => source.set(value))
+                "joined"
+            }).future()
+            Assertions.require(writer.value() == "joined")
+        })
+        source.set(1)
+        subscription.unsubscribe()
+        Assertions.require(holder.rejected !== null)
+        Assertions.require(source.set(5) === source)
+    }),
+    Test("cancellation unwinding an emission releases the guard", () => {
+        holder: {
+            subscription: null
+            resumed: false
+        }
+        source: Observable(0)
+        task: (() => {
+            holder.subscription = source.subscribe((previous, value) => {
+                dependency: Future.all().then((values) => 7)
+                task.cancel()
+                dependency.value()
+                holder.resumed = true
+            })
+            source.set(1)
+            "completed"
+        }).future()
+        Assertions.signals(Cancelled, () => task.value())
+        Assertions.require(holder.resumed == false)
+        Assertions.require(source.value() == 1)
+        holder.subscription.unsubscribe()
+        Assertions.require(source.set(2) === source)
+        Assertions.require(source.value() == 2)
+    }),
+    Test("a suspended calculation keeps its captured arguments", () => {
+        state: {
+            evaluations: 0
+            inner: null
+            invalidations: 0
+        }
+        source: Observable(1)
+        unrelated: Observable("u")
+        computed: Computed(Array(source), (value) => {
+            state.evaluations = state.evaluations + 1
+            unrelated.value()
+            if(state.evaluations == 1) {
+                changer: (() => {
+                    source.set(2)
+                    // An overlapping evaluation captures the changed value.
+                    computed.value()
+                }).future()
+                state.inner = changer.value()
+            }
+            value
+        })
+        computed.onInvalidate(() => { state.invalidations = state.invalidations + 1 })
+        Assertions.require(computed.value() == 1)
+        Assertions.require(state.inner == 2)
+        Assertions.require(state.invalidations == 1)
+        // A subsequent evaluation reads the changed source.
+        Assertions.require(computed.value() == 2)
+        Assertions.require(state.evaluations == 3)
+        // Reading an undeclared Observable creates no hidden dependency.
+        unrelated.set("v")
+        Assertions.require(state.invalidations == 1)
+    })
+]
+tests.freeze()

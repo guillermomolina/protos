@@ -93,6 +93,21 @@ requireAssignment: (leaf, keys, expectedNames, expectedCaseNames) => {
 }
 
 tests: Array(
+    Test("observable has canonical Standard Library ownership", () => {
+        Assertions.require(Ownership.knownOwner("observable"))
+        Assertions.require(Ownership.normalizeScope("library:observable") == "library:observable")
+        for(name in Array("ImportContract", "Observable", "Subscription",
+                "Reentrancy", "Computed", "Concurrency", "Transfer")) {
+            path: "library/observable/" + name + "Test.protos"
+            Assertions.require(Ownership.classify(conformance, path) == "observable")
+            for(scope in Array("all", "libraries", "library:observable")) {
+                Assertions.require(Ownership.sourceInScope(scope, conformance, path))
+            }
+            Assertions.require(!Ownership.sourceInScope("core", conformance, path))
+            Assertions.require(!Ownership.sourceInScope("library:json", conformance, path))
+        }
+        true
+    }),
     Test("source analysis has canonical Standard Library ownership and progress", () => {
         Assertions.require(Ownership.knownOwner("source"))
         Assertions.require(Ownership.normalizeScope("library:source") == "library:source")

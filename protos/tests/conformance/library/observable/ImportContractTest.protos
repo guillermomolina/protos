@@ -1,0 +1,82 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! I203: exact public surface of std:observable: an inert cached ordinary
+//! module exporting exactly Observable and Computed, no private exports, no
+//! Prelude bindings, and use without any host grant or resource.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+
+tests: [
+    Test("import is cached and exports exactly Observable and Computed", () => {
+        first: import("std:observable")
+        second: import("std:observable")
+        Assertions.require(first === second)
+        Assertions.require(first.slotNames().size() == 2)
+        Assertions.require(first.hasSlot("Observable"))
+        Assertions.require(first.hasSlot("Computed"))
+        Assertions.require(first.Observable === second.Observable)
+        Assertions.require(first.Computed === second.Computed)
+        Assertions.require(first.Observable.parent() === Object)
+        Assertions.require(first.Computed.parent() === Object)
+    }),
+    Test("private implementation is not exported", () => {
+        Observables: import("std:observable")
+        for(name in Array("Implementation", "Subscription", "Handle", "local", "closure",
+                "register", "emit", "isObservable", "fail")) {
+            Assertions.require(Observables.hasSlot(name) == false)
+        }
+        true
+    }),
+    Test("no Prelude binding is introduced", () => {
+        Assertions.signals(SlotNotFound, () => { Observable })
+        Assertions.signals(SlotNotFound, () => { Computed })
+        Assertions.signals(SlotNotFound, () => { Subscription })
+    }),
+    Test("construction and use need no host grant", () => {
+        Observables: import("std:observable")
+        Observable: Observables.Observable
+        Computed: Observables.Computed
+        source: Observable(2)
+        doubled: Computed(Array(source), (value) => value * 2)
+        seen: { count: 0 }
+        subscription: source.subscribe((previous, value) => { seen.count = seen.count + 1 })
+        source.set(5)
+        Assertions.require(doubled.value() == 10)
+        Assertions.require(seen.count == 1)
+        Assertions.require(subscription.unsubscribe() === null)
+    }),
+    Test("instances are independent objects", () => {
+        Observable: import("std:observable").Observable
+        first: Observable(1)
+        second: Observable(1)
+        Assertions.require(first !== second)
+        first.set(2)
+        Assertions.require(second.value() == 1)
+        Assertions.require(first.parent() === Observable)
+    }),
+    Test("the surface carries no terminal or native resource behavior", () => {
+        Observables: import("std:observable")
+        for(name in Observables.slotNames()) {
+            value: Observables.slotValue(name)
+            for(selector in Array("openControlling", "showOn", "close", "session", "library")) {
+                Assertions.require(value.hasSlot(selector) == false)
+            }
+        }
+        true
+    })
+]
+tests.freeze()
