@@ -1,1 +1,0 @@
-- Optimize XML parsing, serialization, namespace processing and tree construction by eliminating redundant Unicode conversions, reducing intermediate allocations and using bounded collection accumulation and aggregate String concatenation.

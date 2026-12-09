@@ -1,1 +1,0 @@
-- Construct complete written Surface AST records directly and reuse their frozen literal-kind table across parser invocations, preserving exact fields, mutability, source spans and structural resource accounting.

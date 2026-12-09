@@ -1,1 +1,0 @@
-- Temporarily increase the CLI and Test Tool guest carrier stack budget from 16 MiB to 64 MiB to accommodate deep recursive Closure calls during host JVM warmup, preserving the unchanged regression and exhaustive CI validation.

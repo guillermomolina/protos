@@ -1,1 +1,0 @@
-- Read captured-receiver local indices through the existing indexed-access specializations without typed-local exception cycles, preserving exact indices, selected protocols and continuation behavior.

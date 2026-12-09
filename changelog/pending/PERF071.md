@@ -1,1 +1,0 @@
-- Reuse private source parser continuations and deliver trampoline values without wrapper closures; allocate unary builders and independent binary stacks only when their operators are present, preserving structural resource admission.

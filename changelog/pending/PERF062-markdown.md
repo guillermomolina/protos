@@ -1,5 +1,0 @@
-- **PERF062 — Markdown.** Replace per-scalar source records with dense Integer Arrays, retain explicit origins for synthetic characters, and streamline composite source ranges.
-- Introduce chunked Array accumulation, deferred inline text materialization, lazy UTF-8 output buffers and direct range serialization.
-- Optimize reference normalization, entity lookup, ASCII classification, HTML recognition and extended autolink scanning.
-- Eliminate redundant child Array materialization while preserving public AST identity, Unicode scalar positions, CommonMark and GFM semantics, and resource limits.
-- Extend regression coverage for source positions, Unicode, transformed text, references, block and inline parsing, resource limits and mutable AST isolation. No measured performance result is established by these changes.

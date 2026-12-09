@@ -1,1 +1,0 @@
-- Scan source ASCII runs and comment bodies through predicate-derived tables and UTF-8 bytes, retaining exact scalar spans, lossless pieces, lexical diagnostics and resource limits while reusing fixed punctuation spellings.

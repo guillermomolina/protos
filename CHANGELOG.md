@@ -13,6 +13,227 @@ Historical implementation changelogs:
 - [0.2.x](changelog/CHANGELOG-0.2.md)
 - [0.1.x](changelog/CHANGELOG-0.1.md)
 
+## 0.4.286
+
+- Temporarily increase the CLI and Test Tool guest carrier stack budget from 16 MiB to 64 MiB to accommodate deep recursive Closure calls during host JVM warmup, preserving the unchanged regression and exhaustive CI validation.
+
+- Fixed ActorGroup routing wakeups lost during bounded queue draining, preserving bounded pre-acceptance retries and existing delivery ownership semantics.
+
+- Classify external Polyglot lexical and parser failures as syntax errors with source locations and incomplete-input reporting, while preserving internal diagnostics and ordinary embedding refusals.
+
+- GITHUB028: Every `pull_request` CI execution now selects the exhaustive
+  `FULL` validation profile (`scripts/validation_impact.py --event
+  pull_request`), independent of changed paths; push and other non-PR callers
+  keep impact-aware selection, and post-merge push validation is retained.
+- GITHUB028: The distributed CI aggregate independently rejects non-`FULL`
+  requirements and missing scoped requirements for Pull Requests, and reports
+  under the stable check name `protos-pr-exhaustive` for PR executions.
+- GITHUB028: Every ordinary integration into `main` now goes through a Pull
+  Request for maintainers and contributors alike, with local focal checks plus
+  `make check-all` and mandatory remote exhaustive validation; GitHub branch
+  protection requiring the check is activated by the maintainer separately.
+
+- **GITHUB028.** Adopt release-cycle versioning: the Maven version stays at one `MAJOR.MINOR.PATCH-SNAPSHOT` throughout a development cycle and changes only through the existing `V-SNAPSHOT -> V` release-candidate transition and an explicit next-cycle opening.
+- Record implementation and specification changelog entries as independent Markdown fragments under `changelog/pending/` and `spec/changelog/pending/`, consolidated into `CHANGELOG.md` and `spec/PROTOS_SPEC_CHANGELOG.md` by the explicit `dist/consolidate_changelog.py` release-maintenance command, with a read-only preview by default.
+- Reject release baselines that still carry unconsolidated fragments; existing release-candidate lineage and checksum verification are unchanged.
+- Key local Native SNAPSHOT installations by version plus a digest of the verified `SHA256SUMS` inventory so different builds sharing one SNAPSHOT version install side by side; official release layouts are unchanged and existing bare `-SNAPSHOT` installations remain listable, activatable and removable.
+- Keep implementation fragments impact-neutral like `CHANGELOG.md` and exempt only the two pending fragment directories from the directory file limit.
+
+- **GITHUB029.** Replace uniform four-shard Protos CI partitioning with static scope-specific sharding: FULL validation allocates two Core and six complete Standard Library shards, and each individually selected library retains four shards; Java sharding and two local workers per runner are unchanged.
+- Record a per-scope `shardCounts` mapping in revision-bound CI requirements and have the aggregate independently verify it against the configured counts, preserving deterministic global round-robin Case partitioning and exhaustive pull-request coverage.
+- Log separate elapsed-time diagnostics for the planning, complete and shard Case listings; they never influence matrix generation, Case selection or acceptance.
+
+- Compare queued pull requests against the actual current main reference before requesting an automatic rebase.
+
+- Retry transient UNKNOWN mergeability states before automatic PR rebase.
+
+- Automatically rebase the next queued maintainer pull request after main advances, preserving native auto-merge and exhaustive CI validation.
+
+- Support `protos test --project ... --fixtures DIR` as an explicit ordinary controlled-namespace live read-only Filesystem grant (D280-P1): the fixture root, at or beneath a project root that is itself not a link and reached without final or intermediate link or reparse indirection, is authorized through a standard read-only provider, and each selected Case receives independent custody that is revoked, with its open Files, when the Case ends.
+- The fixture Filesystem now genuinely implements `std:io/files` metadata, predicates, walk, glob, strict whole-file reads and copy sources under that model, distinguishing proven final-entry or ancestor absence from failure and observing links without following them; every mutation remains rejected.
+- Ordinary fixtures no longer require reinforced Linux acquisition; secure package/source custody, captured-tree verification and the reinforced application filesystem provider are unchanged.
+
+- Add `FFI.bindVariadic` and `FFI.bindVariadicPreserving` to `std:ffi` (D281-C): explicit generic variadic C downcalls declared with a fixed and a variadic descriptor Array, sharing the single declaration path and Closure of `bind`; the public validation, snapshots and composition stay in Protos.
+- The FFM provider marks the variadic boundary on its existing immutable signature, links with the standard `firstVariadicArg` linker option, and applies the C default argument promotions after admitting each value against its original descriptor: 8- and 16-bit integers sign- or zero-extended to `int`, and `f32` rounded once to binary32 then widened exactly to `double`.
+- Native Image admits a variadic declaration only through its exactly registered promoted shape and boundary (spelled `@N`); the registration adds only the shapes of the variadic fixture inventory, including the LP64 `I(I,L,P)@2` shape of `ioctl`.
+
+- Support `protos test --project ... --allow-network` and `--allow-resolver` (D282-B1): independent, default-off, valueless external-project Test Tool options parsed by the Test Tool's own option parser, accepted at most once each and only with an explicit `--project`. The CLI forwards these spellings after the `test` subcommand to the Test Tool instead of rejecting them as application permissions; before `test` they remain forbidden for bundled Tools, and the Test Tool Process gains no authority.
+- Each admitted external project Case obtains its own Network and/or Resolver capability from the existing RuntimeHost provisioning, bound to its fresh Process, and receives it as `environment.network`/`environment.resolver` only after declaration rematerialization and signature validation; without the option the slot is absent. Listing and empty shards provision nothing.
+- The logical Case attempt cleanup boundary now retires Resolver and Timing grants acquired before a Process takes custody, terminates the Process when hosting or declaration preparation fails, awaits the hosted Context's terminal disposition only when hosting succeeded, and preserves the primary failure over cleanup failures.
+
+- Extend terminal Screen admission in Protos to bounded modern Hangul L+V, L+V+T and LV+T forms with exact native widths, preserving original text, atomic admission and two-column logical cells. Add exhaustive Unicode, logical-cell, real PTY and manual emulator acceptance coverage.
+
+- Add explicit lifetime-scoped `Screen.openControlling(mouse: "buttons")` admission and fresh frozen elementary mouse events. Decode SGR payloads incrementally in Protos within the existing input deadline, retaining ncurses input/rendering and transactional restoration. Default acquisition leaves mouse reporting disabled.
+
+- Add `screen.textWidth(text)` to `std:terminal/screen` (D286-A1):
+  exact logical column measurement before clipping, using the same
+  Unicode admission and backend width policy as drawing; preserve
+  pending/present isolation, geometry independence and Screen
+  lifecycle, and extend the existing scripted and JVM/Native PTY
+  acceptance coverage.
+
+- Extend Screen `put` compatibly with independent foreground/background colors
+  and reverse video, storing complete style per logical grapheme, including
+  spaces and wide footprints, without style inheritance.
+- Resolve a stable bounded native pair mapping at acquisition, preserving
+  mandatory foreground setup and using foreground-only rendition for rejected
+  additional combinations; monochrome color degradation leaves reverse
+  independent. The Protos-first implementation uses existing FFM declarations.
+- Preserve pending/present isolation, Unicode admission and lifecycle cleanup;
+  extend deterministic regressions and real PTY marker-associated rendition
+  observations for colors, reverse, default restoration and styled Unicode.
+
+- Add the Protos-first Standard Library MODULEs `std:ui` (Label, Button,
+  TextBox, CheckBox, Row, Column and Dialog prototypes with receiver-local
+  state, strict text/Boolean/children/weights/callback domains and frozen
+  shallow container snapshots) and `std:ui/terminal` (`confirm`, `message`,
+  `showModal` and `showOn`): keyboard-only modal presentation on the existing
+  terminal Screen with role-protocol structural validation, whole-String width
+  measurement, exact cumulative-quotient layout, presentation-local focus and
+  printable-ASCII editing, validated acceptance, an Actor-local presentation
+  guard and owned Screen close observation. No production Java changes.
+- Add deterministic `library/ui` conformance suites over a scripted
+  Screen-shaped test object, register the `ui` library owner, and add a real
+  pseudoterminal acceptance scenario to the shared terminal harness for the
+  JVM provider plan and Native validation.
+- Add the `std:ui` guide and the confirmation and server configuration
+  examples.
+
+- Add the Protos-first Standard Library module `std:terminal/screen` (D260-B1, PLAT078-A1): explicit RootActor-only acquisition of the controlling terminal over the host-authorized system `libncursesw.so.6` and `libc.so.6` through the existing FFM provider, one active Screen per Process, physical geometry, pending logical cells with Unicode 17 grapheme admission, right clipping and wide-cell footprints presented as native complex cells, nine foreground colors, explicit `present()`, synchronous `nextEvent` text/key/resize events with one deadline and descriptor failure detection, `ScreenError` and Closable close; publish the normative owner `spec/io/TERMINAL.md` with its cross-references, register the exact new native downcall shapes, add suite-native, ICU differential and real pseudoterminal tests for the JVM and Native distributions, and add the guide and an interactive example.
+
+- Observe physical terminal geometry during synchronous Screen input independently of SIGWINCH delivery, using the existing generic variadic FFI and controlling-terminal stream. Reconcile native geometry without publishing pending content, suppress unchanged and stale resize notifications, and preserve one bounded timeout budget and transactional resource cleanup.
+- Extend deterministic terminal tests and the shared JVM/Native PTY scenarios for signal-independent resize, blocked input, duplicate suppression and pending/present isolation. Add test-only JVM and installed Native host fixtures for active signal-handler preservation, distinct from inherited SIG_IGN coverage.
+
+- **PERF047.** Extend internal specialized iteration to standard Bytes, Vector, Matrix, Map, IdentityMap and Environment receivers, reusing the existing Bytecode DSL iteration infrastructure.
+- Preserve primitive snapshot storage and eliminate unnecessary boxing and association snapshot copies. Support single-parameter association iteration without reading unused values.
+- Cache inherited standard iteration selections while preserving concrete receiver families, delegation, dynamic overrides and canonical call semantics.
+- Extend regression coverage for polymorphic iteration, shared Shapes, exact large Integers, snapshot mutation, suspension, callback redefinition, receiver identity and physical execution topology.
+- Preserve existing language semantics and specification. No measured speedup is claimed.
+
+- Extend typed Truffle root-node invocation to captured-home, owned-home, builtin and indirect Closure calls, reducing interpreter call-boundary overhead while preserving caller identity, return ownership and suspension semantics.
+
+- **PERF059.** Reduce intermediate work in the `std:json/json` complete-document parser: String, Number and literal scanners write into one per-parse private result record or answer the canonical value directly instead of allocating a temporary record per token.
+- Scan ordinary String content with a single read, classification and append per octet, and recognize the empty String without allocating or decoding.
+- Read each octet once in Number digit loops and in whitespace skipping.
+- Accumulate Array elements in fixed 32-element blocks and materialize each Array once at its close, replacing binary-carry chunk merging; the dynamically selected public Array constructor is still invoked exactly once per Array.
+- Extend JSON parser coverage for empty, long, mixed-escape and Unicode Strings, token-result reuse, dynamic String/Number constructor selection with reentrant parsing, digit-run terminators, string errors after long prefixes, block-boundary Array lengths and structural errors at block boundaries.
+
+- Optimize one-shot portable Encoding conversions using canonical TruffleString operations and owned byte storage, eliminating intermediate host text, per-scalar allocations and redundant copies while preserving strict decoding, replacement policies, BOM handling and streaming semantics.
+
+- **PERF060.** Adopt immutable TruffleString with canonical UTF-32 logical encoding for Core String values, preserving Unicode scalar validation and immutable transfer semantics.
+- Specialize standard scalar indexing, length, concatenation, equality, identity, hashing and structured traversal using the existing Truffle Bytecode DSL execution architecture.
+- Preserve dynamic behavior selection, overridden operations, exact Integer indexing, callback control semantics and host interoperability.
+- Extend Unicode, indexed quickening, mutable selection, concatenation, iteration, Map, IdentityMap and transfer regression coverage.
+
+- Eliminate redundant physical Closure root emission and recursive bytecode expansion by reusing existing execution plan cells for repeated definitions within each Bytecode group parse. Preserve deterministic root identity during reparsing, lexical capture semantics, non-local returns, suspension, and specialized execution paths.
+- Add structural and semantic regression coverage for repeated Closure references, nested control flow, generated serializer replay, and the Standard Library Scanner.
+
+- Optimize CSV parsing and encoding through indexed byte-range scanning,
+  deferred field materialization, reusable chunked accumulators, and
+  early quoting detection, preserving incremental parsing semantics,
+  callback lifecycle, and text adapter contracts.
+- Extend CSV regression coverage for arbitrary feed partitions,
+  Unicode, large fields, wide rows, array independence, callback
+  lifecycle, and asynchronous text adapters.
+
+- Optimized the Standard Library TOML parser and encoder entirely in Protos:
+  - Eliminated redundant UTF-8 conversions through byte-range parsing.
+  - Unified key recognition, string decoding and chunked collection builders.
+  - Optimized arbitrary-precision integer parsing, decimal conversion,
+    temporal fractions and canonical floating-point serialization.
+  - Reduced intermediate allocations and repeated collection lookups.
+  - Preserved semantic U+FEFF content and restricted document BOM handling
+    to the document boundary.
+  - Expanded TOML 1.0 and 1.1 conformance and regression coverage.
+
+- **PERF062 — Markdown.** Replace per-scalar source records with dense Integer Arrays, retain explicit origins for synthetic characters, and streamline composite source ranges.
+- Introduce chunked Array accumulation, deferred inline text materialization, lazy UTF-8 output buffers and direct range serialization.
+- Optimize reference normalization, entity lookup, ASCII classification, HTML recognition and extended autolink scanning.
+- Eliminate redundant child Array materialization while preserving public AST identity, Unicode scalar positions, CommonMark and GFM semantics, and resource limits.
+- Extend regression coverage for source positions, Unicode, transformed text, references, block and inline parsing, resource limits and mutable AST isolation. No measured performance result is established by these changes.
+
+- Optimize XML parsing, serialization, namespace processing and tree construction by eliminating redundant Unicode conversions, reducing intermediate allocations and using bounded collection accumulation and aggregate String concatenation.
+
+- **PERF063 — Markdown.** Fuse contiguous source descriptors, avoid composite construction for single ranges, memoize the last located composite descriptor, read scalars and dense line data directly, and add bounded ASCII scalar and prefix searches over source ranges.
+- Admit GFM text groups to extended autolink projection only when a raw `@`, `www.` or `http` spelling is present, keep original tokens when a group has no autolink, create the replacement sequence only at the first link, and project consecutive raw intervals as one slice.
+- Admit text groups with a single pass that separately records whether mail and URL autolinks are possible, skipping mail or URL recognition entirely when its marker is absent.
+- Classify each extended autolink candidate once and pass the known scalars to recognition, and reuse one domain-run analysis across all candidates whose domains start inside that run within a group.
+- Extend contiguous ordinary raw text tokens instead of emitting one token per word or space, classify special ASCII scalars with a prepared table, and create the code-span index, link scan state and HTML failure memo on first use.
+- Remove the per-backtick code-span index, share the opening run end, and copy unchanged code-span intervals directly.
+- Reuse indentation records across block recognizers, select interrupting and opening block recognizers by the first significant scalar, stop list tightness checks once a list is loose, reuse finished child Arrays, and bound indented-code trailing blank lines without copying.
+- Recognize table delimiter rows directly over source intervals and create cell fragment builders only for escaped pipes.
+- Use dense Integer Arrays for link destination indexes, resolve empty bare destinations without an index, create title failure memos lazily, and skip reference lookup work when a document has no definitions.
+- Prepare examined entity-name octets once per invocation in a lazily allocated cache, decode text by copying literal intervals, and write case folding directly into label keys.
+- Prepare constant HTML terminators, search their first scalar directly, and avoid name materialization when no name-dependent HTML block category can apply.
+- Return early from delimiter resolution in empty scopes, finalize block frames without children in a single visit, build extents only when positions are requested, and accumulate text-node extents as numeric endpoints.
+- Extend regression coverage and add representative benchmark workloads. No measured performance result is established by these changes.
+
+- Compare Complex numeric components through the exact real equality kernel without recursively expanding Complex dispatch, preserving cross-family equality and hashing.
+
+- Read captured-receiver local indices through the existing indexed-access specializations without typed-local exception cycles, preserving exact indices, selected protocols and continuation behavior.
+
+- Retain the current private source ArrayBuilder chunk and append position between sequential writes, preserving fixed-capacity chunks and fresh, exact-length materializations.
+
+- Handle ASCII leads directly during private source UTF-8 traversal while preserving scalar lookahead, exact byte intervals and independent Unicode scalar coordinates.
+
+- **PERF068.** Optimize the Protos-first Regex compiler and prioritized Thompson matcher through indexed chunk accumulators, numeric operation codes, reusable operation-local workspaces and generation-based state deduplication.
+- Reduce character-set normalization costs, redundant UTF-8 processing, intermediate allocations and capture-array copying.
+- Avoid unnecessary Match and capture String materialization during replacement and splitting, preserving Unicode scalar offsets, zero-width progression, capture semantics and Actor isolation.
+- Extend Regex regression coverage. No Java or public API changes. No measured performance result is established.
+
+- Scan source ASCII runs and comment bodies through predicate-derived tables and UTF-8 bytes, retaining exact scalar spans, lossless pieces, lexical diagnostics and resource limits while reusing fixed punctuation spellings.
+
+- Cache the private source parser cursor's current token and kind through synchronized position changes, and admit matched control headers before scanning their elements.
+
+- Reuse private source parser continuations and deliver trampoline values without wrapper closures; allocate unary builders and independent binary stacks only when their operators are present, preserving structural resource admission.
+
+- Construct complete written Surface AST records directly and reuse their frozen literal-kind table across parser invocations, preserving exact fields, mutability, source spans and structural resource accounting.
+
+- Stream packaged JVM validation output with incremental UTF-8 decoding while retaining complete captures, reap interrupted children, and preserve partial timeout output in valid JSON reports without replaying raw output in callers.
+
+- Eliminate repeated Unicode table decoding during source library initialization by generating frozen Integer arrays directly from Unicode 17.0.0 data, preserving exact XID and NFC behavior.
+
+- **PERF075.** Optimize the Protos-first SHA-256 implementation by deferring redundant 32-bit reductions, fusing message schedule generation with compression rounds, and consuming generated words directly.
+- Replace division-based octet emission with shifts and masks and eliminate per-octet input copying through the existing optimized Latin1 encoding operations.
+- Implement D291-A: compute SHA-256 over actual standard Bytes contents and length, independently of caller-defined slots, preserving exact domain admission and independent digest ownership.
+- Extend regression coverage for high-bit binary inputs, padding boundaries, shadowed Bytes behavior and invalid structural facades. No Java production changes.
+
+- Optimize Markdown ordinary inline text scanning and conservative GFM admission with descriptor-oriented source traversal, maximal whitespace-aware intervals, and direct raw-text projection.
+- Prepare physical lines during shared UTF-8 decoding, reuse unchanged dense LF intervals and complete immutable source Strings, and construct flat line descriptors directly.
+- Defer text buffers, small Array chunks, block-frame builders, and reference destination/title commitment; retain exact final-tree accounting and independent resource verification.
+- Reduce repeated destination, marker, entity, code-span, table, autolink, delimiter, HTML, and Unicode-classification work. Add semantic, source-position, resource, and isolation regressions plus deterministic workload definitions; no measured speedup is claimed.
+
+- Optimize the complete ordinary Protos `std:html` implementation without changing its behavior, public surface or resource accounting.
+- Construction reuses the fresh frozen rest Array of a public constructor as the child Array when no attribute bag is present, copies only the remaining children after an attribute bag, and admits children with invariant parent properties computed once.
+- Attribute admission uses one frozen global policy table shared by elements without specific attributes, prepared per-element descriptors with prepared opening and closing markup, single Map searches for private policies, early rejection of non-extension names, and direct ASCII validation of positive decimal metadata dimensions; construction no longer invokes a callback per attribute.
+- Render-time preparation charges every entry exactly as before, excludes omitted false Boolean attributes from emission, and orders only the emitting entries: zero and one entries without sorting, two entries with one comparison, and larger collections retain ascending order, reverse strictly descending order in place, and otherwise use the standard sort.
+- URI admission encodes the input once, classifies the HTTP(S) scheme once, validates host labels and the numeric final label in single scans, and skips the path percent-encoding scan when the input has no percent encoding; `std:uri` remains the single parse.
+- Contextual escaping measures the exact escaped size by growing from the source size only at replacements, answers unchanged input as is after complete U+0000 screening, and materializes only changed fragments.
+- Serialization emits prepared ASCII markup, accumulates admitted String fragments in bounded aggregate groups instead of a complete-document byte buffer, and recycles released traversal frames, while keeping every ordinary structural observation of nodes, child Arrays and attribute and limit Maps.
+- Resource limits answer one frozen default snapshot when every captured value equals its default and keep their bounds directly in the per-render accounting state.
+- Extend the `std:html` conformance tests and add deterministic `std:html` benchmark workloads under `protos/benchmarks/html`.
+
+- Reuse the Test Tool invocation's existing Truffle Engine during logical Case discovery, preserving independent discovery state, source resolution and authority while avoiding redundant compilation of compatible executables.
+
+- Fix Core bootstrap recognition of source-backed Closures whose physical execution plans were detached for standard Object publication. Keep the executable definition check observational and preserve language-owned projection.
+
+- **PLAT084-C.** Adopt compatible Truffle Context sharing with language-owned executable roots, CallTargets, source caches, Closure projections, native wrappers and structured execution plans.
+- Preserve independent Context, Process and Actor state, lexical captures, module instances, capabilities, cancellation and resource ownership.
+- Extend internal Bytecode DSL specializations to compatible shared Contexts, preserving primitive arithmetic, indexed access, collection iteration, range construction, matching, hashing and dynamic method selection.
+- Reconcile executable ownership with the approved platform architecture while preserving distinct Engine and incompatible-option boundaries.
+- Add regression coverage for concurrent publication, executable identity, live storage, dispatch, ReturnHome, debugger observation, inspection authorization and independent structured execution.
+- No new measured performance result is established by these changes.
+
+- Add external project testing to the bundled Test Tool (TOOL017, D278-C1). `protos test --project PATH` selects one explicit package project (no ancestor search or repository fallback) with a valid `package.toml`, consistent `protos.lock` and a `tests.toml` descriptor (`test-manifest-version = 1`, a mandatory `default` group and named groups of canonical relative SOURCE paths). Packages are prepared through the existing Package Tool validation and verified local dependency materialization without installing or resolving anything new; test sources resolve as root-package SOURCE modules (`self:`, relative and locked `dep:` imports). New options `--group`, `--allow-timing`, `--fixtures` and `--show-output` compose with the existing `--file`, `--directory`, `--case`, `--list-cases`, `--jobs` and sharding. Every Case runs in a fresh Process and receives one ordinary frozen environment object with independent captured `stdout`/`stderr` streams, plus monotonic `timing` and a read-only fixture `filesystem` only when explicitly granted; CaseRefs derive from the package ID, source path and Test name only. `std:test/test` Tests now forward invocation arguments to their body. Official repository test behavior is unchanged.
+
+- Report external project Test Tool progress in package-qualified, per-source groups with independent retained Case totals and outcomes (TOOL018). Preserve canonical project-relative source paths, selection, sharding, CaseRefs, listing output and official repository progress behavior.
+
+- Execute Boolean equality internally when the selected behavior is canonical Object equality, using primitive Boolean comparison and preserving identity semantics for mixed operands.
+
+- Admit large Integer operations through their actual delegation prototype in the existing specialized numeric selection, preserving source-method and dependent-operator checks.
+
+- Reuse standard Any admission during structured caseOf recognition, producing its canonical true outcome internally while preserving ordinary invocation for custom matchers.
+
 ## 0.4.286-SNAPSHOT
 
 - **PERF057.** Align independent Bytecode DSL builder oracles with generated lexical ranges: mark semantic locals and bind their generated range before local initialization or supplied-argument copying.

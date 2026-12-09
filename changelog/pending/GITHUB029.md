@@ -1,3 +1,0 @@
-- **GITHUB029.** Replace uniform four-shard Protos CI partitioning with static scope-specific sharding: FULL validation allocates two Core and six complete Standard Library shards, and each individually selected library retains four shards; Java sharding and two local workers per runner are unchanged.
-- Record a per-scope `shardCounts` mapping in revision-bound CI requirements and have the aggregate independently verify it against the configured counts, preserving deterministic global round-robin Case partitioning and exhaustive pull-request coverage.
-- Log separate elapsed-time diagnostics for the planning, complete and shard Case listings; they never influence matrix generation, Case selection or acceptance.

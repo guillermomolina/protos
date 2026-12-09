@@ -1,1 +1,0 @@
-- Automatically rebase the next queued maintainer pull request after main advances, preserving native auto-merge and exhaustive CI validation.
