@@ -156,6 +156,9 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                             "conformance/library/xml/Transfer.protos",
                             "auxiliary Actor SOURCE bootstrap for XML transfer tests"),
                     Map.entry(
+                            "conformance/library/i18n/Transfer.protos",
+                            "auxiliary Actor SOURCE bootstrap for internationalization transfer tests"),
+                    Map.entry(
                             "conformance/library/xml/official/suite/Harness.protos",
                             "auxiliary acceptance harness of the XML official suite sources"),
                     Map.entry(
