@@ -529,6 +529,9 @@ durable implementation and closure history remains recorded in
 
 ## Native Image
 
+See [external-library CI interoperability](tools/ci_interop/README.md) for
+isolated JVM and Native validation using the artifacts tested by the CI producers.
+
 Protos can also be built as a GraalVM Native Image:
 
 ``` sh

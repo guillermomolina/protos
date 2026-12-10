@@ -34,6 +34,16 @@ SPEC.loader.exec_module(IMPACT)
 
 class ValidationImpactTest(unittest.TestCase):
 
+    def test_external_interoperability_infrastructure_requires_full(self):
+        for path in (".github/workflows/interop.yml", ".github/workflows/tests.yml",
+                     "tools/ci_interop/artifacts.py", "tools/ci_interop/wayland.py",
+                     "tools/ci_interop/Containerfile", "tools/tests/test_ci_interop.py",
+                     "tools/ci_validation_aggregate.py", "tools/tests/test_ci_validation_aggregate.py",
+                     "dist/test_external_foreign_providers.py", "tools/verify_toolchain.py",
+                     "tools/tests/test_verify_toolchain.py"):
+            with self.subTest(path=path):
+                self.assert_full([path])
+
     def test_observable_library_ownership(self):
         for path in (
             "protos/lib/observable/module.protos",

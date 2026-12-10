@@ -21,11 +21,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ci_java_test_shards as shards
 import ci_protos_test_shards as protos
 import ci_validation_aggregate as gate
+from test_ci_interop import aggregate_fixture
 
 
 def listing(refs):
@@ -45,6 +47,9 @@ def protos_evidence(refs, count, jobs, rev):
 
 class AggregateTests(unittest.TestCase):
     def setUp(self):
+        identity = patch.dict("os.environ", {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"})
+        identity.start()
+        self.addCleanup(identity.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name)
@@ -53,6 +58,8 @@ class AggregateTests(unittest.TestCase):
         self.rev = "a" * 40
         self.plan = shards.make_plan(root, "SerialTest", "**/SerialTest.java", 2, self.rev)
         self.dependencies = {lane: {"result": "success"} for lane in gate.LANES}
+        self.interop_path = aggregate_fixture(root, self.dependencies)
+        self.aggregate_attempt = 1
         self.results = []
         for lane, index, classes in (("parallel", 1, ["ATest"]), ("parallel", 2, ["BTest"]),
                                      ("serial", 1, ["SerialTest"])):
@@ -69,7 +76,12 @@ class AggregateTests(unittest.TestCase):
 
     def accept(self):
         return gate.aggregate(self.plan, self.results, self.dependencies, self.rev,
-                              self.protos_plan, self.protos_results, self.protos_count)
+                              self.protos_plan, self.protos_results, self.protos_count,
+                              interop_result=self.interop_path, run_id=123, attempt=self.aggregate_attempt)
+
+    def interop_cli(self):
+        return ["--interop-result", str(self.interop_path), "--run-id", "123",
+                "--attempt", str(self.aggregate_attempt)]
 
     def rebind_protos(self):
         self.protos_plan, self.protos_results = protos_evidence(self.refs, 4, 2, self.rev)
@@ -88,11 +100,15 @@ class AggregateTests(unittest.TestCase):
                 result["planDigest"] = self.plan["digest"]
             self.rebind_protos()
 
-            accepted = self.accept()
+            # Java retains local revision-less inspection; mandatory interoperability
+            # acceptance now requires an exact candidate even outside GitHub.
+            accepted = gate.java_coverage(self.plan, self.results, self.rev)
             self.assertEqual(accepted["status"], "pass")
             self.assertEqual(accepted["revision"], "")
             self.assertEqual(accepted["assignedCandidateCount"], 3)
             self.assertEqual(accepted["unresolvedCandidateCount"], 0)
+            with self.assertRaisesRegex(ValueError, "invalid hash or revision"):
+                self.accept()
 
     def test_local_aggregation_rejects_mixed_revisions(self):
         from unittest.mock import patch
@@ -225,7 +241,7 @@ class AggregateTests(unittest.TestCase):
         from unittest.mock import patch
         directory = Path(self.temporary.name)
         output, summary = directory / "result.json", directory / "summary.md"
-        argv = ["aggregate", "--plan", str(directory / "missing.json"), "--results", str(directory),
+        argv = ["aggregate", *self.interop_cli(), "--plan", str(directory / "missing.json"), "--results", str(directory),
                 "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
                 "--protos-plan", str(directory / "missing-protos.json"),
                 "--protos-results", str(directory), "--protos-shard-count", "4",
@@ -386,7 +402,7 @@ class AggregateTests(unittest.TestCase):
             (logs / "protos-suite.log").write_text("%s passed, 0 failed\n" % len(result["cases"]), encoding="utf-8")
             (logs / "protos-suite.exit").write_text("0\n", encoding="utf-8")
         output, summary = directory / "aggregate.json", directory / "summary.md"
-        argv = ["aggregate", "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
+        argv = ["aggregate", *self.interop_cli(), "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
                 "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
                 "--protos-plan", str(directory / "protos-plan.json"),
                 "--protos-results", str(directory / "protos"), "--protos-shard-count", "4",
@@ -474,7 +490,8 @@ class AggregateTests(unittest.TestCase):
         return gate.scoped_aggregate(self.plan, self.results, self.dependencies, self.rev,
                                      requirements, plans, results,
                                      self.CONFIGURED_COUNTS if configured is None else configured,
-                                     require_exhaustive=require_exhaustive)
+                                     require_exhaustive=require_exhaustive,
+                                     interop_result=self.interop_path, run_id=123, attempt=self.aggregate_attempt)
 
     def scope_results(self, results, scope):
         return [r for r in results if r["scope"] == scope]
@@ -627,7 +644,7 @@ class AggregateTests(unittest.TestCase):
         requirements, plans, results = self.scoped_fixture("all")
         directory = self.write_scoped_artifacts(requirements, plans, results)
         output, summary = directory / "aggregate.json", directory / "summary.md"
-        base = ["aggregate", "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
+        base = ["aggregate", *self.interop_cli(), "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
                 "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
                 "--requirements", str(directory / "requirements.json"),
                 "--protos-plan", str(directory / "protos-plans"),
@@ -679,7 +696,7 @@ class AggregateTests(unittest.TestCase):
         del legacy["shardCounts"]
         directory = self.write_scoped_artifacts(legacy, plans, results)
         output, summary = directory / "aggregate.json", directory / "summary.md"
-        argv = ["aggregate", "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
+        argv = ["aggregate", *self.interop_cli(), "--plan", str(directory / "plan.json"), "--results", str(directory / "java"),
                 "--dependencies", json.dumps(self.dependencies), "--revision", self.rev,
                 "--requirements", str(directory / "requirements.json"),
                 "--protos-plan", str(directory / "protos-plans"),
@@ -747,6 +764,66 @@ class AggregateTests(unittest.TestCase):
             bad = dict(requirements, **patch)
             with self.assertRaises(ValueError):
                 self.accept_scoped(bad, plans, results)
+
+    def test_interoperability_required_scoped_and_unscoped(self):
+        scoped = self.scoped_fixture(["toml"])
+        for accept in (self.accept, lambda: self.accept_scoped(*scoped)):
+            for status in ("failure", "cancelled", "skipped"):
+                self.dependencies["interoperability"]["result"] = status
+                with self.subTest(status=status), self.assertRaises(ValueError):
+                    accept()
+            self.dependencies["interoperability"]["result"] = "success"
+            original = self.dependencies.pop("interoperability")
+            with self.assertRaises(ValueError):
+                accept()
+            self.dependencies["interoperability"] = original
+            self.interop_path.rename(self.interop_path.with_suffix(".saved"))
+            with self.assertRaises(OSError):
+                accept()
+            self.interop_path.with_suffix(".saved").rename(self.interop_path)
+
+    def test_interoperability_output_contract(self):
+        original = copy.deepcopy(self.dependencies)
+        for lane, keys in (("interoperability", ("artifact_id", "consumer_attempt", "result_sha256")),
+                           ("protos-foreign", ("interop_artifact_id", "interop_manifest_sha256", "interop_producer_attempt")),
+                           ("native-image", ("interop_artifact_id", "interop_manifest_sha256", "interop_producer_attempt"))):
+            for key in keys:
+                self.dependencies = copy.deepcopy(original)
+                del self.dependencies[lane]["outputs"][key]
+                with self.subTest(lane=lane, key=key), self.assertRaises(ValueError):
+                    self.accept()
+        self.dependencies = original
+        self.dependencies["interoperability"]["outputs"]["result_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            self.accept()
+
+    def test_interoperability_profiles_tampering_and_malformed_evidence(self):
+        original = self.interop_path.read_bytes()
+        for profile in ("jvm", "native"):
+            document = gate.interop.decode(original)
+            document["results"] = [record for record in document["results"] if record["profile"] != profile]
+            self.interop_path.write_bytes(gate.interop.canonical(document))
+            self.dependencies["interoperability"]["outputs"]["result_sha256"] = gate.interop.sha256(self.interop_path)
+            with self.subTest(profile=profile), self.assertRaises(ValueError):
+                self.accept()
+        self.interop_path.write_bytes(b'{"schema":NaN}')
+        self.dependencies["interoperability"]["outputs"]["result_sha256"] = gate.interop.sha256(self.interop_path)
+        with self.assertRaises(ValueError):
+            self.accept()
+        self.interop_path.write_bytes(original)
+        self.dependencies["interoperability"]["outputs"]["result_sha256"] = gate.interop.sha256(self.interop_path)
+        self.dependencies["protos-foreign"]["outputs"]["interop_artifact_id"] = "999"
+        with self.assertRaisesRegex(ValueError, "artifact ID"):
+            self.accept()
+
+    def test_mixed_attempts_and_both_summary_paths(self):
+        self.interop_path = aggregate_fixture(Path(self.temporary.name), self.dependencies,
+                                              jvm_attempt=2, native_attempt=1, consumer_attempt=2)
+        self.aggregate_attempt = 3
+        for accepted in (self.accept(), self.accept_scoped(*self.scoped_fixture(["toml"]))):
+            text = gate.summary(accepted, self.dependencies)
+            self.assertIn("JVM PASS; Native PASS", text)
+            self.assertIn("Producer attempts: JVM 2; Native 1. Consumer attempt: 2.", text)
 
 
 if __name__ == "__main__":

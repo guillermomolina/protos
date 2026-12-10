@@ -18,6 +18,37 @@ archive's metadata. The build commands below construct development artifacts;
 they do not create Git tags or publish a GitHub Release. A development archive
 remains unpublished until its separately approved release-candidate gates pass.
 
+## Dedicated CI external-library interoperability
+
+The mandatory `interoperability` lane consumes artifacts from the existing
+`protos-foreign` and `native-image` jobs. The JVM producer builds the portable
+layout from the already packaged shaded JAR, runs the complete existing foreign
+provider plan once, and explicitly exports the exact FFM provider compiled and
+tested by that plan. The optional `--export-tested-provider PATH` switch adds
+strict export prerequisites without changing ordinary `UNSUPPORTED` verdicts.
+The Native producer runs the existing `make test-native-ci`, then packages the
+already-tested executable through the existing Native builder in Oracle Linux 10.
+
+Downstream Fedora execution uses the digest-pinned, prebuilt GHCR environment and compiles no product or provider. Preparation verifies
+the exact candidate revision, implementation version, run ID and producing attempt,
+canonical manifests, source/runtime contracts, ZIP structure, modes and complete
+checksums. Downloads select immutable artifact IDs from producer outputs;
+independent manifest hashes prevent stale artifact substitution. Partial reruns
+may reuse earlier producer attempts within the same run and revision.
+
+Ordinary CI retains denial, scripted protocol, publication and Screen coverage.
+The dedicated environment additionally requires the existing actual headless
+Sway Clipboard scenario to pass for both relocated JVM (with the exported
+provider) and Java-free Native installations. Missing tools, unsupported protocol,
+unexpected output, mutation or partial evidence fails the mandatory gate.
+Diagnostic uploads run even on failure. The JVM producer retains failed runner
+files through `--diagnostics-dir target/ci-logs/interop-foreign-provider`, which is
+included in the existing lane upload. Successful evidence is uploaded separately
+only after mandatory runtime observations and independent container image-ID
+verification, and checked again by `protos-pr-exhaustive`.
+
+See [the interoperability interfaces and local commands](../tools/ci_interop/README.md).
+
 ## Linux Native installer commands
 
 Every command except `--list-releases` accepts `--prefix PATH`.

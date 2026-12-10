@@ -23,9 +23,10 @@ import sys
 
 from ci_java_test_shards import check_plan, require, revision, write_json, RESULT_SCHEMA
 import ci_protos_test_shards as protos_shards
+from ci_interop import artifacts as interop
 
 LANES = ("prepare", "compilerability", "java-parallel", "java-serial",
-         "protos-plan", "protos-suite", "protos-foreign", "native-image")
+         "protos-plan", "protos-suite", "protos-foreign", "native-image", "interoperability")
 
 
 def check_dependencies(dependencies):
@@ -35,16 +36,40 @@ def check_dependencies(dependencies):
             "failed, cancelled, skipped or missing dependency result")
 
 
-def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, protos_shard_count):
+def interoperability(dependencies, rev, path, run_id, attempt):
+    expected = {}
+    for profile, lane in interop.PRODUCERS.items():
+        outputs = dependencies[lane].get("outputs")
+        require(isinstance(outputs, dict), "missing interoperability producer outputs")
+        expected[profile] = (interop.identifier(outputs.get("interop_artifact_id")),
+                             interop.hex_value(outputs.get("interop_manifest_sha256"), 64),
+                             interop.identifier(outputs.get("interop_producer_attempt")))
+    outputs = dependencies["interoperability"].get("outputs")
+    require(isinstance(outputs, dict), "missing interoperability outputs")
+    artifact_id = interop.identifier(outputs.get("artifact_id"))
+    consumer_attempt = interop.identifier(outputs.get("consumer_attempt"))
+    document = interop.verify_result_file(Path(path), outputs.get("result_sha256"), revision=rev,
+                                         run_id=run_id, aggregate_attempt=attempt,
+                                         consumer_attempt=consumer_attempt,
+                                         image_id=interop.locked_image()["imageId"], **expected)
+    return dict(environment=document["environment"], profiles=document["results"],
+                producers=document["producers"], consumerAttempt=consumer_attempt,
+                artifactId=artifact_id, resultSha256=outputs["result_sha256"])
+
+
+def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, protos_shard_count,
+              *, interop_result, run_id, attempt):
     """Java and Protos evidence are accepted independently and reported separately."""
     check_dependencies(dependencies)
     java = java_coverage(plan, results, rev)
     protos = protos_shards.check_results(protos_plan, protos_results, rev, protos_shard_count)
-    return dict(java, dependencies={n: dependencies[n]["result"] for n in LANES}, protos=protos)
+    return dict(java, dependencies={n: dependencies[n]["result"] for n in LANES}, protos=protos,
+                interoperability=interoperability(dependencies, rev, interop_result, run_id, attempt))
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
-                     protos_results, configured_counts, require_exhaustive=False):
+                     protos_results, configured_counts, require_exhaustive=False,
+                     *, interop_result, run_id, attempt):
     """Accept exactly the scopes selected for this immutable candidate.
 
     configured_counts is the independently configured (core, libraries,
@@ -92,6 +117,7 @@ def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plan
                   exhaustive=requirements["validation_impact"] == "FULL",
                   unselectedLibraries="NOT SELECTED" if requirements["library_validation"] != "all" else "none",
                   protosScopes=coverage)
+    result["interoperability"] = interoperability(dependencies, rev, interop_result, run_id, attempt)
     return result
 
 
@@ -162,6 +188,11 @@ def summary(result, dependencies):
         lines.append("| %s | %s |" % (name, status))
     lines += ["", "Acceptance: **%s**" % result["status"]]
     if result["status"] == "pass":
+        evidence = result["interoperability"]
+        lines += ["", "Interoperability: JVM PASS; Native PASS (%s)." % evidence["environment"]["id"],
+                  "Producer attempts: JVM %s; Native %s. Consumer attempt: %s." %
+                  (evidence["producers"]["jvm"]["manifest"]["producerAttempt"],
+                   evidence["producers"]["native"]["manifest"]["producerAttempt"], evidence["consumerAttempt"])]
         lines += ["", "Java candidates: %s assigned; %s observed executing; 0 unresolved." %
                   (result["assignedCandidateCount"], result["observedCandidateCount"]),
                   "Java executed invocations: %s; skipped: %s; failures: %s; errors: %s." %
@@ -238,6 +269,9 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--summary", required=True, type=Path)
     parser.add_argument("--event", help="CI triggering event; pull_request requires FULL evidence")
+    parser.add_argument("--interop-result", type=Path, required=True)
+    parser.add_argument("--run-id", type=int)
+    parser.add_argument("--attempt", type=int)
     args = parser.parse_args()
     require_exhaustive = args.event == "pull_request"
     dependencies = {}
@@ -250,6 +284,7 @@ def main():
         files = sorted(args.results.rglob("result.json"))
         results = [read_json(file) for file in files]
         rev = revision(args.revision)
+        run_id, attempt = interop.run_identity(args.run_id, args.attempt)
         configured = (args.protos_core_shard_count, args.protos_libraries_shard_count,
                       args.protos_library_shard_count)
         if args.requirements:
@@ -271,7 +306,8 @@ def main():
                         "unexpected scope artifact")
             result = scoped_aggregate(plan, results, dependencies, rev, requirements,
                                       protos_plans, protos_results, configured,
-                                      require_exhaustive=require_exhaustive)
+                                      require_exhaustive=require_exhaustive,
+                                      interop_result=args.interop_result, run_id=run_id, attempt=attempt)
         else:
             require(all(count is None for count in configured),
                     "unscoped aggregation rejects scope-specific Protos shard counts")
@@ -279,7 +315,8 @@ def main():
                     "unscoped aggregation requires the Protos shard count")
             protos_plan, protos_results = read_protos_evidence(args.protos_plan, args.protos_results, rev)
             result = aggregate(plan, results, dependencies, rev,
-                               protos_plan, protos_results, args.protos_shard_count)
+                               protos_plan, protos_results, args.protos_shard_count,
+                               interop_result=args.interop_result, run_id=run_id, attempt=attempt)
     except (ValueError, TypeError, KeyError, OSError) as error:
         result = dict(schema="protos.ci.validation-result/v1", status="fail", reason=str(error))
     write_json(args.output, result)

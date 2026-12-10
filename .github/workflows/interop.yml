@@ -1,0 +1,168 @@
+# THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+# ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+# DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+# DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+# OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+# THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+# OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+# THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+# FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+# https://github.com/guillermomolina/protos
+#
+# Software distributed under the License is distributed on an "AS IS" basis,
+# WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+# the specific language governing rights and limitations under the License.
+
+name: External-library interoperability
+on:
+  workflow_call:
+    inputs:
+      jvm-artifact-id:
+        required: true
+        type: string
+      jvm-manifest-sha256:
+        required: true
+        type: string
+      jvm-producer-attempt:
+        required: true
+        type: string
+      native-artifact-id:
+        required: true
+        type: string
+      native-manifest-sha256:
+        required: true
+        type: string
+      native-producer-attempt:
+        required: true
+        type: string
+    outputs:
+      artifact_id:
+        value: ${{ jobs.wayland.outputs.artifact_id }}
+      result_sha256:
+        value: ${{ jobs.wayland.outputs.result_sha256 }}
+      consumer_attempt:
+        value: ${{ jobs.wayland.outputs.consumer_attempt }}
+
+permissions:
+  contents: read
+  packages: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  wayland:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact_id: ${{ steps.evidence.outputs.artifact-id }}
+      result_sha256: ${{ steps.verify.outputs.result_sha256 }}
+      consumer_attempt: ${{ steps.verify.outputs.consumer_attempt }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      JVM_ARTIFACT_ID: ${{ inputs.jvm-artifact-id }}
+      JVM_MANIFEST_SHA256: ${{ inputs.jvm-manifest-sha256 }}
+      JVM_PRODUCER_ATTEMPT: ${{ inputs.jvm-producer-attempt }}
+      NATIVE_ARTIFACT_ID: ${{ inputs.native-artifact-id }}
+      NATIVE_MANIFEST_SHA256: ${{ inputs.native-manifest-sha256 }}
+      NATIVE_PRODUCER_ATTEMPT: ${{ inputs.native-producer-attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate selection and allocate private directories
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(id -u)" -ne 0
+          for value in "$JVM_ARTIFACT_ID" "$NATIVE_ARTIFACT_ID" "$JVM_PRODUCER_ATTEMPT" "$NATIVE_PRODUCER_ATTEMPT"; do
+            [[ "$value" =~ ^[1-9][0-9]*$ ]]
+          done
+          for value in "$JVM_MANIFEST_SHA256" "$NATIVE_MANIFEST_SHA256"; do
+            [[ "$value" =~ ^[0-9a-f]{64}$ ]]
+          done
+          base=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXX")
+          mkdir "$base/jvm" "$base/native" "$base/prepared" "$base/results"
+          printf 'JVM_BUNDLE=%s\nNATIVE_BUNDLE=%s\nPREPARED=%s\nRESULTS=%s\n' "$base/jvm" "$base/native" "$base/prepared" "$base/results" >> "$GITHUB_ENV"
+      - name: Download exact JVM producer artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.jvm-artifact-id }}
+          path: ${{ env.JVM_BUNDLE }}
+          merge-multiple: true
+      - name: Download exact Native producer artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.native-artifact-id }}
+          path: ${{ env.NATIVE_BUNDLE }}
+          merge-multiple: true
+      - name: Verify and relocate producer artifacts
+        run: |
+          python3 tools/ci_interop/artifacts.py prepare \
+            --jvm "$JVM_BUNDLE" --native "$NATIVE_BUNDLE" \
+            --jvm-manifest-sha256 "$JVM_MANIFEST_SHA256" \
+            --native-manifest-sha256 "$NATIVE_MANIFEST_SHA256" --output "$PREPARED"
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull locked Fedora interoperability environment
+        run: |
+          IMAGE_REFERENCE=$(python3 tools/ci_interop/artifacts.py image-reference)
+          EXPECTED_ID=$(python3 tools/ci_interop/artifacts.py image-id)
+          docker pull --platform linux/amd64 "$IMAGE_REFERENCE" 2>&1 | tee "$RESULTS/image-pull.log"
+          IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE_REFERENCE")
+          test "$IMAGE_ID" = "$EXPECTED_ID"
+          printf '%s\n' "$IMAGE_ID" > "$RUNNER_TEMP/interop-image-id"
+          printf '%s\n' "$IMAGE_REFERENCE" > "$RESULTS/image-reference.txt"
+          cp "$RUNNER_TEMP/interop-image-id" "$RESULTS/image-id.txt"
+      - name: Run real JVM and Native Clipboard interoperability
+        run: |
+          IMAGE_ID=$(cat "$RUNNER_TEMP/interop-image-id")
+          [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(id -u)" -ne 0
+          docker run --rm \
+            --platform linux/amd64 --network none --cap-drop ALL \
+            --security-opt no-new-privileges:true --read-only \
+            --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/checkout,readonly" \
+            --mount "type=bind,src=$PREPARED,dst=/prepared,readonly" \
+            --mount "type=bind,src=$RESULTS,dst=/results" \
+            --workdir /tmp \
+            --env GITHUB_SHA --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
+            "$IMAGE_ID" python3 /checkout/tools/ci_interop/wayland.py \
+              --prepared /prepared --output /results \
+              --jvm-artifact-id "$JVM_ARTIFACT_ID" --native-artifact-id "$NATIVE_ARTIFACT_ID" \
+              --image-id "$IMAGE_ID" 2>&1 | tee "$RESULTS/container.log"
+      - name: Verify complete mandatory evidence
+        id: verify
+        run: |
+          IMAGE_ID=$(cat "$RUNNER_TEMP/interop-image-id")
+          result_hash=$(sha256sum "$RESULTS/result.json" | cut -d ' ' -f1)
+          python3 tools/ci_interop/artifacts.py verify-results \
+            --result "$RESULTS/result.json" --result-sha256 "$result_hash" \
+            --image-id "$IMAGE_ID" \
+            --revision "$GITHUB_SHA" --consumer-attempt "$GITHUB_RUN_ATTEMPT" \
+            --jvm-artifact-id "$JVM_ARTIFACT_ID" --jvm-manifest-sha256 "$JVM_MANIFEST_SHA256" \
+            --jvm-producer-attempt "$JVM_PRODUCER_ATTEMPT" \
+            --native-artifact-id "$NATIVE_ARTIFACT_ID" --native-manifest-sha256 "$NATIVE_MANIFEST_SHA256" \
+            --native-producer-attempt "$NATIVE_PRODUCER_ATTEMPT"
+          printf 'result_sha256=%s\nconsumer_attempt=%s\n' "$result_hash" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload mandatory successful evidence
+        id: evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-result-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.RESULTS }}/result.json
+          if-no-files-found: error
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.RESULTS }}
+          if-no-files-found: warn

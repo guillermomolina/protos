@@ -239,8 +239,8 @@ def ci_workflow(test_image, test_command, cache_action="actions/cache/save@v6", 
         "java-serial": "make test-java-serial",
         "protos-plan": "make prepare-protos-tests",
         "protos-suite": "make prepare-protos-tests",
-        "protos-foreign": "make prepare-protos-tests\nmake test-protos-foreign",
-        "native-image": "make test-native-ci",
+        "protos-foreign": "make prepare-protos-tests\npython3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm",
+        "native-image": "make test-native-ci\npython3 tools/ci_interop/artifacts.py produce-native --output target/ci-interop/native",
     }
     text = """name: CI
 on:
@@ -261,9 +261,19 @@ jobs:
 """ % (workers, workers)
     text += "".join(ci_job(name, test_image, command, cache_action, workers)
                     for name, command in commands.items())
-    return text + """  aggregate:
+    return text + """  interoperability:
+    needs: [protos-foreign, native-image]
+    uses: ./.github/workflows/interop.yml
+    with:
+      jvm-artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}
+      jvm-manifest-sha256: ${{ needs.protos-foreign.outputs.interop_manifest_sha256 }}
+      jvm-producer-attempt: ${{ needs.protos-foreign.outputs.interop_producer_attempt }}
+      native-artifact-id: ${{ needs.native-image.outputs.interop_artifact_id }}
+      native-manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
+      native-producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
+  aggregate:
     if: always()
-    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image]
+    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, interoperability]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -281,9 +291,16 @@ jobs:
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
+      - name: Download exact interoperability evidence
+        if: always() && needs.interoperability.result == 'success' && needs.interoperability.outputs.artifact_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.interoperability.outputs.artifact_id }}
+          path: target/ci-interop-evidence
+          merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
-        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT"
+        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-result target/ci-interop-evidence/result.json
         env:
           DEPENDENCIES: ${{ toJSON(needs) }}
 """
@@ -911,13 +928,25 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 "legacy unscoped workflow satisfied the scoped worker contract")
         write(workflow, good_ci)
         for lane in ("prepare", "compilerability", "java-parallel", "java-serial",
-                     "protos-plan", "protos-suite", "protos-foreign", "native-image", "aggregate"):
+                     "protos-plan", "protos-suite", "protos-foreign", "native-image", "interoperability", "aggregate"):
             write(workflow, good_ci.replace("  " + lane + ":\n", "  missing-lane:\n", 1))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "missing lane accepted: " + lane)
+        for before, after in (
+                ("jvm-artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}", "jvm-artifact-id: stale"),
+                ("native-manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}", "native-manifest-sha256: stale"),
+                ("uses: ./.github/workflows/interop.yml", "uses: ./.github/workflows/other.yml"),
+                ("--interop-result target/ci-interop-evidence/result.json", ""),
+                ("artifact-ids: ${{ needs.interoperability.outputs.artifact_id }}", "name: latest-interop"),
+                ("produce-jvm --output target/ci-interop/jvm", "produce-native --output target/ci-interop/jvm")):
+            changed = good_ci.replace(before, after, 1)
+            require(changed != good_ci, "interoperability fixture did not apply: " + before)
+            write(workflow, changed)
+            require(workflow_command(workflow, "aggregate") != "distributed validation gates",
+                    "interoperability identity drift accepted: " + before)
         for before, after in (("  push:\n", "  disabled-push:\n"),
                               ("  pull_request:\n", "  disabled-pr:\n"),
-                              ("native-image]", "protos-suite]"),
+                              ("native-image, interoperability]", "protos-suite, interoperability]"),
                               ("protos-plan, protos-suite", "protos-suite"),
                               ("run: make check-static", "continue-on-error: true\n        run: make check-static")):
             write(workflow, good_ci.replace(before, after, 1))
@@ -1066,8 +1095,8 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                              "  protos-foreign:\n", 1)),
             ("foreign missing prepared flags", "protos-foreign",
              good_ci.replace(
-                 PREPARED_ENV + "        run: make test-protos-foreign\n",
-                 "        run: make test-protos-foreign\n", 1)),
+                 PREPARED_ENV + "        run: python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm\n",
+                 "        run: python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm\n", 1)),
             ("blocking save", "prepare",
              good_ci.replace("        continue-on-error: true\n", "", 1)),
             ("missing shared restore", "native-image",
@@ -1163,7 +1192,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("compilerability aggregate dependency",
              good_ci.replace("needs: [prepare, compilerability, ", "needs: [prepare, ", 1)),
             ("native-image aggregate dependency",
-             good_ci.replace(", protos-foreign, native-image]", ", protos-foreign]", 1)),
+             good_ci.replace(", protos-foreign, native-image, interoperability]", ", protos-foreign, interoperability]", 1)),
         )
         for label, text in native_ownership_drift:
             require(text != good_ci, "Native ownership fixture did not apply: " + label)

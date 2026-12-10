@@ -277,6 +277,8 @@ class Runner:
         self.java_home = java_home
         self.results: dict[str, str] = {}
         self.notes: dict[str, list[str]] = {}
+        self.tested_provider: Path | None = None
+        self.tested_provider_digest: str | None = None
 
     def record(self, key: str, status: str, note: str | None = None) -> None:
         # A key checked by several runs keeps its worst outcome.
@@ -694,6 +696,8 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
         provider = build_ffm_provider.build_provider_jar(
             runner.tool("javac"), protos_jar, plugins / "ffm-provider.jar", scratch,
             log=runner.evidence / "i144-compile-ffm.log")
+        runner.tested_provider = provider
+        runner.tested_provider_digest = hashlib.sha256(provider.read_bytes()).hexdigest()
     except build_ffm_provider.BuildError as failure:
         for key in keys:
             runner.record(key, FAIL, f"provider JAR not built: {str(failure).splitlines()[0]}")
@@ -1190,16 +1194,87 @@ def check_failure(
     runner.record(key, FAIL if problems else PASS, f"{label}: {'; '.join(problems)}" if problems else None)
 
 
+EXPORT_REQUIRED = (
+    "PORTABLE_JVM_LAUNCH", "DISTRIBUTION_UNMODIFIED", "I144_FFM_PROVIDER_JAR",
+    "I144_FFM_SQLITE", "I144_FFM_DENIED", "I169_DISTRIBUTION_BASELINE",
+    "I174_FFM_NATIVE_MEMORY", "I205_CLIPBOARD_DENIED", "I205_CLIPBOARD_PROTOCOL",
+    "I205_CLIPBOARD_PUBLISH",
+)
+
+
+def export_tested_provider(runner: Runner, destination: Path) -> None:
+    """Export only the exact provider retained by the successful complete plan."""
+    if any(runner.results.get(key, FAIL) == FAIL for key in RESULT_KEYS):
+        raise ValueError("overall foreign-provider verdict failed")
+    if any(runner.results.get(key) != PASS for key in EXPORT_REQUIRED):
+        raise ValueError("required provider export evidence is not PASS")
+    provider = runner.tested_provider
+    if provider is None or provider.is_symlink() or not provider.is_file():
+        raise ValueError("tested provider is missing or not a regular file")
+    expected = runner.tested_provider_digest
+    if hashlib.sha256(provider.read_bytes()).hexdigest() != expected:
+        raise ValueError("tested provider changed after compilation")
+    if hashlib.sha256(runner.input_archive.read_bytes()).hexdigest() != runner.input_archive_digest:
+        raise ValueError("input archive changed during execution")
+    # Exclusive creation rejects stale files, including dangling symlinks.
+    created = False
+    try:
+        with destination.open("xb") as output:
+            created = True
+            with provider.open("rb") as source:
+                shutil.copyfileobj(source, output)
+        if hashlib.sha256(destination.read_bytes()).hexdigest() != expected:
+            raise ValueError("exported provider checksum mismatch")
+    except BaseException:
+        if created:
+            destination.unlink(missing_ok=True)
+        raise
+
+
+def retain_failure_diagnostics(runner: Runner, destination: Path) -> None:
+    """Copy failed-run evidence without merging it with a previous invocation."""
+    if destination.is_symlink():
+        raise ValueError("diagnostics destination must not be a symlink")
+    destination = destination.resolve()
+    evidence = runner.evidence.resolve()
+    if destination == evidence or destination.is_relative_to(evidence) or evidence.is_relative_to(destination):
+        raise ValueError("diagnostics destination overlaps temporary evidence")
+    if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+        raise ValueError("diagnostics destination is not an empty directory")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(runner.evidence, destination, dirs_exist_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--archive", help="portable ZIP (default: the one matching the packaged project version)")
     parser.add_argument("--keep", action="store_true", help="keep the work directory even on success")
+    parser.add_argument("--export-tested-provider", type=Path)
+    parser.add_argument("--diagnostics-dir", type=Path,
+                        help="retain failed-run evidence in a new or empty directory")
     args = parser.parse_args()
 
     archive = locate_archive(args.archive)
     java_home = Path(os.environ["JAVA_HOME"]) if os.environ.get("JAVA_HOME") else None
     work = Path(tempfile.mkdtemp(prefix="protos-i085b-"))
     runner = Runner(work, java_home)
+    status = 1
+    try:
+        status = run_foreign_plan(args, archive, runner)
+        return status
+    finally:
+        if status != 0 and args.diagnostics_dir is not None:
+            try:
+                retain_failure_diagnostics(runner, args.diagnostics_dir)
+            except (OSError, ValueError) as error:
+                print(f"failed to retain diagnostics: {error}", file=sys.stderr)
+
+
+def run_foreign_plan(args: argparse.Namespace, archive: Path, runner: Runner) -> int:
+    work = runner.work
+    if args.export_tested_provider is not None:
+        runner.input_archive = archive
+        runner.input_archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 
     install = extract(archive, work / "install")
     protos_jar = install / "lib" / "protos.jar"
@@ -1357,6 +1432,13 @@ def main() -> int:
         for note in runner.notes.get(key, []):
             print(f"  {note}")
     failed = any(runner.results.get(key, FAIL) == FAIL for key in RESULT_KEYS)
+    if args.export_tested_provider is not None:
+        try:
+            export_tested_provider(runner, args.export_tested_provider)
+        except (OSError, ValueError) as error:
+            failed = True
+            (runner.evidence / "provider-export-error.txt").write_text(str(error) + "\n", encoding="utf-8")
+            print(f"provider export failed: {error}", file=sys.stderr)
     if failed or args.keep:
         print(f"evidence={runner.evidence}")
     else:
