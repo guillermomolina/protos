@@ -34,6 +34,17 @@ export PROTOS_SELECTED_LIBRARIES := $(value LIBRARIES)
 # Internal release admission may reuse its already identity-verified archive.
 PROTOS_FOREIGN_TEST_ARCHIVE ?=
 override export PROTOS_FOREIGN_TEST_ARCHIVE := $(value PROTOS_FOREIGN_TEST_ARCHIVE)
+# CI consumers select an independently identified producer bundle.
+PROTOS_CI_BUNDLE ?=
+PROTOS_CI_MANIFEST_SHA256 ?=
+PROTOS_CI_PRODUCER_ATTEMPT ?=
+PROTOS_CI_FOREIGN_PARTITION ?=
+PROTOS_CI_FOREIGN_ARTIFACT_ID ?=
+override export PROTOS_CI_BUNDLE := $(value PROTOS_CI_BUNDLE)
+override export PROTOS_CI_MANIFEST_SHA256 := $(value PROTOS_CI_MANIFEST_SHA256)
+override export PROTOS_CI_PRODUCER_ATTEMPT := $(value PROTOS_CI_PRODUCER_ATTEMPT)
+override export PROTOS_CI_FOREIGN_PARTITION := $(value PROTOS_CI_FOREIGN_PARTITION)
+override export PROTOS_CI_FOREIGN_ARTIFACT_ID := $(value PROTOS_CI_FOREIGN_ARTIFACT_ID)
 PROTOS_TEST_SHARD_COUNT ?= 1
 PROTOS_TEST_SHARD_INDEX ?= 1
 # The Test Tool validates every explicit non-default pair, including empty values.
@@ -42,6 +53,23 @@ PROTOS_TEST_SHARD_ARGS :=
 else
 PROTOS_TEST_SHARD_ARGS = --shard-count '$(subst ','"'"',$(PROTOS_TEST_SHARD_COUNT))' --shard-run '$(subst ','"'"',$(PROTOS_TEST_SHARD_INDEX))'
 endif
+# The principal CI selects an independently verified compiled JVM build.
+PROTOS_CI_JAVA_BUILD ?= 0
+PROTOS_CI_JAVA_BUILD_BUNDLE ?=
+PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256 ?=
+PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT ?=
+override export PROTOS_CI_JAVA_BUILD_BUNDLE := $(value PROTOS_CI_JAVA_BUILD_BUNDLE)
+override export PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256 := $(value PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256)
+override export PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT := $(value PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT)
+
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+JAVA_SHARD_TEST_GOAL := surefire:test@default-test
+else ifeq ($(PROTOS_CI_JAVA_BUILD),0)
+JAVA_SHARD_TEST_GOAL := test
+else
+$(error Invalid PROTOS_CI_JAVA_BUILD value)
+endif
+
 JAVA_TEST_SHARD_COUNT ?= 1
 JAVA_TEST_SHARD_INDEX ?= 1
 JAVA_TEST_SHARD_DIR ?= target/java-test-shards
@@ -49,7 +77,11 @@ JAVA_TEST_SHARD_TOOL := $(PYTHON) tools/ci_java_test_shards.py
 JAVA_TEST_SHARD_PLAN := $(JAVA_TEST_SHARD_DIR)/plan.json
 JAVA_TEST_SHARD_INCLUDES := $(JAVA_TEST_SHARD_DIR)/shard-$(JAVA_TEST_SHARD_INDEX).includes
 JAVA_TEST_SHARD_REPORTS := target/java-test-reports/parallel-$(JAVA_TEST_SHARD_INDEX)
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+JAVA_SERIAL_REPORTS ?= target/java-test-reports/serial
+else
 JAVA_SERIAL_REPORTS ?= $(if $(filter 1,$(JAVA_TEST_SHARD_COUNT)),,target/java-test-reports/serial)
+endif
 JAVA_TEST_SHARD_ARGS = --directory $(JAVA_TEST_SHARD_DIR) --count $(JAVA_TEST_SHARD_COUNT) --index $(JAVA_TEST_SHARD_INDEX) --serial "$(JAVA_SERIAL_TESTS)" --excludes "$(JAVA_PARALLEL_EXCLUDES)"
 
 # Explicit Native Image build, tests and clean; separate from regular make test.
@@ -224,6 +256,13 @@ NATIVE_RUNTIME_COMPILATION_LOG := target/native-analysis/analysis.log
 NATIVE_RUNTIME_COMPILATION_REPORT := target/native-analysis/report.json
 # Applies to each analysis phase.
 NATIVE_RUNTIME_COMPILATION_TIMEOUT ?= 1800
+
+# Native CI consumes the previously compiled JVM application classes.
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+NATIVE_CI_BUILD_GOALS := antrun:run@stage-native-image-classes antrun:run@prepare-native-image-init-args native:compile-no-fork@build-stage1-native
+else
+NATIVE_CI_BUILD_GOALS := package
+endif
 # TEST009-F: strict Truffle compilation gate over the real Test Tool corpus
 # (SYNC and BACKGROUND modes) and its manual textual diagnostic surface.
 TRUFFLE_COMPILATION_DIR := target/truffle-compilation
@@ -364,16 +403,26 @@ test-native: build-native
 	$(BASH) $(NATIVE_TEST)
 	$(MAKE) test-native-tls
 
+# The restored test classes retain the existing Native JUnit selection.
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+NATIVE_TLS_TEST_GOALS := antrun:run@prepare-native-tls-tests-init-args surefire:test@default-test native:test@native-tls-tests
+else
+NATIVE_TLS_TEST_GOALS := test
+endif
+
 # Native TLS JUnit test-only image (never target/native/protos). One shared
 # recipe; only the test image optimization level differs: O2 for
 # test-native-tls, quick-build -Ob for test-native-tls-quick (CI).
 test-native-tls: NATIVE_TLS_OPTIMIZATION := -O2
 test-native-tls-quick: NATIVE_TLS_OPTIMIZATION := -Ob
 test-native-tls test-native-tls-quick:
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 	rm -rf $(NATIVE_TLS_TESTS_BIN) $(NATIVE_TLS_TEST_REPORTS) $(NATIVE_TLS_TEST_IDS)
 	$(MVN) $(MVN_FLAGS) -Pnative-tls-tests \
 		-Dprotos.native.tls.optimization=$(NATIVE_TLS_OPTIMIZATION) \
-		-Dtest=ProtosTlsClientIntegrationTest,ProtosTlsTrustTest test
+		-Dtest=ProtosTlsClientIntegrationTest,ProtosTlsTrustTest $(NATIVE_TLS_TEST_GOALS)
 	@test -x $(NATIVE_TLS_TESTS_BIN) || \
 		{ echo 'NATIVE_TLS_JUNIT_EXECUTABLE=MISSING' >&2; exit 1; }
 	@for class in $(NATIVE_TLS_TEST_CLASSES); do \
@@ -386,6 +435,9 @@ test-native-tls test-native-tls-quick:
 	fi
 	@echo 'NATIVE_TLS_PEER_INTEGRATION=PASS'
 	@echo 'NATIVE_TLS_TRUST_PROVENANCE=PASS'
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 
 # TOOL017 installed-toolchain acceptance of external project testing. Pass the
 # portable JVM or the Native distribution archive explicitly, for example
@@ -402,17 +454,45 @@ smoke-project-test-tool:
 # violations and a freshly generated executable), then the native executable
 # regressions. The standalone analysis and graph commands run only to collect
 # failure diagnostics. Builds the executable itself: no build-native prerequisite.
-test-native-ci:
+.PHONY: build-native-ci test-native-regressions
+
+build-native-ci:
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 	$(PYTHON) tools/tests/test_native_runtime_compilation_gate.py
 	$(PYTHON) tools/native_runtime_compilation_gate.py check \
 		--timeout $(NATIVE_RUNTIME_COMPILATION_TIMEOUT) \
 		--log $(NATIVE_RUNTIME_COMPILATION_LOG) \
 		--report $(NATIVE_RUNTIME_COMPILATION_REPORT) \
 		--full-image $(NATIVE_BIN) \
-		--strict-command '$(MVN) $(MVN_FLAGS) -Pnative,native-ci-inventory -DskipTests package' \
-		--collection-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis -DskipTests package' \
-		--graph-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis,native-analysis-graph -DskipTests package'
+		--strict-command '$(MVN) $(MVN_FLAGS) -Pnative,native-ci-inventory -DskipTests $(NATIVE_CI_BUILD_GOALS)' \
+		--collection-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis -DskipTests $(NATIVE_CI_BUILD_GOALS)' \
+		--graph-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis,native-analysis-graph -DskipTests $(NATIVE_CI_BUILD_GOALS)'
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
+
+
+# Integrated local validation keeps the original build/test ordering.
+test-native-ci: build-native-ci
 	$(BASH) $(NATIVE_TEST)
+
+# CI regressions consume the production executable without rebuilding it.
+test-native-regressions:
+	@test -n "$$PROTOS_CI_BUNDLE" && \
+	  test -n "$$PROTOS_CI_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_PRODUCER_ATTEMPT" && \
+	  test -n "$$PROTOS_CI_JVM_BUNDLE" && \
+	  test -n "$$PROTOS_CI_JVM_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_JVM_PRODUCER_ATTEMPT" && \
+	  $(PYTHON) tools/ci_interop/artifacts.py test-native \
+	    --bundle "$$PROTOS_CI_BUNDLE" \
+	    --manifest-sha256 "$$PROTOS_CI_MANIFEST_SHA256" \
+	    --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT" \
+	    --jvm-bundle "$$PROTOS_CI_JVM_BUNDLE" \
+	    --jvm-manifest-sha256 "$$PROTOS_CI_JVM_MANIFEST_SHA256" \
+	    --jvm-producer-attempt "$$PROTOS_CI_JVM_PRODUCER_ATTEMPT"
 
 clean-native:
 	rm -rf target/native
@@ -514,6 +594,25 @@ prepare-java-test-shards:
 	$(MVN) $(MVN_FLAGS) test-compile
 	$(JAVA_TEST_SHARD_TOOL) prepare $(JAVA_TEST_SHARD_ARGS)
 
+.PHONY: prepare-java-ci
+
+# Produce the packaged JVM build and its compiled test inventory once.
+prepare-java-ci:
+	$(MVN) $(MVN_FLAGS) package -DskipTests
+	$(JAVA_TEST_SHARD_TOOL) prepare $(JAVA_TEST_SHARD_ARGS)
+
+.PHONY: restore-java-ci verify-java-ci
+
+# Restore and verify use the same explicit producer identity.
+restore-java-ci verify-java-ci:
+	@test -n "$$PROTOS_CI_JAVA_BUILD_BUNDLE" && \
+	  test -n "$$PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT" && \
+	  $(PYTHON) tools/ci_interop/java_build.py $(patsubst %-java-ci,%,$@) \
+	    --bundle "$$PROTOS_CI_JAVA_BUILD_BUNDLE" \
+	    --manifest-sha256 "$$PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256" \
+	    --producer-attempt "$$PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT"
+
 # Exercise dynamic Surefire provider resolution using an existing fast test.
 # The caller must have compiled the tests; keep probe reports separate from
 # the authoritative Java partition reports.
@@ -540,7 +639,7 @@ prepare-native-maven-dependencies:
 	$(MVN) $(MVN_FLAGS) dependency:get \
 		-Dartifact=org.junit.platform:junit-platform-reporting:1.10.2
 
-ifeq ($(JAVA_TEST_SHARD_COUNT):$(JAVA_TEST_SHARD_INDEX),1:1)
+ifeq ($(JAVA_TEST_SHARD_COUNT):$(JAVA_TEST_SHARD_INDEX):$(PROTOS_CI_JAVA_BUILD),1:1:0)
 test-java-parallel:
 	$(MVN) $(MVN_FLAGS) \
 		-Djunit.jupiter.execution.parallel.enabled=true \
@@ -553,11 +652,16 @@ test-java-parallel:
 else
 test-java-parallel:
 	@$(PYTHON) -c 'import sys; c=int(sys.argv[1]); i=int(sys.argv[2]); sys.exit(0 if c>0 and 1<=i<=c else 1)' "$(JAVA_TEST_SHARD_COUNT)" "$(JAVA_TEST_SHARD_INDEX)"
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+	@test -f $(JAVA_TEST_SHARD_PLAN)
+else
 	@if [ ! -f $(JAVA_TEST_SHARD_PLAN) ]; then \
 		$(MAKE) --no-print-directory prepare-java-test-shards; \
 	else \
 		$(MVN) $(MVN_FLAGS) test-compile; \
 	fi
+endif
 	$(JAVA_TEST_SHARD_TOOL) validate $(JAVA_TEST_SHARD_ARGS)
 	$(JAVA_TEST_SHARD_TOOL) begin $(JAVA_TEST_SHARD_ARGS) --reports $(JAVA_TEST_SHARD_REPORTS)
 	@status=0; \
@@ -570,33 +674,44 @@ test-java-parallel:
 		"-Dsurefire.excludes=$(JAVA_PARALLEL_EXCLUDES)" \
 		-Dsurefire.includesFile=$(abspath $(JAVA_TEST_SHARD_INCLUDES)) \
 		-Dprotos.surefire.reports=$(abspath $(JAVA_TEST_SHARD_REPORTS)) \
-		-DfailIfNoTests=true test || status=$$?; \
+		-DfailIfNoTests=true $(JAVA_SHARD_TEST_GOAL) || status=$$?; \
 	validation=0; $(JAVA_TEST_SHARD_TOOL) report $(JAVA_TEST_SHARD_ARGS) \
 		--reports $(JAVA_TEST_SHARD_REPORTS) --maven-status $$status || validation=$$?; \
 	[ $$status -eq 0 ] || exit $$status; exit $$validation
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 endif
 
-ifeq ($(strip $(JAVA_SERIAL_REPORTS)),)
+ifeq ($(strip $(JAVA_SERIAL_REPORTS)):$(PROTOS_CI_JAVA_BUILD),:0)
 test-java-serial:
 	$(MVN) $(MVN_FLAGS) -Dtest=$(JAVA_SERIAL_TESTS) test
 else
 # CI serial evidence uses the same revision-bound plan, without shard includes.
 test-java-serial:
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+	@test -f $(JAVA_TEST_SHARD_PLAN)
+else
 	@if [ ! -f $(JAVA_TEST_SHARD_PLAN) ]; then \
 		$(MAKE) --no-print-directory prepare-java-test-shards; \
 	else \
 		$(MVN) $(MVN_FLAGS) test-compile; \
 	fi
+endif
 	$(JAVA_TEST_SHARD_TOOL) validate $(JAVA_TEST_SHARD_ARGS)
 	$(JAVA_TEST_SHARD_TOOL) begin $(JAVA_TEST_SHARD_ARGS) --lane serial --reports $(JAVA_SERIAL_REPORTS)
 	@status=0; \
 	$(MVN) $(MVN_FLAGS) -Dtest=$(JAVA_SERIAL_TESTS) \
 		-Djunit.jupiter.execution.parallel.enabled=false \
 		-Dprotos.surefire.reports=$(abspath $(JAVA_SERIAL_REPORTS)) \
-		-DfailIfNoTests=true test || status=$$?; \
+		-DfailIfNoTests=true $(JAVA_SHARD_TEST_GOAL) || status=$$?; \
 	validation=0; $(JAVA_TEST_SHARD_TOOL) report $(JAVA_TEST_SHARD_ARGS) --lane serial \
 		--reports $(JAVA_SERIAL_REPORTS) --maven-status $$status || validation=$$?; \
 	[ $$status -eq 0 ] || exit $$status; exit $$validation
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 endif
 
 # The single reduced-contention confirmation run for slow-test suspects.
@@ -645,7 +760,11 @@ check-bytecode-api-pe:
 # Packages first: the static guard reads the generated sources and the dynamic
 # check runs the packaged CLI with real synchronous Truffle compilation.
 check-generated-bytecode-bci-pe:
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+else
 	$(MVN) $(MVN_FLAGS) package -DskipTests
+endif
 	$(PYTHON) tools/tests/test_truffle_jvm_launch.py
 	$(PYTHON) tools/tests/test_java_generated_bytecode_bci_pe_guard.py
 	$(PYTHON) tools/tests/test_java_generated_bytecode_bci_compilation_check.py
@@ -656,6 +775,9 @@ check-generated-bytecode-bci-pe:
 		--candidate $(GENERATED_BYTECODE_BCI_PE_CANDIDATE)
 	$(PYTHON) tools/java_generated_bytecode_bci_compilation_check.py \
 		--report $(GENERATED_BYTECODE_BCI_COMPILATION_REPORT)
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 
 # Strict Native Image analysis inventory of the native profile (stops after
 # reachability; no executable); when neverPartOfCompilation violations stop it
@@ -740,22 +862,50 @@ test-protos-integrated:
 	[ $$foreign -eq 0 ] && [ $$suite -eq 0 ]
 
 test-protos-suite:
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
 	@start=$$(date +%s); \
 	PROTOS_REPOSITORY_TEST_SCOPE="$$PROTOS_REPOSITORY_TEST_SCOPE" bin/protos test --jobs $(PROTOS_TEST_JOBS) $(PROTOS_TEST_SHARD_ARGS); \
 	status=$$?; \
 	end=$$(date +%s); \
 	printf 'Protos tests total time: %s s\n' "$$((end - start))"; \
 	exit $$status
+ifeq ($(PROTOS_CI_JAVA_BUILD),1)
+	$(MAKE) --no-print-directory verify-java-ci
+endif
+
 
 # I085-B: external foreign providers exercised from Protos programs on a
 # development portable distribution built from the already-packaged jar.
 test-protos-foreign:
-	@if [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
+	@if [ -n "$$PROTOS_CI_BUNDLE$$PROTOS_CI_MANIFEST_SHA256$$PROTOS_CI_PRODUCER_ATTEMPT$$PROTOS_CI_FOREIGN_PARTITION$$PROTOS_CI_FOREIGN_ARTIFACT_ID" ]; then \
+	  printf '%s\n' 'CI foreign validation requires test-protos-foreign-ci' >&2; \
+	  false; \
+	elif [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
 	  $(PYTHON) dist/test_external_foreign_providers.py --archive "$$PROTOS_FOREIGN_TEST_ARCHIVE"; \
 	else \
 	  $(PYTHON) dist/build_portable.py --skip-project-build --allow-dirty && \
 	  $(PYTHON) dist/test_external_foreign_providers.py; \
 	fi
+
+.PHONY: test-protos-foreign-ci
+
+# Each CI partition consumes the same verified producer bundle.
+test-protos-foreign-ci:
+	@test -z "$$PROTOS_FOREIGN_TEST_ARCHIVE" && \
+	  test -n "$$PROTOS_CI_BUNDLE" && \
+	  test -n "$$PROTOS_CI_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_PRODUCER_ATTEMPT" && \
+	  test -n "$$PROTOS_CI_FOREIGN_PARTITION" && \
+	  test -n "$$PROTOS_CI_FOREIGN_ARTIFACT_ID" && \
+	  $(PYTHON) tools/ci_interop/artifacts.py test-foreign \
+	    --bundle "$$PROTOS_CI_BUNDLE" \
+	    --manifest-sha256 "$$PROTOS_CI_MANIFEST_SHA256" \
+	    --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT" \
+	    --partition "$$PROTOS_CI_FOREIGN_PARTITION" \
+	    --artifact-id "$$PROTOS_CI_FOREIGN_ARTIFACT_ID" \
+	    --output target/ci-foreign-evidence
 
 # TEST009: compilerability validation is independent from functional tests.
 # `make check` aggregates the static PE guards, the generated-dispatch BCI guard

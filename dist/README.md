@@ -18,6 +18,48 @@ archive's metadata. The build commands below construct development artifacts;
 they do not create Git tags or publish a GitHub Release. A development archive
 remains unpublished until its separately approved release-candidate gates pass.
 
+## Dedicated CI external-library interoperability
+
+The `prepare` job compiles and packages the JVM product and Java tests once
+with `make prepare-java-ci`. It publishes the verified compiled build and a
+portable JVM distribution with one separately compiled external FFM provider.
+Java, Protos and Native Image build consumers restore the selected compiled JVM
+build instead of repeating the ordinary Maven compilation lifecycle.
+
+The `protos-foreign` matrix runs nine independent partitions of the existing
+foreign-provider plan against the same portable JVM distribution and provider.
+The ordinary local `make test-protos-foreign` still executes the complete plan.
+Only the existing optional real-compositor case may be unexecuted in the
+ordinary CI matrix; the dedicated Fedora interoperability jobs must pass it.
+Small external test fixtures may be compiled in partition-local workspaces;
+no partition recompiles the product or the distributable FFM provider.
+
+`native-image` builds the production Native Image and its compilation inventory
+from the restored JVM build, then packages the exact executable through the
+existing Native builder in Oracle Linux 10. `native-regressions` runs the existing
+Native regression script against that re-located executable and uses the exact
+portable JVM bundle from `prepare` for LSP parity, without rebuilding either
+product. The separate quick-build TLS test image remains owned by `compilerability`.
+
+The mandatory `interoperability-jvm` and `interoperability-native` jobs consume
+the bundles from `prepare` and `native-image`, respectively. Each starts when
+its own producer succeeds, independently of unrelated consumers. The
+prebuilt digest-pinned Fedora environment compiles neither product nor provider.
+
+Preparation verifies the candidate revision, implementation version, run ID and
+producer attempt, canonical manifests, source/runtime contracts, ZIP structure,
+modes and complete checksums. Downloads select immutable producer artifact IDs
+and independently supplied manifest hashes. Foreign partition evidence binds
+case identity and producer identity; the aggregate requires every partition,
+the separate Native regressions and both real Fedora results.
+
+Failed foreign partition diagnostics are retained in
+`target/ci-logs/interop-foreign-provider`; result evidence is written to
+`target/ci-foreign-evidence/result.json` only after a successful validated run.
+The required PR check remains `protos-pr-exhaustive`.
+
+See [the interoperability interfaces and local commands](../tools/ci_interop/README.md).
+
 ## Linux Native installer commands
 
 Every command except `--list-releases` accepts `--prefix PATH`.

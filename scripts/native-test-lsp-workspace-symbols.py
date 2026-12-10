@@ -321,14 +321,23 @@ def assert_names(results, query, expected):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise ValueError("Usage: native-test-lsp-workspace-symbols.py NATIVE_BINARY")
+    if len(sys.argv) not in (2, 3):
+        raise ValueError(
+            "Usage: native-test-lsp-workspace-symbols.py "
+            "NATIVE_BINARY [JVM_LAUNCHER]"
+        )
 
     native = Path(sys.argv[1]).resolve()
     if not native.is_file():
         raise FileNotFoundError(native)
 
-    jvm_command = [str(ROOT / "bin/protos"), "language-server"]
+    jvm = Path(
+        sys.argv[2] if len(sys.argv) == 3 else ROOT / "bin/protos"
+    ).resolve()
+    if not jvm.is_file() or not os.access(jvm, os.X_OK):
+        raise ValueError(f"JVM reference launcher is not executable: {jvm}")
+
+    jvm_command = [str(jvm), "language-server"]
     native_command = [str(native), "language-server"]
 
     with tempfile.TemporaryDirectory(prefix="protos-bug023-") as temporary:

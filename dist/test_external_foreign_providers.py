@@ -77,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -242,6 +243,8 @@ RESULT_KEYS = (
     "I174_FFM_NATIVE_MEMORY_NO_LIBRARY",
     "I174_FFM_GROUPS",
     "I174_FFM_GROUPS_UNREGISTERED_JVM",
+    "I195_FFM_VARIADIC",
+    "I195_FFM_VARIADIC_UNREGISTERED_JVM",
     "LIB032_SCREEN_DENIED",
     "LIB032_SCREEN_NO_TTY",
     "LIB032_SCREEN_PTY",
@@ -276,13 +279,21 @@ class Runner:
         self.evidence.mkdir()
         self.java_home = java_home
         self.results: dict[str, str] = {}
+        self.case_results: dict[str, str] | None = None
         self.notes: dict[str, list[str]] = {}
+        self.tested_provider: Path | None = None
+        self.tested_provider_digest: str | None = None
+        self.prebuilt_provider: Path | None = None
+        self.prebuilt_provider_digest: str | None = None
 
     def record(self, key: str, status: str, note: str | None = None) -> None:
         # A key checked by several runs keeps its worst outcome.
-        previous = self.results.get(key)
-        if previous != FAIL and not (previous == UNSUPPORTED and status == PASS):
-            self.results[key] = status
+        for results in (self.results, self.case_results):
+            if results is None:
+                continue
+            previous = results.get(key)
+            if previous != FAIL and not (previous == UNSUPPORTED and status == PASS):
+                results[key] = status
         if note:
             self.notes.setdefault(key, []).append(note)
 
@@ -641,7 +652,7 @@ I169_PARSE_KEYS = ("I169_DISTRIBUTION_BASELINE", "I169_CLI_INVALID_OPTIONS", "I1
 def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
-            if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
+            if (key.startswith(("I144_", "I169_", "I174_", "I195_", "DOC024_", "LIB030_", "LIB031_",
                                 "LIB032_", "LIB034_", "I201_", "I202_", "I205_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
@@ -688,15 +699,24 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
         for key in keys:
             runner.record(key, UNSUPPORTED, native_reason)
         return
-    scratch = runner.work / "i144-build"
-    scratch.mkdir()
     try:
-        provider = build_ffm_provider.build_provider_jar(
-            runner.tool("javac"), protos_jar, plugins / "ffm-provider.jar", scratch,
-            log=runner.evidence / "i144-compile-ffm.log")
-    except build_ffm_provider.BuildError as failure:
+        if runner.prebuilt_provider is not None:
+            provider = runner.prebuilt_provider
+            require_artifact_digest(
+                provider, runner.prebuilt_provider_digest, "FFM provider")
+            digest = runner.prebuilt_provider_digest
+        else:
+            scratch = runner.work / "i144-build"
+            scratch.mkdir()
+            provider = build_ffm_provider.build_provider_jar(
+                runner.tool("javac"), protos_jar, plugins / "ffm-provider.jar", scratch,
+                log=runner.evidence / "i144-compile-ffm.log")
+            digest = hashlib.sha256(provider.read_bytes()).hexdigest()
+        runner.tested_provider = provider
+        runner.tested_provider_digest = digest
+    except (build_ffm_provider.BuildError, OSError, ValueError) as failure:
         for key in keys:
-            runner.record(key, FAIL, f"provider JAR not built: {str(failure).splitlines()[0]}")
+            runner.record(key, FAIL, f"provider JAR unavailable: {str(failure).splitlines()[0]}")
         return
     runner.record("I144_FFM_PROVIDER_JAR", PASS)
 
@@ -709,45 +729,45 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
                     *(key for key, _ in DOC024_LEARNING)):
             runner.record(key, UNSUPPORTED, f"no shared libsqlite3.so.0 in {SQLITE_CANDIDATES}")
     else:
-        plan.append(lambda: check_ffm_program(runner, "I144_FFM_SQLITE", install, "ffm-sqlite.protos",
-                      provider, "I144-FFM-SQLITE-PASS", SQLITE_GRANT))
-        plan.append(lambda: check_ffm_program(runner, "I144_FFM_DENIED", install, "ffm-denied.protos",
-                      provider, "I144-FFM-DENIED-PASS", SQLITE_GRANT))
+        plan.append(("I144_FFM_SQLITE", lambda: check_ffm_program(runner, "I144_FFM_SQLITE", install, "ffm-sqlite.protos",
+                      provider, "I144-FFM-SQLITE-PASS", SQLITE_GRANT)))
+        plan.append(("I144_FFM_DENIED", lambda: check_ffm_program(runner, "I144_FFM_DENIED", install, "ffm-denied.protos",
+                      provider, "I144-FFM-DENIED-PASS", SQLITE_GRANT)))
         for key, source in I144_LEARNING:
-            plan.append(lambda key=key, source=source: check_ffm_silent(
-                runner, key, install, source, provider, SQLITE_GRANT))
+            plan.append((key, lambda key=key, source=source: check_ffm_silent(
+                runner, key, install, source, provider, SQLITE_GRANT)))
 
         for key, program, marker in LIB029_CASES:
-            plan.append(lambda key=key, program=program, marker=marker: check_ffm_program(
-                runner, key, install, program, provider, marker, SQLITE_GRANT))
+            plan.append((key, lambda key=key, program=program, marker=marker: check_ffm_program(
+                runner, key, install, program, provider, marker, SQLITE_GRANT)))
         for key, program, marker in LIB030_CASES:
-            plan.append(lambda key=key, program=program, marker=marker: check_ffm_program(
-                runner, key, install, program, provider, marker, SQLITE_GRANT))
+            plan.append((key, lambda key=key, program=program, marker=marker: check_ffm_program(
+                runner, key, install, program, provider, marker, SQLITE_GRANT)))
         for key, scenario in LIB031_CASES:
-            plan.append(lambda key=key, scenario=scenario: check_lib031(
-                runner, key, scenario, install, provider))
+            plan.append((key, lambda key=key, scenario=scenario: check_lib031(
+                runner, key, scenario, install, provider)))
         for key, source in LIB029_LEARNING:
-            plan.append(lambda key=key, source=source: check_ffm_silent(
-                runner, key, install, source, provider, SQLITE_GRANT))
+            plan.append((key, lambda key=key, source=source: check_ffm_silent(
+                runner, key, install, source, provider, SQLITE_GRANT)))
         for key, source in DOC024_LEARNING:
-            plan.append(lambda key=key, source=source: check_ffm_silent(
-                runner, key, install, source, provider, SQLITE_GRANT))
+            plan.append((key, lambda key=key, source=source: check_ffm_silent(
+                runner, key, install, source, provider, SQLITE_GRANT)))
 
     # The distributable provider never registers the ffi-test scheme: the fixture
     # program must fail without any native access.
-    plan.append(lambda: check_failure(runner, "I144_ARBITRARY_ALIAS_DENIED", install,
+    plan.append(("I144_ARBITRARY_ALIAS_DENIED", lambda: check_failure(runner, "I144_ARBITRARY_ALIAS_DENIED", install,
                   ["--foreign-provider-path", str(provider), str(CASES / "ffm-abi.protos")],
-                  "i144-alias-denied", "I144-FFM-ABI-PASS", []))
+                  "i144-alias-denied", "I144-FFM-ABI-PASS", [])))
     # Configured but never imported: the program runs and nothing else happens.
-    plan.append(lambda: check_program(runner, "I144_UNUSED_NO_SESSION", install, "providers/unused-provider.protos",
-                  [provider], "I085-B-UNUSED-PASS", []))
+    plan.append(("I144_UNUSED_NO_SESSION", lambda: check_program(runner, "I144_UNUSED_NO_SESSION", install, "providers/unused-provider.protos",
+                  [provider], "I085-B-UNUSED-PASS", [])))
     # Presence on CLASSPATH or in the working directory authorizes nothing, not even
     # together with a library grant: the provider itself was never loaded.
     shutil.copy2(provider, runner.work / provider.name)
     exposed = runner.environment({"CLASSPATH": str(provider)})
-    plan.append(lambda: check_failure(runner, "I144_NO_IMPLICIT_AUTHORIZATION", install,
+    plan.append(("I144_NO_IMPLICIT_AUTHORIZATION", lambda: check_failure(runner, "I144_NO_IMPLICIT_AUTHORIZATION", install,
                   [*library_options(SQLITE_GRANT), str(CASES / "ffm-denied.protos")],
-                  "i144-zero-discovery", "I144-FFM-DENIED-PASS", [], exposed))
+                  "i144-zero-discovery", "I144-FFM-DENIED-PASS", [], exposed)))
 
     plan_i169(runner, install, provider, plan)
     plan_lib032(runner, install, provider, plan)
@@ -761,8 +781,8 @@ def plan_i205(runner: Runner, install: Path, provider: Path, plan: list) -> None
     against the scripted compositor; interoperability needs sway, wl-copy and
     wl-paste, and is UNSUPPORTED (never PASS) without them.
     """
-    plan.append(lambda: check_ffm_program(runner, "I205_CLIPBOARD_DENIED", install,
-                  "clipboard/clipboard-denied.protos", provider, "CLIPBOARD-DENIED-PASS"))
+    plan.append(("I205_CLIPBOARD_DENIED", lambda: check_ffm_program(runner, "I205_CLIPBOARD_DENIED", install,
+                  "clipboard/clipboard-denied.protos", provider, "CLIPBOARD-DENIED-PASS")))
     launcher = [str(install / "bin" / "protos"), "--foreign-provider-path", str(provider)]
 
     def clipboard_case(key: str, run) -> None:
@@ -782,26 +802,26 @@ def plan_i205(runner: Runner, install: Path, provider: Path, plan: list) -> None
              clipboard_wayland.PROTOCOL_STAGES),
             ("I205_CLIPBOARD_PUBLISH", "clipboard-publish.protos", "CLIPBOARD-PUBLISH-PASS",
              clipboard_wayland.PUBLISH_STAGES)):
-        plan.append(lambda key=key, program=program, marker=marker, stages=stages: clipboard_case(
+        plan.append((key, lambda key=key, program=program, marker=marker, stages=stages: clipboard_case(
             key, lambda: clipboard_wayland.run_protocol(
                 launcher, CASES / "clipboard" / program, marker, stages, runner.work,
-                runner.environment())))
+                runner.environment()))))
     if terminal_screen_pty.system_ncursesw() is None:
         runner.record("I205_CLIPBOARD_SCREEN", UNSUPPORTED, "no system libncursesw.so.6")
     else:
-        plan.append(lambda: clipboard_case("I205_CLIPBOARD_SCREEN",
+        plan.append(("I205_CLIPBOARD_SCREEN", lambda: clipboard_case("I205_CLIPBOARD_SCREEN",
                     lambda: clipboard_wayland.run_protocol(
                         launcher, CASES / "clipboard/clipboard-screen.protos",
                         "CLIPBOARD-SCREEN-PASS", clipboard_wayland.COMPOSITION_STAGES,
-                        runner.work, runner.environment(), with_screen=True)))
+                        runner.work, runner.environment(), with_screen=True))))
     missing = clipboard_wayland.compositor_tools()
     if missing:
         runner.record("I205_CLIPBOARD_COMPOSITOR", UNSUPPORTED, f"missing external test tools {missing}")
         return
-    plan.append(lambda: clipboard_case("I205_CLIPBOARD_COMPOSITOR",
+    plan.append(("I205_CLIPBOARD_COMPOSITOR", lambda: clipboard_case("I205_CLIPBOARD_COMPOSITOR",
                   lambda: clipboard_wayland.run_compositor(
                       launcher, CASES / "clipboard/clipboard-wayland.protos", "CLIPBOARD-WAYLAND-PASS",
-                      runner.work, runner.environment())))
+                      runner.work, runner.environment()))))
 
 
 def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> None:
@@ -811,8 +831,8 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
     including the std:ui/terminal acceptance scenario, need the system
     libncursesw.so.6; without it they are UNSUPPORTED, never PASS.
     """
-    plan.append(lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
-                  "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS"))
+    plan.append(("LIB032_SCREEN_DENIED", lambda: check_ffm_program(runner, "LIB032_SCREEN_DENIED", install,
+                  "terminal/terminal-screen-denied.protos", provider, "TERMINAL-SCREEN-DENIED-PASS")))
     if terminal_screen_pty.system_ncursesw() is None:
         for key in ("LIB032_SCREEN_NO_TTY", "LIB032_SCREEN_PTY", "LIB032_SCREEN_MOUSE_UNSUPPORTED",
                     "LIB034_SCREEN_IGNORED_WINCH", "LIB034_SCREEN_HOST_HANDLER",
@@ -833,26 +853,26 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
         runner.record(key, PASS if result.ok else FAIL,
                       "; ".join(result.problems) if result.problems else None)
 
-    plan.append(lambda: screen_case("LIB032_SCREEN_NO_TTY",
+    plan.append(("LIB032_SCREEN_NO_TTY", lambda: screen_case("LIB032_SCREEN_NO_TTY",
                   lambda: terminal_screen_pty.run_without_terminal(
                       launcher, CASES / "terminal/terminal-screen-no-tty.protos",
-                      "TERMINAL-SCREEN-NO-TTY-PASS", runner.work, runner.environment())))
-    plan.append(lambda: screen_case("LIB032_SCREEN_PTY",
+                      "TERMINAL-SCREEN-NO-TTY-PASS", runner.work, runner.environment()))))
+    plan.append(("LIB032_SCREEN_PTY", lambda: screen_case("LIB032_SCREEN_PTY",
                   lambda: terminal_screen_pty.run_screen(
-                      launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment())))
-    plan.append(lambda: screen_case("LIB032_SCREEN_MOUSE_UNSUPPORTED",
+                      launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal", runner.environment()))))
+    plan.append(("LIB032_SCREEN_MOUSE_UNSUPPORTED", lambda: screen_case("LIB032_SCREEN_MOUSE_UNSUPPORTED",
                   lambda: terminal_screen_pty.run_unsupported(
                       launcher, CASES / "terminal/terminal-screen-unsupported.protos",
-                      CASES / "terminal", runner.environment())))
-    plan.append(lambda: screen_case("I201_UI_PTY",
+                      CASES / "terminal", runner.environment()))))
+    plan.append(("I201_UI_PTY", lambda: screen_case("I201_UI_PTY",
                   lambda: terminal_screen_pty.run_ui(
-                      launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment())))
+                      launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment()))))
     # protos test --tui: the provider path precedes "test"; no --allow-library.
     for scenario in terminal_screen_pty.TEST_TOOL_SCENARIOS:
-        plan.append(lambda scenario=scenario: screen_case(
+        plan.append(("I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_"), lambda scenario=scenario: screen_case(
             "I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_"),
             lambda: terminal_screen_pty.run_test_tool_tui(
-                launcher, scenario, runner.work, runner.environment())))
+                launcher, scenario, runner.work, runner.environment()))))
     # Repository routes from a private toolchain; the JVM payload is invoked
     # directly because bin/protos exports its own installation as PROTOS_HOME.
     payload = [runner.tool("java"), "--enable-native-access=ALL-UNNAMED",
@@ -860,16 +880,16 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
                os.pathsep.join((str(install / "lib/protos.jar"), str(install / "lib/runtime/*"))),
                "com.guillermomolina.protos.cli.ProtosCli",
                "--foreign-provider-path", str(provider)]
-    plan.append(lambda: screen_case("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
+    plan.append(("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES", lambda: screen_case("I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
                   lambda: terminal_screen_pty.run_test_tool_repository(
-                      payload, install, runner.work, runner.environment())))
-    plan.append(lambda: screen_case("I202_TEST_TOOL_TUI_NO_TTY",
+                      payload, install, runner.work, runner.environment()))))
+    plan.append(("I202_TEST_TOOL_TUI_NO_TTY", lambda: screen_case("I202_TEST_TOOL_TUI_NO_TTY",
                   lambda: terminal_screen_pty.run_test_tool_without_terminal(
-                      launcher, runner.work, runner.environment())))
-    plan.append(lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
+                      launcher, runner.work, runner.environment()))))
+    plan.append(("LIB034_SCREEN_IGNORED_WINCH", lambda: screen_case("LIB034_SCREEN_IGNORED_WINCH",
                   lambda: terminal_screen_pty.run_screen(
                       launcher, CASES / "terminal/terminal-screen.protos", CASES / "terminal",
-                      runner.environment(), ignore_winch=True)))
+                      runner.environment(), ignore_winch=True))))
 
     # Source-launch a test-only host on the existing public synchronous CLI
     # boundary. Its callable handler is installed in-process, after exec and
@@ -888,7 +908,7 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
             result.problems.append("missing active host-handler preservation evidence")
         return result
 
-    plan.append(lambda: screen_case("LIB034_SCREEN_HOST_HANDLER", host_case))
+    plan.append(("LIB034_SCREEN_HOST_HANDLER", lambda: screen_case("LIB034_SCREEN_HOST_HANDLER", host_case)))
 
 
 # Cases that need the two compiled C fixtures; without them none of these passes.
@@ -901,6 +921,8 @@ COMPILED_FIXTURE_KEYS = (
     "I174_FFM_NATIVE_MEMORY",
     "I174_FFM_GROUPS",
     "I174_FFM_GROUPS_UNREGISTERED_JVM",
+    "I195_FFM_VARIADIC",
+    "I195_FFM_VARIADIC_UNREGISTERED_JVM",
 )
 
 
@@ -908,34 +930,34 @@ def plan_i169(runner: Runner, install: Path, provider: Path, plan: list) -> None
     """Default-off native library allowlist: denial, CLI validation, and two libraries."""
     sqlite_program = str(CASES / "ffm-sqlite.protos")
     # No provider: a library grant alone discovers and enables nothing.
-    plan.append(lambda: check_failure(runner, "I169_PROVIDER_ABSENT", install,
+    plan.append(("I169_PROVIDER_ABSENT", lambda: check_failure(runner, "I169_PROVIDER_ABSENT", install,
                   [*library_options(SQLITE_GRANT), sqlite_program],
-                  "i169-provider-absent", "I144-FFM-SQLITE-PASS", []))
+                  "i169-provider-absent", "I144-FFM-SQLITE-PASS", [])))
     # Provider present, empty allowlist: nothing is authorized, sqlite3 included.
-    plan.append(lambda: check_ffm_program(runner, "I169_ALLOWLIST_DENIED", install,
-                  "ffm-allowlist-denied.protos", provider, "FFM-ALLOWLIST-DENIED-PASS"))
-    plan.append(lambda: check_failure(runner, "I169_ALLOWLIST_DENIED", install,
+    plan.append(("I169_ALLOWLIST_DENIED", lambda: check_ffm_program(runner, "I169_ALLOWLIST_DENIED", install,
+                  "ffm-allowlist-denied.protos", provider, "FFM-ALLOWLIST-DENIED-PASS")))
+    plan.append(("I169_ALLOWLIST_DENIED", lambda: check_failure(runner, "I169_ALLOWLIST_DENIED", install,
                   ["--foreign-provider-path", str(provider), sqlite_program],
-                  "i169-empty-allowlist", "I144-FFM-SQLITE-PASS", []))
+                  "i169-empty-allowlist", "I144-FFM-SQLITE-PASS", [])))
     # A different valid alias does not authorize sqlite3.
-    plan.append(lambda: check_failure(runner, "I169_UNAUTHORIZED_ALIAS", install,
+    plan.append(("I169_UNAUTHORIZED_ALIAS", lambda: check_failure(runner, "I169_UNAUTHORIZED_ALIAS", install,
                   ["--foreign-provider-path", str(provider),
                    *library_options(("other=libsqlite3.so.0",)), sqlite_program],
-                  "i169-unauthorized-alias", "I144-FFM-SQLITE-PASS", []))
+                  "i169-unauthorized-alias", "I144-FFM-SQLITE-PASS", [])))
     # An authorized target that does not exist is unavailable, never PASS.
     missing = runner.work / "absent" / "libsqlite3.so.0"
-    plan.append(lambda: check_failure(runner, "I169_LIBRARY_UNAVAILABLE", install,
+    plan.append(("I169_LIBRARY_UNAVAILABLE", lambda: check_failure(runner, "I169_LIBRARY_UNAVAILABLE", install,
                   ["--foreign-provider-path", str(provider),
                    *library_options((f"sqlite3={missing}",)), sqlite_program],
-                  "i169-library-unavailable", "I144-FFM-SQLITE-PASS", []))
+                  "i169-library-unavailable", "I144-FFM-SQLITE-PASS", [])))
 
     # Declarative layouts need no library grant at all.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_LAYOUTS", install,
-                  "ffm-layouts.protos", provider, "FFM-LAYOUTS-PASS"))
+    plan.append(("I174_FFM_LAYOUTS", lambda: check_ffm_program(runner, "I174_FFM_LAYOUTS", install,
+                  "ffm-layouts.protos", provider, "FFM-LAYOUTS-PASS")))
     # Native memory needs the configured provider but no library grant.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_NATIVE_MEMORY_NO_LIBRARY", install,
+    plan.append(("I174_FFM_NATIVE_MEMORY_NO_LIBRARY", lambda: check_ffm_program(runner, "I174_FFM_NATIVE_MEMORY_NO_LIBRARY", install,
                   "ffm-native-memory-no-library.protos", provider,
-                  "FFM-NATIVE-MEMORY-NO-LIBRARY-PASS"))
+                  "FFM-NATIVE-MEMORY-NO-LIBRARY-PASS")))
 
     compiler = next((found for found in (shutil.which(name) for name in ("cc", "gcc", "clang"))
                      if found is not None), None)
@@ -972,7 +994,7 @@ def plan_i169(runner: Runner, install: Path, provider: Path, plan: list) -> None
         if written != SECOND_MARKER_TEXT:
             runner.record("I169_TWO_LIBRARIES", FAIL, f"native marker file content {written!r}")
 
-    plan.append(two_libraries)
+    plan.append(("I169_TWO_LIBRARIES", two_libraries))
 
     def r1_public_api() -> None:
         try:
@@ -985,34 +1007,34 @@ def plan_i169(runner: Runner, install: Path, provider: Path, plan: list) -> None
                           provider, R1_PUBLIC_API_MARKER,
                           (f"first={libraries['first']}",))
 
-    plan.append(r1_public_api)
+    plan.append(("I174_FFM_R1_PUBLIC_API", r1_public_api))
     # Fixed-width scalars and C-measured layouts; the u8(u8) shape is also called
     # through the second, independently authorized library.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_SCALAR_LAYOUT_ABI", install,
-                  "ffm-scalar-layout-abi.protos", provider, "FFM-SCALAR-LAYOUT-ABI-PASS", grants))
+    plan.append(("I174_FFM_SCALAR_LAYOUT_ABI", lambda: check_ffm_program(runner, "I174_FFM_SCALAR_LAYOUT_ABI", install,
+                  "ffm-scalar-layout-abi.protos", provider, "FFM-SCALAR-LAYOUT-ABI-PASS", grants)))
     # Native FFM authority is RootActor-only; a real secondary Actor is refused.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_ROOT_ACTOR", install,
-                  "ffm-root-actor.protos", provider, "FFM-ROOT-ACTOR-PASS", grants))
+    plan.append(("I174_FFM_ROOT_ACTOR", lambda: check_ffm_program(runner, "I174_FFM_ROOT_ACTOR", install,
+                  "ffm-root-actor.protos", provider, "FFM-ROOT-ACTOR-PASS", grants)))
     # Typed native pointer capabilities, reusing the same compiled fixtures.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_POINTERS", install,
-                  "ffm-pointers.protos", provider, "FFM-POINTERS-PASS", grants))
+    plan.append(("I174_FFM_POINTERS", lambda: check_ffm_program(runner, "I174_FFM_POINTERS", install,
+                  "ffm-pointers.protos", provider, "FFM-POINTERS-PASS", grants)))
     # Bounded native memory; the program allocates before it imports a library.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_NATIVE_MEMORY", install,
-                  "ffm-native-memory.protos", provider, "FFM-NATIVE-MEMORY-PASS", grants))
+    plan.append(("I174_FFM_NATIVE_MEMORY", lambda: check_ffm_program(runner, "I174_FFM_NATIVE_MEMORY", install,
+                  "ffm-native-memory.protos", provider, "FFM-NATIVE-MEMORY-PASS", grants)))
     # By-value struct and union calls, group outs and owned group results.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_GROUPS", install,
-                  "ffm-groups.protos", provider, "FFM-GROUPS-PASS", grants))
+    plan.append(("I174_FFM_GROUPS", lambda: check_ffm_program(runner, "I174_FFM_GROUPS", install,
+                  "ffm-groups.protos", provider, "FFM-GROUPS-PASS", grants)))
     # A by-value group shape absent from the Native Image registration is a real JVM downcall.
-    plan.append(lambda: check_ffm_program(runner, "I174_FFM_GROUPS_UNREGISTERED_JVM", install,
+    plan.append(("I174_FFM_GROUPS_UNREGISTERED_JVM", lambda: check_ffm_program(runner, "I174_FFM_GROUPS_UNREGISTERED_JVM", install,
                   "ffm-groups-unregistered-jvm.protos", provider,
-                  "FFM-UNREGISTERED-GROUP-JVM-PASS", grants))
+                  "FFM-UNREGISTERED-GROUP-JVM-PASS", grants)))
     # Explicit variadic calls against genuinely variadic C functions.
-    plan.append(lambda: check_ffm_program(runner, "I195_FFM_VARIADIC", install,
-                  "variadic/ffm-variadic.protos", provider, "FFM-VARIADIC-PASS", grants))
+    plan.append(("I195_FFM_VARIADIC", lambda: check_ffm_program(runner, "I195_FFM_VARIADIC", install,
+                  "variadic/ffm-variadic.protos", provider, "FFM-VARIADIC-PASS", grants)))
     # A variadic boundary absent from the Native Image registration is a real JVM downcall.
-    plan.append(lambda: check_ffm_program(runner, "I195_FFM_VARIADIC_UNREGISTERED_JVM", install,
+    plan.append(("I195_FFM_VARIADIC_UNREGISTERED_JVM", lambda: check_ffm_program(runner, "I195_FFM_VARIADIC_UNREGISTERED_JVM", install,
                   "variadic/ffm-variadic-unregistered-jvm.protos", provider,
-                  "FFM-UNREGISTERED-VARIADIC-JVM-PASS", grants))
+                  "FFM-UNREGISTERED-VARIADIC-JVM-PASS", grants)))
 
 
 def plan_i169_cli(runner: Runner, install: Path, plan: list) -> None:
@@ -1034,37 +1056,37 @@ def plan_i169_cli(runner: Runner, install: Path, plan: list) -> None:
         ("--allow-library", "sqlite3=lib/libsqlite3.so.0"),
         ("--allow-library", "sqlite3=libsqlite3.so.0", "--allow-library", "sqlite3=libsqlite3.so.0"),
     )):
-        plan.append(lambda index=index, grants=grants: check_usage(
+        plan.append(("I169_CLI_INVALID_OPTIONS", lambda index=index, grants=grants: check_usage(
             runner, "I169_CLI_INVALID_OPTIONS", install,
             ["--foreign-provider-path", provider, *grants, sqlite_program],
-            f"i169-cli-invalid-{index}"))
+            f"i169-cli-invalid-{index}")))
         if grants != ("--allow-library",):
-            plan.append(lambda index=index, grants=grants: check_usage(
+            plan.append(("I169_CLI_INVALID_OPTIONS", lambda index=index, grants=grants: check_usage(
                 runner, "I169_CLI_INVALID_OPTIONS", install,
                 ["run", "--foreign-provider-path", provider, *grants, "Main"],
-                f"i169-cli-invalid-run-{index}"))
-            plan.append(lambda index=index, grants=grants: check_usage(
+                f"i169-cli-invalid-run-{index}")))
+            plan.append(("I169_CLI_INVALID_OPTIONS", lambda index=index, grants=grants: check_usage(
                 runner, "I169_CLI_INVALID_OPTIONS", install,
                 ["--foreign-provider-path", provider, *grants, "debug", sqlite_program],
-                f"i169-cli-invalid-debug-{index}"))
+                f"i169-cli-invalid-debug-{index}")))
     # A duplicate alias split across the two run/debug option positions.
     for index, subcommand, entry in ((0, "run", "Main"), (1, "debug", sqlite_program)):
-        plan.append(lambda index=index, subcommand=subcommand, entry=entry: check_usage(
+        plan.append(("I169_CLI_INVALID_OPTIONS", lambda index=index, subcommand=subcommand, entry=entry: check_usage(
             runner, "I169_CLI_INVALID_OPTIONS", install,
             ["--allow-library", "sqlite3=libsqlite3.so.0", subcommand,
              "--allow-library", "sqlite3=/usr/lib/libsqlite3.so.0", entry],
-            f"i169-cli-invalid-split-{index}"))
+            f"i169-cli-invalid-split-{index}")))
     # A nonexistent provider path is rejected before any host exists.
-    plan.append(lambda: check_usage(
+    plan.append(("I169_CLI_INVALID_OPTIONS", lambda: check_usage(
         runner, "I169_CLI_INVALID_OPTIONS", install,
         ["run", "--foreign-provider-path", str(runner.work / "absent-provider.jar"), "Main"],
-        "i169-cli-invalid-provider-path"))
+        "i169-cli-invalid-provider-path")))
     # Bundled Tools never receive native library authority: an authorization before the
     # subcommand is rejected by the outer launcher parser, before any Tool starts.
     for tool in ("test", "package", "format", "lint", "language-server"):
-        plan.append(lambda tool=tool: check_usage(
+        plan.append(("I169_TOOLS_DENIED", lambda tool=tool: check_usage(
             runner, "I169_TOOLS_DENIED", install,
-            ["--allow-library", "sqlite3=libsqlite3.so.0", tool], f"i169-tools-denied-{tool}"))
+            ["--allow-library", "sqlite3=libsqlite3.so.0", tool], f"i169-tools-denied-{tool}")))
 
 
 def check_usage(runner: Runner, key: str, install: Path, command_tail: list[str], label: str) -> None:
@@ -1190,16 +1212,372 @@ def check_failure(
     runner.record(key, FAIL if problems else PASS, f"{label}: {'; '.join(problems)}" if problems else None)
 
 
+REQUIRED_CI_RESULTS = (
+    "PORTABLE_JVM_LAUNCH", "DISTRIBUTION_UNMODIFIED", "I144_FFM_PROVIDER_JAR",
+    "I144_FFM_SQLITE", "I144_FFM_DENIED", "I169_DISTRIBUTION_BASELINE",
+    "I174_FFM_NATIVE_MEMORY", "I205_CLIPBOARD_DENIED", "I205_CLIPBOARD_PROTOCOL",
+    "I205_CLIPBOARD_PUBLISH",
+)
+
+
+PARTITION_SCHEMA = "protos.ci.foreign-partition/v1"
+
+PARTITION_SETUP_KEYS = (
+    "PROTOS_CLASSFILE_BASELINE",
+    "EXTERNAL_JAR_COMPILE",
+    "PORTABLE_JVM_LAUNCH",
+    "I169_DISTRIBUTION_BASELINE",
+    "I144_FFM_PROVIDER_JAR",
+    "DISTRIBUTION_UNMODIFIED",
+)
+
+FOREIGN_PARTITIONS = {
+    "providers-cli": (
+        "PROTOS_OPAQUE_PROVIDER",
+        "PROTOS_NATIVE_FFM_PROVIDER",
+        "PROTOS_MULTIPLE_PROVIDERS",
+        "PROTOS_JAVA_MATH_PROVIDER",
+        "PROTOS_JAVA_DATE_PROVIDER",
+        *("NO_PROVIDER_NEGATIVE",) * 3,
+        *("DEFAULT_ZERO_DISCOVERY",) * 4,
+        "UNUSED_PROVIDER_NO_SESSION",
+        "LIB029_MISSING",
+        *("I169_CLI_INVALID_OPTIONS",) * 25,
+        *("I169_TOOLS_DENIED",) * 5,
+    ),
+    "sqlite": (
+        "I144_FFM_SQLITE",
+        "I144_FFM_DENIED",
+        *(key for key, _ in I144_LEARNING),
+        *(key for key, _, _ in LIB029_CASES),
+        *(key for key, _, _ in LIB030_CASES),
+        *(key for key, _ in LIB029_LEARNING),
+        *(key for key, _ in DOC024_LEARNING),
+    ),
+    "sqlite-durable": (
+        *(key for key, _ in LIB031_CASES),
+    ),
+    "ffi": (
+        "I144_ARBITRARY_ALIAS_DENIED",
+        "I144_UNUSED_NO_SESSION",
+        "I144_NO_IMPLICIT_AUTHORIZATION",
+        "I169_PROVIDER_ABSENT",
+        "I169_ALLOWLIST_DENIED",
+        "I169_ALLOWLIST_DENIED",
+        "I169_UNAUTHORIZED_ALIAS",
+        "I169_LIBRARY_UNAVAILABLE",
+        "I174_FFM_LAYOUTS",
+        "I174_FFM_NATIVE_MEMORY_NO_LIBRARY",
+        *COMPILED_FIXTURE_KEYS,
+    ),
+    "screen": (
+        "LIB032_SCREEN_DENIED",
+        "LIB032_SCREEN_NO_TTY",
+        "LIB032_SCREEN_PTY",
+        "LIB032_SCREEN_MOUSE_UNSUPPORTED",
+        "I201_UI_PTY",
+        "LIB034_SCREEN_IGNORED_WINCH",
+        "LIB034_SCREEN_HOST_HANDLER",
+    ),
+    "tui-results": (
+        "I202_TEST_TOOL_TUI_FAILURES_LIST",
+        "I202_TEST_TOOL_TUI_FAILURES_DETAIL",
+        "I202_TEST_TOOL_TUI_INFRA",
+        "I202_TEST_TOOL_TUI_SUCCESS",
+        "I202_TEST_TOOL_TUI_GRANTED",
+        "I202_TEST_TOOL_TUI_PROBE",
+        "I202_TEST_TOOL_TUI_NO_TTY",
+    ),
+    "tui-control": (
+        "I202_TEST_TOOL_TUI_WATCHDOG",
+        "I202_TEST_TOOL_TUI_PRESENTATION_FAILURE",
+        "I202_TEST_TOOL_TUI_INTERRUPT_RUNNING_KEYBOARD",
+        "I202_TEST_TOOL_TUI_INTERRUPT_RUNNING_SIGNAL",
+        "I202_TEST_TOOL_TUI_INTERRUPT_INSPECTION_KEYBOARD",
+        "I202_TEST_TOOL_TUI_INTERRUPT_INSPECTION_SIGNAL",
+        "I202_TEST_TOOL_TUI_PAUSE_RESUME",
+        "I202_TEST_TOOL_TUI_STOP_CONFIRMED",
+        "I202_TEST_TOOL_TUI_STOP_INFRA",
+        "I202_TEST_TOOL_TUI_STOP_WITHOUT_FAILURES",
+        "I202_TEST_TOOL_TUI_STOP_PAUSED",
+        "I202_TEST_TOOL_TUI_STOP_REJECTED",
+        "I202_TEST_TOOL_TUI_CONFIRMATION_RESIZE",
+        "I202_TEST_TOOL_TUI_LIVE_EVIDENCE",
+        "I202_TEST_TOOL_TUI_INTERRUPT_PAUSED",
+        "I202_TEST_TOOL_TUI_INTERRUPT_DRAINING",
+    ),
+    "tui-repository": (
+        "I202_TEST_TOOL_TUI_REPOSITORY_ROUTES",
+    ),
+    "clipboard": (
+        "I205_CLIPBOARD_DENIED",
+        "I205_CLIPBOARD_PROTOCOL",
+        "I205_CLIPBOARD_PUBLISH",
+        "I205_CLIPBOARD_SCREEN",
+        "I205_CLIPBOARD_COMPOSITOR",
+    ),
+}
+
+OPTIONAL_COMPOSITOR = "I205_CLIPBOARD_COMPOSITOR"
+
+
+def expected_partition_cases(partition: str) -> list[tuple[str, int]]:
+    """Return stable identities for every logical case in one partition."""
+    counts: dict[str, int] = {}
+    identities = []
+
+    for key in FOREIGN_PARTITIONS[partition]:
+        counts[key] = counts.get(key, 0) + 1
+        identities.append((key, counts[key]))
+
+    return identities
+
+
+def select_partition(plan: list, runner: Runner, partition: str) -> list:
+    """Check the complete registered plan before selecting any callbacks."""
+    owners: dict[str, str] = {}
+
+    for name, keys in FOREIGN_PARTITIONS.items():
+        for key in keys:
+            if owners.setdefault(key, name) != name:
+                raise ValueError(f"case belongs to multiple partitions: {key}")
+
+    covered = set(owners) | set(PARTITION_SETUP_KEYS)
+
+    if covered != set(RESULT_KEYS):
+        raise ValueError(
+            "partition result coverage mismatch: "
+            f"missing={sorted(set(RESULT_KEYS) - covered)}, "
+            f"unexpected={sorted(covered - set(RESULT_KEYS))}"
+        )
+
+    if set(owners) & set(PARTITION_SETUP_KEYS):
+        raise ValueError("case and setup result keys overlap")
+
+    if not set(REQUIRED_CI_RESULTS).issubset(covered):
+        raise ValueError("partition plan omits required CI results")
+
+    for key in PARTITION_SETUP_KEYS[:-1]:
+        if runner.results.get(key) != PASS:
+            raise ValueError(
+                f"partition prerequisite is not PASS: {key}"
+            )
+
+    optional_missing = (
+        runner.results.get(OPTIONAL_COMPOSITOR) == UNSUPPORTED
+    )
+
+    allowed_setup = set(PARTITION_SETUP_KEYS[:-1])
+
+    if optional_missing:
+        allowed_setup.add(OPTIONAL_COMPOSITOR)
+
+    if set(runner.results) != allowed_setup:
+        raise ValueError(
+            "unexpected setup result keys: "
+            f"{sorted(set(runner.results) ^ allowed_setup)}"
+        )
+
+    groups = {name: [] for name in FOREIGN_PARTITIONS}
+
+    for key, run in plan:
+        if key not in owners:
+            raise ValueError(f"unassigned foreign case: {key}")
+        groups[owners[key]].append((key, run))
+
+    for name, keys in FOREIGN_PARTITIONS.items():
+        expected = list(keys)
+
+        if optional_missing and name == "clipboard":
+            expected.remove(OPTIONAL_COMPOSITOR)
+
+        actual = [key for key, _ in groups[name]]
+
+        if actual != expected:
+            raise ValueError(
+                f"foreign partition inventory mismatch: {name}; "
+                f"expected={expected!r}; actual={actual!r}"
+            )
+
+    return groups[partition]
+
+
+def partition_evidence(
+    runner: Runner, partition: str, observed: dict[str, list[str]]
+) -> dict:
+    """Retain explicit outcomes, not progress counters, for aggregation."""
+    validate_prebuilt_identity(runner)
+
+    cases = []
+
+    for key, ordinal in expected_partition_cases(partition):
+        outcomes = observed.get(key, [])
+
+        if ordinal <= len(outcomes):
+            status = outcomes[ordinal - 1]
+            executed = True
+
+        elif (
+            key == OPTIONAL_COMPOSITOR
+            and runner.results.get(key) == UNSUPPORTED
+        ):
+            status = UNSUPPORTED
+            executed = False
+
+        else:
+            raise ValueError(f"missing case outcome: {key}:{ordinal}")
+
+        if status not in (PASS, FAIL, UNSUPPORTED):
+            raise ValueError(f"invalid case outcome: {key}:{ordinal}")
+
+        cases.append({
+            "id": f"{key}:{ordinal}",
+            "key": key,
+            "status": status,
+            "executed": executed,
+        })
+
+    if sum(case["executed"] for case in cases) != sum(
+        len(outcomes) for outcomes in observed.values()
+    ):
+        raise ValueError("unexpected additional foreign case outcomes")
+
+    setup = {
+        key: runner.results.get(key, FAIL)
+        for key in PARTITION_SETUP_KEYS
+    }
+
+    passed = all(value == PASS for value in setup.values()) and all(
+        (
+            case["executed"] and case["status"] == PASS
+        ) or (
+            case["key"] == OPTIONAL_COMPOSITOR
+            and not case["executed"]
+            and case["status"] == UNSUPPORTED
+        )
+        for case in cases
+    )
+
+    return {
+        "schema": PARTITION_SCHEMA,
+        "partition": partition,
+        "archiveSha256": runner.input_archive_digest,
+        "providerSha256": runner.prebuilt_provider_digest,
+        "setup": setup,
+        "cases": cases,
+        "status": PASS if passed else FAIL,
+    }
+
+
+def require_artifact_digest(path: Path, expected: str, label: str) -> None:
+    if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        raise ValueError(f"{label}: invalid expected digest")
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"{label}: missing or nonregular artifact")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"{label}: artifact digest mismatch")
+
+
+def validate_prebuilt_provider(runner: Runner) -> None:
+    """Require the complete existing foreign plan against the selected artifacts."""
+    if any(runner.results.get(key, FAIL) == FAIL for key in RESULT_KEYS):
+        raise ValueError("overall foreign-provider verdict failed")
+    if any(runner.results.get(key) != PASS for key in REQUIRED_CI_RESULTS):
+        raise ValueError("required foreign-provider evidence is not PASS")
+    validate_prebuilt_identity(runner)
+
+
+def validate_prebuilt_identity(runner: Runner) -> None:
+    if runner.prebuilt_provider is None:
+        raise ValueError("prebuilt provider was not selected")
+    if runner.tested_provider != runner.prebuilt_provider:
+        raise ValueError("foreign plan used a different provider")
+    if runner.tested_provider_digest != runner.prebuilt_provider_digest:
+        raise ValueError("foreign plan used a different provider digest")
+
+    require_artifact_digest(
+        runner.prebuilt_provider, runner.prebuilt_provider_digest, "FFM provider")
+    require_artifact_digest(
+        runner.input_archive, runner.input_archive_digest, "JVM distribution")
+
+
+
+def retain_failure_diagnostics(runner: Runner, destination: Path) -> None:
+    """Copy failed-run evidence without merging it with a previous invocation."""
+    if destination.is_symlink():
+        raise ValueError("diagnostics destination must not be a symlink")
+    destination = destination.resolve()
+    evidence = runner.evidence.resolve()
+    if destination == evidence or destination.is_relative_to(evidence) or evidence.is_relative_to(destination):
+        raise ValueError("diagnostics destination overlaps temporary evidence")
+    if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+        raise ValueError("diagnostics destination is not an empty directory")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(runner.evidence, destination, dirs_exist_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--archive", help="portable ZIP (default: the one matching the packaged project version)")
     parser.add_argument("--keep", action="store_true", help="keep the work directory even on success")
+    parser.add_argument("--ffm-provider", type=Path)
+    parser.add_argument("--ffm-provider-sha256")
+    parser.add_argument("--archive-sha256")
+    parser.add_argument("--partition", choices=tuple(FOREIGN_PARTITIONS))
+    parser.add_argument("--partition-result", type=Path)
+    parser.add_argument("--diagnostics-dir", type=Path,
+                        help="retain failed-run evidence in a new or empty directory")
     args = parser.parse_args()
+
+    selected = (
+        args.ffm_provider, args.ffm_provider_sha256, args.archive_sha256)
+    if any(value is not None for value in selected):
+        if any(value is None for value in selected) or not args.archive:
+            parser.error("prebuilt provider requires an explicit archive and both artifact digests")
+
+    if (args.partition is None) != (args.partition_result is None):
+        parser.error("partition and partition-result must be supplied together")
+
+    if args.partition is not None:
+        if any(value is None for value in selected) or not args.archive:
+            parser.error("partition execution requires a prebuilt provider")
+        if args.partition_result.exists() or args.partition_result.is_symlink():
+            parser.error("partition result destination already exists")
+        if not args.partition_result.parent.is_dir():
+            parser.error("partition result parent directory is missing")
 
     archive = locate_archive(args.archive)
     java_home = Path(os.environ["JAVA_HOME"]) if os.environ.get("JAVA_HOME") else None
     work = Path(tempfile.mkdtemp(prefix="protos-i085b-"))
     runner = Runner(work, java_home)
+    status = 1
+    try:
+        status = run_foreign_plan(args, archive, runner)
+        return status
+    finally:
+        if status != 0 and args.diagnostics_dir is not None:
+            try:
+                retain_failure_diagnostics(runner, args.diagnostics_dir)
+            except (OSError, ValueError) as error:
+                print(f"failed to retain diagnostics: {error}", file=sys.stderr)
+
+
+def run_foreign_plan(args: argparse.Namespace, archive: Path, runner: Runner) -> int:
+    work = runner.work
+    if args.ffm_provider is not None:
+        runner.input_archive = archive
+        runner.input_archive_digest = args.archive_sha256
+        try:
+            require_artifact_digest(archive, args.archive_sha256, "JVM distribution")
+            require_artifact_digest(
+                args.ffm_provider, args.ffm_provider_sha256, "FFM provider")
+            runner.prebuilt_provider = args.ffm_provider.resolve()
+            runner.prebuilt_provider_digest = args.ffm_provider_sha256
+        except (OSError, ValueError) as error:
+            (runner.evidence / "artifact-identity-error.txt").write_text(
+                str(error) + "\n", encoding="utf-8")
+            print(f"artifact identity failed: {error}", file=sys.stderr)
+            return 1
 
     install = extract(archive, work / "install")
     protos_jar = install / "lib" / "protos.jar"
@@ -1256,9 +1634,9 @@ def main() -> int:
     java_jar = build_plugin(runner, "java", 21, protos_jar, plugins)
 
     if opaque is not None:
-        plan.append(lambda: check_program(runner, "PROTOS_OPAQUE_PROVIDER", install, "providers/opaque-provider.protos",
+        plan.append(("PROTOS_OPAQUE_PROVIDER", lambda: check_program(runner, "PROTOS_OPAQUE_PROVIDER", install, "providers/opaque-provider.protos",
                       [opaque], "I085-B-OPAQUE-PASS",
-                      [f"provider-loaded {OPAQUE}", f"session-open {OPAQUE}"]))
+                      [f"provider-loaded {OPAQUE}", f"session-open {OPAQUE}"])))
     else:
         runner.record("PROTOS_OPAQUE_PROVIDER", FAIL, "plugin JAR not built")
 
@@ -1269,13 +1647,13 @@ def main() -> int:
         runner.record("PROTOS_NATIVE_FFM_PROVIDER", FAIL, "plugin JAR not built")
         runner.record("PROTOS_MULTIPLE_PROVIDERS", FAIL, "plugin JAR not built")
     else:
-        plan.append(lambda: check_program(runner, "PROTOS_NATIVE_FFM_PROVIDER", install, "providers/native-ffm-provider.protos",
+        plan.append(("PROTOS_NATIVE_FFM_PROVIDER", lambda: check_program(runner, "PROTOS_NATIVE_FFM_PROVIDER", install, "providers/native-ffm-provider.protos",
                       [libc], "I085-B-FFM-PASS",
-                      [f"provider-loaded {LIBC}", f"session-open {LIBC}"]))
-        plan.append(lambda: check_program(runner, "PROTOS_MULTIPLE_PROVIDERS", install, "providers/multiple-providers.protos",
+                      [f"provider-loaded {LIBC}", f"session-open {LIBC}"])))
+        plan.append(("PROTOS_MULTIPLE_PROVIDERS", lambda: check_program(runner, "PROTOS_MULTIPLE_PROVIDERS", install, "providers/multiple-providers.protos",
                       [opaque, libc], "I085-B-MULTIPLE-PASS",
                       [f"provider-loaded {OPAQUE}", f"provider-loaded {LIBC}",
-                       f"session-open {OPAQUE}", f"session-open {LIBC}"]))
+                       f"session-open {OPAQUE}", f"session-open {LIBC}"])))
 
     java_session = [f"provider-loaded {JAVA}", f"session-open {JAVA}",
                     "jdk-origin java.base java.base"]
@@ -1286,23 +1664,23 @@ def main() -> int:
         if java_jar is None:
             runner.record(key, FAIL, "plugin JAR not built")
         else:
-            plan.append(lambda key=key, program=program, marker=marker: check_program(
-                runner, key, install, program, [java_jar], marker, java_session))
+            plan.append((key, lambda key=key, program=program, marker=marker: check_program(
+                runner, key, install, program, [java_jar], marker, java_session)))
 
     ids = {opaque: OPAQUE, libc: LIBC, java_jar: JAVA}
     configured = [jar for jar in (opaque, libc, java_jar) if jar is not None]
     loaded = [f"provider-loaded {ids[jar]}" for jar in configured]
 
     # The handled form: the Error is observed inside Protos.
-    plan.append(lambda: check_program(runner, "NO_PROVIDER_NEGATIVE", install, "providers/missing-provider.protos",
-                  [], "I085-B-MISSING-PASS", []))
+    plan.append(("NO_PROVIDER_NEGATIVE", lambda: check_program(runner, "NO_PROVIDER_NEGATIVE", install, "providers/missing-provider.protos",
+                  [], "I085-B-MISSING-PASS", [])))
     if configured:
-        plan.append(lambda: check_program(runner, "NO_PROVIDER_NEGATIVE", install, "providers/missing-provider.protos",
-                      configured, "I085-B-MISSING-PASS", loaded))
+        plan.append(("NO_PROVIDER_NEGATIVE", lambda: check_program(runner, "NO_PROVIDER_NEGATIVE", install, "providers/missing-provider.protos",
+                      configured, "I085-B-MISSING-PASS", loaded)))
     # The unhandled form must fail the process, never report false success.
-    plan.append(lambda: check_failure(runner, "NO_PROVIDER_NEGATIVE", install,
+    plan.append(("NO_PROVIDER_NEGATIVE", lambda: check_failure(runner, "NO_PROVIDER_NEGATIVE", install,
                   [str(CASES / "providers/missing-provider-direct.protos")], "no-provider-direct",
-                  "I085-B-MISSING-DIRECT-UNREACHABLE", []))
+                  "I085-B-MISSING-DIRECT-UNREACHABLE", [])))
 
     # Without --foreign-provider-path nothing is discovered, even when the plugin
     # JARs sit on CLASSPATH and in the working directory.
@@ -1310,27 +1688,27 @@ def main() -> int:
         for jar in configured:
             shutil.copy2(jar, work / jar.name)
         exposed = runner.environment({"CLASSPATH": os.pathsep.join(str(j) for j in configured)})
-        plan.append(lambda: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
+        plan.append(("DEFAULT_ZERO_DISCOVERY", lambda: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
                       [str(CASES / "providers/opaque-provider.protos")], "zero-discovery-opaque",
-                      "I085-B-OPAQUE-PASS", [], exposed))
+                      "I085-B-OPAQUE-PASS", [], exposed)))
         if libc is not None:
-            plan.append(lambda: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
+            plan.append(("DEFAULT_ZERO_DISCOVERY", lambda: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
                           [str(CASES / "providers/native-ffm-provider.protos")], "zero-discovery-libc",
-                          "I085-B-FFM-PASS", [], exposed))
+                          "I085-B-FFM-PASS", [], exposed)))
         if java_jar is not None:
             for program in ("java-math", "java-date"):
-                plan.append(lambda program=program: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
+                plan.append(("DEFAULT_ZERO_DISCOVERY", lambda program=program: check_failure(runner, "DEFAULT_ZERO_DISCOVERY", install,
                               [str(CASES / "providers" / f"{program}.protos")], f"zero-discovery-{program}",
-                              "-PASS", [], exposed))
-        plan.append(lambda: check_program(runner, "UNUSED_PROVIDER_NO_SESSION", install, "providers/unused-provider.protos",
-                      configured, "I085-B-UNUSED-PASS", loaded))
+                              "-PASS", [], exposed)))
+        plan.append(("UNUSED_PROVIDER_NO_SESSION", lambda: check_program(runner, "UNUSED_PROVIDER_NO_SESSION", install, "providers/unused-provider.protos",
+                      configured, "I085-B-UNUSED-PASS", loaded)))
     else:
         runner.record("DEFAULT_ZERO_DISCOVERY", FAIL, "no plugin JAR built")
         runner.record("UNUSED_PROVIDER_NO_SESSION", FAIL, "no plugin JAR built")
 
     # LIB029_MISSING loads no provider or library and does not depend on the I169 launcher.
-    plan.append(lambda: check_program(runner, "LIB029_MISSING", install, "sqlite-missing.protos",
-                                     [], "LIB029-MISSING-PASS", []))
+    plan.append(("LIB029_MISSING", lambda: check_program(runner, "LIB029_MISSING", install, "sqlite-missing.protos",
+                                     [], "LIB029-MISSING-PASS", [])))
     if check_i169_baseline(runner, install):
         plan_i169_cli(runner, install, plan)
         plan_i144(runner, install, protos_jar, plugins, native_supported, native_reason, plan)
@@ -1339,24 +1717,92 @@ def main() -> int:
         for key in (*native_keys(), "I169_CLI_INVALID_OPTIONS", "I169_TOOLS_DENIED"):
             runner.record(key, FAIL, "not run: I169 distribution baseline failed")
 
+    if args.partition is not None:
+        try:
+            plan = select_partition(plan, runner, args.partition)
+        except ValueError as error:
+            (runner.evidence / "partition-plan-error.txt").write_text(
+                str(error) + "\n", encoding="utf-8")
+            print(f"partition plan failed: {error}", file=sys.stderr)
+            return 1
+
+    observed: dict[str, list[str]] = {}
+
     global PROGRESS
-    PROGRESS = Progress("foreign-provider", len(plan))
-    for run in plan:
-        run()
-    PROGRESS.finish()
+    phase = "foreign-provider"
+    if args.partition is not None:
+        phase += "/" + args.partition
+
+    PROGRESS = Progress(phase, len(plan))
+
+    try:
+        for key, run in plan:
+            if args.partition is not None:
+                runner.case_results = {}
+
+            try:
+                run()
+            finally:
+                recorded = runner.case_results
+                runner.case_results = None
+
+            if args.partition is not None:
+                if recorded is None or tuple(recorded) != (key,):
+                    raise ValueError(
+                        f"unexpected callback result keys: {key}: {recorded!r}"
+                    )
+
+                observed.setdefault(key, []).append(recorded[key])
+
+        PROGRESS.finish()
+    finally:
+        PROGRESS = None
 
     after = snapshot(install)
     changed = sorted(set(before.items()) ^ set(after.items()))
     runner.record("DISTRIBUTION_UNMODIFIED", FAIL if changed else PASS,
                   f"changed: {sorted({name for name, _ in changed})}" if changed else None)
 
-    print(f"archive={archive}")
-    for key in RESULT_KEYS:
-        status = runner.results.get(key, FAIL)
-        print(f"{key}={status}")
-        for note in runner.notes.get(key, []):
-            print(f"  {note}")
-    failed = any(runner.results.get(key, FAIL) == FAIL for key in RESULT_KEYS)
+    if args.partition is not None:
+        try:
+            document = partition_evidence(
+                runner, args.partition, observed)
+
+            with args.partition_result.open("x", encoding="utf-8") as output:
+                json.dump(document, output, sort_keys=True, indent=2)
+                output.write("\n")
+
+            for key, status in document["setup"].items():
+                print(f"{key}={status}")
+
+            for case in document["cases"]:
+                print(f'{case["id"]}={case["status"]}')
+
+            failed = document["status"] != PASS
+            print(f'FOREIGN_PARTITION={args.partition}')
+            print(f'FOREIGN_PARTITION_STATUS={document["status"]}')
+
+        except (OSError, ValueError) as error:
+            failed = True
+            (runner.evidence / "partition-evidence-error.txt").write_text(
+                str(error) + "\n", encoding="utf-8")
+            print(f"partition evidence failed: {error}", file=sys.stderr)
+    else:
+        print(f"archive={archive}")
+        for key in RESULT_KEYS:
+            status = runner.results.get(key, FAIL)
+            print(f"{key}={status}")
+            for note in runner.notes.get(key, []):
+                print(f"  {note}")
+        failed = any(runner.results.get(key, FAIL) == FAIL for key in RESULT_KEYS)
+        if args.ffm_provider is not None:
+            try:
+                validate_prebuilt_provider(runner)
+            except (OSError, ValueError) as error:
+                failed = True
+                (runner.evidence / "artifact-identity-error.txt").write_text(
+                    str(error) + "\n", encoding="utf-8")
+                print(f"artifact identity failed: {error}", file=sys.stderr)
     if failed or args.keep:
         print(f"evidence={runner.evidence}")
     else:

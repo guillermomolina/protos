@@ -1,0 +1,7 @@
+{
+  "schema": "protos-ci-interop-image-lock-v1",
+  "image": "ghcr.io/guillermomolina/protos-ci-interop@sha256:995be9b248317b685f7447a8d4a7f78f799617ff9cdd332ed5f14ae8c9fbad39",
+  "imageId": "sha256:33d1ef730382c0f0bcc859876d2e65f9f91524af4c5715be830853ad39f1cf64",
+  "containerfileSha256": "71318914cb5472bd99aadf31e5d6ca4c626a87cb9fa73a6cb594e07699d639e8",
+  "graalvmBase": "ghcr.io/graalvm/native-image-community:25i6-25.0.5.1-ol10@sha256:821333cda14e1f820a6905960f2ff415c6c8ef9fa4ee0978e5b04083bbea0feb"
+}

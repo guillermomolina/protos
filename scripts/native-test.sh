@@ -16,7 +16,8 @@
 #!/usr/bin/env bash
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-native_bin="${root}/target/native/protos"
+native_bin="${1-${root}/target/native/protos}"
+jvm_bin="${2-${root}/bin/protos}"
 
 if [[ ! -x "${native_bin}" ]]; then
     echo "NATIVE_BINARY=MISSING" >&2
@@ -261,7 +262,7 @@ PROTOS_HOME="${root}" \
 dap_status=$?
 
 PROTOS_HOME="${root}" \
-    python3 "${root}/scripts/native-test-lsp-workspace-symbols.py" "${native_bin}" \
+    python3 "${root}/scripts/native-test-lsp-workspace-symbols.py" "${native_bin}" "${jvm_bin}" \
     >"${lsp_log}" 2>&1
 lsp_status=$?
 

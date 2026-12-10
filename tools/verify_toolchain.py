@@ -489,25 +489,41 @@ def workflow_job_container_image(path, job_id):
     return images[0].strip() if len(images) == 1 else "<drift:%s.container>" % job_id
 
 
-CI_MAVEN_JOBS = ("prepare", "compilerability", "java-parallel", "java-serial",
-                 "protos-plan", "protos-suite", "protos-foreign", "native-image")
-CI_COMMANDS = {
-    "prepare": ["prepare-java-test-shards", "prepare-protos-tests",
-                "prepare-java-test-dependencies", "prepare-java-test-dependencies",
-                "prepare-native-maven-dependencies", "prepare-native-maven-dependencies"],
-    # Static/JVM compilerability plus the quick-build test-only TLS image; the
-    # production O2 image, its compilation inventory and the native regressions
-    # belong to native-image. `make check`/`make test-native` would duplicate
-    # Native Image work and are rejected in these lanes.
-    "compilerability": ["check-static", "test-native-tls-quick"],
-    "java-parallel": ["test-java-parallel"],
-    "java-serial": ["test-java-serial"],
-    "protos-plan": ["prepare-protos-tests"],
-    "protos-suite": ["prepare-protos-tests", "test-protos-suite"],
-    "protos-foreign": ["prepare-protos-tests", "test-protos-foreign"],
-    "native-image": ["test-native-ci"],
-}
+CI_CONTAINER_JOBS = (
+    "prepare", "compilerability", "java-parallel", "java-serial",
+    "protos-plan", "protos-suite", "protos-foreign", "native-image",
+    "native-regressions",
+)
 
+CI_MAVEN_JOBS = (
+    "prepare", "compilerability", "java-parallel", "java-serial",
+    "native-image",
+)
+
+CI_JAVA_BUILD_CONSUMERS = (
+    "compilerability", "java-parallel", "java-serial",
+    "protos-plan", "protos-suite", "native-image",
+)
+
+CI_COMMANDS = {
+    "prepare": [
+        "prepare-java-ci",
+        "prepare-java-test-dependencies",
+        "prepare-java-test-dependencies",
+        "prepare-native-maven-dependencies",
+        "prepare-native-maven-dependencies",
+    ],
+    "compilerability": [
+        "restore-java-ci", "check-static", "test-native-tls-quick",
+    ],
+    "java-parallel": ["restore-java-ci", "test-java-parallel"],
+    "java-serial": ["restore-java-ci", "test-java-serial"],
+    "protos-plan": ["restore-java-ci", "verify-java-ci"],
+    "protos-suite": ["restore-java-ci", "test-protos-suite"],
+    "protos-foreign": ["test-protos-foreign-ci"],
+    "native-image": ["restore-java-ci", "build-native-ci"],
+    "native-regressions": ["test-native-regressions"],
+}
 
 PROTOS_SUITE_MAKE = ('make test-protos-suite PROTOS_TEST_SHARD_COUNT="$PROTOS_TEST_SHARD_COUNT" '
                      'PROTOS_TEST_SHARD_INDEX="$PROTOS_TEST_SHARD_INDEX" PROTOS_TEST_JOBS="$PROTOS_TEST_JOBS" '
@@ -604,18 +620,24 @@ def protos_evidence_contract(path):
     # type: (Path) -> bool
     # The plan publishes the complete authoritative listing; each shard records
     # its own complete and I178 listings, real exit status and summary, and
-    # receives no artifacts, so no compiled directory crosses runners.
+    # restores the exact compiled JVM producer before discovering Cases.
     plan = workflow_job_text(path, "protos-plan")
     blocks = workflow_step_blocks(plan)
     scoped = scoped_workflow(path)
-    valid = (scope_selection_contract(path) if scoped else "    needs:" not in plan)
-    valid = valid and "actions/download-artifact" not in plan
+    valid = scope_selection_contract(path) if scoped else True
+    valid = valid and "    needs: prepare\n" in plan
     listing = step_with(blocks, "bin/protos test --list-cases > target/protos-test-shards/listing.json")
     planner = step_with(blocks, "tools/ci_protos_test_shards.py plan")
     plan_identity = ("name: protos-plan-${{ matrix.scopeIndex }}-${{ github.sha }}" if scoped
                      else "name: protos-plan-${{ github.sha }}")
     upload = step_with(blocks, plan_identity)
-    valid = valid and None not in (listing, planner, upload) and listing < planner < upload
+    verification = step_with(blocks, "make verify-java-ci")
+    valid = valid and None not in (
+        listing, planner, verification, upload)
+    valid = valid and listing < planner < verification < upload
+    if valid:
+        valid = not re.search(
+            r"(?m)^\s*if:", blocks[verification])
     if valid:
         preparation = "mkdir -p target/protos-test-shards target/ci-logs"
         command = "bin/protos test --list-cases > target/protos-test-shards/listing.json"
@@ -634,7 +656,7 @@ def protos_evidence_contract(path):
 
     suite = workflow_job_text(path, "protos-suite")
     blocks = workflow_step_blocks(suite)
-    valid = valid and (scoped or "    needs:" not in suite) and "actions/download-artifact" not in suite
+    valid = valid and "    needs: prepare\n" in suite
     listings = step_with(blocks, PROTOS_SHARD_LISTING)
     run = step_with(blocks, PROTOS_SUITE_MAKE)
     report = step_with(blocks, "tools/ci_protos_test_shards.py report")
@@ -675,6 +697,58 @@ def aggregate_evidence_contract(path):
     gate = step_with(blocks, "tools/ci_validation_aggregate.py")
     if gate is None or "        if: always()\n" not in blocks[gate]:
         return False
+
+    downloads = []
+    for profile in ("jvm", "native"):
+        lane = "interoperability-" + profile
+        identity = "artifact-ids: ${{ needs.%s.outputs.artifact_id }}" % lane
+        download = step_with(blocks, identity)
+        if download is None or download >= gate:
+            return False
+
+        block = blocks[download]
+        condition = (
+            "        if: always() && needs.%s.result == 'success'"
+            " && needs.%s.outputs.artifact_id != ''" % (lane, lane)
+        )
+
+        if not all(token in block for token in (
+                "uses: actions/download-artifact@v4",
+                "path: target/ci-interop-evidence/" + profile + "\n",
+                "merge-multiple: true",
+                condition + "\n")):
+            return False
+
+        if re.search(r"(?m)^\s*(name|pattern): .*interop-", block):
+            return False
+
+        downloads.append(download)
+
+    if len(set(downloads)) != 2:
+        return False
+
+    foreign = step_with(
+        blocks,
+        "pattern: foreign-evidence-*-${{ github.sha }}-${{ github.run_id }}",
+    )
+
+    if foreign is None or foreign >= gate:
+        return False
+
+    if not all(token in blocks[foreign] for token in (
+            "uses: actions/download-artifact@v4",
+            "if: always() && needs.protos-foreign.result == 'success'",
+            "path: target/ci-foreign-results",
+            "merge-multiple: false")):
+        return False
+
+    if "merge-multiple: true" in blocks[foreign]:
+        return False
+
+    if blocks[gate].count(
+            "--foreign-results target/ci-foreign-results") != 1:
+        return False
+
     if re.search(r"\|\||;|&&|set \+", blocks[gate]):
         return False
     scoped = scoped_workflow(path)
@@ -714,17 +788,370 @@ def aggregate_evidence_contract(path):
     return valid
 
 
+def required_step(blocks, token, required=()):
+    """Return one unconditional step satisfying its required fields."""
+    index = step_with(blocks, token)
+
+    if index is None:
+        return None
+
+    block = blocks[index]
+
+    if re.search(r"(?m)^\s*if:", block):
+        return None
+
+    if token.startswith((
+            "tools/ci_interop/", "make ", "bin/protos test ")):
+        commands = [
+            line for line in block.splitlines()
+            if token in line
+        ]
+        if len(commands) != 1 or re.search(
+                r"\|\||;|&&|set \+", commands[0]):
+            return None
+
+    if not all(value in block for value in required):
+        return None
+
+    return index
+
+
+def exact_bundle_download(blocks, producer, output, destination):
+    """Select an immutable producer artifact, never a name or pattern."""
+    identity = (
+        "artifact-ids: ${{ needs.%s.outputs.%s }}"
+        % (producer, output)
+    )
+
+    index = required_step(blocks, identity, (
+        "uses: actions/download-artifact@v4",
+        "path: " + destination + "\n",
+        "merge-multiple: true",
+    ))
+
+    if index is None:
+        return None
+
+    if re.search(r"(?m)^          (?:name|pattern):", blocks[index]):
+        return None
+
+    return index
+
+
+def bundle_identity_outputs(body, prefix, upload, identity):
+    expected = (
+        (prefix + "_artifact_id", upload, "artifact-id"),
+        (prefix + "_manifest_sha256", identity, "manifest_sha256"),
+        (prefix + "_producer_attempt", identity, "producer_attempt"),
+    )
+
+    return all(
+        body.count(
+            "      %s: ${{ steps.%s.outputs.%s }}\n"
+            % (name, step, field)
+        ) == 1
+        for name, step, field in expected
+    )
+
+
+def compiled_jvm_contract(path):
+    """Require one JVM producer and exact restoration by its consumers."""
+    prepare = workflow_job_text(path, "prepare")
+    blocks = workflow_step_blocks(prepare)
+
+    build = required_step(blocks, "make prepare-java-ci")
+
+    pack = required_step(
+        blocks,
+        "tools/ci_interop/java_build.py pack --output target/ci-java-build",
+        ("id: java-build-identity", '>> "$GITHUB_OUTPUT"'),
+    )
+
+    upload = required_step(
+        blocks,
+        "name: java-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}",
+        (
+            "id: java-build-upload",
+            "uses: actions/upload-artifact@v4",
+            "path: target/ci-java-build/",
+            "if-no-files-found: error",
+            "compression-level: 0",
+        ),
+    )
+
+    if None in (build, pack, upload) or not build < pack < upload:
+        return False
+
+    if not bundle_identity_outputs(
+            prepare, "java_build",
+            "java-build-upload", "java-build-identity"):
+        return False
+
+    for job in CI_JAVA_BUILD_CONSUMERS:
+        body = workflow_job_text(path, job)
+        blocks = workflow_step_blocks(body)
+
+        if re.findall(r"(?m)^    needs: (.+?)\s*$", body) != ["prepare"]:
+            return False
+
+        bindings = {
+            "PROTOS_CI_JAVA_BUILD": '"1"',
+            "PROTOS_CI_JAVA_BUILD_BUNDLE": "target/ci-java-build-input",
+            "PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256":
+                "${{ needs.prepare.outputs.java_build_manifest_sha256 }}",
+            "PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT":
+                "${{ needs.prepare.outputs.java_build_producer_attempt }}",
+        }
+
+        for key, value in bindings.items():
+            if body.count("      " + key + ": " + value + "\n") != 1:
+                return False
+
+            if len(re.findall(r"(?m)^\s*" + key + ":", body)) != 1:
+                return False
+
+        download = exact_bundle_download(
+            blocks, "prepare", "java_build_artifact_id",
+            "target/ci-java-build-input",
+        )
+
+        restore = required_step(blocks, "make restore-java-ci")
+
+        if None in (download, restore) or not download < restore:
+            return False
+
+        target = {
+            "compilerability": "make check-static",
+            "java-parallel": "make test-java-parallel",
+            "java-serial": "make test-java-serial",
+            "protos-plan":
+                "bin/protos test --list-cases > target/protos-test-shards/listing.json",
+            "protos-suite": PROTOS_COMPLETE_LISTING,
+            "native-image": "make build-native-ci",
+        }[job]
+
+        execution = required_step(blocks, target)
+
+        if execution is None or execution <= restore:
+            return False
+
+        if job in ("protos-plan", "protos-suite"):
+            downloads = [
+                index for index, block in enumerate(blocks)
+                if "actions/download-artifact@" in block
+            ]
+
+            if downloads != [download]:
+                return False
+
+    return True
+
+
+def interop_producer_contract(path, profile, job):
+    body = workflow_job_text(path, job)
+    blocks = workflow_step_blocks(body)
+
+    command = (
+        "tools/ci_interop/artifacts.py produce-%s "
+        "--output target/ci-interop/%s" % (profile, profile)
+    )
+
+    build = required_step(
+        blocks,
+        "make prepare-java-ci" if profile == "jvm"
+        else "make build-native-ci",
+    )
+
+    package = required_step(blocks, command)
+
+    identity = required_step(
+        blocks, "id: interop-identity", (
+            "target/ci-interop/%s/manifest.json" % profile,
+            "manifest_sha256",
+            "producer_attempt",
+            "$GITHUB_RUN_ATTEMPT",
+            '>> "$GITHUB_OUTPUT"',
+        ),
+    )
+
+    upload = required_step(
+        blocks,
+        "name: interop-%s-" % profile
+        + "${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}",
+        (
+            "id: interop-upload",
+            "uses: actions/upload-artifact@v4",
+            "path: target/ci-interop/" + profile + "/",
+            "if-no-files-found: error",
+            "compression-level: 0",
+        ),
+    )
+
+    if None in (build, package, identity, upload):
+        return False
+
+    if not build < package < identity < upload:
+        return False
+
+    return bundle_identity_outputs(
+        body, "interop", "interop-upload", "interop-identity",
+    )
+
+
+def foreign_matrix_contract(path):
+    prepare = workflow_job_text(path, "prepare")
+    blocks = workflow_step_blocks(prepare)
+
+    matrix = required_step(
+        blocks, "tools/ci_interop/artifacts.py foreign-partitions",
+        ("id: foreign-partitions", '>> "$GITHUB_OUTPUT"'),
+    )
+
+    if matrix is None:
+        return False
+
+    if prepare.count(
+            "foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}") != 1:
+        return False
+
+    body = workflow_job_text(path, "protos-foreign")
+    blocks = workflow_step_blocks(body)
+
+    tokens = (
+        "    needs: prepare\n",
+        "      fail-fast: false\n",
+        "        partition: ${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}\n",
+        "      PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}\n",
+        "      PROTOS_CI_FOREIGN_ARTIFACT_ID: "
+        "${{ needs.prepare.outputs.interop_artifact_id }}\n",
+        "      PROTOS_CI_BUNDLE: target/ci-interop-input/jvm\n",
+        "      PROTOS_CI_MANIFEST_SHA256: "
+        "${{ needs.prepare.outputs.interop_manifest_sha256 }}\n",
+        "      PROTOS_CI_PRODUCER_ATTEMPT: "
+        "${{ needs.prepare.outputs.interop_producer_attempt }}\n",
+    )
+
+    if not all(body.count(token) == 1 for token in tokens):
+        return False
+
+    if re.findall(r"(?m)^    needs: (.+?)\s*$", body) != ["prepare"]:
+        return False
+
+    if re.search(r"(?m)^\s*(?:exclude|include|max-parallel):", body):
+        return False
+
+    download = exact_bundle_download(
+        blocks, "prepare", "interop_artifact_id",
+        "target/ci-interop-input/jvm",
+    )
+
+    execution = required_step(blocks, "make test-protos-foreign-ci")
+
+    evidence = required_step(
+        blocks,
+        "name: foreign-evidence-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}",
+        (
+            "uses: actions/upload-artifact@v4",
+            "path: target/ci-foreign-evidence/result.json",
+            "if-no-files-found: error",
+            "overwrite: true",
+        ),
+    )
+
+    return (
+        None not in (download, execution, evidence)
+        and download < execution < evidence
+    )
+
+
+def native_regression_consumer_contract(path):
+    body = workflow_job_text(path, "native-regressions")
+    blocks = workflow_step_blocks(body)
+
+    if re.findall(r"(?m)^    needs: (.+?)\s*$", body) != [
+        "[prepare, native-image]"
+    ]:
+        return False
+
+    tokens = (
+        "      PROTOS_CI_BUNDLE: target/ci-interop-input/native\n",
+        "      PROTOS_CI_MANIFEST_SHA256: "
+        "${{ needs.native-image.outputs.interop_manifest_sha256 }}\n",
+        "      PROTOS_CI_PRODUCER_ATTEMPT: "
+        "${{ needs.native-image.outputs.interop_producer_attempt }}\n",
+        "      PROTOS_CI_JVM_BUNDLE: target/ci-interop-input/jvm\n",
+        "      PROTOS_CI_JVM_MANIFEST_SHA256: "
+        "${{ needs.prepare.outputs.interop_manifest_sha256 }}\n",
+        "      PROTOS_CI_JVM_PRODUCER_ATTEMPT: "
+        "${{ needs.prepare.outputs.interop_producer_attempt }}\n",
+    )
+
+    if not all(body.count(token) == 1 for token in tokens):
+        return False
+
+    native = exact_bundle_download(
+        blocks, "native-image", "interop_artifact_id",
+        "target/ci-interop-input/native",
+    )
+
+    jvm = exact_bundle_download(
+        blocks, "prepare", "interop_artifact_id",
+        "target/ci-interop-input/jvm",
+    )
+
+    execution = required_step(blocks, "make test-native-regressions")
+
+    return (
+        None not in (native, jvm, execution)
+        and native != jvm
+        and native < execution
+        and jvm < execution
+    )
+
+
+def stable_artifact_retry_contract(path):
+    for job in CI_CONTAINER_JOBS + ("aggregate",):
+        body = workflow_job_text(path, job)
+
+        for block in workflow_step_blocks(body):
+            if "uses: actions/upload-artifact@v4" not in block:
+                continue
+
+            names = re.findall(
+                r"(?m)^          name: ([^\n]+)$", block)
+
+            if len(names) != 1:
+                return False
+
+            name = names[0]
+
+            if name.endswith("-${{ github.sha }}"):
+                if block.count("          overwrite: true\n") != 1:
+                    return False
+                if block.count("          if-no-files-found: error\n") != 1:
+                    return False
+
+            elif name.endswith("-${{ github.run_attempt }}"):
+                if "          overwrite: true\n" in block:
+                    return False
+
+    return True
+
+
 def workflow_job_test_command(path, job_id):
     # Inspect the complete distributed contract, including automatic entry and
     # acceptance wiring. Substring presence alone cannot establish ownership.
     text = read_text(path)
     jobs = text.split("\njobs:\n", 1)[-1]
     ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs)
-    expected = set(CI_MAVEN_JOBS) | {"aggregate"}
+    expected = set(CI_CONTAINER_JOBS) | {
+        "interoperability-jvm", "interoperability-native", "aggregate"
+    }
     valid = len(ids) == len(expected) and set(ids) == expected
     valid = valid and "\n  push:\n" in text and "\n  pull_request:\n" in text
     valid = valid and "pull_request_target" not in text
     valid = valid and continue_on_error_confined(text)
+    valid = valid and stable_artifact_retry_contract(path)
     valid = valid and "hashFiles(" not in text and not re.search(r"actions/cache@", text)
     valid = valid and "devcontainers/ci@" not in text
     shells = re.findall(r"(?m)^\s*shell: (.+)$", text)
@@ -736,6 +1163,15 @@ def workflow_job_test_command(path, job_id):
     # Native profile build or standalone reachability analysis in this workflow.
     valid = valid and not re.search(
         r"-P\s*[\w,-]*native|native_runtime_compilation_gate\.py|ReturnAfterAnalysis", text)
+    valid = valid and text.count(
+        "tools/ci_interop/artifacts.py produce-jvm") == 1
+    valid = valid and text.count(
+        "tools/ci_interop/artifacts.py produce-native") == 1
+    valid = valid and text.count(
+        "tools/ci_interop/java_build.py pack") == 1
+    valid = valid and compiled_jvm_contract(path)
+    valid = valid and foreign_matrix_contract(path)
+    valid = valid and native_regression_consumer_contract(path)
     for name, targets in CI_COMMANDS.items():
         body = workflow_job_text(path, name)
         commands = re.findall(r"(?m)^\s*(?:-\s+)?(?:run:\s*)?make\s+([a-zA-Z0-9_-]+)([^\n]*)$", body)
@@ -744,7 +1180,7 @@ def workflow_job_test_command(path, job_id):
                               for _, tail in commands)
     aggregate = workflow_job_text(path, "aggregate")
     needs = re.search(r"(?m)^    needs: \[([^\]]+)\]$", aggregate)
-    valid = valid and bool(needs) and [v.strip() for v in needs.group(1).split(",")] == list(CI_MAVEN_JOBS)
+    valid = valid and bool(needs) and [v.strip() for v in needs.group(1).split(",")] == list(CI_CONTAINER_JOBS) + ["interoperability-jvm", "interoperability-native"]
     valid = valid and "    if: always()" in aggregate
     scoped = scoped_workflow(path)
     count_tokens = (tuple('%s "$%s"' % (argument, name) for name, _, _, argument in PROTOS_SCOPE_COUNTS)
@@ -756,6 +1192,33 @@ def workflow_job_test_command(path, job_id):
                   "protos-evidence-*-${{ github.sha }}", "--protos-plan", "--protos-results") + count_tokens:
         valid = valid and token in aggregate
     valid = valid and protos_evidence_contract(path) and aggregate_evidence_contract(path)
+
+    for profile, lane in (("jvm", "prepare"), ("native", "native-image")):
+        caller = workflow_job_text(path, "interoperability-" + profile)
+
+        expected_caller = [
+            "    needs: " + lane,
+            "    uses: ./.github/workflows/interop.yml",
+            "    with:",
+            "      profile: " + profile,
+        ]
+
+        for field, output in (
+                ("artifact-id", "artifact_id"),
+                ("manifest-sha256", "manifest_sha256"),
+                ("producer-attempt", "producer_attempt")):
+            expected_caller.append(
+                "      %s: ${{ needs.%s.outputs.interop_%s }}"
+                % (field, lane, output))
+
+        valid = valid and caller.strip() == "\n".join(expected_caller).strip()
+
+        valid = valid and interop_producer_contract(
+            path, profile, lane)
+
+    valid = valid and "--interop-results target/ci-interop-evidence" in aggregate
+    valid = valid and "--interop-result " not in aggregate
+
     for name in ("java-parallel", "java-serial"):
         body = workflow_job_text(path, name)
         valid = valid and "    needs: prepare" in body
@@ -906,14 +1369,11 @@ MAVEN_RESOLVE_CONDITION = (
 def prepared_maven_contract(blocks, job_id):
     """Require provider preparation before save and prepared consumer flags."""
     targets = {
-        "prepare": ("prepare-java-test-shards", "prepare-protos-tests"),
+        "prepare": ("prepare-java-ci",),
         "java-parallel": ("test-java-parallel",),
         "java-serial": ("test-java-serial",),
-        "protos-plan": ("prepare-protos-tests",),
-        "protos-suite": ("prepare-protos-tests",),
         "compilerability": ("check-static", "test-native-tls-quick"),
-        "protos-foreign": ("prepare-protos-tests", "test-protos-foreign"),
-        "native-image": ("test-native-ci",),
+        "native-image": ("build-native-ci",),
     }
 
     def steps_for(target):
@@ -944,10 +1404,7 @@ def prepared_maven_contract(blocks, job_id):
     if job_id != "prepare":
         return indices == sorted(indices)
 
-    if not indices[0] < indices[1]:
-        return False
-
-    previous = indices[1]
+    previous = indices[0]
     for target in ("prepare-java-test-dependencies",
                    "prepare-native-maven-dependencies"):
         probes = steps_for(target)
@@ -979,6 +1436,18 @@ def workflow_job_maven_cache_contract(path, job_id):
     blocks = workflow_step_blocks(text)
     valid = "hashFiles(" not in text and not re.search(r"actions/cache@", text)
     valid = valid and "actions/cache/restore@" not in text
+
+    if job_id not in CI_MAVEN_JOBS:
+        valid = valid and job_id in CI_CONTAINER_JOBS
+        valid = valid and MAVEN_CACHE_ACTION not in text
+        valid = valid and "actions/cache/save@" not in text
+        valid = valid and "MVN_FLAGS:" not in text
+        valid = valid and "maven-cache.outputs." not in text
+        return (
+            MAVEN_CACHE_EXPECTED if valid
+            else "<drift:%s.maven_cache>" % job_id
+        )
+
     restores = [i for i, block in enumerate(blocks)
                 if re.search(r"(?m)^\s*uses: " + re.escape(MAVEN_CACHE_ACTION) + r"\s*$", block)]
     valid = valid and len(restores) == 1
@@ -1003,7 +1472,7 @@ def workflow_job_maven_cache_contract(path, job_id):
                 valid = valid and all(i < saves[0] for i in makes)
         else:
             valid = valid and not saves
-    if job_id in ("compilerability", "protos-foreign", "native-image"):
+    if job_id in CI_MAVEN_JOBS and job_id != "prepare":
         valid = valid and re.findall(
             r"(?m)^    needs: (.+?)\s*$", text) == ["prepare"]
     valid = valid and prepared_maven_contract(blocks, job_id)
@@ -1384,7 +1853,10 @@ def audit_bindings(root, contract):
     rows.append(("devcontainer.java_path", "JAVA_HOME-first", docker_java_path))
 
     ci_workflow = root / ".github" / "workflows" / "tests.yml"
-    images = [workflow_job_container_image(ci_workflow, name) for name in CI_MAVEN_JOBS]
+    images = [
+        workflow_job_container_image(ci_workflow, name)
+        for name in CI_CONTAINER_JOBS
+    ]
     expected_image = str(contract["ci"]["image"])
     rows.append(("ci.tests.container", expected_image,
                  expected_image if all(image == expected_image for image in images) else " | ".join(images)))
@@ -1392,7 +1864,10 @@ def audit_bindings(root, contract):
                  workflow_job_test_command(ci_workflow, "aggregate")))
     rows.append(("ci.tests.workers", CI_WORKERS_EXPECTED,
                  workflow_job_test_workers(ci_workflow, "java-parallel")))
-    caches = [workflow_job_maven_cache_contract(ci_workflow, name) for name in CI_MAVEN_JOBS]
+    caches = [
+        workflow_job_maven_cache_contract(ci_workflow, name)
+        for name in CI_CONTAINER_JOBS
+    ]
     if not maven_cache_action_contract(root):
         caches.append("<drift:maven-cache-restore.action>")
     rows.append(("ci.tests.maven_cache", MAVEN_CACHE_EXPECTED,

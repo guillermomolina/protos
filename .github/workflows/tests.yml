@@ -56,10 +56,17 @@ jobs:
     timeout-minutes: 120
     runs-on: ubuntu-latest
     outputs:
+      java_build_artifact_id: ${{ steps.java-build-upload.outputs.artifact-id }}
+      java_build_manifest_sha256: ${{ steps.java-build-identity.outputs.manifest_sha256 }}
+      java_build_producer_attempt: ${{ steps.java-build-identity.outputs.producer_attempt }}
+      interop_artifact_id: ${{ steps.interop-upload.outputs.artifact-id }}
+      interop_manifest_sha256: ${{ steps.interop-identity.outputs.manifest_sha256 }}
+      interop_producer_attempt: ${{ steps.interop-identity.outputs.producer_attempt }}
       count: ${{ steps.plan.outputs.count }}
       indices: ${{ steps.plan.outputs.indices }}
       protos_matrix: ${{ steps.impact.outputs.matrix }}
       protos_planning_matrix: ${{ steps.impact.outputs.planning_matrix }}
+      foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -108,9 +115,13 @@ jobs:
           python3 tools/tests/test_ci_java_test_shards.py
           python3 tools/tests/test_ci_protos_test_shards.py
           python3 tools/tests/test_ci_validation_aggregate.py
+          python3 tools/tests/test_ci_interop.py
           python3 tools/tests/test_verify_toolchain.py
           python3 scripts/test_validation_impact.py
           python3 scripts/test_publication_validation.py
+      - name: Export authoritative foreign partition matrix
+        id: foreign-partitions
+        run: python3 tools/ci_interop/artifacts.py foreign-partitions >> "$GITHUB_OUTPUT"
       - name: Select revision-bound validation requirements
         id: impact
         env:
@@ -129,12 +140,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: validation-requirements-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: target/validation-requirements/requirements.json
-      - name: Prepare Java partition plan
+      - name: Compile and package JVM build once
         env:
           MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
-        run: make prepare-java-test-shards
+        run: make prepare-java-ci
       - name: Export validated partition matrix
         id: plan
         run: python3 tools/ci_java_test_shards.py outputs >> "$GITHUB_OUTPUT"
@@ -142,17 +154,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-plan-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: |
             target/java-test-shards/plan.json
             target/java-test-shards/*.includes
       # Explicit, non-blocking save with the key computed before validation;
       # no post-job step recomputes the key over a populated workspace.
-      - name: Prepare Maven package dependencies
-        env:
-          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
-        run: make prepare-protos-tests
-
       - name: Resolve dynamic Java test dependencies
         if: steps.maven-cache.outputs.cache-hit != 'true' || steps.maven-cache.outputs.restore-outcome != 'success'
         env:
@@ -186,6 +194,32 @@ jobs:
         with:
           path: /root/.m2/repository
           key: ${{ steps.maven-cache.outputs.cache-key }}
+      - name: Package compiled JVM build
+        id: java-build-identity
+        run: python3 tools/ci_interop/java_build.py pack --output target/ci-java-build >> "$GITHUB_OUTPUT"
+      - name: Upload compiled JVM build
+        id: java-build-upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: java-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-java-build/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Package JVM distribution and compile external FFM provider
+        run: python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm
+      - name: Record JVM interoperability identity
+        id: interop-identity
+        run: |
+          printf 'manifest_sha256=%s\n' "$(sha256sum target/ci-interop/jvm/manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'producer_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload compiled JVM interoperability bundle
+        id: interop-upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-jvm-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-interop/jvm/
+          if-no-files-found: error
+          compression-level: 0
       - name: Record lane wall time
         if: always()
         run: |
@@ -197,7 +231,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: prepare-${{ github.sha }}
+          name: prepare-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/java-test-shards/plan.json
@@ -205,6 +239,11 @@ jobs:
     timeout-minutes: 120
     runs-on: ubuntu-latest
     needs: prepare
+    env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -228,6 +267,15 @@ jobs:
       - name: Restore Maven dependency cache
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
+
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
 
       - name: Report available CPU resources
         run: |
@@ -271,7 +319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: compilerability-${{ github.sha }}
+          name: compilerability-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/compilerability.log
@@ -287,6 +335,10 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.prepare.outputs.indices) }}
     env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
       JAVA_TEST_SHARD_COUNT: ${{ needs.prepare.outputs.count }}
       JAVA_TEST_SHARD_INDEX: ${{ matrix.shard }}
     container:
@@ -312,6 +364,15 @@ jobs:
       - name: Restore Maven dependency cache
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
+
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
 
       - name: Report available CPU resources
         run: |
@@ -355,7 +416,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-evidence-parallel-${{ matrix.shard }}-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/java-test-reports/parallel-${{ matrix.shard }}/
             target/ci-logs/java-parallel.log
@@ -364,6 +426,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
       JAVA_TEST_SHARD_COUNT: ${{ needs.prepare.outputs.count }}
       JAVA_TEST_SHARD_INDEX: "1"
       JAVA_SERIAL_REPORTS: target/java-test-reports/serial
@@ -390,6 +456,15 @@ jobs:
       - name: Restore Maven dependency cache
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
+
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
 
       - name: Report available CPU resources
         run: |
@@ -433,7 +508,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-evidence-serial-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/java-test-reports/serial/
             target/ci-logs/java-serial.log
@@ -446,6 +522,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.protos_planning_matrix) }}
     env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
       PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}
       PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
     container:
@@ -468,9 +548,14 @@ jobs:
       - name: Trust checked-out repository
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Restore Maven dependency cache
-        id: maven-cache
-        uses: ./.github/actions/maven-cache-restore
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
 
       - name: Report available CPU resources
         run: |
@@ -491,10 +576,6 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Package checkout CLI
-        env:
-          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
-        run: make prepare-protos-tests
       - name: Obtain complete authoritative Case listing
         run: |
           mkdir -p target/protos-test-shards target/ci-logs
@@ -509,10 +590,13 @@ jobs:
           --jobs "$PROTOS_TEST_JOBS"
           --scope "$PROTOS_REPOSITORY_TEST_SCOPE"
           --output target/protos-test-shards/plan.json
+      - name: Verify unchanged compiled JVM build
+        run: make verify-java-ci
       - name: Upload revision-bound Protos plan
         uses: actions/upload-artifact@v4
         with:
           name: protos-plan-${{ matrix.scopeIndex }}-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: |
             target/protos-test-shards/plan.json
@@ -528,7 +612,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-plan-diagnostics-${{ matrix.scopeIndex }}-${{ github.sha }}
+          name: protos-plan-diagnostics-${{ matrix.scopeIndex }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/protos-test-shards/
@@ -542,6 +626,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.protos_matrix) }}
     env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
       PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}
       PROTOS_TEST_SHARD_COUNT: ${{ matrix.shardCount }}
       PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}
@@ -565,9 +653,14 @@ jobs:
       - name: Trust checked-out repository
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Restore Maven dependency cache
-        id: maven-cache
-        uses: ./.github/actions/maven-cache-restore
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
 
       - name: Report available CPU resources
         run: |
@@ -588,10 +681,6 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Package checkout CLI
-        env:
-          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
-        run: make prepare-protos-tests
       - name: Obtain authoritative Case listings
         run: |
           mkdir -p target/protos-test-evidence
@@ -633,7 +722,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: protos-evidence-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/protos-test-evidence/
             target/ci-logs/protos-suite.log
@@ -642,7 +732,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}
+          name: protos-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/protos-suite.log
@@ -652,6 +742,16 @@ jobs:
     timeout-minutes: 120
     runs-on: ubuntu-latest
     needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}
+    env:
+      PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}
+      PROTOS_CI_FOREIGN_ARTIFACT_ID: ${{ needs.prepare.outputs.interop_artifact_id }}
+      PROTOS_CI_BUNDLE: target/ci-interop-input/jvm
+      PROTOS_CI_MANIFEST_SHA256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
+      PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.interop_producer_attempt }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -672,9 +772,12 @@ jobs:
       - name: Trust checked-out repository
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Restore Maven dependency cache
-        id: maven-cache
-        uses: ./.github/actions/maven-cache-restore
+      - name: Download exact JVM producer bundle
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}
+          path: target/ci-interop-input/jvm
+          merge-multiple: true
 
       - name: Report available CPU resources
         run: |
@@ -695,16 +798,17 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Package checkout CLI
-        env:
-          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
-        run: make prepare-protos-tests
-      - name: Run protos-foreign
-        env:
-          MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
+      - name: Run selected foreign-provider partition
         run: |
           mkdir -p target/ci-logs
-          make test-protos-foreign 2>&1 | tee target/ci-logs/protos-foreign.log
+          make test-protos-foreign-ci 2>&1 | tee target/ci-logs/protos-foreign.log
+      - name: Upload revision-bound foreign partition evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: foreign-evidence-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-evidence/result.json
+          if-no-files-found: error
+          overwrite: true
       - name: Record lane wall time
         if: always()
         run: |
@@ -716,16 +820,27 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-foreign-${{ github.sha }}
+          name: protos-foreign-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/protos-foreign.log
+            target/ci-logs/foreign-partition.json
+            target/ci-logs/interop-foreign-provider/
             target/*report*
             target/dist/
   native-image:
     timeout-minutes: 120
     runs-on: ubuntu-latest
     needs: prepare
+    outputs:
+      interop_artifact_id: ${{ steps.interop-upload.outputs.artifact-id }}
+      interop_manifest_sha256: ${{ steps.interop-identity.outputs.manifest_sha256 }}
+      interop_producer_attempt: ${{ steps.interop-identity.outputs.producer_attempt }}
+    env:
+      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -750,6 +865,15 @@ jobs:
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
 
+      - name: Download exact compiled JVM build
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}
+          path: target/ci-java-build-input
+          merge-multiple: true
+      - name: Restore verified compiled JVM build
+        run: make restore-java-ci
+
       - name: Report available CPU resources
         run: |
           printf 'CPU_NPROC=%s\n' "$(nproc)"
@@ -769,12 +893,27 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Build Native Image with compilation inventory and run regressions
+      - name: Build Native Image with compilation inventory
         env:
           MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
-          make test-native-ci 2>&1 | tee target/ci-logs/native-image.log
+          make build-native-ci 2>&1 | tee target/ci-logs/native-image.log
+      - name: Package compiled Native interoperability bundle
+        run: python3 tools/ci_interop/artifacts.py produce-native --output target/ci-interop/native
+      - name: Record Native interoperability identity
+        id: interop-identity
+        run: |
+          printf 'manifest_sha256=%s\n' "$(sha256sum target/ci-interop/native/manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'producer_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Upload compiled Native interoperability bundle
+        id: interop-upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-native-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ci-interop/native/
+          if-no-files-found: error
+          compression-level: 0
       - name: Record lane wall time
         if: always()
         run: |
@@ -786,17 +925,96 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-image-${{ github.sha }}
+          name: native-image-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/native-image.log
             target/native-analysis/
             target/native/*.log
             target/native/*.json
+  native-regressions:
+    timeout-minutes: 120
+    runs-on: ubuntu-latest
+    needs: [prepare, native-image]
+    env:
+      PROTOS_CI_BUNDLE: target/ci-interop-input/native
+      PROTOS_CI_JVM_BUNDLE: target/ci-interop-input/jvm
+      PROTOS_CI_JVM_MANIFEST_SHA256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
+      PROTOS_CI_JVM_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.interop_producer_attempt }}
+      PROTOS_CI_MANIFEST_SHA256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
+      PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.native-image.outputs.interop_producer_attempt }}
+    container:
+      image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --user 0
+
+    steps:
+      - name: Start lane clock
+        run: |
+          mkdir -p target/ci-logs
+          date +%s > "$RUNNER_TEMP/lane-start"
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Trust checked-out repository
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Download exact NATIVE producer bundle
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.native-image.outputs.interop_artifact_id }}
+          path: target/ci-interop-input/native
+          merge-multiple: true
+
+      - name: Download exact JVM reference bundle
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}
+          path: target/ci-interop-input/jvm
+          merge-multiple: true
+
+      - name: Execute Native regressions on compiled executable
+        run: |
+          mkdir -p target/ci-logs
+          make test-native-regressions 2>&1 | tee target/ci-logs/native-regressions.log
+      - name: Record lane wall time
+        if: always()
+        run: |
+          start=$(cat "$RUNNER_TEMP/lane-start" 2>/dev/null || date +%s)
+          duration=$(( $(date +%s) - start ))
+          printf 'LANE_DURATION_SECONDS=%s\n' "$duration"
+          printf 'Wall time: %s seconds\n' "$duration" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Native regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-regressions-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: target/ci-logs/native-regressions.log
+  interoperability-jvm:
+    needs: prepare
+    uses: ./.github/workflows/interop.yml
+    with:
+      profile: jvm
+      artifact-id: ${{ needs.prepare.outputs.interop_artifact_id }}
+      manifest-sha256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
+      producer-attempt: ${{ needs.prepare.outputs.interop_producer_attempt }}
+  interoperability-native:
+    needs: native-image
+    uses: ./.github/workflows/interop.yml
+    with:
+      profile: native
+      artifact-id: ${{ needs.native-image.outputs.interop_artifact_id }}
+      manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
+      producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
   aggregate:
     name: ${{ github.event_name == 'pull_request' && 'protos-pr-exhaustive' || 'aggregate' }}
     if: always()
-    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image]
+    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, native-regressions, interoperability-jvm, interoperability-native]
     timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
@@ -833,6 +1051,27 @@ jobs:
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
+      - name: Download revision-bound foreign partition evidence
+        if: always() && needs.protos-foreign.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: foreign-evidence-*-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-results
+          merge-multiple: false
+      - name: Download exact JVM interoperability evidence
+        if: always() && needs.interoperability-jvm.result == 'success' && needs.interoperability-jvm.outputs.artifact_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.interoperability-jvm.outputs.artifact_id }}
+          path: target/ci-interop-evidence/jvm
+          merge-multiple: true
+      - name: Download exact NATIVE interoperability evidence
+        if: always() && needs.interoperability-native.result == 'success' && needs.interoperability-native.outputs.artifact_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.interoperability-native.outputs.artifact_id }}
+          path: target/ci-interop-evidence/native
+          merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
         env:
@@ -850,6 +1089,8 @@ jobs:
           --protos-core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT"
           --protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"
           --protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"
+          --interop-results target/ci-interop-evidence
+          --foreign-results target/ci-foreign-results
           --output target/ci-aggregate/result.json
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload aggregate evidence
@@ -857,5 +1098,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aggregate-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: target/ci-aggregate/result.json

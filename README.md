@@ -529,6 +529,10 @@ durable implementation and closure history remains recorded in
 
 ## Native Image
 
+See [external-library CI interoperability](tools/ci_interop/README.md) for
+the shared compiled JVM build, independent foreign-provider partitions, and
+isolated JVM and Native consumers of the exact CI producer artifacts.
+
 Protos can also be built as a GraalVM Native Image:
 
 ``` sh
