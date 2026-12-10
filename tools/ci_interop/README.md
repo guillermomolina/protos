@@ -259,14 +259,15 @@ records actual versions rather than substituting those reference values.
 
 The image removes Sway's packaged file capability. Execution uses a non-root UID,
 no network, no capabilities, no privilege escalation, read-only root/checkout/
-installations, and a writable private `/tmp`. No host desktop socket, devices,
+installations, and a writable private `/tmp` with executable mappings
+required by Truffle's native attachment library. No host desktop socket, devices,
 HOME, credentials or Docker socket is mounted. The existing harness owns private
 headless Pixman Sway, XWayland disabling, sockets and process cleanup.
 
 JVM receives only the selected precompiled external provider and exact GraalVM.
 Native receives no provider; its guest environment removes Java variables and
 uses the existing isolated utility PATH without `java` or `mvn`. Python keeps its
-ordinary PATH for compositor discovery. Both use private writable caches and a
+ordinary PATH for compositor discovery and external compositor processes. Both use private writable caches and a
 working directory unrelated to checkout/installation. Before/after snapshots
 check installed contents, provider bytes and file modes. Runtime warnings are
 not suppressed.
@@ -303,7 +304,7 @@ test "$IMAGE_ID" = "$(python3 tools/ci_interop/artifacts.py image-id)"
 test "$(id -u)" -ne 0
 docker run --rm --pull=never --platform linux/amd64 --network none --cap-drop ALL \
   --security-opt no-new-privileges:true --read-only --user "$(id -u):$(id -g)" \
-  --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \
   --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/checkout,readonly" \
   --mount "type=bind,src=$PREPARED,dst=/prepared,readonly" \
   --mount "type=bind,src=$RESULTS,dst=/results" --workdir /tmp \

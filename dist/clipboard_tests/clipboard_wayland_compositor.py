@@ -67,6 +67,9 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
     base = isolated(env)
     base.update({"XDG_RUNTIME_DIR": str(runtime), "HOME": str(runtime), "WLR_BACKENDS": "headless",
                  "WLR_RENDERER": "pixman", "WLR_LIBINPUT_NO_DEVICES": "1"})
+    # External compositor utilities use the harness PATH, not the
+    # guest's deliberately restricted runtime PATH.
+    tool_base = dict(base, PATH=os.environ.get("PATH", os.defpath))
     compositor: subprocess.Popen | None = None
     copies: list[subprocess.Popen] = []
     program_process: subprocess.Popen | None = None
@@ -76,7 +79,7 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
         if not all(executables.values()):
             raise ScenarioFailure("missing external compositor tools")
         with open(diagnostics, "wb") as log:
-            compositor = subprocess.Popen([executables["sway"], "-c", str(config)], env=base, stdin=subprocess.DEVNULL,
+            compositor = subprocess.Popen([executables["sway"], "-c", str(config)], env=tool_base, stdin=subprocess.DEVNULL,
                                           stdout=log, stderr=log)
         deadline = time.monotonic() + STEP_TIMEOUT
         wayland = _wayland_socket(runtime)
@@ -85,7 +88,7 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
                 raise ScenarioFailure("isolated compositor did not start")
             time.sleep(0.05)
             wayland = _wayland_socket(runtime)
-        tools = dict(base, WAYLAND_DISPLAY=wayland.name)
+        tools = dict(tool_base, WAYLAND_DISPLAY=wayland.name)
 
         def copy(data: bytes) -> None:
             process = subprocess.Popen([executables["wl-copy"], "--foreground", "--type", TEXT], env=tools,
@@ -121,7 +124,8 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
                         continue
                     if pasted.returncode == 0 and pasted.stdout == expected:
                         break
-                    last = f"exit {pasted.returncode}, {len(pasted.stdout)} octets"
+                    last = (f"exit {pasted.returncode}, {len(pasted.stdout)} octets; "
+                            f"stderr={pasted.stderr[-1000:]!r}")
                     if program_process is not None and program_process.poll() is not None:
                         raise ScenarioFailure("the program ended early")
                     time.sleep(0.1)

@@ -2145,6 +2145,42 @@ class IsolationTests(unittest.TestCase):
 
 
 
+class CompositorEnvironmentTests(unittest.TestCase):
+    def test_external_tools_keep_host_path_without_changing_guest(self):
+        from clipboard_tests import clipboard_wayland_compositor as c
+        from unittest.mock import Mock
+
+        host_path = "/opt/graalvm/bin:/usr/bin:/bin"
+        guest_path = "/private/no-java-path"
+        sway = Mock()
+        copy_process = Mock()
+        copy_process.poll.return_value = 0
+
+        pasted = subprocess.CompletedProcess(
+            ["wl-paste"], 0, c.EXTERNAL.encode("utf-8"), b"")
+
+        with patch.dict(os.environ, {"PATH": host_path}), \
+                patch.object(c.shutil, "which",
+                             side_effect=lambda name: "/usr/bin/" + name), \
+                patch.object(c, "_wayland_socket",
+                             return_value=Path("wayland-0")), \
+                patch.object(c.subprocess, "Popen",
+                             side_effect=[sway, copy_process,
+                                          OSError("guest launch probe")]) as launch, \
+                patch.object(c.subprocess, "run",
+                             return_value=pasted) as run:
+            result = c.run_compositor(
+                ["protos"], Path("clipboard.protos"), "PASS",
+                Path.cwd(), {"PATH": guest_path})
+
+        self.assertFalse(result.ok)
+        self.assertEqual(3, launch.call_count)
+        self.assertEqual(host_path, launch.call_args_list[0].kwargs["env"]["PATH"])
+        self.assertEqual(host_path, launch.call_args_list[1].kwargs["env"]["PATH"])
+        self.assertEqual(host_path, run.call_args.kwargs["env"]["PATH"])
+        self.assertEqual(guest_path, launch.call_args_list[2].kwargs["env"]["PATH"])
+
+
 class WorkflowProfileTests(unittest.TestCase):
     def test_locked_manifest_identity_is_storage_independent(self):
         workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(
@@ -2156,6 +2192,9 @@ class WorkflowProfileTests(unittest.TestCase):
         self.assertIn('["config"]["digest"]', workflow)
         self.assertIn('test "$IMAGE_ID" = "$EXPECTED_ID"', workflow)
         self.assertIn("docker run --rm --pull=never", workflow)
+        self.assertIn(
+            "--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777", workflow)
+        self.assertIn("Report failure diagnostics", workflow)
         self.assertIn(
             '"$IMAGE_REFERENCE" python3 /checkout/tools/ci_interop/wayland.py',
             workflow,

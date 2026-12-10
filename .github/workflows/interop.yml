@@ -117,7 +117,7 @@ jobs:
             --platform linux/amd64 --network none --cap-drop ALL \
             --security-opt no-new-privileges:true --read-only \
             --user "$(id -u):$(id -g)" \
-            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777 \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/checkout,readonly" \
             --mount "type=bind,src=$PREPARED,dst=/prepared,readonly" \
             --mount "type=bind,src=$RESULTS,dst=/results" \
@@ -151,6 +151,14 @@ jobs:
           name: interop-result-${{ inputs.profile }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.RESULTS }}/result.json
           if-no-files-found: error
+      - name: Report failure diagnostics
+        if: failure()
+        run: |
+          for log in "$RESULTS/$PROFILE.log" "$RESULTS/$PROFILE-error.log"; do
+            if [ -f "$log" ]; then
+              cat "$log"
+            fi
+          done
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
