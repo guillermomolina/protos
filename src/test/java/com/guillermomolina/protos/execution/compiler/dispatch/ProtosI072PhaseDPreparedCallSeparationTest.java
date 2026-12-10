@@ -95,9 +95,20 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
                 ProtosBytecodeRootNode.PrepareStructuredErrorHandler.class)) {
             List<java.lang.reflect.Method> specializations = specializations(operation);
             assertEquals(1, specializations.size(), operation.getName());
+            Class<?>[] parameters = specializations.get(0).getParameterTypes();
+
+            boolean constantDeclaration =
+                    operation == ProtosBytecodeRootNode.IsStructuredLocalEach.class
+                            || operation == ProtosBytecodeRootNode.PrepareStructuredLocalEach.class;
+
+            if (constantDeclaration) {
+                assertEquals(ProtosBuiltinDeclaration.class, parameters[0],
+                        operation.getName());
+            }
+
             assertEquals(
                     ProtosPreparedCalls.StructuredNativeInvocation.class,
-                    specializations.get(0).getParameterTypes()[0],
+                    parameters[constantDeclaration ? 1 : 0],
                     operation.getName());
         }
     }
@@ -111,7 +122,9 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
     void onlyStructuredNativeInvocationOwnsStructuredCapabilities() {
         Set<String> nativeDeclared =
                 declaredMethodNames(ProtosPreparedCalls.StructuredNativeInvocation.class);
-        assertTrue(nativeDeclared.contains("requiresStructuredDispatch"));
+        assertTrue(nativeDeclared.contains("declaration"));
+        assertTrue(nativeDeclared.contains("structuredDeclarationOrNull"));
+        assertFalse(nativeDeclared.contains("requiresStructuredDispatch"));
         assertTrue(nativeDeclared.stream().anyMatch(name -> name.startsWith("isStructured")));
         assertTrue(nativeDeclared.stream().anyMatch(name -> name.startsWith("prepareStructured")));
 
@@ -121,6 +134,7 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
             Set<String> declared = declaredMethodNames(absent);
             assertTrue(
                     declared.stream().noneMatch(name -> name.equals("requiresStructuredDispatch")
+                            || name.equals("structuredDeclarationOrNull")
                             || name.startsWith("isStructured")
                             || name.startsWith("prepareStructured")),
                     absent.getName() + " must not acquire a structured capability");
@@ -165,6 +179,22 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
                         standardCall, prepared, activation);
 
         assertTrue(invocation != null && invocation.isStructuredObjectCall());
+        assertEquals(
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL,
+                invocation.declaration());
+
+        assertFalse(ProtosBytecodeRootNode.IsStructuredLocalEach.perform(
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL,
+                invocation));
+
+        assertFalse(ProtosBytecodeRootNode.IsStructuredLocalEach.perform(
+                ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                invocation));
+
+        assertThrows(IllegalStateException.class,
+                () -> ProtosBytecodeRootNode.PrepareStructuredLocalEach.perform(
+                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                        invocation, null));
         Field field =
                 ProtosPreparedCalls.StructuredNativeInvocation.class.getDeclaredField("supplied");
         field.setAccessible(true);

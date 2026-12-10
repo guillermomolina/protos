@@ -168,10 +168,14 @@ public final class ProtosTextReaderCPrimeExecution {
             if (!reader.observeLowerForCPrimeRuntime(operation, lower)) {
                 return LowerOutcome.outerTerminal();
             }
-            return ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
+            Object wait = ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
                     lower,
                     operation,
                     () -> LowerOutcome.fromFuture(lower));
+            if (wait instanceof ProtosFutureValue terminal) {
+                return LowerOutcome.fromFuture(terminal);
+            }
+            return wait;
         }
 
         Advance applyLowerOutcome(LowerOutcome outcome) {

@@ -1036,8 +1036,9 @@ public final class ProtosNumericValueSupport {
         ProtosSemanticTransferValue a = (ProtosSemanticTransferValue) left;
         ProtosSemanticTransferValue b = (ProtosSemanticTransferValue) right;
         return a.family() == b.family()
-                && ((ProtosRichNumericFamily) a.family())
-                        .sameValue(a.familyState(), b.familyState());
+                && sameRichFamilyState(
+                        (ProtosRichNumericFamily) a.family(),
+                        a.familyState(), b.familyState());
     }
 
     /** Identity hash of a value admitted by {@link #isRichNumericValue}. */
@@ -1047,7 +1048,20 @@ public final class ProtosNumericValueSupport {
         }
         ProtosSemanticTransferValue minted = (ProtosSemanticTransferValue) value;
         ProtosRichNumericFamily family = (ProtosRichNumericFamily) minted.family();
-        return tagged(family.identityTag(), family.valueHash(minted.familyState()));
+        return richFamilyStateHash(family, minted.familyState());
+    }
+
+    /* Opaque host-family state is not a primitive numeric carrier. */
+    @TruffleBoundary
+    private static boolean sameRichFamilyState(
+            ProtosRichNumericFamily family, Object left, Object right) {
+        return family.sameValue(left, right);
+    }
+
+    @TruffleBoundary
+    private static long richFamilyStateHash(
+            ProtosRichNumericFamily family, Object state) {
+        return tagged(family.identityTag(), family.valueHash(state));
     }
 
     /**

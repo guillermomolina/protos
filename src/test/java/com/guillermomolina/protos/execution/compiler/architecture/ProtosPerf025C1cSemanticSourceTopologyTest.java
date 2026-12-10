@@ -154,7 +154,8 @@ final class ProtosPerf025C1cSemanticSourceTopologyTest {
                 ProtosBytecodeRootNode entry =
                         assertInstanceOf(
                                 ProtosBytecodeRootNode.class,
-                                ProtosTaskCPrimeEntryExecution.planForEnteredContext()
+                                ProtosTaskCPrimeEntryExecution.planForEnteredContext(
+                                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH)
                                         .target()
                                         .getRootNode());
                 assertFalse(entry.isSemanticActivationRoot());
@@ -262,11 +263,18 @@ final class ProtosPerf025C1cSemanticSourceTopologyTest {
 
                 // No auxiliary structured dispatcher may appear on the
                 // observed execution stack between source roots.
-                RootNode auxiliary =
-                        ProtosTaskCPrimeEntryExecution
-                                .planForEnteredContext().target().getRootNode();
-                assertTrue(stack.stream().noneMatch(frame -> frame == auxiliary),
-                        () -> "unexpected structured dispatcher: " + stack);
+                for (ProtosBuiltinDeclaration declaration :
+                        ProtosTaskCPrimeEntryExecution.structuredDeclarations()) {
+                    RootNode auxiliary =
+                            ProtosTaskCPrimeEntryExecution
+                                    .planForEnteredContext(declaration)
+                                    .target()
+                                    .getRootNode();
+                    assertTrue(
+                            stack.stream().noneMatch(frame -> frame == auxiliary),
+                            () -> "unexpected structured dispatcher "
+                                    + declaration + ": " + stack);
+                }
                 assertEquals(
                         1L,
                         stack.stream()

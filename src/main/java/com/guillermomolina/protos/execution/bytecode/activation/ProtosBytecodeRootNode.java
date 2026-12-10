@@ -61,6 +61,7 @@ import com.guillermomolina.protos.runtime.ProtosMapValue;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
+import com.guillermomolina.protos.runtime.ProtosSemanticTransferValue;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
@@ -4154,8 +4155,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Shared("stopPut") @Cached DynamicObject.PutNode stopPut,
                 @Shared("freeze") @Cached DynamicObject.SetShapeFlagsNode freeze) {
             boolean ascending = direction > 0;
-            ProtosObjectValue opposite = ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
-                    prelude, ascending ? proof.invertedBinding : proof.rangeBinding);
+            ProtosObjectValue opposite = ascending
+                    ? ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
+                            prelude, proof.invertedBinding)
+                    : ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
+                            prelude, proof.rangeBinding);
             boolean keep = ascending ? start <= stop : start >= stop;
             outcome.setObject(bytecode, frame, construct(keep ? factory : opposite, start, stop,
                     startGet, startPut, stopGet, stopPut, freeze));
@@ -6713,11 +6717,13 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 String name) {
             ProtosPrelude prelude = activation.prelude().orElse(null);
             try {
-                return ProtosValueLookup.readMember(receiver, name, prelude)
-                        .orElseThrow(
-                                () ->
-                                        new ProtosSignalException(
-                                                ProtosCoreErrors.newSlotNotFound(activation)));
+                Object result = ProtosValueLookup.readMember(
+                        receiver, name, prelude).orElse(null);
+                if (result == null) {
+                    throw new ProtosSignalException(
+                            ProtosCoreErrors.newSlotNotFound(activation));
+                }
+                return result;
             } catch (UnsupportedOperationException unsupportedRepresentation) {
                 throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
             }
@@ -6748,23 +6754,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ? Boolean.TRUE : Boolean.FALSE;
         }
 
-        @Specialization(guards = "isRichNumericPair(left, right)")
-        public static Object richNumeric(boolean negated, Object left, Object right) {
+        @Specialization
+        public static Object transferredValues(
+                boolean negated,
+                ProtosSemanticTransferValue left,
+                ProtosSemanticTransferValue right) {
             return ProtosIdentity.identical(left, right) != negated
                     ? Boolean.TRUE
                     : Boolean.FALSE;
         }
 
-        @Specialization(guards = "!isRichNumericPair(left, right)")
+        @Fallback
         public static Object perform(boolean negated, Object left, Object right) {
             return ProtosIdentity.identicalWithoutRichNumeric(left, right) != negated
                     ? Boolean.TRUE
                     : Boolean.FALSE;
-        }
-
-        static boolean isRichNumericPair(Object left, Object right) {
-            return ProtosNumericValueSupport.isRichNumericValue(left)
-                    && ProtosNumericValueSupport.isRichNumericValue(right);
         }
     }
 
@@ -8964,54 +8968,62 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
-    /** Whether {@code prepared} is one of the local each families sharing one loop. */
+    /** Whether the authenticated invocation owns the emitted local each protocol. */
     @Operation
+    @ConstantOperand(type = ProtosBuiltinDeclaration.class, name = "declaration")
     public static final class IsStructuredLocalEach {
         @Specialization
-        public static boolean perform(StructuredNativeInvocation prepared) {
-            return prepared.isStructuredArrayEach()
-                    || prepared.isStructuredBytesEach()
-                    || prepared.isStructuredStringEach()
-                    || prepared.isStructuredVectorEach()
-                    || prepared.isStructuredMatrixEach()
-                    || prepared.isStructuredEnvironmentEach()
-                    || prepared.isStructuredIdentityMapEach()
-                    || prepared.isStructuredMapEach();
+        public static boolean perform(
+                ProtosBuiltinDeclaration declaration,
+                StructuredNativeInvocation prepared) {
+            return switch (declaration) {
+                case STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                        STANDARD_BYTES_PROTOCOL_STANDARD_EACH,
+                        STANDARD_STRING_PROTOCOL_STANDARD_EACH,
+                        VECTOR_EACH,
+                        MATRIX_EACH,
+                        STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH,
+                        STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH,
+                        STANDARD_MAP_PROTOCOL_STANDARD_EACH
+                        -> prepared.declaration() == declaration;
+                default -> false;
+            };
         }
     }
 
-    /** Prepares the admitted local each family; precondition {@code IsStructuredLocalEach}. */
+    /** Prepares exactly the local each protocol selected by the emitted constant. */
     @Operation
+    @ConstantOperand(type = ProtosBuiltinDeclaration.class, name = "declaration")
     public static final class PrepareStructuredLocalEach {
         @Specialization
-        public static Object perform(StructuredNativeInvocation prepared,
+        public static Object perform(
+                ProtosBuiltinDeclaration declaration,
+                StructuredNativeInvocation prepared,
                 @Cached TruffleString.CodePointLengthNode length) {
-            if (prepared.isStructuredArrayEach()) {
-                return prepared.prepareStructuredArrayEach();
+            if (prepared.declaration() != declaration) {
+                throw new IllegalStateException(
+                        "Mismatched structured local each declaration");
             }
-            if (prepared.isStructuredBytesEach()) {
-                return prepared.prepareStructuredBytesEach();
-            }
-            if (prepared.isStructuredStringEach()) {
-                return prepared.prepareStructuredStringEach(length);
-            }
-            if (prepared.isStructuredVectorEach()) {
-                return prepared.prepareStructuredVectorEach();
-            }
-            if (prepared.isStructuredMatrixEach()) {
-                return prepared.prepareStructuredMatrixEach();
-            }
-            if (prepared.isStructuredEnvironmentEach()) {
-                return prepared.prepareStructuredEnvironmentEach();
-            }
-            if (prepared.isStructuredIdentityMapEach()) {
-                return prepared.prepareStructuredIdentityMapEach();
-            }
-            if (prepared.isStructuredMapEach()) {
-                return prepared.prepareStructuredMapEach();
-            }
-            throw new IllegalStateException(
-                    "Not a structured local each call");
+            return switch (declaration) {
+                case STANDARD_ARRAY_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredArrayEach();
+                case STANDARD_BYTES_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredBytesEach();
+                case STANDARD_STRING_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredStringEach(length);
+                case VECTOR_EACH ->
+                        prepared.prepareStructuredVectorEach();
+                case MATRIX_EACH ->
+                        prepared.prepareStructuredMatrixEach();
+                case STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredEnvironmentEach();
+                case STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredIdentityMapEach();
+                case STANDARD_MAP_PROTOCOL_STANDARD_EACH ->
+                        prepared.prepareStructuredMapEach();
+                default -> throw new IllegalStateException(
+                        "Not a structured local each declaration");
+            };
         }
     }
 
@@ -11465,12 +11477,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         family + " lower-Future wait yielded an invalid carrier");
             }
             ProtosIoOperation operation =
-                    activation.deferredCPrimeOperationForRuntime()
-                            .orElseThrow(
-                                    () ->
-                                            new IllegalStateException(
-                                                    family
-                                                            + " lower-Future wait requires an operation-owned activation"));
+                    activation.deferredCPrimeOperationForRuntime().orElse(null);
+            if (operation == null) {
+                throw new IllegalStateException(
+                        family + " lower-Future wait requires an operation-owned activation");
+            }
             if (suspension.operation() != operation) {
                 throw new IllegalStateException(
                         family + " lower-Future wait belongs to another operation");

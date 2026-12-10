@@ -1258,9 +1258,12 @@ public abstract class ProtosNumericSelectionNode extends Node {
         if (!(behavior instanceof ProtosClosureValue closure)) {
             return false;
         }
-        if (ProtosStandardNumberOrderingProtocol.canonicalRelationForSelection(
-                closure, home, selector, prelude) != null) {
-            return true;
+        switch (selector) {
+            case "<", "<=", ">", ">=":
+                return ProtosStandardNumberOrderingProtocol.canonicalRelationForSelection(
+                        closure, home, selector, prelude) != null;
+            default:
+                break;
         }
         if (ProtosNumericValueSupport.isCurrentInteger(receiver)) {
             return ProtosStandardIntegerProtocol.canonicalOperationForSelection(

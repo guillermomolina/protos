@@ -341,30 +341,61 @@ final class ProtosStandardValueEachIterationTest {
     void cancellationUnwindsEnsureWithoutAnotherCallback() throws Exception {
         inContext(() -> {
             for (int family = 0; family < RECEIVERS.size(); family++) {
-                Module module = new Module(null);
-                ProtosFutureValue gate = module.future();
-                module.bind("gate", gate);
-                module.run(IMPORTS + "values: " + RECEIVERS.get(family) + "\ncleaned: { count: 0 }");
-                ProtosFutureValue producer = module.future();
-                ProtosTask task = module.start("""
-                        (() => values.each(n => { hook(n); gate.value() })).ensure(() => {
-                            cleaned.count = cleaned.count + 1
-                        })
-                        """, producer);
-                producer.attachProducerTask(task, module.activation);
-                assertTrue(module.domain.dispatchOne());
-                assertEquals(ProtosTask.State.SUSPENDED, task.state());
-                assertEquals(0L, module.run("cleaned.count"));
-                assertTrue(producer.cancelRequest());
-                assertTrue(module.domain.dispatchOne());
-                assertEquals(ProtosTask.State.CANCELLED, task.state());
-                assertEquals(ProtosFutureValue.State.CANCELLED, producer.state());
-                assertEquals(1L, module.run("cleaned.count"));
-                assertEquals(EXPECTED.get(family).subList(0, 1), module.observed());
-                assertTrue(module.sawStructuredLoop);
-                assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation));
-                assertFalse(module.domain.dispatchOne());
-                assertEquals(1L, module.run("cleaned.count"));
+                for (boolean dynamic : List.of(false, true)) {
+                    Module module = new Module(null);
+                    String scenario = RECEIVERS.get(family) + ", dynamic=" + dynamic;
+
+                    ProtosFutureValue gate = module.future();
+                    module.bind("gate", gate);
+                    module.run(IMPORTS + "values: " + RECEIVERS.get(family)
+                            + "\ncleaned: { count: 0 }");
+
+                    String program = dynamic
+                            ? """
+                              (() => {
+                                  callback: n => { hook(n); gate.value() }
+                                  values.each({ call: callback })
+                              }).ensure(() => {
+                                  cleaned.count = cleaned.count + 1
+                              })
+                              """
+                            : """
+                              (() => values.each(n => { hook(n); gate.value() })).ensure(() => {
+                                  cleaned.count = cleaned.count + 1
+                              })
+                              """;
+
+                    ProtosFutureValue producer = module.future();
+                    ProtosTask task = module.start(program, producer);
+                    producer.attachProducerTask(task, module.activation);
+
+                    assertTrue(module.domain.dispatchOne(), scenario);
+                    assertEquals(ProtosTask.State.SUSPENDED, task.state(), scenario);
+                    assertEquals(0L, module.run("cleaned.count"), scenario);
+
+                    assertTrue(module.sawStructuredEnsure,
+                            "ensure must own the cleanup extent: " + scenario);
+
+                    if (dynamic || family == 0) {
+                        assertTrue(module.sawStructuredLoop,
+                                "structured each must own the iteration: " + scenario);
+                    }
+
+                    assertTrue(producer.cancelRequest(), scenario);
+                    assertTrue(module.domain.dispatchOne(), scenario);
+                    assertEquals(ProtosTask.State.CANCELLED, task.state(), scenario);
+                    assertEquals(ProtosFutureValue.State.CANCELLED, producer.state(), scenario);
+                    assertEquals(1L, module.run("cleaned.count"), scenario);
+                    assertEquals(EXPECTED.get(family).subList(0, 1),
+                            module.observed(), scenario);
+
+                    assertTrue(gate.resolve(ProtosNullValue.INSTANCE, module.activation),
+                            scenario);
+                    assertFalse(module.domain.dispatchOne(), scenario);
+                    assertEquals(1L, module.run("cleaned.count"), scenario);
+                    assertEquals(EXPECTED.get(family).subList(0, 1),
+                            module.observed(), scenario);
+                }
             }
         });
     }
@@ -681,6 +712,7 @@ final class ProtosStandardValueEachIterationTest {
         private final ProtosPrelude prelude;
         private final ProtosActivation activation;
         private boolean sawStructuredLoop;
+        private boolean sawStructuredEnsure;
 
         Module(BiConsumer<ProtosActivation, Object> effect) throws Exception {
             prelude = new ProtosCoreBootstrap().bootstrap(
@@ -691,11 +723,23 @@ final class ProtosStandardValueEachIterationTest {
                 assertEquals(1, supplied.size());
                 Object element = supplied.get(0);
                 visits.add(element);
-                RootCallTarget structuredTarget =
-                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext();
+                List<RootCallTarget> structuredTargets = List.of(
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH),
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.VECTOR_EACH),
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.MATRIX_EACH));
+                RootCallTarget ensureTarget =
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
+                                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE);
+
                 Truffle.getRuntime().iterateFrames(frame -> {
-                    if (frame.getCallTarget() == structuredTarget) {
+                    if (structuredTargets.contains(frame.getCallTarget())) {
                         sawStructuredLoop = true;
+                    }
+                    if (frame.getCallTarget() == ensureTarget) {
+                        sawStructuredEnsure = true;
                     }
                     return null;
                 });

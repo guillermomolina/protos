@@ -790,7 +790,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         String language = java.nio.file.Files.readString(
                 execution.resolve("host/embedding/ProtosLanguage.java"));
         int lookup = language.indexOf("RootCallTarget builtinCallTarget(");
-        int nextOwner = language.indexOf("ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime()", lookup);
+        int nextOwner = language.indexOf("ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime(", lookup);
         assertTrue(lookup >= 0 && nextOwner > lookup, "builtin lookup source region must exist");
         String builtins = language.substring(lookup, nextOwner);
         assertTrue(builtins.contains("builtinRoots[declaration.ordinal()]"),
@@ -835,8 +835,8 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             first.enter();
             try {
                 assertSame(
-                        firstContext.taskCPrimeEntryPlanForRuntime(),
-                        secondContext.taskCPrimeEntryPlanForRuntime());
+                        firstContext.taskCPrimeEntryPlanForRuntime(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH),
+                        secondContext.taskCPrimeEntryPlanForRuntime(ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH));
                 assertSame(
                         firstContext.ioReleaseCPrimePlanForRuntime(),
                         secondContext.ioReleaseCPrimePlanForRuntime());
@@ -1369,7 +1369,20 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             ProtosLanguageContext b = languageContext(second);
             first.enter();
             try {
-                assertSame(a.taskCPrimeEntryPlanForRuntime(), b.taskCPrimeEntryPlanForRuntime());
+                var declarations =
+                        ProtosTaskCPrimeEntryExecution.structuredDeclarations();
+                assertEquals(31, declarations.size());
+
+                var targets = new java.util.HashSet<>();
+                for (ProtosBuiltinDeclaration declaration : declarations) {
+                    var firstPlan = a.taskCPrimeEntryPlanForRuntime(declaration);
+                    var secondPlan = b.taskCPrimeEntryPlanForRuntime(declaration);
+
+                    assertSame(firstPlan, secondPlan, declaration.name());
+                    assertTrue(targets.add(firstPlan.target()),
+                            "Distinct declarations must own distinct targets: " + declaration);
+                }
+                assertEquals(31, targets.size());
                 assertSame(a.actorBootstrapCPrimePlanForRuntime(), b.actorBootstrapCPrimePlanForRuntime());
                 assertSame(a.textWriterCPrimePlanForRuntime(), b.textWriterCPrimePlanForRuntime());
                 assertSame(a.textReaderCPrimePlanForRuntime(), b.textReaderCPrimePlanForRuntime());

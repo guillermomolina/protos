@@ -36,26 +36,64 @@ final class ProtosTaskCPrimeEntryExecution {
 
     private ProtosTaskCPrimeEntryExecution() {}
 
-    static Plan planForEnteredContext() {
+    static Plan planForEnteredContext(ProtosBuiltinDeclaration declaration) {
         ProtosLanguageContext context =
                 ProtosLanguageContext.currentIfEnteredForRuntime();
         if (context == null) {
             throw new IllegalStateException(
                     "Task C-prime entry requires an entered Protos Context");
         }
-        return context.taskCPrimeEntryPlanForRuntime();
+        return context.taskCPrimeEntryPlanForRuntime(declaration);
     }
 
     /**
-     * The Context-local structured-protocol root, entered with {@code
+     * The language-owned structured-protocol root, entered with {@code
      * (activation, structured)}; it keeps ownership of the protocol's
      * regions, cleanup and finish.
      */
-    static RootCallTarget structuredDispatchTargetForEnteredContext() {
-        return planForEnteredContext().target();
+    static RootCallTarget structuredDispatchTargetForEnteredContext(
+            ProtosBuiltinDeclaration declaration) {
+        return planForEnteredContext(declaration).target();
     }
 
-    static Plan createPlan(ProtosLanguage language) {
+    static java.util.List<ProtosBuiltinDeclaration> structuredDeclarations() {
+        return java.util.List.of(
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_MATCH,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CASE_OF,
+                ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_MATCH,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_TRUE,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_WHILE_FALSE,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_TRUE,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_UNTIL_FALSE,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL,
+                ProtosBuiltinDeclaration.IMPORT_BRIDGE_EXECUTE,
+                ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE,
+                ProtosBuiltinDeclaration.STANDARD_ERROR_PROTOCOL_HANDLE,
+                ProtosBuiltinDeclaration.BOOLEAN_AND,
+                ProtosBuiltinDeclaration.BOOLEAN_OR,
+                ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE,
+                ProtosBuiltinDeclaration.BOOLEAN_IF_FALSE,
+                ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE_IF_FALSE,
+                ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.VECTOR_EACH,
+                ProtosBuiltinDeclaration.MATRIX_EACH,
+                ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_EACH,
+                ProtosBuiltinDeclaration.FOREIGN_PROJECTED_OPERATIONS_EACH,
+                ProtosBuiltinDeclaration.STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_CONTAINS_KEY,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_PUT,
+                ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_REMOVE);
+    }
+
+    static Plan createPlan(
+            ProtosLanguage language,
+            ProtosBuiltinDeclaration declaration) {
         Objects.requireNonNull(language, "language");
 
         BytecodeRootNodes<ProtosBytecodeRootNode> roots =
@@ -80,6 +118,7 @@ final class ProtosTaskCPrimeEntryExecution {
 
                             ProtosStructuredDispatchLowerer.emitStructuredInvocationForRuntime(
                                     builder,
+                                    declaration,
                                     result,
                                     structured,
                                     childResult,

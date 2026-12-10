@@ -85,7 +85,8 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                     var owner = ProtosLanguageContext.current();
                     closures[index] = assertInstanceOf(ProtosClosureValue.class,
                             owner.compileAdmittedSource(source).call(module));
-                    plans[index] = owner.taskCPrimeEntryPlanForRuntime();
+                    plans[index] = owner.taskCPrimeEntryPlanForRuntime(
+                            ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_CALL);
                     ProtosClosureValue closure = closures[index];
                     tasks[index] = module.executionDomain().createTask(null, task ->
                             ProtosBytecodeTaskExecution.executeRequest(task,

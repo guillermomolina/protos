@@ -38,8 +38,7 @@ final class ProtosStructuredMapQueryCalls {
         private final ProtosMapValue subject;
         private final ProtosStandardMapProtocol.StableAssociation[] matcherSnapshot;
         private final ProtosStandardMapProtocol.StableAssociation[] subjectSnapshot;
-        private final List<Object> childMatchers = new ArrayList<>();
-        private final List<Object> selectedValues = new ArrayList<>();
+        private Object[] selectedValues;
         /* Allocated at the first consumed capture; a zero-capture match never allocates it. */
         private List<Object> captures;
 
@@ -241,11 +240,10 @@ final class ProtosStructuredMapQueryCalls {
                 return;
             }
 
-            ProtosStandardMapProtocol.StableAssociation requirement =
-                    matcherSnapshot[requirementIndex];
-
-            childMatchers.add(requirement.value());
-            selectedValues.add(selectedAssociation.value());
+            if (selectedValues == null) {
+                selectedValues = new Object[matcherSnapshot.length];
+            }
+            selectedValues[requirementIndex] = selectedAssociation.value();
 
             requirementIndex++;
             candidateIndex = 0;
@@ -255,7 +253,7 @@ final class ProtosStructuredMapQueryCalls {
         }
 
         boolean hasChildMatcher() {
-            return !mismatch && childIndex < childMatchers.size();
+            return !mismatch && childIndex < requirementIndex;
         }
 
         ProtosCallRequest prepareChildMatcher() {
@@ -276,7 +274,7 @@ final class ProtosStructuredMapQueryCalls {
                 throw new IllegalStateException(
                         "Map.match child matcher requested after terminal outcome");
             }
-            return childMatchers.get(childIndex);
+            return matcherSnapshot[childIndex].value();
         }
 
         /* The mapped value resolved for the current requirement. */
@@ -285,7 +283,7 @@ final class ProtosStructuredMapQueryCalls {
                 throw new IllegalStateException(
                         "Map.match child matcher requested after terminal outcome");
             }
-            return selectedValues.get(childIndex);
+            return selectedValues[childIndex];
         }
 
         void acceptChildOutcome(Object outcome) {

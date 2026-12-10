@@ -156,10 +156,14 @@ public final class ProtosBufferedByteReaderCPrimeExecution {
             if (!reader.observeReadLowerForCPrimeRuntime(operation, lower)) {
                 return LowerOutcome.outerTerminal();
             }
-            return ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
+            Object wait = ProtosStandardFutureProtocol.awaitFutureForIoOperationContinuationForRuntime(
                     lower,
                     operation,
                     () -> LowerOutcome.fromFuture(lower));
+            if (wait instanceof ProtosFutureValue terminal) {
+                return LowerOutcome.fromFuture(terminal);
+            }
+            return wait;
         }
     }
 

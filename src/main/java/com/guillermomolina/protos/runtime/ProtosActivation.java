@@ -747,12 +747,26 @@ public final class ProtosActivation {
                 : Optional.empty();
     }
 
-    /** Establishes a current NAME binding in the execution context. */
+    /** Establishes a current NAME binding in its existing lexical authority. */
     public void createCurrentLocalSlotForRuntime(
             String name,
             Object value) {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(value, "value");
+
+        ProtosLexicalBindingAuthority authority = frameLexicalAuthority;
+        if (context == null && authority != null) {
+            /*
+             * A deferred Context is OPEN and unfrozen. Its installed
+             * authority already owns the bindings, so creation needs
+             * only the ordinary absence check and the authoritative write.
+             */
+            if (ProtosLexicalBindingAuthorityCalls.contains(authority, name)) {
+                throw new IllegalStateException("local slot already exists: " + name);
+            }
+            ProtosLexicalBindingAuthorityCalls.put(authority, name, value);
+            return;
+        }
 
         context().createLocalSlot(name, value);
     }

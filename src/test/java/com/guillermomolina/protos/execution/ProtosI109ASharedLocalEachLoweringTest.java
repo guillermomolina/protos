@@ -39,7 +39,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
     };
 
     private static final String LOCAL_EACH_ADMISSION =
-            "builder.beginIsStructuredLocalEach();";
+            "builder.beginIsStructuredLocalEach(declaration);";
 
     private static final String FOREIGN_EACH_ADMISSION =
             "builder.beginIsStructuredForeignEach();";
@@ -51,7 +51,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
             "builder.beginIsStructuredMapReadLookup();";
 
     private static final String LOCAL_EACH_PREPARATION =
-            "builder.beginPrepareStructuredLocalEach();";
+            "builder.beginPrepareStructuredLocalEach(declaration);";
 
     /** I113: the shared structured phases the local each loop emits once. */
     private static final String[] OPERATIONS = {
@@ -145,7 +145,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
     }
 
     @Test
-    void fiveFamiliesShareOnePhysicalBytecodeDslLoop()
+    void localEachDeclarationsReuseOneEmitter()
             throws IOException {
         String source = lowering();
         String region = sharedRegion(source);
@@ -267,54 +267,72 @@ final class ProtosI109ASharedLocalEachLoweringTest {
     }
 
     @Test
-    void admissionUsesCapabilitiesNotSelectorText()
+    void admissionUsesAuthenticatedDeclarationNotSelectorText()
             throws IOException {
         String admission = operationClass(activation(), "IsStructuredLocalEach");
 
-        for (String family : FAMILIES) {
-            assertEquals(1, occurrences(admission,
-                    "prepared.isStructured" + family + "Each()"),
-                    "Missing capability: " + family);
-        }
-        assertEquals(FAMILIES.length,
-                occurrences(admission, "prepared.isStructured"),
-                "Admission must check exactly the supported local each capabilities");
-
-        assertTrue(admission.contains(
-                "StructuredNativeInvocation prepared"));
+        assertTrue(admission.contains("ProtosBuiltinDeclaration declaration"));
+        assertTrue(admission.contains("StructuredNativeInvocation prepared"));
+        assertTrue(admission.contains("prepared.declaration() == declaration"));
+        assertTrue(admission.contains("switch (declaration)"));
+        assertTrue(admission.contains("default -> false"));
+        assertFalse(admission.contains("prepared.isStructured"));
         assertFalse(admission.contains("\"each\""));
 
-        assertFalse(admission.contains(
-                "OrdinarySourceCall prepared"));
-        assertFalse(admission.contains(
-                "NativeCall prepared"));
-        assertFalse(admission.contains(
-                "ImmediateResultCall prepared"));
-        assertFalse(admission.contains(
-                "ModuleInitializationCall prepared"));
+        assertEquals(1, occurrences(admission, "STANDARD_ARRAY_PROTOCOL_STANDARD_EACH"));
+        assertEquals(1, occurrences(admission, "STANDARD_BYTES_PROTOCOL_STANDARD_EACH"));
+        assertEquals(1, occurrences(admission, "STANDARD_STRING_PROTOCOL_STANDARD_EACH"));
+        assertEquals(1, occurrences(admission, "VECTOR_EACH"));
+        assertEquals(1, occurrences(admission, "MATRIX_EACH"));
+        assertEquals(1, occurrences(admission, "STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH"));
+        assertEquals(1, occurrences(admission, "STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH"));
+        assertEquals(1, occurrences(admission, "STANDARD_MAP_PROTOCOL_STANDARD_EACH"));
     }
 
     @Test
-    void preparationDelegatesToTheSupportedAuthorities()
+    void preparationDelegatesToExactlyOneConstantSelectedAuthority()
             throws IOException {
         String preparation =
                 operationClass(activation(), "PrepareStructuredLocalEach");
 
-        int previous = -1;
-        for (String family : FAMILIES) {
-            String delegate = "return prepared.prepareStructured" + family
-                    + ("String".equals(family) ? "Each(length);" : "Each();");
-            assertEquals(1, occurrences(preparation, delegate),
-                    "Incorrect number of delegates: " + family);
-            int guard = preparation.indexOf(
-                    "if (prepared.isStructured" + family + "Each())");
-            assertTrue(guard > previous,
-                    "Missing or reordered preparation precedence: " + family);
-            assertTrue(preparation.indexOf(delegate) > guard, family);
-            previous = guard;
-        }
-
+        assertTrue(preparation.contains("ProtosBuiltinDeclaration declaration"));
+        assertTrue(preparation.contains("prepared.declaration() != declaration"));
+        assertTrue(preparation.contains("switch (declaration)"));
+        assertFalse(preparation.contains("prepared.isStructured"));
         assertFalse(preparation.contains("\"each\""));
+
+        assertEquals(1, occurrences(preparation, "case STANDARD_ARRAY_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredArrayEach();"));
+        assertTrue(preparation.indexOf("case STANDARD_ARRAY_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredArrayEach();"));
+        assertEquals(1, occurrences(preparation, "case STANDARD_BYTES_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredBytesEach();"));
+        assertTrue(preparation.indexOf("case STANDARD_BYTES_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredBytesEach();"));
+        assertEquals(1, occurrences(preparation, "case STANDARD_STRING_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredStringEach(length);"));
+        assertTrue(preparation.indexOf("case STANDARD_STRING_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredStringEach(length);"));
+        assertEquals(1, occurrences(preparation, "case VECTOR_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredVectorEach();"));
+        assertTrue(preparation.indexOf("case VECTOR_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredVectorEach();"));
+        assertEquals(1, occurrences(preparation, "case MATRIX_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredMatrixEach();"));
+        assertTrue(preparation.indexOf("case MATRIX_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredMatrixEach();"));
+        assertEquals(1, occurrences(preparation, "case STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredEnvironmentEach();"));
+        assertTrue(preparation.indexOf("case STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredEnvironmentEach();"));
+        assertEquals(1, occurrences(preparation, "case STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredIdentityMapEach();"));
+        assertTrue(preparation.indexOf("case STANDARD_IDENTITY_MAP_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredIdentityMapEach();"));
+        assertEquals(1, occurrences(preparation, "case STANDARD_MAP_PROTOCOL_STANDARD_EACH ->"));
+        assertEquals(1, occurrences(preparation, "prepared.prepareStructuredMapEach();"));
+        assertTrue(preparation.indexOf("case STANDARD_MAP_PROTOCOL_STANDARD_EACH ->")
+                < preparation.indexOf("prepared.prepareStructuredMapEach();"));
     }
 
     @Test
@@ -330,7 +348,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         String body = source.substring(start, end).replaceAll("\\s+", " ").strip();
 
         String classification = "StructuredNativeInvocation.forBodyOrNull(";
-        String dispatch = "structuredDispatchTargetForEnteredContext()";
+        String dispatch = "structuredDispatchTargetForEnteredContext(structured.declaration())";
         String nativeCall = "executeNative(body, activation, supplied)";
         assertEquals(1, occurrences(body, classification));
         assertEquals(1, occurrences(body, dispatch));
@@ -348,7 +366,7 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         // The structured branch returns before either ordinary native execution path.
         assertTrue(body.contains(
                 "if (structured != null) { return structuredCall.call( "
-                        + "ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(), "
+                        + "ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()), "
                         + "activation, structured); }"));
 
         // Structured admission precedes lazy concrete-kernel execution, which precedes

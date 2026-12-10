@@ -180,7 +180,8 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
     protected ProtosObjectValue(Object parent, ProtosLexicalBindingAuthority lexicalBindingAuthority) {
         super(INITIAL_SHAPE);
         this.parent = Objects.requireNonNull(parent, "parent");
-        this.lexicalBindingAuthority = Objects.requireNonNull(lexicalBindingAuthority, "lexicalBindingAuthority");
+        Objects.requireNonNull(lexicalBindingAuthority, "lexicalBindingAuthority");
+        this.lexicalBindingAuthority = lexicalBindingAuthority;
     }
 
     public static ProtosObjectValue rootObject() {

@@ -270,12 +270,22 @@ final class ProtosNativeGeneratedStructurePolicyTest {
                     protocol);
             assertTrue(root.contains("public static final class PrepareStructured" + protocol + " {"),
                     protocol);
-            assertTrue(lowerer.contains("builder.beginIsStructured" + protocol + "();"), protocol);
+            String operand = protocol.equals("LocalEach") ? "declaration" : "";
+            assertTrue(lowerer.contains(
+                    "builder.beginIsStructured" + protocol + "(" + operand + ");"), protocol);
             assertTrue(lowerer.contains("builder.endIsStructured" + protocol + "();"), protocol);
-            assertTrue(lowerer.contains("builder.beginPrepareStructured" + protocol + "();"),
-                    protocol);
+            assertTrue(lowerer.contains(
+                    "builder.beginPrepareStructured" + protocol + "(" + operand + ");"), protocol);
             assertTrue(lowerer.contains("builder.endPrepareStructured" + protocol + "();"),
                     protocol);
+        }
+
+        for (String operation : new String[] {
+                "IsStructuredLocalEach", "PrepareStructuredLocalEach"}) {
+            assertTrue(root.contains(
+                    "@ConstantOperand(type = ProtosBuiltinDeclaration.class, name = \"declaration\")"
+                            + "\n    public static final class " + operation + " {"),
+                    operation + " must be specialized by a physical constant operand");
         }
 
         String phase = mainSource(

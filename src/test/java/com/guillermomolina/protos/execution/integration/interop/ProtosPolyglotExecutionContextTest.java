@@ -240,7 +240,8 @@ class ProtosPolyglotExecutionContextTest {
                             ProtosLanguageContext context = ProtosLanguageContext.current();
                             ArrayList<Object> plans = new ArrayList<>();
                             for (int round = 0; round < 2; round++) {
-                                plans.add(context.taskCPrimeEntryPlanForRuntime());
+                                plans.add(context.taskCPrimeEntryPlanForRuntime(
+                                        ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH));
                                 plans.add(context.textWriterCPrimePlanForRuntime());
                                 plans.add(context.textReaderCPrimePlanForRuntime());
                                 plans.add(context.bufferedByteReaderCPrimePlanForRuntime());

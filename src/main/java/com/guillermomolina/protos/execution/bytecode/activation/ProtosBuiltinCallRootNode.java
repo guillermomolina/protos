@@ -25,6 +25,7 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
@@ -53,7 +54,7 @@ import java.util.Objects;
  * suspension leaf; the leaf is returned in a terminal transport so the
  * caller composes it as any pending callee result. A structured standard
  * native (ensure, Error handle, loops, collection iteration, Boolean
- * control, Object.call, import) enters the Context's structured-protocol
+ * control, Object.call, import) enters the declaration-specific structured-protocol
  * root, whose pending results compose the same way. No callback dispatch is
  * implemented here: callbacks re-enter {@link ProtosFunctionCallDispatchers}.
  */
@@ -175,7 +176,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         if (structured != null) {
 
                 return structuredCall.call(
-                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(),
+                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()),
                         activation,
                         structured);
 
@@ -242,6 +243,16 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     @Override
     public String getName() {
         return declaration.diagnosticName();
+    }
+
+    @Override
+    public String toString() {
+        if (ProtosDiagnosticRootIdentity.ENABLED) {
+            CompilerAsserts.neverPartOfCompilation();
+            return "protos-builtin:" + declaration.name()
+                    + "@" + Integer.toHexString(System.identityHashCode(this));
+        }
+        return super.toString();
     }
 
     /*

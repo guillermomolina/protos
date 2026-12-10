@@ -135,7 +135,7 @@ public final class ProtosStandardFloatProtocol {
         Objects.requireNonNull(methodHome, "methodHome");
         Objects.requireNonNull(selector, "selector");
 
-        ProtosNativeClosureBody body = selected.nativeBody().orElse(null);
+        ProtosNativeClosureBody body = selected.nativeBodyOrNullForRuntime();
         if (!(body instanceof CanonicalFloatBody canonical)
                 || !canonical.isCanonicalSelection(
                         selected, methodHome, selector, prelude)) {

@@ -111,6 +111,43 @@ class ProtosMapMatchProtocolTest {
     }
 
     @Test
+    void repeatedMatchSiteKeepsResolvedSubjectsInRequirementOrder() throws Exception {
+        ProtosPrelude prelude = core();
+
+        ProtosArrayValue result = assertInstanceOf(
+                ProtosArrayValue.class,
+                evaluate(prelude, """
+                        run: (matcher, subject) => matcher.match(subject)
+                        subject: %{ "c": 30; "b": 20; "a": 10 }
+                        one: %{ "b": Capture }
+                        many: %{ "a": Capture; "c": Capture; "b": Capture }
+                        missing: %{ "a": Capture; "z": Capture }
+                        [run(Map(), subject), run(one, subject), run(missing, subject),
+                            run(many, subject), run(Map(), []), run(many, subject)]
+                        """));
+
+        assertEquals(6, result.indexedSize());
+        assertSame(Boolean.TRUE, result.indexedAt(0));
+
+        ProtosArrayValue one =
+                assertInstanceOf(ProtosArrayValue.class, result.indexedAt(1));
+        assertEquals(1, one.indexedSize());
+        assertEquals(20L, one.indexedAt(0));
+
+        assertSame(Boolean.FALSE, result.indexedAt(2));
+        assertSame(Boolean.FALSE, result.indexedAt(4));
+
+        for (int index : new int[] {3, 5}) {
+            ProtosArrayValue many =
+                    assertInstanceOf(ProtosArrayValue.class, result.indexedAt(index));
+            assertEquals(3, many.indexedSize());
+            assertEquals(10L, many.indexedAt(0));
+            assertEquals(30L, many.indexedAt(1));
+            assertEquals(20L, many.indexedAt(2));
+        }
+    }
+
+    @Test
     void invokesChildrenInMatcherInsertionOrder() throws Exception {
         ProtosPrelude prelude = core();
 

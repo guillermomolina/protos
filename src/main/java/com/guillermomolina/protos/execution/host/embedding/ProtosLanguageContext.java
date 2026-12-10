@@ -302,8 +302,9 @@ final class ProtosLanguageContext {
      * compatible Contexts. Each invocation still carries its own Task, Actor, operation, buffers
      * and continuation state.
      */
-    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
-        return language.taskCPrimeEntryPlanForRuntime();
+    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime(
+            ProtosBuiltinDeclaration declaration) {
+        return language.taskCPrimeEntryPlanForRuntime(declaration);
     }
 
     ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {

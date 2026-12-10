@@ -655,6 +655,102 @@ final class ProtosPerf025VirtualReturnHomeTest {
     }
 
     @Test
+    void sharedBuiltinTargetPreservesAlternatingErrorAndControlTransfers()
+            throws Exception {
+        withCore(module -> {
+            var prelude = module.prelude().orElseThrow();
+            var token = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            var outer = new ProtosReturnHome();
+
+            var raised =
+                    new java.util.concurrent.atomic.AtomicReference<RuntimeException>();
+
+            ProtosClosureValue closure = ProtosClosureValue.externalClosure(
+                    (activation, supplied) -> {
+                        RuntimeException transfer = raised.get();
+                        if (transfer != null) {
+                            throw transfer;
+                        }
+                        return token;
+                    });
+
+            RootCallTarget target =
+                    ProtosLanguageContext.current().builtinCallTarget(closure);
+
+            assertSame(
+                    ProtosBuiltinDeclaration.EXTERNAL_CALLABLE,
+                    ((ProtosBuiltinCallRootNode) target.getRootNode())
+                            .declarationForTesting());
+
+            try {
+                for (int round = 0; round < 32; round++) {
+                    var error =
+                            new com.guillermomolina.protos.runtime.ProtosSignalException(
+                                    com.guillermomolina.protos.runtime.ProtosCoreErrors
+                                            .newError(module));
+
+                    var returned =
+                            new com.guillermomolina.protos.runtime.control
+                                    .ProtosNonLocalReturnException(outer, token);
+
+                    var cancelled = new ProtosTaskCancellationException();
+
+                    for (RuntimeException transfer :
+                            java.util.List.of(error, returned, cancelled)) {
+                        raised.set(transfer);
+
+                        ProtosActivation activation =
+                                ProtosActivation.forClosureInvocation(
+                                        closure,
+                                        java.util.List.of(),
+                                        prelude,
+                                        module.actorModuleState(),
+                                        module.currentModuleKey().orElse(null),
+                                        module.executionDomain());
+
+                        ProtosReturnHome owned =
+                                activation.returnHome().orElseThrow();
+
+                        assertTrue(activation.ownsReturnHome());
+                        assertTrue(owned.isActive());
+
+                        assertSame(transfer,
+                                org.junit.jupiter.api.Assertions.assertThrows(
+                                        transfer.getClass(),
+                                        () -> target.call(activation, closure)));
+
+                        assertFalse(owned.isActive());
+                        assertTrue(outer.isActive());
+
+                        assertSame(target,
+                                ProtosLanguageContext.current().builtinCallTarget(closure));
+                    }
+
+                    raised.set(null);
+
+                    ProtosActivation normal =
+                            ProtosActivation.forClosureInvocation(
+                                    closure,
+                                    java.util.List.of(),
+                                    prelude,
+                                    module.actorModuleState(),
+                                    module.currentModuleKey().orElse(null),
+                                    module.executionDomain());
+
+                    ProtosReturnHome owned =
+                            normal.returnHome().orElseThrow();
+
+                    assertSame(token, target.call(normal, closure));
+                    assertFalse(owned.isActive());
+                    assertTrue(outer.isActive());
+                }
+            } finally {
+                outer.closeOwned();
+            }
+        });
+    }
+
+    @Test
     void ownerTransferCompletionPreservesPayloadAndUnrelatedTransferIdentity() throws Exception {
         withCore(module -> {
             var task = module.executionDomain().createTask(null, current -> {});

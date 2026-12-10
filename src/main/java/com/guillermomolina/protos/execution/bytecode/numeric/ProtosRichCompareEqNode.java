@@ -125,7 +125,7 @@ abstract class ProtosRichCompareEqNode extends Node {
      */
     static boolean standardEquals(Object left, Object right) {
         if (left instanceof ProtosStringValue || left instanceof Boolean) {
-            return ProtosIdentity.identical(left, right);
+            return ProtosIdentity.identicalWithoutRichNumeric(left, right);
         }
         Object receiver = ProtosNumericValueSupport.guestValue(left);
         Object argument = ProtosNumericValueSupport.guestValue(right);

@@ -1249,11 +1249,12 @@ public final class ProtosPrelude {
      */
     ProtosExecutionContextValue newExecutionContextForRuntime(
             ProtosLexicalBindingAuthority lexicalBindingAuthority) {
+        Objects.requireNonNull(
+                lexicalBindingAuthority,
+                "lexicalBindingAuthority");
         return new ProtosExecutionContextValue(
                 contextPrototype,
-                Objects.requireNonNull(
-                        lexicalBindingAuthority,
-                        "lexicalBindingAuthority"));
+                lexicalBindingAuthority);
     }
 
     public ProtosActivation newModuleActivation() {

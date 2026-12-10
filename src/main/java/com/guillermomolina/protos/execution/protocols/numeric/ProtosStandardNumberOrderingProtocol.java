@@ -118,7 +118,7 @@ public final class ProtosStandardNumberOrderingProtocol {
         Objects.requireNonNull(behavior, "behavior");
         Objects.requireNonNull(home, "home");
         Objects.requireNonNull(selector, "selector");
-        ProtosNativeClosureBody body = behavior.nativeBody().orElse(null);
+        ProtosNativeClosureBody body = behavior.nativeBodyOrNullForRuntime();
         if (!(body instanceof StandardOrderingBody standard)
                 || !standard.isCanonicalSelection(behavior, home, selector, prelude)) {
             return null;

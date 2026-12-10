@@ -21,6 +21,7 @@ import com.guillermomolina.protos.lexer.ProtosLexer;
 import com.guillermomolina.protos.parser.ParseError;
 import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.oracle.truffle.api.CallTarget;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.Option;
@@ -173,7 +174,11 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
 
     private volatile boolean builtinRootsInitialized;
 
-    private volatile ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlan;
+    @CompilationFinal(dimensions = 1)
+    private final ProtosTaskCPrimeEntryExecution.Plan[] taskCPrimeEntryPlans =
+            new ProtosTaskCPrimeEntryExecution.Plan[ProtosBuiltinDeclaration.count()];
+
+    private volatile boolean taskCPrimeEntryPlansInitialized;
     /** I158: lazy root of Task-free suspendible Actor initialization. */
     private volatile ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlan;
     private volatile ProtosTextWriterCPrimeExecution.Plan textWriterCPrimePlan;
@@ -409,18 +414,34 @@ public final class ProtosLanguage extends TruffleLanguage<ProtosLanguageContext>
     }
 
 
-    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime() {
-        ProtosTaskCPrimeEntryExecution.Plan existing = taskCPrimeEntryPlan;
-        return existing != null ? existing : createTaskCPrimeEntryPlanOnCacheMiss();
+    ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime(
+            ProtosBuiltinDeclaration declaration) {
+        if (!taskCPrimeEntryPlansInitialized) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            initializeTaskCPrimeEntryPlans();
+        }
+        ProtosTaskCPrimeEntryExecution.Plan plan =
+                taskCPrimeEntryPlans[declaration.ordinal()];
+        if (plan == null) {
+            throw new IllegalArgumentException(
+                    "Not a structured declaration: " + declaration);
+        }
+        return plan;
     }
 
-    /** Lazy language-owned plan construction; kept out of partial evaluation on cache miss. */
+    /** Publishes the declaration-specific executable roots once per Language. */
     @TruffleBoundary
-    private synchronized ProtosTaskCPrimeEntryExecution.Plan createTaskCPrimeEntryPlanOnCacheMiss() {
-        if (taskCPrimeEntryPlan == null) {
-            taskCPrimeEntryPlan = ProtosTaskCPrimeEntryExecution.createPlan(this);
+    private synchronized void initializeTaskCPrimeEntryPlans() {
+        if (!taskCPrimeEntryPlansInitialized) {
+            for (ProtosBuiltinDeclaration declaration :
+                    ProtosTaskCPrimeEntryExecution.structuredDeclarations()) {
+                ProtosTaskCPrimeEntryExecution.Plan plan =
+                        ProtosTaskCPrimeEntryExecution.createPlan(this, declaration);
+                VarHandle.storeStoreFence();
+                taskCPrimeEntryPlans[declaration.ordinal()] = plan;
+            }
+            taskCPrimeEntryPlansInitialized = true;
         }
-        return taskCPrimeEntryPlan;
     }
 
     ProtosActorBootstrapCPrimeExecution.Plan actorBootstrapCPrimePlanForRuntime() {
