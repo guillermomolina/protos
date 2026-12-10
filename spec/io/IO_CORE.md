@@ -6,7 +6,7 @@ Last updated: 2026-09-04
 
 This document is the primary normative owner of cross-cutting I/O capability, asynchronous-operation, commitment, lifecycle, wrapper-ownership, concrete-capability-shape, and pay-as-you-grow rules.
 
-The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, `EXTERNAL_PROCESS.md`, and `TERMINAL.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
+The modular I/O specification consists of `IO_CORE.md`, `BYTE_IO.md`, `TEXT_IO.md`, `FILESYSTEM.md`, `PROCESS_IO.md`, `NETWORK.md`, `ENTROPY.md`, `CLOCK.md`, `TIMING.md`, `EXTERNAL_PROCESS.md`, `TERMINAL.md`, and `CLIPBOARD.md`. Legacy section numbers from `IO_CORE.md` and the applicable sibling I/O module are intentionally retained so historical citations remain understandable. Normative ownership now belongs to these modules; the former monolithic file is removed by revision 326.
 
 ## 1. Scope
 
@@ -24,6 +24,18 @@ authorized host observation with ordinary synchronous signaling.
 returning ordinary non-task-backed Futures under `TIMING.md`. Their Actor
 termination behavior is the specific exception of `TIMING.md` §7; it does not
 modify the commitment, lifecycle or committed-close rules of this document.
+
+The ordinary Standard Library MODULE `std:clipboard` (`CLIPBOARD.md`) is an
+explicit synchronous exception to the general Future rule: its `readText()`
+and `writeText(text)` wait synchronously for at most the timeout supplied at
+acquisition, `poll()` never waits, and its `close()` is synchronous and
+idempotent and answers the receiver. A Clipboard is not a `Closable` under §8,
+answers no lifecycle Future and promises no asynchronous cancellation. It
+signals fresh `InvalidIOArgument`, `IOLifecycleError`, `EncodingError` and
+`IOError` occurrences synchronously as that document defines; existing native
+admission and custody rules in `spec/semantics/FFI.md` are unchanged. No new Error
+prototype is added and no other commitment or lifecycle rule of this document
+changes.
 
 This document defines:
 

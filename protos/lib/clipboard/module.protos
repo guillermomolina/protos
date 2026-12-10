@@ -1,0 +1,120 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Explicit text exchange with the CLIPBOARD selection of a Wayland seat.
+//! Importing this module loads no native library, connects nothing, reads no
+//! environment and creates no resource or task. openWayland() requires the
+//! RootActor and the host-authorized libc library, and connects only to the
+//! socket path it is given. Each Clipboard owns one private connection; its
+//! operations are synchronous: readText() and writeText() wait at most the
+//! acquisition timeout, poll() never waits, and close() is idempotent.
+//! A published text is served only while the application calls poll() (or
+//! another operation) and only until close().
+
+// The largest admitted byte limit and timeout.
+MAX_ARGUMENT: 2147483647
+// sun_path holds at most 107 octets before its terminating NUL.
+MAX_SOCKET_PATH: 107
+
+invalid: () => InvalidIOArgument {}.signal()
+
+requireBound: (value, low) => {
+    Integer.recognizes(value).ifFalse(() => invalid())
+    if((value < low) || (value > MAX_ARGUMENT)) { invalid() }
+    value
+}
+
+/// Connects to the Wayland compositor listening at socketPath (an explicit
+/// filesystem path; no environment variable is consulted) and acquires the
+/// CLIPBOARD selection of the seat named seatName. mode is exactly "read",
+/// "write" or "readWrite". maxBytes (0..2147483647) bounds every text read or
+/// written, in UTF-8 octets; timeoutMs (1..2147483647) bounds acquisition and
+/// each readText() and writeText(). Answers a fresh Clipboard; signals
+/// InvalidIOArgument for an invalid argument and IOError when the compositor,
+/// the seat or the ext_data_control_manager_v1 extension is unavailable.
+this.openWayland: (socketPath, seatName, mode, maxBytes, timeoutMs) => {
+    String.recognizes(socketPath).ifFalse(() => invalid())
+    pathBytes: Encoding.UTF8.encode(socketPath)
+    if((pathBytes.size() == 0) || (pathBytes.size() > MAX_SOCKET_PATH)) { invalid() }
+    pathBytes.each((octet) => {
+        if(octet == 0) { invalid() }
+    })
+    String.recognizes(seatName).ifFalse(() => invalid())
+    if(seatName.size() == 0) { invalid() }
+    String.recognizes(mode).ifFalse(() => invalid())
+    if((mode != "read") && (mode != "write") && (mode != "readWrite")) { invalid() }
+    limit: requireBound(maxBytes, 0)
+    timeout: requireBound(timeoutMs, 1)
+    readable: mode != "write"
+    writable: mode != "read"
+    // Native admission (RootActor, host authorization of libc) happens here.
+    Abi: import("./internal/Abi.protos")
+    Wayland: import("./internal/Wayland.protos")
+    // The private connection; dropped by close() so a closed Clipboard keeps
+    // no acquisition state.
+    connection: Wayland.open(Abi, pathBytes, seatName, readable, writable, limit, timeout)
+
+    // Lifecycle first, then the direction selected at acquisition.
+    admit: (allowed) => {
+        if((connection === null) || !connection.isOpen()) { IOLifecycleError {}.signal() }
+        if(!allowed) { IOLifecycleError {}.signal() }
+        null
+    }
+
+    clipboard: null
+    clipboard = {
+        /// The current CLIPBOARD text, exactly as delivered (no normalization,
+        /// no newline removal, no replacement), or null when no selection
+        /// exists. An empty String is an existing empty selection. Signals
+        /// IOError when the selection offers no UTF-8 text, the text exceeds
+        /// maxBytes, or the timeout expires; EncodingError for invalid UTF-8.
+        readText: () => {
+            admit(readable)
+            connection.readText()
+        }
+        /// Publishes text as the CLIPBOARD selection and answers this
+        /// Clipboard once the compositor processed the publication. The text
+        /// is served to other clients only while this Clipboard is polled
+        /// and open. Signals InvalidIOArgument for a non-String or a text
+        /// over maxBytes, and IOError when the publication is not confirmed.
+        writeText: (text) => {
+            admit(writable)
+            String.recognizes(text).ifFalse(() => invalid())
+            encoded: Encoding.UTF8.encode(text)
+            if(encoded.size() > limit) { invalid() }
+            connection.writeText(encoded)
+            clipboard
+        }
+        /// Serves a finite amount of available work without waiting; null.
+        poll: () => {
+            admit(true)
+            connection.poll()
+        }
+        /// Releases the connection and every resource once and answers this
+        /// Clipboard. This Clipboard stops serving its published text; the
+        /// selection is never cleared explicitly. Signals IOError once if a
+        /// release failed that no earlier operation reported.
+        close: () => {
+            failed: false
+            if(connection !== null) {
+                failed = connection.close()
+                connection = null
+            }
+            if(failed) { IOError {}.signal() }
+            clipboard
+        }
+    }.freeze()
+    clipboard
+}

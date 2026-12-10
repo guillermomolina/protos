@@ -1,0 +1,192 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// std:clipboard reading, acquisition and lifecycle against the scripted
+// test-only compositor of dist/clipboard_tests/clipboard_wayland.py. The only argument is a
+// private directory holding one listening socket per scenario; no desktop
+// compositor and no environment variable is involved. The host grants
+// exactly libc=libc.so.6. Server-side protocol violations (for example a
+// request for PRIMARY content or a request on a destroyed offer) are reported
+// by the harness, which also requires this program's single marker line.
+
+Clipboard: import("std:clipboard")
+
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+caught: (body) => {
+    result: null
+    Error.handle(body, (error) => {
+        result = error
+        error
+    })
+    result
+}
+
+/// body signals an Error whose immediate prototype is exactly expected.
+signals: (label, expected, body) => {
+    error: caught(body)
+    check(label + " signals", error !== null)
+    check(label + " has the expected category", error.parent() === expected)
+}
+
+directory: process.args()[0]
+at: (scenario) => directory + "/" + scenario
+open: (scenario, mode, limit) => Clipboard.openWayland(at(scenario), "seat0", mode, limit, 20000)
+
+/// Thirty UTF-8 octets, repeated 4096 times: 122880 octets.
+large: () => {
+    text: "Large ✓ text 🌍0123456789\n"
+    count: 0
+    while(count < 12) {
+        text = text + text
+        count = count + 1
+    }
+    text
+}
+
+// ---- acquisition failures leave nothing behind
+
+signals("missing socket", IOError, () => open("missing", "read", 16))
+signals("missing extension", IOError, () => open("noextension", "read", 16))
+signals("missing seat", IOError, () => Clipboard.openWayland(at("unicode"), "seat9", "read", 16, 20000))
+
+// ---- exact Unicode, newlines and the seat chosen among several
+
+unicode: open("unicode", "read", 1024)
+check("exact Unicode text", unicode.readText() == "Protos ✓ ünïcode 🌍 e\u{301}\r\nsecond\tline\n\n")
+check("repeated read", unicode.readText() == "Protos ✓ ünïcode 🌍 e\u{301}\r\nsecond\tline\n\n")
+check("poll answers null", unicode.poll() === null)
+
+// Independent instances: closing one leaves the other usable.
+other: open("unicode", "read", 1024)
+check("close answers the receiver", other.close() === other)
+check("close is idempotent", other.close() === other)
+check("another instance is unaffected", unicode.readText() == "Protos ✓ ünïcode 🌍 e\u{301}\r\nsecond\tline\n\n")
+
+// ---- empty text, absent selection and incompatible MIME
+
+empty: open("empty", "read", 16)
+check("an empty selection is an empty String", empty.readText() == "")
+absent: open("absent", "read", 16)
+check("an absent selection is null", absent.readText() === null)
+html: open("html", "read", 16)
+signals("incompatible MIME is not absence", IOError, () => html.readText())
+check("incompatible MIME leaves the Clipboard usable", html.poll() === null)
+// The compositor then offers text: the read path itself recovered.
+check("a read after an incompatible selection succeeds", html.readText() == "after-html")
+invalid: open("invalid", "read", 32)
+signals("invalid UTF-8 is never replaced", EncodingError, () => invalid.readText())
+check("a read after invalid UTF-8 succeeds", invalid.readText() == "valid-after-invalid")
+
+// maxBytes zero admits exactly the empty text.
+emptyZero: open("empty", "read", 0)
+check("an empty selection within a zero limit", emptyZero.readText() == "")
+textZero: open("unicode", "read", 0)
+signals("any text over a zero limit", IOError, () => textZero.readText())
+check("a zero limit leaves the Clipboard usable", textZero.poll() === null)
+
+// ---- exact limit and one octet over it
+
+exact: open("large", "read", 122880)
+check("exact limit", exact.readText() == large())
+over: open("large", "read", 122879)
+signals("one octet over the limit is rejected", IOError, () => over.readText())
+check("an over-limit read leaves the Clipboard usable", over.poll() === null)
+// The compositor then offers a short text: the read path itself recovered.
+check("a read after an over-limit text succeeds", over.readText() == "after-large")
+
+// ---- fragmented events and a replaced selection
+
+fragmented: open("fragmented", "read", 1024)
+check("fragmented events", fragmented.readText() == "first")
+check("replacement after a read", fragmented.readText() == "second")
+check("replacement keeps PRIMARY untouched", fragmented.readText() == "second")
+
+// ---- phase one: more than 256 successive offers with distinct identifiers;
+// ---- phase two: an offer on a compositor identifier reused after destruction
+
+churn: open("churn", "read", 16)
+reads: 0
+churned: false
+while(!churned && (reads < 400)) {
+    text: churn.readText()
+    reads = reads + 1
+    if(text == "churned") {
+        churned = true
+    } else {
+        check("each successive offer", text == "churn")
+    }
+}
+check("successive offers never exhaust the Clipboard", churned && (reads > 256))
+// After the read of "churned" the compositor announced a selection on a
+// reused identifier.
+check("an offer on a reused compositor identifier", churn.readText() == "reused")
+check("the Clipboard continues after both phases", churn.readText() == "reused")
+
+// ---- absolute deadlines (timeoutMs 1000; the harness measures expiry)
+
+// The barrier never completes while unrelated events keep arriving.
+signals("acquisition deadline", IOError,
+    () => Clipboard.openWayland(at("stall"), "seat0", "read", 16, 1000))
+trickle: Clipboard.openWayland(at("trickle"), "seat0", "read", 1024, 1000)
+// Fragments keep arriving and never finish: the deadline does not move.
+signals("read deadline despite fragments", IOError, () => trickle.readText())
+check("a read after a timeout succeeds", trickle.readText() == "recovered")
+
+// ---- direction selected at acquisition
+
+writer: open("unicode", "write", 16)
+signals("a write-only Clipboard never reads", IOLifecycleError, () => writer.readText())
+check("a write-only Clipboard polls", writer.poll() === null)
+reader: open("unicode", "read", 16)
+signals("a read-only Clipboard never writes", IOLifecycleError, () => reader.writeText("x"))
+
+// ---- disconnection
+
+lost: open("disconnect", "readWrite", 16)
+signals("disconnection during a read", IOError, () => lost.readText())
+signals("a broken Clipboard is unavailable", IOLifecycleError, () => lost.poll())
+check("a broken Clipboard closes", lost.close() === lost)
+
+// ---- malformed frame after successful acquisition
+
+malformed: open("malformed", "readWrite", 16)
+signals("malformed frame is fatal", IOError, () => malformed.readText())
+signals("read after malformed frame", IOLifecycleError, () => malformed.readText())
+signals("write after malformed frame", IOLifecycleError, () => malformed.writeText("x"))
+signals("poll after malformed frame", IOLifecycleError, () => malformed.poll())
+check("malformed connection closes", malformed.close() === malformed)
+check("malformed connection closes again", malformed.close() === malformed)
+
+// ---- closed Clipboards
+
+for(clipboard in Array(unicode, empty, absent, html, invalid, emptyZero, textZero, exact, over,
+        fragmented, churn, trickle, writer, reader)) {
+    check("close", clipboard.close() === clipboard)
+    signals("read after close", IOLifecycleError, () => clipboard.readText())
+    signals("write after close", IOLifecycleError, () => clipboard.writeText("x"))
+    signals("poll after close", IOLifecycleError, () => clipboard.poll())
+    check("close after close", clipboard.close() === clipboard)
+}
+
+print("CLIPBOARD-PROTOCOL-PASS")

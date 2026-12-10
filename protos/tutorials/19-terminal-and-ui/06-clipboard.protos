@@ -1,0 +1,87 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Lesson 06: the Wayland CLIPBOARD selection with std:clipboard.
+//
+// Needs a Wayland compositor that exposes ext_data_control_manager_v1, the
+// RootActor and the host grant libc=libc.so.6. Pass the compositor socket and
+// the seat explicitly; Protos never guesses them from the environment:
+//
+//   protos --allow-library libc=libc.so.6 \
+//          protos/tutorials/19-terminal-and-ui/06-clipboard.protos \
+//          "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" seat0
+//
+// This is the desktop clipboard of that compositor. It is not the clipboard
+// of a remote terminal (terminal escape sequences) nor a browser clipboard.
+
+Clipboard: import("std:clipboard")
+ProcessStreams: import("std:io/process_streams")
+
+// Lines go through an explicit Process writer: this manual program needs a
+// compositor, so the automated print-based regression must not launch it.
+out: ProcessStreams.stdoutWriter(process)
+report: (line) => { out.writeLine(line).value() }
+// Importing std:clipboard connects to nothing and needs no grant.
+
+args: process.args()
+
+// 1. Acquisition is explicit: socket, seat, direction, a byte limit and a
+//    timeout. There are no defaults.
+clipboard: Clipboard.openWayland(args[0], args[1], "readWrite", 4096, 3000)
+
+(() => {
+    // 2. readText() answers null when there is no selection at all, and ""
+    //    when the selection is an empty text: these are different answers.
+    text: clipboard.readText()
+    if(text === null) {
+        report("no selection")
+    } else {
+        if(text == "") { report("an empty text is selected") }
+    }
+
+    // 3. Errors use the ordinary I/O categories. A text over the limit is
+    //    rejected, never truncated; a selection without UTF-8 text (an image,
+    //    say) is an IOError, not "no selection".
+    IOError.handle(() => clipboard.readText(), (error) => {
+        report("the selection could not be read as bounded UTF-8 text")
+        null
+    })
+    InvalidIOArgument.handle(() => {
+        tooLong: ""
+        while(tooLong.size() <= 4096) { tooLong = tooLong + "0123456789abcdef" }
+        clipboard.writeText(tooLong)
+    }, (error) => {
+        report("rejected: over the 4096-octet limit")
+        null
+    })
+
+    // 4. writeText() publishes and returns once the compositor processed it.
+    clipboard.writeText("copied by lesson 06\n")
+
+    // 5. The text is served only while the program keeps calling poll() (or
+    //    another operation). A busy program serves nothing in the meantime.
+    count: 0
+    while(count < 50000) {
+        clipboard.poll()
+        count = count + 1
+    }
+}).ensure(() => {
+    // 6. close() is synchronous and idempotent. This Clipboard stops serving
+    //    its text; it does not clear the selection. A clipboard manager may
+    //    already have kept a copy: neither disappearance nor persistence is
+    //    guaranteed.
+    clipboard.close()
+})
+report("closed")

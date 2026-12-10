@@ -1,0 +1,128 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// A terminal Screen composed explicitly with a Clipboard.
+//
+// Manual example: it needs a controlling terminal, a Wayland compositor that
+// exposes ext_data_control_manager_v1, and the host grants of both modules:
+//
+//   protos --allow-library ncursesw=libncursesw.so.6 \
+//          --allow-library libc=libc.so.6 \
+//          protos/examples/clipboard/terminal-clipboard.protos \
+//          "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" seat0
+//
+// Keys: type a line, Enter copies it, Tab pastes the clipboard into the view,
+// Backspace edits, Escape exits. The single application loop serves the
+// Clipboard with poll() and then waits at most 100 ms for a Screen event, so
+// a published line stays available while the program waits for keys.
+//
+// The Clipboard always holds the complete text. The view shows only a
+// one-line ASCII projection of it: other characters, controls and line
+// breaks appear as "?", and Screen.put clips what does not fit.
+
+Screen: import("std:terminal/screen")
+Clipboard: import("std:clipboard")
+
+/// A display-only projection: printable ASCII is kept, every other octet of
+/// the UTF-8 text becomes "?" once per scalar. The published text is never
+/// altered.
+visible: (text) => {
+    shown: Encoding.UTF8.encode("")
+    Encoding.UTF8.encode(text).each((octet) => {
+        if((octet >= 32) && (octet <= 126)) {
+            shown.add(octet)
+        } else {
+            // Continuation octets (128..191) belong to the scalar already shown.
+            if((octet < 128) || (octet >= 192)) { shown.add(63) }
+        }
+    })
+    Encoding.UTF8.decode(shown)
+}
+
+/// The scalars of text before index end.
+prefix: (text, end) => {
+    answer: ""
+    index: 0
+    while(index < end) {
+        answer = answer + text[index]
+        index = index + 1
+    }
+    answer
+}
+
+args: process.args()
+clipboard: Clipboard.openWayland(args[0], args[1], "readWrite", 65536, 2000)
+(() => {
+    screen: Screen.openControlling()
+    (() => {
+        line: ""
+        status: "Enter copies, Tab pastes, Escape exits."
+        pasted: ""
+        // Rows that do not exist in a small terminal are simply not drawn.
+        draw: () => {
+            rows: screen.size().rows
+            show: (row, text) => {
+                if(row < rows) { screen.put(row, 0, text) }
+                null
+            }
+            screen.clear()
+            show(0, "Terminal clipboard")
+            show(1, "Line:   " + visible(line))
+            show(2, "Pasted: " + visible(pasted))
+            show(3, status)
+            screen.present()
+        }
+        draw()
+        done: false
+        while(!done) {
+            clipboard.poll()
+            event: screen.nextEvent(100)
+            if(event !== null) {
+                if(event.kind == "key") {
+                    if(event.key == "escape") { done = true }
+                    if((event.key == "backspace") && (line.size() > 0)) {
+                        line = prefix(line, line.size() - 1)
+                    }
+                    if(event.key == "enter") {
+                        IOError.handle(() => {
+                            clipboard.writeText(line)
+                            status = "Copied the line."
+                        }, (error) => {
+                            status = "Copy failed."
+                            null
+                        })
+                    }
+                    if(event.key == "tab") {
+                        IOError.handle(() => {
+                            text: clipboard.readText()
+                            if(text === null) {
+                                status = "The clipboard is empty."
+                            } else {
+                                pasted = text
+                                status = "Pasted."
+                            }
+                        }, (error) => {
+                            status = "The clipboard holds no readable text."
+                            null
+                        })
+                    }
+                }
+                if(event.kind == "text") { line = line + event.text }
+                // Resize events need only a redraw for the new geometry.
+                draw()
+            }
+        }
+    }).ensure(() => screen.close().value())
+}).ensure(() => clipboard.close())

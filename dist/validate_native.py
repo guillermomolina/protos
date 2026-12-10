@@ -40,6 +40,7 @@ import time
 import zipfile
 
 from native_elf import NativeElfError, inspect_native_elf
+from clipboard_tests import clipboard_wayland
 import terminal_screen_pty
 from test_external_foreign_providers import SECOND_MARKER_TEXT, prepare_r1_public_api
 
@@ -1088,6 +1089,79 @@ def validate_native_terminal(
                  + active.diagnostics())
     print("NATIVE_DIST_TERMINAL_SCREEN_ACTIVE_HOST_HANDLER_CHECK: PASS")
     print("NATIVE_DIST_TERMINAL=PASS")
+
+
+def validate_native_clipboard(
+    launcher: Path,
+    cwd: Path,
+    env: dict[str, str],
+    *,
+    include_compositor: bool = True,
+) -> None:
+    """I205: std:clipboard over libc through the integrated FFM provider.
+
+    Denial and the scripted-compositor programs always run. Real
+    interoperability needs an isolated headless sway with the external
+    wl-copy/wl-paste test tools; without them it is reported UNSUPPORTED,
+    never PASS, and nothing is installed.
+    """
+    run_ffm_case(
+        "CLIPBOARD_PROVIDER_OFF",
+        [str(launcher), str(FFM_CASES / "clipboard/clipboard-denied.protos"),
+         "provider-off"],
+        cwd=cwd,
+        env=env,
+        expected_stdout="CLIPBOARD-DENIED-PASS",
+        exact_stdout=True,
+    )
+    # Activate the integrated provider without authorizing libc or loading
+    # any native library.
+    run_ffm_case(
+        "CLIPBOARD_DENIED",
+        [str(launcher), "--allow-library",
+         "unused=" + str(cwd / "absent" / "libunused.so"),
+         str(FFM_CASES / "clipboard/clipboard-denied.protos")],
+        cwd=cwd,
+        env=env,
+        expected_stdout="CLIPBOARD-DENIED-PASS",
+        exact_stdout=True,
+    )
+    # The scripted compositor exercises ABI admission, connection, SCM_RIGHTS,
+    # exact reading and publication, partial transfers, back-pressure,
+    # abandoning receivers (SIGPIPE: a terminating signal is a real failure),
+    # non-pipe refusal, close and custody in the Native executable.
+    for label, program, marker, stages in (
+            ("PROTOCOL", "clipboard-protocol.protos", "CLIPBOARD-PROTOCOL-PASS",
+             clipboard_wayland.PROTOCOL_STAGES),
+            ("PUBLISH", "clipboard-publish.protos", "CLIPBOARD-PUBLISH-PASS",
+             clipboard_wayland.PUBLISH_STAGES)):
+        result = clipboard_wayland.run_protocol(
+            [str(launcher)], FFM_CASES / "clipboard" / program, marker, stages, cwd, env)
+        if not result.ok:
+            fail(f"CLIPBOARD_{label} failed:\n" + result.diagnostics())
+        print(f"NATIVE_DIST_CLIPBOARD_{label}_CHECK: PASS")
+    if terminal_screen_pty.system_ncursesw() is None:
+        fail("the validation host provides no OS libncursesw.so.6 for Clipboard Screen")
+    result = clipboard_wayland.run_protocol(
+        [str(launcher)], FFM_CASES / "clipboard/clipboard-screen.protos",
+        "CLIPBOARD-SCREEN-PASS", clipboard_wayland.COMPOSITION_STAGES,
+        cwd, env, with_screen=True)
+    if not result.ok:
+        fail("CLIPBOARD_SCREEN failed:\n" + result.diagnostics())
+    print("NATIVE_DIST_CLIPBOARD_SCREEN_CHECK: PASS")
+    if not include_compositor:
+        print("NATIVE_DIST_CLIPBOARD_COMPOSITOR_CHECK: NOT SELECTED")
+        return
+    missing = clipboard_wayland.compositor_tools()
+    if missing:
+        print("NATIVE_DIST_CLIPBOARD_COMPOSITOR_CHECK: UNSUPPORTED missing " + ", ".join(missing))
+        return
+    result = clipboard_wayland.run_compositor(
+        [str(launcher)], FFM_CASES / "clipboard/clipboard-wayland.protos", "CLIPBOARD-WAYLAND-PASS",
+        cwd, env)
+    if not result.ok:
+        fail("CLIPBOARD_COMPOSITOR failed:\n" + result.diagnostics())
+    print("NATIVE_DIST_CLIPBOARD_COMPOSITOR_CHECK: PASS")
 
 
 def normalized_terminal_text(data: bytes) -> str:
@@ -2650,6 +2724,7 @@ def validate(archive: Path) -> None:
             unrelated_cwd,
             env,
         )
+        validate_native_clipboard(launcher, unrelated_cwd, env)
 
         workspace_fixture = (
             dist

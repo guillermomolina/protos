@@ -1,0 +1,909 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private Wayland client of std:clipboard: exactly the wl_display,
+//! wl_registry, wl_callback, wl_seat and ext-data-control-v1 messages needed
+//! to exchange UTF-8 text with the CLIPBOARD selection of one seat. One
+//! connection per Clipboard; no global connection, registry or publication.
+//! The ABI adapter is injected; this source loads nothing by itself.
+//!
+//! Custody: every owned FILE belongs to exactly one inventory (received,
+//! attachments, transfers, the socket) or to one local owner, and is removed
+//! from it before it is released. Nothing is ever released twice and no
+//! destructor is retried. Release failures that no operation reported are
+//! remembered for close().
+Wire: import("./Wire.protos")
+Arrays: import("std:collections/array")
+
+least: Wire.least
+hasBit: Wire.hasBit
+emptyBytes: Wire.emptyBytes
+copyRange: Wire.copyRange
+wordAt: Wire.wordAt
+addWord: Wire.addWord
+addString: Wire.addString
+request: Wire.request
+words: Wire.words
+stringBody: Wire.stringBody
+HEADER: Wire.HEADER
+
+/// The only MIME type requested or offered.
+TEXT_MIME: "text/plain;charset=utf-8"
+SEAT_INTERFACE: "wl_seat"
+MANAGER_INTERFACE: "ext_data_control_manager_v1"
+// wl_seat version 2 is the first with the name event.
+SEAT_VERSION: 2
+MANAGER_VERSION: 1
+
+WL_DISPLAY: 1
+FIRST_CLIENT_ID: 2
+MAX_CLIENT_ID: 4278190079
+FIRST_SERVER_ID: 4278190080
+MAX_SERVER_ID: 4294967295
+
+// Private bounds of this implementation: every retained collection is finite.
+MAX_MESSAGE: 4096
+MAX_INCOMING: 8192
+MAX_DESCRIPTORS: 56
+MAX_OUTGOING: 16384
+// Live objects plus destroyed client objects awaiting delete_id.
+MAX_OBJECTS: 256
+MAX_SEATS: 16
+MAX_SOURCES: 4
+MAX_TRANSFERS: 8
+// Octets one publication transfer keeps in its private pipe.
+PIPE_LIMIT: 16384
+// Finite work of one service step.
+SEND_ROUNDS: 16
+RECEIVE_ROUNDS: 16
+TRANSFER_ROUNDS: 16
+// Longest single native wait of a bounded synchronous operation, so pending
+// publication transfers keep progressing while it waits; always bounded by
+// the remaining time of the operation. poll() never waits.
+WAIT_SLICE: 10
+
+/// Opens one connection and acquires the CLIPBOARD selection device of the
+/// named seat. The arguments were admitted by the facade; pathBytes is the
+/// UTF-8 socket path (1..107 octets without NUL). Answers the private
+/// connection operations; every resource is retired before an acquisition
+/// failure propagates.
+open: (abi, pathBytes, seatName, readable, writable, maxBytes, timeoutMs) => {
+    buffers: abi.newBuffers()
+    socket: null
+    // "open", "broken" (retired after a fatal failure) or "closed".
+    state: "open"
+    // Whether the failure being signalled leaves the connection usable.
+    recoverable: false
+    // Whether a release failed without any operation reporting it.
+    unreported: false
+
+    incoming: emptyBytes()
+    // Owned FILEs (or null for a descriptor that could not be adopted) in
+    // stream order, waiting for the event that consumes them.
+    received: Array()
+    outgoing: emptyBytes()
+    // Array(offset, owned FILE) pairs: the descriptor is sent with that octet.
+    attachments: Array()
+
+    // Live objects by identifier, and destroyed client objects awaiting
+    // delete_id. Compositor objects leave this map when destroyed.
+    objects: Map()
+    freeIds: Array()
+    nextId: FIRST_CLIENT_ID
+    acquiring: true
+    registry: null
+    seats: Array()
+    manager: null
+    seat: null
+    device: null
+    selection: null
+    primary: null
+    sourcesAlive: 0
+    // Exact inventory of pending publication transfers.
+    transfers: Array()
+
+    // The private, synchronous notification the ABI adapter uses for a
+    // secondary cleanup failure; never handed to C nor exposed.
+    noteFailure: () => {
+        unreported = true
+        null
+    }
+
+    terminal: (revents) => hasBit(revents, abi.POLLERR) || hasBit(revents, abi.POLLHUP) || hasBit(revents, abi.POLLNVAL)
+
+    /// Releases one owned FILE exactly once; true only when fclose answered 0.
+    releaseHandle: (handle) => {
+        succeeded: false
+        Error.handle(() => { succeeded = abi.release(handle) == 0 }, (error) => null)
+        succeeded
+    }
+
+    /// A secondary or background release: it never signals, and a failure is
+    /// remembered for close().
+    releaseBackground: (handle) => {
+        if(handle !== null) {
+            if(!releaseHandle(handle)) { unreported = true }
+        }
+        null
+    }
+
+    // Retires every native resource exactly once and drops every reference
+    // that a closed or broken connection does not need. Each inventory is
+    // detached before its handles are released.
+    retire: () => {
+        if(state == "open") {
+            state = "broken"
+            pending: transfers
+            transfers = Array()
+            for(transfer in pending) {
+                releaseBackground(transfer.target)
+                releaseBackground(transfer.reader)
+                releaseBackground(transfer.writer)
+            }
+            handles: received
+            received = Array()
+            for(handle in handles) { releaseBackground(handle) }
+            pairs: attachments
+            attachments = Array()
+            for(pair in pairs) { releaseBackground(pair[1]) }
+            connection: socket
+            socket = null
+            releaseBackground(connection)
+            storage: buffers
+            buffers = null
+            Error.handle(() => {
+                if(!abi.releaseBuffers(storage)) { unreported = true }
+            }, (error) => {
+                unreported = true
+                null
+            })
+            incoming = null
+            outgoing = null
+            objects = null
+            freeIds = Array()
+            nextId = FIRST_CLIENT_ID
+            registry = null
+            seats = Array()
+            manager = null
+            seat = null
+            device = null
+            selection = null
+            primary = null
+            sourcesAlive = 0
+        }
+        null
+    }
+
+    // A fatal transport, protocol or resource failure: the connection is
+    // retired before the IOError is signalled.
+    fatal: () => {
+        retire()
+        IOError {}.signal()
+    }
+
+    // A failure that leaves the connection intact and usable.
+    soft: () => {
+        recoverable = true
+        IOError {}.signal()
+    }
+
+    now: () => {
+        value: abi.monotonicMilliseconds(buffers)
+        if(value === null) { fatal() }
+        value
+    }
+
+    pollOne: (handle, events, milliseconds) => {
+        revents: abi.pollFiles(buffers, Array(handle), Array(events), milliseconds)
+        if(revents === null) { fatal() }
+        revents[0]
+    }
+
+    remember: (id, record) => {
+        if(objects.size() >= MAX_OBJECTS) { fatal() }
+        objects[id] = record
+        record
+    }
+
+    // Client identifiers are reused only after the compositor's delete_id.
+    allocate: () => {
+        id: 0
+        if(freeIds.size() > 0) {
+            id = freeIds[freeIds.size() - 1]
+            freeIds = Arrays.slice(freeIds, 0, freeIds.size() - 1)
+        } else {
+            if(nextId > MAX_CLIENT_ID) { fatal() }
+            id = nextId
+            nextId = nextId + 1
+        }
+        id
+    }
+
+    // Queues one complete request. Custody of attached (an owned FILE or
+    // null) passes to this function on entry: it is either registered in
+    // attachments, sent with the request's first octet and then released, or
+    // released here. A request that cannot be queued completely retires the
+    // connection: no partial request is left in a usable connection.
+    enqueue: (message, attached) => {
+        owned: attached
+        completed: false
+        (() => {
+            if((outgoing.size() + message.size()) > MAX_OUTGOING) { fatal() }
+            if(attached !== null) {
+                attachments = Array(...attachments, Array(outgoing.size(), attached))
+                owned = null
+            }
+            message.each((octet) => outgoing.add(octet))
+            completed = true
+        }).ensure(() => {
+            releaseBackground(owned)
+            if(!completed) { retire() }
+        })
+        null
+    }
+
+    // Sends queued octets while the socket accepts them without waiting.
+    flush: () => {
+        rounds: 0
+        progressing: true
+        while(progressing && (outgoing.size() > 0) && (rounds < SEND_ROUNDS)) {
+            rounds = rounds + 1
+            progressing = false
+            revents: pollOne(socket, abi.POLLOUT, 0)
+            if(terminal(revents)) { fatal() }
+            if(hasBit(revents, abi.POLLOUT)) {
+                limit: least(outgoing.size(), abi.CHUNK)
+                attached: null
+                if(attachments.size() > 0) {
+                    if(attachments[0][0] == 0) {
+                        attached = attachments[0][1]
+                        if(attachments.size() > 1) { limit = least(limit, attachments[1][0]) }
+                    } else {
+                        limit = least(limit, attachments[0][0])
+                    }
+                }
+                sent: abi.sendMessage(buffers, socket, outgoing, 0, limit, attached)
+                if(sent > 0) {
+                    if(attached !== null) {
+                        // Transmitted with this send: never resent, released once.
+                        attachments = Arrays.slice(attachments, 1, attachments.size())
+                        releaseBackground(attached)
+                    }
+                    outgoing = copyRange(outgoing, sent, outgoing.size())
+                    attachments = Arrays.map(attachments, (pair) => Array(pair[0] - sent, pair[1]))
+                    progressing = true
+                } else {
+                    // Re-observe without waiting: readiness that vanished keeps
+                    // the queue pending; a failure that cannot be classified,
+                    // or a terminal condition, breaks the connection.
+                    again: pollOne(socket, abi.POLLOUT, 0)
+                    if(terminal(again) || hasBit(again, abi.POLLOUT)) { fatal() }
+                }
+            }
+        }
+        null
+    }
+
+    // The next received descriptor position; the dispatcher checks
+    // availability first, so an empty queue is a defect.
+    takeDescriptor: () => {
+        if(received.size() == 0) { fatal() }
+        handle: received[0]
+        received = Arrays.slice(received, 1, received.size())
+        handle
+    }
+
+    // Whether an event consumes one descriptor: only source.send does.
+    needsDescriptor: (object, opcode) => (opcode == 0) && objects.containsKey(object) && (objects[object].kind == "source")
+
+    // Compositor objects are forgotten when destroyed: no delete_id follows
+    // and the compositor may reuse their identifiers.
+    destroyOffer: (offer) => {
+        if(offer.alive) {
+            offer.alive = false
+            objects.remove(offer.id)
+            enqueue(request(offer.id, 1, emptyBytes()), null)
+        }
+        null
+    }
+
+    offerOrNull: (id) => {
+        answer: null
+        if(id != 0) {
+            if(!objects.containsKey(id)) { fatal() }
+            answer = objects[id]
+            if((answer.kind != "offer") || !answer.alive) { fatal() }
+        }
+        answer
+    }
+
+    replaceSelection: (offer) => {
+        old: selection
+        selection = offer
+        if((old !== null) && (old !== offer) && (old !== primary)) { destroyOffer(old) }
+        null
+    }
+
+    // PRIMARY is tracked only to destroy its offers; its content is never requested.
+    replacePrimary: (offer) => {
+        old: primary
+        primary = offer
+        if((old !== null) && (old !== offer) && (old !== selection)) { destroyOffer(old) }
+        null
+    }
+
+    // Starts serving data to target. Only pipes and FIFOs are admitted as
+    // receivers; any other target, one beyond MAX_TRANSFERS or one that
+    // cannot be served is released without writing to it, and the
+    // publication remains available for later requests.
+    startTransfer: (target, data) => {
+        owned: Array(target)
+        (() => {
+            if((target !== null) && (transfers.size() < MAX_TRANSFERS) && abi.isPipe(buffers, target)) {
+                pipe: abi.openPipe(buffers, true, noteFailure)
+                if(pipe !== null) {
+                    owned = Array(target, pipe[0], pipe[1])
+                    transfers = Array(...transfers, {
+                        target: target
+                        reader: pipe[0]
+                        writer: pipe[1]
+                        data: data
+                        offset: 0
+                        buffered: 0
+                    })
+                    owned = Array()
+                }
+            }
+        }).ensure(() => {
+            for(handle in owned) { releaseBackground(handle) }
+        })
+        null
+    }
+
+    onGlobal: (name, interfaceName, version) => {
+        if(acquiring) {
+            bind: (target, targetVersion, record) => {
+                id: allocate()
+                body: words(Array(name))
+                addString(body, target)
+                addWord(body, targetVersion)
+                addWord(body, id)
+                record.id = id
+                remember(id, record)
+                enqueue(request(registry.id, 0, body), null)
+                record
+            }
+            if((interfaceName == SEAT_INTERFACE) && (version >= SEAT_VERSION) && (seats.size() < MAX_SEATS)) {
+                seats = Array(...seats, bind(SEAT_INTERFACE, SEAT_VERSION, {
+                    kind: "seat"; id: 0; alive: true; global: name; announced: null; removed: false }))
+            }
+            if((interfaceName == MANAGER_INTERFACE) && (version >= MANAGER_VERSION) && (manager === null)) {
+                manager = bind(MANAGER_INTERFACE, MANAGER_VERSION, {
+                    kind: "manager"; id: 0; alive: true; global: name })
+            }
+        }
+        null
+    }
+
+    onGlobalRemove: (name) => {
+        if(((manager !== null) && (manager.global == name)) || ((seat !== null) && (seat.global == name))) {
+            fatal()
+        }
+        for(candidate in seats) {
+            if(candidate.global == name) { candidate.removed = true }
+        }
+        null
+    }
+
+    dispatchDisplay: (opcode, arguments) => {
+        if(opcode == 0) {
+            // error(object, code, message): fatal for the connection.
+            arguments.unsigned()
+            arguments.unsigned()
+            arguments.string()
+            arguments.finish()
+            fatal()
+        }
+        if(opcode != 1) { fatal() }
+        id: arguments.unsigned()
+        arguments.finish()
+        // Only destroyed client objects are confirmed and recycled.
+        if((id < FIRST_CLIENT_ID) || (id > MAX_CLIENT_ID) || !objects.containsKey(id)) { fatal() }
+        if(objects[id].alive) { fatal() }
+        objects.remove(id)
+        freeIds = Array(...freeIds, id)
+        null
+    }
+
+    dispatchDevice: (opcode, arguments) => {
+        if(opcode == 2) {
+            // finished: the device is no longer usable.
+            arguments.finish()
+            fatal()
+        }
+        id: arguments.unsigned()
+        arguments.finish()
+        if(opcode == 0) {
+            if((id < FIRST_SERVER_ID) || (id > MAX_SERVER_ID) || objects.containsKey(id)) { fatal() }
+            remember(id, { kind: "offer"; id: id; alive: true; hasText: false })
+        } else {
+            if(opcode == 1) {
+                replaceSelection(offerOrNull(id))
+            } else {
+                if(opcode != 3) { fatal() }
+                replacePrimary(offerOrNull(id))
+            }
+        }
+        null
+    }
+
+    dispatchSource: (record, opcode, arguments) => {
+        if(opcode == 0) {
+            mime: arguments.string()
+            arguments.finish()
+            target: takeDescriptor()
+            if(record.alive && (mime == TEXT_MIME)) {
+                startTransfer(target, record.data)
+            } else {
+                // Unsupported type or cancelled source: refused by closing.
+                releaseBackground(target)
+            }
+        } else {
+            if(opcode != 1) { fatal() }
+            arguments.finish()
+            if(record.alive) {
+                // Only this publication ends; running transfers keep their data.
+                record.alive = false
+                record.data = null
+                sourcesAlive = sourcesAlive - 1
+                enqueue(request(record.id, 1, emptyBytes()), null)
+            }
+        }
+        null
+    }
+
+    dispatch: (object, opcode, arguments) => {
+        if(object == WL_DISPLAY) {
+            dispatchDisplay(opcode, arguments)
+        } else {
+            if(!objects.containsKey(object)) { fatal() }
+            record: objects[object]
+            kind: record.kind
+            if(kind == "registry") {
+                if(opcode == 0) {
+                    name: arguments.unsigned()
+                    interfaceName: arguments.string()
+                    version: arguments.unsigned()
+                    arguments.finish()
+                    onGlobal(name, interfaceName, version)
+                } else {
+                    if(opcode != 1) { fatal() }
+                    name: arguments.unsigned()
+                    arguments.finish()
+                    onGlobalRemove(name)
+                }
+            }
+            if(kind == "callback") {
+                if((opcode != 0) || !record.alive) { fatal() }
+                arguments.unsigned()
+                arguments.finish()
+                record.alive = false
+                record.done = true
+            }
+            if(kind == "seat") {
+                if(opcode == 0) {
+                    arguments.unsigned()
+                    arguments.finish()
+                } else {
+                    if(opcode != 1) { fatal() }
+                    text: arguments.string()
+                    arguments.finish()
+                    record.announced = text
+                }
+            }
+            if(kind == "manager") { fatal() }
+            if(kind == "device") { dispatchDevice(opcode, arguments) }
+            if(kind == "source") { dispatchSource(record, opcode, arguments) }
+            if(kind == "offer") {
+                if(opcode != 0) { fatal() }
+                mime: arguments.string()
+                arguments.finish()
+                if(mime == TEXT_MIME) { record.hasText = true }
+            }
+        }
+        null
+    }
+
+    // Dispatches complete messages in order. A message whose descriptor has
+    // not arrived yet stops dispatch, keeping it and every later octet in
+    // incoming until the descriptor arrives: descriptors may arrive before,
+    // with or after the octets of their event.
+    dispatchAll: () => {
+        start: 0
+        waiting: false
+        while(!waiting && ((incoming.size() - start) >= HEADER)) {
+            object: wordAt(incoming, start)
+            word: wordAt(incoming, start + 4)
+            size: word.div(65536)
+            opcode: word % 65536
+            if((size < HEADER) || ((size % 4) != 0) || (size > MAX_MESSAGE)) { fatal() }
+            if((incoming.size() - start) < size) {
+                waiting = true
+            } else {
+                if(needsDescriptor(object, opcode) && (received.size() == 0)) {
+                    waiting = true
+                } else {
+                    if((object >= FIRST_SERVER_ID) && !objects.containsKey(object)) {
+                        // An event in transit for a compositor object this
+                        // client destroyed: discarded, never resurrected.
+                        null
+                    } else {
+                        dispatch(object, opcode,
+                            Wire.cursor(incoming, start + HEADER, start + size, fatal))
+                    }
+                    start = start + size
+                }
+            }
+        }
+        if(start > 0) { incoming = copyRange(incoming, start, incoming.size()) }
+        null
+    }
+
+    // Adopts received descriptors in order, before their octets are exposed.
+    // Each descriptor is adopted (or closed by a failed adoption) exactly
+    // once; descriptors never reached are closed; an adopted handle that
+    // cannot be registered is released.
+    adoptAll: (descriptors) => {
+        index: 0
+        (() => {
+            while(index < descriptors.size()) {
+                fd: descriptors[index]
+                index = index + 1
+                handle: abi.adoptReceived(fd, noteFailure)
+                pending: handle
+                (() => {
+                    received = Array(...received, handle)
+                    pending = null
+                }).ensure(() => releaseBackground(pending))
+            }
+        }).ensure(() => {
+            // Each remaining raw descriptor is closed once; a failure is
+            // noted and never stops the others or replaces a primary Error.
+            position: index
+            while(position < descriptors.size()) {
+                abi.closeRaw(descriptors[position], noteFailure)
+                position = position + 1
+            }
+        })
+        if(received.size() > MAX_DESCRIPTORS) { fatal() }
+        null
+    }
+
+    receive: () => {
+        rounds: 0
+        more: true
+        while(more && (rounds < RECEIVE_ROUNDS)) {
+            rounds = rounds + 1
+            revents: pollOne(socket, abi.POLLIN, 0)
+            if(hasBit(revents, abi.POLLNVAL)) { fatal() }
+            if(hasBit(revents, abi.POLLIN) || hasBit(revents, abi.POLLHUP) || hasBit(revents, abi.POLLERR)) {
+                // Buffering beyond the private bound retires the connection;
+                // octets are never discarded to continue unsynchronized.
+                capacity: least(abi.CHUNK, MAX_INCOMING - incoming.size())
+                if(capacity <= 0) { fatal() }
+                outcome: abi.receiveMessage(buffers, socket, capacity, noteFailure)
+                adoptAll(outcome[1])
+                // End of stream is a disconnection; -1 after readiness is a failure.
+                if((outcome[0] <= 0) || !outcome[2]) { fatal() }
+                abi.drainReceived(buffers, outcome[0], incoming)
+                dispatchAll()
+            } else {
+                more = false
+            }
+        }
+        null
+    }
+
+    // Advances one publication transfer without waiting; answers "pending",
+    // "done" or "abandoned". Counters move only by octets actually moved.
+    // Data reaches the receiver pipe only through splice(SPLICE_F_NONBLOCK)
+    // from a private nonblocking pipe, so its status flags are never changed.
+    advance: (transfer) => {
+        outcome: "pending"
+        rounds: 0
+        progressing: true
+        size: transfer.data.size()
+        while(progressing && (rounds < TRANSFER_ROUNDS) && (outcome == "pending")) {
+            rounds = rounds + 1
+            progressing = false
+            if((transfer.offset < size) && (transfer.buffered < PIPE_LIMIT)) {
+                revents: pollOne(transfer.writer, abi.POLLOUT, 0)
+                if(terminal(revents)) {
+                    outcome = "abandoned"
+                } else {
+                    if(hasBit(revents, abi.POLLOUT)) {
+                        count: least(least(abi.CHUNK, size - transfer.offset),
+                            PIPE_LIMIT - transfer.buffered)
+                        written: abi.writeChunk(buffers, transfer.writer, transfer.data,
+                            transfer.offset, count)
+                        if(written > 0) {
+                            transfer.offset = transfer.offset + written
+                            transfer.buffered = transfer.buffered + written
+                            progressing = true
+                        } else {
+                            // A terminal condition, or writability that persists
+                            // across a failure (not classifiable), ends this
+                            // transfer only; vanished writability keeps it pending.
+                            again: pollOne(transfer.writer, abi.POLLOUT, 0)
+                            if(terminal(again) || hasBit(again, abi.POLLOUT)) {
+                                outcome = "abandoned"
+                            }
+                        }
+                    }
+                }
+            }
+            if((outcome == "pending") && (transfer.buffered > 0)) {
+                revents: pollOne(transfer.target, abi.POLLOUT, 0)
+                if(terminal(revents)) {
+                    // The receiver abandoned this transfer.
+                    outcome = "abandoned"
+                } else {
+                    if(hasBit(revents, abi.POLLOUT)) {
+                        moved: abi.spliceTo(transfer.reader, transfer.target, transfer.buffered)
+                        if(moved > 0) {
+                            transfer.buffered = transfer.buffered - moved
+                            progressing = true
+                        } else {
+                            again: pollOne(transfer.target, abi.POLLOUT, 0)
+                            // A terminal condition, or readiness that persists
+                            // across a failure, ends this transfer; readiness
+                            // that vanished keeps it pending.
+                            if(terminal(again) || hasBit(again, abi.POLLOUT)) { outcome = "abandoned" }
+                        }
+                    }
+                }
+            }
+            if((outcome == "pending") && (transfer.offset == size) && (transfer.buffered == 0)) {
+                outcome = "done"
+            }
+        }
+        outcome
+    }
+
+    // A transfer stays in the inventory while it is advanced, so a failure
+    // retires it exactly once; a finished one leaves the inventory before
+    // its handles are released. Closing the target ends its data.
+    serviceTransfers: () => {
+        for(transfer in Array(...transfers)) {
+            if((state == "open") && (advance(transfer) != "pending")) {
+                transfers = Arrays.filter(transfers, (candidate) => candidate !== transfer)
+                releaseBackground(transfer.target)
+                releaseBackground(transfer.reader)
+                releaseBackground(transfer.writer)
+                transfer.data = null
+            }
+        }
+        null
+    }
+
+    /// One finite, non-waiting service step.
+    pump: () => {
+        flush()
+        receive()
+        serviceTransfers()
+        flush()
+        null
+    }
+
+    // Services the connection until ready() within the absolute deadline. The
+    // deadline is checked before each wait and after cooperative work, and a
+    // result observed after it is not accepted.
+    waitUntil: (ready, deadline) => {
+        satisfied: false
+        while(!satisfied) {
+            if(now() >= deadline) { soft() }
+            pump()
+            if(ready()) {
+                if(now() > deadline) { soft() }
+                satisfied = true
+            } else {
+                remaining: deadline - now()
+                if(remaining > 0) {
+                    events: abi.POLLIN
+                    if(outgoing.size() > 0) { events = events + abi.POLLOUT }
+                    pollOne(socket, events, least(remaining, WAIT_SLICE))
+                }
+            }
+        }
+        null
+    }
+
+    // wl_display.sync: the compositor processed every earlier request. This
+    // barrier says nothing about how long a published text persists.
+    roundtrip: (deadline) => {
+        id: allocate()
+        callback: remember(id, { kind: "callback"; id: id; alive: true; done: false })
+        enqueue(request(WL_DISPLAY, 0, words(Array(id))), null)
+        waitUntil(() => callback.done, deadline)
+        null
+    }
+
+    acquired: false
+    (() => {
+        // One absolute deadline for the whole acquisition.
+        deadline: now() + timeoutMs
+        socket = abi.openSocket(noteFailure)
+        if(socket === null) { fatal() }
+        if(!abi.connectSocket(buffers, socket, pathBytes)) { fatal() }
+        registryId: allocate()
+        registry = remember(registryId, { kind: "registry"; id: registryId; alive: true })
+        enqueue(request(WL_DISPLAY, 1, words(Array(registryId))), null)
+        // Globals, then the names of the bound seats.
+        roundtrip(deadline)
+        roundtrip(deadline)
+        acquiring = false
+        for(candidate in seats) {
+            if((seat === null) && !candidate.removed && (candidate.announced !== null) && (candidate.announced == seatName)) {
+                seat = candidate
+            }
+        }
+        if((seat === null) || (manager === null)) { fatal() }
+        deviceId: allocate()
+        device = remember(deviceId, { kind: "device"; id: deviceId; alive: true })
+        enqueue(request(manager.id, 1, words(Array(deviceId, seat.id))), null)
+        // The current selection is announced before this barrier completes.
+        roundtrip(deadline)
+        acquired = true
+    }).ensure(() => {
+        if(!acquired) { retire() }
+    })
+
+    // Runs one operation of an open connection. A failure that is not
+    // explicitly recoverable retires the connection before it propagates.
+    run: (body) => {
+        if(state != "open") { IOLifecycleError {}.signal() }
+        recoverable = false
+        completed: false
+        result: null
+        (() => {
+            result = body()
+            completed = true
+        }).ensure(() => {
+            if(!completed && !recoverable) { retire() }
+        })
+        result
+    }
+
+    {
+        readable: readable
+        writable: writable
+        isOpen: () => state == "open"
+
+        /// The current CLIPBOARD text, or null when no selection exists.
+        readText: () => run(() => {
+            deadline: now() + timeoutMs
+            roundtrip(deadline)
+            offer: selection
+            answer: null
+            if(offer !== null) {
+                // An offer without UTF-8 text is not an absent selection.
+                if(!offer.hasText) { soft() }
+                reader: null
+                writer: null
+                readerOwned: false
+                writerOwned: false
+                text: emptyBytes()
+                // Observes the compositor connection without waiting: a
+                // disconnection is fatal (never absence nor empty text), and
+                // available events are served. The transfer pipe's own HUP,
+                // after its writer closed, is never taken for it.
+                observeTransport: (revents) => {
+                    if(terminal(revents)) { fatal() }
+                    if(hasBit(revents, abi.POLLIN)) { pump() }
+                    null
+                }
+                (() => {
+                    pipe: abi.openPipe(buffers, false, noteFailure)
+                    if(pipe === null) { soft() }
+                    reader = pipe[0]
+                    readerOwned = true
+                    writer = pipe[1]
+                    writerOwned = true
+                    // The request is built while writer is still owned here;
+                    // custody then passes to enqueue on entry, and the queue
+                    // releases it once sent (or retirement does).
+                    message: request(offer.id, 0, stringBody(TEXT_MIME))
+                    writerOwned = false
+                    enqueue(message, writer)
+                    finished: false
+                    while(!finished) {
+                        if(now() >= deadline) { soft() }
+                        pump()
+                        remaining: deadline - now()
+                        if(remaining <= 0) { soft() }
+                        revents: abi.pollFiles(buffers, Array(reader, socket),
+                            Array(abi.POLLIN, abi.POLLIN), least(remaining, WAIT_SLICE))
+                        if(revents === null) { fatal() }
+                        // The compositor's state first, then the transfer pipe.
+                        observeTransport(revents[1])
+                        if(hasBit(revents[0], abi.POLLNVAL)) { fatal() }
+                        if(hasBit(revents[0], abi.POLLIN) || hasBit(revents[0], abi.POLLHUP) || hasBit(revents[0], abi.POLLERR)) {
+                            // Never more than one octet beyond maxBytes is retained.
+                            count: abi.readChunk(buffers, reader, text,
+                                least(abi.CHUNK, (maxBytes + 1) - text.size()))
+                            if(count < 0) { soft() }
+                            // Over the limit: rejected, never truncated.
+                            if(text.size() > maxBytes) { soft() }
+                            if(count == 0) {
+                                // EOF ends the delivered stream (it proves nothing
+                                // more); it is accepted only after the transport
+                                // is observed again without waiting.
+                                observeTransport(pollOne(socket, abi.POLLIN, 0))
+                                finished = true
+                            }
+                        }
+                    }
+                    if(now() > deadline) { soft() }
+                    readerOwned = false
+                    if(!releaseHandle(reader)) { soft() }
+                }).ensure(() => {
+                    if(readerOwned) { releaseBackground(reader) }
+                    if(writerOwned) { releaseBackground(writer) }
+                })
+                // Strict UTF-8: invalid input signals EncodingError, never replaced.
+                recoverable = true
+                answer = Encoding.UTF8.decode(text)
+                // The same absolute deadline covers decoding.
+                if(now() > deadline) { soft() }
+            }
+            answer
+        })
+
+        /// Publishes encoded (admitted UTF-8 octets within maxBytes) as the
+        /// CLIPBOARD selection from a fresh source; answers null once the
+        /// compositor processed the publication.
+        writeText: (encoded) => run(() => {
+            deadline: now() + timeoutMs
+            pump()
+            if(sourcesAlive >= MAX_SOURCES) { soft() }
+            id: allocate()
+            source: remember(id, { kind: "source"; id: id; alive: true; data: encoded })
+            sourcesAlive = sourcesAlive + 1
+            enqueue(request(manager.id, 0, words(Array(id))), null)
+            enqueue(request(id, 0, stringBody(TEXT_MIME)), null)
+            enqueue(request(device.id, 0, words(Array(id))), null)
+            roundtrip(deadline)
+            // Cancelled before the barrier: the outcome is not confirmed.
+            if(!source.alive) { soft() }
+            null
+        })
+
+        /// One finite step of cooperative service; every native wait is zero.
+        poll: () => run(() => {
+            pump()
+            null
+        })
+
+        /// Retires the connection once. Answers whether a release failed
+        /// without being reported, and reports each such failure only once.
+        close: () => {
+            if(state == "open") { retire() }
+            state = "closed"
+            failed: unreported
+            unreported = false
+            failed
+        }
+    }
+}
