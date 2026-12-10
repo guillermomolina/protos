@@ -52,13 +52,16 @@ failure under §3.5 and does not undo a write already committed.
 
 ## 2. Receiver-local state
 
-Every instance keeps its state through one receiver-local slot created by its
-own `init`. For an Observable and a subscription handle, that slot holds an
-ordinary mutable state record created for that instance; for an Observable the
-record holds the exact stored value, the lazily allocated registrations and the
-emission guard. Normal operations of this MODULE mutate only the contained
-state record, never the public object's own slot table. Each public operation first requires that its receiver owns that state;
-otherwise it signals. In particular, the prototypes themselves, an object
+Every initialized instance keeps its state in receiver-local slots created by
+its own `init`. An Observable and a subscription handle each keep an ordinary
+mutable state record in one local slot. For an Observable, that record holds
+the exact stored value, the lazily allocated registrations and the emission
+guard. A Computed keeps its source snapshot, retained source states and
+calculation Closure in its own local slots (§5.1).
+Normal operations after initialization mutate only the contained mutable
+state records, never the public object's own slot table.
+Each public operation first requires that its receiver owns the required
+state; otherwise it signals. In particular, the prototypes themselves, an object
 delegating to a prototype without having been initialized, and an object
 delegating to an initialized instance all signal: inherited state of an
 ancestor never becomes the state of a descendant.
@@ -223,14 +226,15 @@ finalization: a registration exists exactly from its successful creation until
 1. `sources` satisfies `Array.recognizes`. A fresh shallow snapshot of its
    elements is made through ordinary Array construction, preserving exact
    element identities and order.
-2. Every snapshot element is an admitted source: an object that delegates
-   (directly or transitively) to `Observable` and owns its own complete
-   Observable state record (§2). The `Observable` prototype, uninitialized descendants,
-   descendants of instances, `Computed` instances and every other value are
-   rejected.
-3. No two elements are the same identity; duplicates are detected by an
-   `IdentityMap`.
-4. `calculate` is a semantic Closure under the admission of §3.4.
+2. Visit every snapshot element in declaration order. For each element:
+   - Require an admitted source: an object that delegates (directly or
+     transitively) to `Observable` and owns its own complete Observable
+     state record (§2). The `Observable` prototype, uninitialized
+     descendants, descendants of instances, `Computed` instances and every
+     other value are rejected.
+   - Reject an identity already encountered, using an `IdentityMap`.
+   - Retain the admitted source state before proceeding to the next element.
+3. `calculate` is a semantic Closure under the admission of §3.4.
 
 The snapshot is then frozen and stored with the exact `calculate` Closure,
 together with a frozen Array of the exact state records of the admitted
@@ -280,10 +284,12 @@ admission of §3.4, without invoking it. It then registers, through the retained
 declared source in declaration order, one ordinary registration whose callback ignores
 the previous and new values and invokes `callback` with no arguments. It
 answers one grouped subscription handle (§4) owning all those registrations.
-The handle records each source state as owned before inserting its
-association, so if registration does not complete normally, every association
-already added is removed through ordinary `ensure` semantics and the original
-control transfer propagates unchanged.
+Before inserting any association, the handle retains the complete fixed
+Array of source states as its owned sources. If registration does not
+complete normally, cleanup through ordinary `ensure` semantics removes every
+association already added, skips absent associations and releases the
+handle's retained source states. Normal completion of cleanup preserves
+the original control transfer under the existing `ensure` rules.
 
 Invalidation reports that a declared source changed under §3.3; it is not a
 result-change notification. It never evaluates `calculate`, compares results

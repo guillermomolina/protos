@@ -119,7 +119,7 @@ print(total.value())          // 48
   your Array do not matter. Each source must be a distinct `Observable`.
 - `value()` reads the stored value of every source directly from the
   Observable's library state, in order; it does not call the sources'
-  `value()` methods, so a subclass that overrides `value()` does not change
+  `value()` methods, so overriding a source's `value()` does not change
   what a Computed sees. It then calls the calculation once with those values.
   Nothing is cached: every call calculates again, and
   nothing is recomputed automatically when a source changes.
@@ -199,7 +199,7 @@ batching or transactions, reliable delivery or distributed observables.
 | `observable.value()` | none | the exact stored value |
 | `observable.set(value)` | any value; signals while this observable is notifying | the observable |
 | `observable.subscribe(callback)` | a Closure called as `callback(previous, value)` | a new subscription |
-| `Computed(sources, calculate)` | an Array of distinct Observables; a Closure taking one argument per source | a new Computed |
+| `Computed(sources, calculate)` | an Array of distinct Observables; a Closure invoked with the source values as positional arguments | a new Computed |
 | `computed.value()` | none | the exact result of `calculate(...sourceValues)` |
 | `computed.onInvalidate(callback)` | a Closure called with no arguments | a new grouped subscription |
 | `subscription.unsubscribe()` | none; repeatable | `null` |

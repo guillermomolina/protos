@@ -16,10 +16,12 @@
 //! Private implementation of `std:observable`: the Observable and Computed
 //! prototypes and the private subscription handles they answer.
 //!
-//! Every public object owns one receiver-local slot created by its own init.
+//! Initialized public objects keep their state in receiver-local slots.
 //! Observables and subscription handles keep their mutable state in a separate
-//! ordinary state record held by that slot, and normal operations mutate only
-//! the record, never the public object's own slot table. Freezing is shallow,
+//! ordinary state record held by one local slot. Computed instances retain
+//! their source snapshot, source states and calculation in three local slots.
+//! Normal operations after initialization mutate only contained state records,
+//! never the public object's own slot table. Freezing is shallow,
 //! so freezing a public object does not freeze its record. Inherited behavior
 //! on an uninitialized descendant, or on a descendant of an initialized
 //! instance, signals an ordinary Error instead of using another object's
