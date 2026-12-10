@@ -81,10 +81,10 @@ plan before selecting a partition. The logical case counts are:
 | `ffi` | 20 |
 | `screen` | 7 |
 | `tui-results` | 7 |
-| `tui-control` | 6 |
+| `tui-control` | 16 |
 | `tui-repository` | 1 |
 | `clipboard` | 5 |
-| Total | 123 |
+| Total | 133 |
 
 Every partition uses the same verified JVM distribution and external provider.
 Common prerequisite checks and small test-only fixtures run in private

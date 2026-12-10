@@ -579,7 +579,7 @@ class ForeignPlanTests(unittest.TestCase):
             "ffi": 20,
             "screen": 7,
             "tui-results": 7,
-            "tui-control": 6,
+            "tui-control": 16,
             "tui-repository": 1,
             "clipboard": 5 if compositor_available else 4,
         }
@@ -590,7 +590,7 @@ class ForeignPlanTests(unittest.TestCase):
         })
 
         self.assertEqual(
-            123 if compositor_available else 122,
+            133 if compositor_available else 132,
             len(plan),
         )
 
