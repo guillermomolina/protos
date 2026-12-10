@@ -1,0 +1,550 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Linux x86-64 LP64 libc declarations of std:clipboard. Source dependency
+//! imported only by Clipboard acquisition; never public API. Importing this
+//! source requires the host alias libc and the RootActor's native authority.
+//! No address, pointer or native region leaves this adapter; descriptors leave
+//! it only as owned FILE handles, except the raw descriptors receiveMessage
+//! answers, which the caller must adopt or close immediately.
+//!
+//! Descriptor custody: every descriptor acquired here has exactly one owner.
+//! A successful fdopen transfers it to the owned FILE, which is then retired
+//! only through release (fclose), never through close. A failed fdopen closes
+//! the original descriptor exactly once.
+//!
+//! errno is never read: a failed call is classified only by its status and by
+//! the readiness poll() reported around it. Every ambiguous failure is treated
+//! conservatively by the caller.
+FFI: import("std:ffi")
+libc: import("ffi:libc")
+
+// Socket, message and descriptor constants of the supported ABI.
+AF_UNIX: 1
+SOCK_STREAM: 1
+SOCK_NONBLOCK: 2048
+SOCK_CLOEXEC: 524288
+O_NONBLOCK: 2048
+O_CLOEXEC: 524288
+MSG_CTRUNC: 8
+MSG_DONTWAIT: 64
+MSG_NOSIGNAL: 16384
+MSG_CMSG_CLOEXEC: 1073741824
+SOL_SOCKET: 1
+SCM_RIGHTS: 1
+SPLICE_F_NONBLOCK: 2
+CLOCK_MONOTONIC: 1
+// st_mode file-type bits: S_IFMT is 61440 (0xF000), S_IFIFO is 4096 (0x1000).
+FILE_TYPE_UNIT: 4096
+FIFO_TYPE: 1
+// Linux poll event bits.
+POLLIN: 1
+POLLOUT: 4
+POLLERR: 8
+POLLHUP: 16
+POLLNVAL: 32
+// struct cmsghdr precedes its data; CMSG_ALIGN rounds to 8.
+CMSG_HEADER: 16
+// sun_path holds at most 107 octets and the terminating NUL.
+SOCKET_PATH_CAPACITY: 108
+// Private transfer unit of this implementation: one receive, send, read or
+// write moves at most this many octets. It is not a protocol limit.
+CHUNK: 4096
+// Room for the descriptors of one receive: 56 descriptors need
+// CMSG_SPACE(224) = 240 octets.
+CONTROL_CAPACITY: 256
+// CMSG_SPACE(sizeof(int)) and CMSG_LEN(sizeof(int)) for one sent descriptor.
+ONE_DESCRIPTOR_SPACE: 24
+ONE_DESCRIPTOR_LENGTH: 20
+
+voidPointer: FFI.pointer(FFI.void)
+maybeVoid: FFI.nullable(voidPointer)
+
+file: FFI.opaque(libc, "FILE")
+ownedFile: FFI.owned(file, "fclose", FFI.i32)
+
+Chunk: FFI.array(FFI.u8, CHUNK)
+Control: FFI.array(FFI.u8, CONTROL_CAPACITY)
+SentControl: FFI.array(FFI.u8, ONE_DESCRIPTOR_SPACE)
+PipeEnds: FFI.array(FFI.i32, 2)
+Timespec: FFI.struct(Array(FFI.field("seconds", FFI.i64), FFI.field("nanoseconds", FFI.i64)))
+// struct sockaddr_un: 110 octets, 2-byte alignment.
+SocketAddress: FFI.struct(Array(FFI.field("family", FFI.u16),
+    FFI.field("path", FFI.array(FFI.u8, SOCKET_PATH_CAPACITY))))
+// struct iovec: 16 octets.
+Iovec: FFI.struct(Array(FFI.field("base", voidPointer), FFI.field("length", FFI.sizeT)))
+// struct msghdr: 56 octets; socklen_t is u32, iovlen and controllen are size_t.
+Msghdr: FFI.struct(Array(FFI.field("name", maybeVoid), FFI.field("nameLength", FFI.u32),
+    FFI.field("iov", FFI.pointer(Iovec)), FFI.field("iovLength", FFI.sizeT),
+    FFI.field("control", maybeVoid), FFI.field("controlLength", FFI.sizeT),
+    FFI.field("flags", FFI.i32)))
+// struct stat: 144 octets, 8-byte alignment. Only st_mode (offset 24) is
+// read; st_rdev through the reserved words (offset 40) are opaque storage.
+Stat: FFI.struct(Array(FFI.field("device", FFI.u64), FFI.field("inode", FFI.u64),
+    FFI.field("links", FFI.u64), FFI.field("mode", FFI.u32), FFI.field("user", FFI.u32),
+    FFI.field("group", FFI.u32), FFI.field("padding", FFI.u32),
+    FFI.field("rest", FFI.array(FFI.u64, 13))))
+// struct pollfd: 8 octets, 4-byte alignment; at most two are watched at once.
+Pollfd: FFI.struct(Array(FFI.field("fd", FFI.i32), FFI.field("events", FFI.i16),
+    FFI.field("revents", FFI.i16)))
+Pollfds: FFI.array(Pollfd, 2)
+
+c: (symbol, returns, parameters) => FFI.bind(libc, symbol, returns, parameters)
+
+// int socket(int, int, int)
+socketNative: c("socket", FFI.i32, Array(FFI.i32, FFI.i32, FFI.i32))
+// int connect(int, const struct sockaddr *, socklen_t)
+connectNative: c("connect", FFI.i32, Array(FFI.i32, FFI.pointer(SocketAddress), FFI.u32))
+// ssize_t sendmsg(int, const struct msghdr *, int); ssize_t recvmsg(int, struct msghdr *, int)
+sendmsgNative: c("sendmsg", FFI.i64, Array(FFI.i32, FFI.pointer(Msghdr), FFI.i32))
+recvmsgNative: c("recvmsg", FFI.i64, Array(FFI.i32, FFI.pointer(Msghdr), FFI.i32))
+// int pipe2(int[2], int)
+pipe2Native: c("pipe2", FFI.i32, Array(FFI.pointer(PipeEnds), FFI.i32))
+// ssize_t read(int, void *, size_t); ssize_t write(int, const void *, size_t)
+readNative: c("read", FFI.i64, Array(FFI.i32, voidPointer, FFI.sizeT))
+writeNative: c("write", FFI.i64, Array(FFI.i32, voidPointer, FFI.sizeT))
+// ssize_t splice(int, loff_t *, int, loff_t *, size_t, unsigned int)
+spliceNative: c("splice", FFI.i64, Array(FFI.i32, FFI.nullable(FFI.pointer(FFI.i64)), FFI.i32,
+    FFI.nullable(FFI.pointer(FFI.i64)), FFI.sizeT, FFI.u32))
+// int fstat(int, struct stat *)
+fstatNative: c("fstat", FFI.i32, Array(FFI.i32, FFI.pointer(Stat)))
+// int close(int): only for a descriptor that fdopen did not adopt.
+closeNative: c("close", FFI.i32, Array(FFI.i32))
+// FILE *fdopen(int, const char *); int fileno(FILE *)
+fdopenNative: c("fdopen", ownedFile, Array(FFI.i32, FFI.utf8z))
+filenoNative: c("fileno", FFI.i32, Array(file))
+// int poll(struct pollfd *, nfds_t, int)
+pollNative: c("poll", FFI.i32, Array(FFI.pointer(Pollfds), FFI.u64, FFI.i32))
+// int clock_gettime(clockid_t, struct timespec *)
+clockGettime: c("clock_gettime", FFI.i32, Array(FFI.i32, FFI.pointer(Timespec)))
+
+// The physical layouts are verified once, before any native operation.
+admitted: (FFI.sizeOf(SocketAddress) == 110) && (FFI.sizeOf(Iovec) == 16) && (FFI.sizeOf(Msghdr) == 56) && (FFI.offsetOf(Msghdr, Array("iov")) == 16) && (FFI.offsetOf(Msghdr, Array("control")) == 32) && (FFI.offsetOf(Msghdr, Array("flags")) == 48) && (FFI.sizeOf(Stat) == 144) && (FFI.alignOf(Stat) == 8) && (FFI.offsetOf(Stat, Array("mode")) == 24) && (FFI.offsetOf(Stat, Array("rest")) == 40) && (FFI.sizeOf(Pollfd) == 8) && (FFI.sizeOf(Timespec) == 16) && (FFI.sizeOf(PipeEnds) == 8)
+admitted.ifFalse(() => Error().signal())
+
+// ---- octet helpers over native byte regions
+
+/// Little-endian unsigned value of width octets of a byte region at offset.
+unsignedAt: (region, offset, width) => {
+    value: 0
+    index: width - 1
+    while(index >= 0) {
+        value = (value * 256) + region[offset + index]
+        index = index - 1
+    }
+    value
+}
+
+/// Stores a nonnegative value as width little-endian octets of a byte region.
+putUnsigned: (region, offset, width, value) => {
+    rest: value
+    index: 0
+    while(index < width) {
+        region[offset + index] = rest % 256
+        rest = rest.div(256)
+        index = index + 1
+    }
+    null
+}
+
+/// Copies count octets of bytes from start into the front of a Chunk region.
+fill: (region, bytes, start, count) => {
+    index: 0
+    while(index < count) {
+        region[index] = bytes[start + index]
+        index = index + 1
+    }
+    null
+}
+
+/// Appends the first count octets of a Chunk region to bytes.
+drain: (region, count, bytes) => {
+    index: 0
+    while(index < count) {
+        bytes.add(region[index])
+        index = index + 1
+    }
+    null
+}
+
+// ---- native storage
+
+/// Releases allocation roots once each, attempting every one; answers
+/// whether all releases succeeded. An allocation root answers null.
+releaseRoots: (roots) => {
+    succeeded: true
+    for(root in roots) {
+        Error.handle(() => FFI.release(root), (error) => {
+            succeeded = false
+            null
+        })
+    }
+    succeeded
+}
+
+/// Private native storage of one connection, released exactly once by
+/// releaseBuffers. A failed allocation releases what was already allocated
+/// and propagates the original Error.
+newBuffers: () => {
+    roots: Array()
+    take: (layout) => {
+        region: FFI.allocate(layout)
+        // Until it is registered in roots, the region is owned here alone.
+        added: false
+        (() => {
+            roots = Array(...roots, region)
+            added = true
+        }).ensure(() => {
+            if(!added) { releaseRoots(Array(region)) }
+        })
+        region
+    }
+    buffers: null
+    complete: false
+    (() => {
+        buffers = {
+            roots: null
+            data: take(Chunk)
+            control: take(Control)
+            sentControl: take(SentControl)
+            iov: take(Iovec)
+            message: take(Msghdr)
+            pipeEnds: take(PipeEnds)
+            polls: take(Pollfds)
+            clock: take(Timespec)
+            address: take(SocketAddress)
+            stat: take(Stat)
+        }
+        buffers.roots = roots
+        complete = true
+    }).ensure(() => {
+        if(!complete) { releaseRoots(roots) }
+    })
+    buffers
+}
+
+/// Releases every region of newBuffers exactly once, attempting all of them;
+/// answers whether every release succeeded.
+releaseBuffers: (buffers) => {
+    roots: buffers.roots
+    buffers.roots = Array()
+    releaseRoots(roots)
+}
+
+// ---- descriptor custody
+//
+// Secondary cleanup never signals: a failure is reported through the
+// caller's synchronous notification Closure report(), an ordinary Protos
+// Closure that is never handed to C, and the primary outcome is preserved.
+
+/// Closes a raw descriptor that no FILE owns, exactly once; only status 0
+/// is success.
+closeRaw: (fd, report) => {
+    Error.handle(() => {
+        if(closeNative(fd) != 0) { report() }
+    }, (error) => {
+        report()
+        null
+    })
+    null
+}
+
+/// Retires an owned FILE exactly once during cleanup; only status 0 is success.
+releaseFile: (handle, report) => {
+    Error.handle(() => {
+        if(FFI.release(handle) != 0) { report() }
+    }, (error) => {
+        report()
+        null
+    })
+    null
+}
+
+/// Adopts an acquired descriptor as an owned FILE with the given fdopen mode.
+/// When fdopen answers null the descriptor is untouched and is closed here
+/// exactly once; null is answered. An ordinary pre-entry refusal also
+/// leaves the descriptor raw. A ForeignError may leave the acquisition
+/// outcome indeterminate: any acquired but unpublished FILE remains in
+/// provider custody. Do not risk closing its descriptor twice. Report the
+/// unconfirmed retirement and propagate the original Error.
+adopt: (fd, mode, report) => {
+    adopted: null
+    failure: null
+    Error.handle(() => { adopted = fdopenNative(fd, mode) }, (error) => {
+        failure = error
+        null
+    })
+    if(adopted === null) {
+        if((failure === null) || (failure.parent() !== ForeignError)) {
+            closeRaw(fd, report)
+        } else {
+            report()
+        }
+    }
+    if(failure !== null) { failure.signal() }
+    adopted
+}
+
+/// The descriptor of an owned FILE; never handed out of the backend.
+descriptor: (stream) => filenoNative(stream)
+
+/// Retires an owned FILE exactly once (fclose closes its descriptor) and
+/// answers the destructor status: 0 is the only success.
+release: (handle) => FFI.release(handle)
+
+/// Adopts one received descriptor for writing; null when it cannot be adopted
+/// (the descriptor is then already closed).
+adoptReceived: (fd, report) => adopt(fd, "w", report)
+
+/// A fresh nonblocking close-on-exec AF_UNIX stream socket as an owned FILE, or null.
+openSocket: (report) => {
+    answer: null
+    fd: socketNative(AF_UNIX, SOCK_STREAM + SOCK_CLOEXEC + SOCK_NONBLOCK, 0)
+    if(fd >= 0) { answer = adopt(fd, "r+", report) }
+    answer
+}
+
+/// Connects an owned socket to the UTF-8 path octets; answers whether it succeeded.
+/// The path was admitted by the caller: 1..107 octets, no NUL.
+connectSocket: (buffers, stream, pathBytes) => {
+    address: buffers.address
+    path: address["path"]
+    index: 0
+    while(index < SOCKET_PATH_CAPACITY) {
+        value: 0
+        if(index < pathBytes.size()) { value = pathBytes[index] }
+        path[index] = value
+        index = index + 1
+    }
+    address["family"] = AF_UNIX
+    connectNative(descriptor(stream), FFI.addressOf(address), FFI.sizeOf(SocketAddress)) == 0
+}
+
+/// A fresh close-on-exec pipe as Array(readEnd, writeEnd) of owned FILEs, or
+/// null. nonblocking applies O_NONBLOCK to both ends; only private pipes
+/// whose ends never leave this Process are made nonblocking. Whatever the
+/// outcome, no end is left without an owner.
+openPipe: (buffers, nonblocking, report) => {
+    answer: null
+    flags: O_CLOEXEC
+    if(nonblocking) { flags = flags + O_NONBLOCK }
+    ends: buffers.pipeEnds
+    if(pipe2Native(FFI.addressOf(ends), flags) == 0) {
+        readFd: ends[0]
+        writeFd: ends[1]
+        reader: null
+        writer: null
+        // A raw end is owned here until adopt receives it (adopt then closes
+        // it itself on failure); an adopted FILE is owned here until the
+        // complete result is handed to the caller.
+        writerRaw: true
+        complete: false
+        (() => {
+            reader = adopt(readFd, "r", report)
+            if(reader !== null) {
+                writerRaw = false
+                writer = adopt(writeFd, "w", report)
+                if(writer !== null) {
+                    answer = Array(reader, writer)
+                    complete = true
+                }
+            }
+        }).ensure(() => {
+            if(!complete) {
+                answer = null
+                if(writerRaw) { closeRaw(writeFd, report) }
+                if(reader !== null) { releaseFile(reader, report) }
+                if(writer !== null) { releaseFile(writer, report) }
+            }
+        })
+    }
+    answer
+}
+
+/// Whether an owned FILE refers to a pipe or FIFO, the only receivers that
+/// publication transfers admit. Any fstat failure answers false.
+isPipe: (buffers, handle) => {
+    stat: buffers.stat
+    (fstatNative(descriptor(handle), FFI.addressOf(stat)) == 0) && ((stat["mode"].div(FILE_TYPE_UNIT) % 16) == FIFO_TYPE)
+}
+
+// ---- readiness and transport
+
+/// Polls one or two owned FILEs for the given event masks without blocking
+/// longer than milliseconds. Answers the Array of revents, or null when
+/// poll failed.
+pollFiles: (buffers, streams, events, milliseconds) => {
+    polls: buffers.polls
+    index: 0
+    while(index < streams.size()) {
+        entry: polls[index]
+        entry["fd"] = descriptor(streams[index])
+        entry["events"] = events[index]
+        entry["revents"] = 0
+        index = index + 1
+    }
+    answer: null
+    if(pollNative(FFI.addressOf(polls), streams.size(), milliseconds) >= 0) {
+        answer = Array()
+        index = 0
+        while(index < streams.size()) {
+            answer = Array(...answer, polls[index]["revents"])
+            index = index + 1
+        }
+    }
+    answer
+}
+
+/// Sends count (at most CHUNK) octets of bytes from start on the socket
+/// without waiting and without SIGPIPE, attaching the descriptor of the
+/// owned FILE attached (or none for null) to the first octet. Answers the
+/// sent count, or -1. A positive count means the descriptor was transmitted.
+sendMessage: (buffers, stream, bytes, start, count, attached) => {
+    data: buffers.data
+    fill(data, bytes, start, count)
+    iov: buffers.iov
+    iov["base"] = FFI.addressOf(data)
+    iov["length"] = count
+    message: buffers.message
+    message["name"] = null
+    message["nameLength"] = 0
+    message["iov"] = FFI.addressOf(iov)
+    message["iovLength"] = 1
+    message["flags"] = 0
+    if(attached === null) {
+        message["control"] = null
+        message["controlLength"] = 0
+    } else {
+        control: buffers.sentControl
+        putUnsigned(control, 0, 8, ONE_DESCRIPTOR_LENGTH)
+        putUnsigned(control, 8, 4, SOL_SOCKET)
+        putUnsigned(control, 12, 4, SCM_RIGHTS)
+        putUnsigned(control, CMSG_HEADER, 4, descriptor(attached))
+        putUnsigned(control, ONE_DESCRIPTOR_LENGTH, 4, 0)
+        message["control"] = FFI.addressOf(control)
+        message["controlLength"] = ONE_DESCRIPTOR_SPACE
+    }
+    sendmsgNative(descriptor(stream), FFI.addressOf(message), MSG_DONTWAIT + MSG_NOSIGNAL)
+}
+
+/// Receives at most capacity (1..CHUNK) octets from the socket without
+/// waiting into the private data region; drainReceived exposes them.
+/// Answers Array(count, descriptors, wellFormed): count is the recvmsg status
+/// (0 end of stream, -1 failure); descriptors are the received close-on-exec
+/// Integer descriptors in stream order, now owned by the caller, which must
+/// adopt or close every one of them before anything else; wellFormed is
+/// false when ancillary data was truncated (MSG_CTRUNC) or malformed. Only
+/// SCM_RIGHTS payloads are read as descriptors. If parsing itself fails, the
+/// descriptors already extracted are closed before the Error propagates.
+receiveMessage: (buffers, stream, capacity, report) => {
+    data: buffers.data
+    iov: buffers.iov
+    iov["base"] = FFI.addressOf(data)
+    iov["length"] = capacity
+    control: buffers.control
+    message: buffers.message
+    message["name"] = null
+    message["nameLength"] = 0
+    message["iov"] = FFI.addressOf(iov)
+    message["iovLength"] = 1
+    message["control"] = FFI.addressOf(control)
+    message["controlLength"] = CONTROL_CAPACITY
+    message["flags"] = 0
+    count: recvmsgNative(descriptor(stream), FFI.addressOf(message),
+        MSG_DONTWAIT + MSG_CMSG_CLOEXEC)
+    descriptors: Array()
+    wellFormed: true
+    parsed: false
+    result: null
+    (() => {
+        if(count >= 0) {
+            if((message["flags"].div(MSG_CTRUNC) % 2) == 1) { wellFormed = false }
+            length: message["controlLength"]
+            if(length > CONTROL_CAPACITY) {
+                wellFormed = false
+                length = 0
+            }
+            offset: 0
+            while((offset + CMSG_HEADER) <= length) {
+                size: unsignedAt(control, offset, 8)
+                level: unsignedAt(control, offset + 8, 4)
+                type: unsignedAt(control, offset + 12, 4)
+                if((size < CMSG_HEADER) || ((offset + size) > length)) {
+                    wellFormed = false
+                    offset = length
+                } else {
+                    payload: size - CMSG_HEADER
+                    if((level == SOL_SOCKET) && (type == SCM_RIGHTS)) {
+                        if((payload % 4) != 0) { wellFormed = false }
+                        position: offset + CMSG_HEADER
+                        while((position + 4) <= (offset + size)) {
+                            descriptors = Array(...descriptors, unsignedAt(control, position, 4))
+                            position = position + 4
+                        }
+                    } else {
+                        wellFormed = false
+                    }
+                    // The next header starts at CMSG_ALIGN(size).
+                    offset = offset + size + ((8 - (size % 8)) % 8)
+                }
+            }
+            // Trailing octets shorter than a header are malformed.
+            if(offset < length) { wellFormed = false }
+        }
+        result = Array(count, descriptors, wellFormed)
+        parsed = true
+    }).ensure(() => {
+        if(!parsed) {
+            for(fd in descriptors) { closeRaw(fd, report) }
+        }
+    })
+    result
+}
+
+/// Appends the count octets of the last receiveMessage to bytes.
+drainReceived: (buffers, count, bytes) => drain(buffers.data, count, bytes)
+
+/// Reads at most count (1..CHUNK) octets from an owned FILE whose readiness
+/// was observed; appends them to bytes and answers the read status.
+readChunk: (buffers, stream, bytes, count) => {
+    data: buffers.data
+    status: readNative(descriptor(stream), FFI.addressOf(data), count)
+    if(status > 0) { drain(data, status, bytes) }
+    status
+}
+
+/// Writes at most CHUNK octets of bytes from start to a private nonblocking
+/// pipe end; answers the write status.
+writeChunk: (buffers, stream, bytes, start, count) => {
+    data: buffers.data
+    fill(data, bytes, start, count)
+    writeNative(descriptor(stream), FFI.addressOf(data), count)
+}
+
+/// Moves at most count octets from a private pipe read end to an owned pipe
+/// target without waiting and without changing the target's status flags;
+/// answers the splice status.
+spliceTo: (source, target, count) => spliceNative(descriptor(source), null, descriptor(target),
+    null, count, SPLICE_F_NONBLOCK)
+
+/// Monotonic milliseconds, or null when the clock cannot be read.
+monotonicMilliseconds: (buffers) => {
+    clock: buffers.clock
+    answer: null
+    if(clockGettime(CLOCK_MONOTONIC, FFI.addressOf(clock)) == 0) {
+        answer = (clock["seconds"] * 1000) + clock["nanoseconds"].div(1000000)
+    }
+    answer
+}

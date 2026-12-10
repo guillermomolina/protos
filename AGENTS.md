@@ -232,6 +232,10 @@ Domain owners:
   interactive Screen: explicit controlling-terminal acquisition, RootActor
   ownership and exclusivity, logical cells, Unicode admission, explicit
   presentation, synchronous input events and Closable close (D260-B1).
+- spec/io/CLIPBOARD.md — ordinary std:clipboard Standard Library explicit
+  synchronous UTF-8 text exchange with the CLIPBOARD selection of one Wayland
+  seat over ext-data-control-v1, cooperative poll() service and idempotent
+  synchronous close (D287, I205).
 - spec/ui/WIDGETS.md — ordinary std:ui and std:ui/terminal Standard Library
   semantic widget prototypes and keyboard-only modal terminal presentation
   (D290-C1-R1).

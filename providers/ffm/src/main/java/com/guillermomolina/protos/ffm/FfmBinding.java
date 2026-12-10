@@ -73,6 +73,8 @@ final class FfmBinding {
                     "P(P)", "P(P,P)", "P(I,P,P)", "P(P,P,P)", "P(I,I)", "P(I,I,I,I)",
                     "I(I,P)", "I(P,B)", "I(P,I,I)", "I(P,P,I)", "I(S,S,S)", "I(P,P,I,S,P)",
                     "I(P,L,I)", "B()", "P()", "V(P,B)", "V(P,I)",
+                    // std:clipboard libc declarations.
+                    "I(I,I,I)", "I(I,P,I)", "P(I,P)", "L(I,P,I)", "L(I,P,L)", "L(I,P,I,P,L,I)",
                     // By-value groups of the fixture inventory, one entry per exercised signature.
                     "struct(I,padding(4),D)()",
                     "struct(I,padding(4),D)(struct(I,padding(4),D))",

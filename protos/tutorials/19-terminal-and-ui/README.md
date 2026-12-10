@@ -10,6 +10,7 @@ a real terminal. Run every command from the product root of a source checkout.
 | [`03-unicode-and-presentation.protos`](03-unicode-and-presentation.protos) | `textWidth()` versus String size, combining, wide, fullwidth and bounded modern Hangul text, colors, reverse video and styled spaces | controlling terminal and library grants |
 | [`04-keyboard-and-resize.protos`](04-keyboard-and-resize.protos) | Text, key and resize events, `null` on timeout, recomposing for the current geometry | controlling terminal and library grants |
 | [`05-modal-dialog.protos`](05-modal-dialog.protos) | `Terminal.showModal()` over draft widgets, a validator, committing only on acceptance, `Terminal.message()` | controlling terminal and library grants |
+| [`06-clipboard.protos`](06-clipboard.protos) | `std:clipboard`: explicit socket and seat, `null` versus `""`, limits and errors, `writeText()` served by `poll()`, `close()` that stops serving without clearing | Wayland compositor and the libc grant |
 
 ## The authority-free lesson
 
@@ -93,10 +94,37 @@ Closing in `ensure` attempts to restore the terminal state owned by the Screen;
 observe the close result. Abrupt process termination and backend restoration
 failures can prevent restoration; see the [closing contract](../../../docs/guide/library/terminal.md#closing).
 
+## The clipboard lesson
+
+Lesson 06 uses the desktop clipboard of a Wayland compositor that exposes the
+`ext_data_control_manager_v1` protocol (for example recent Sway). It needs no
+terminal, only the `libc` grant, and you pass the compositor socket and the
+seat explicitly; Protos never reads `WAYLAND_DISPLAY` or `XDG_RUNTIME_DIR`
+itself:
+
+```sh
+protos --allow-library libc=libc.so.6 \
+       protos/tutorials/19-terminal-and-ui/06-clipboard.protos \
+       "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" seat0
+```
+
+It reports what it read, publishes `copied by lesson 06`, serves it while it
+polls, and closes. Paste in another application while it runs. After it
+closes, the lesson no longer serves the text; a clipboard manager may already
+have kept a copy, so neither disappearance nor persistence is guaranteed.
+This is neither the clipboard of a
+remote terminal nor a browser clipboard. The lesson reports through an
+explicit Process writer, so the automated print-based regression does not
+launch it. To combine a Clipboard with a Screen, serve it from the single event
+loop with `clipboard.poll()` before each `screen.nextEvent(timeout)`, as the
+[terminal clipboard example](../../examples/clipboard/terminal-clipboard.protos)
+does.
+
 ## Further reading
 
 - [Terminal screens guide](../../../docs/guide/library/terminal.md)
 - [Semantic widgets and terminal dialogs guide](../../../docs/guide/library/ui.md)
+- [Wayland clipboard guide](../../../docs/guide/library/clipboard/README.md)
 - Cookbook: [interactive screen](../../examples/terminal/screen.protos),
   [elementary mouse input](../../examples/terminal/mouse-events.protos),
   [confirmation](../../examples/ui/confirmation.protos),

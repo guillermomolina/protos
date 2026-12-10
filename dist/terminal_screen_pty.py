@@ -838,6 +838,31 @@ def run_ui(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
     return result
 
 
+def run_clipboard(launcher: list[str], program: Path, directory: Path, cwd: Path,
+                  env: dict[str, str], request, marker: str, timeout: float) -> Result:
+    """Observe the Screen, request its published text, then deliver a key."""
+    result = Result()
+    session = _Session(result, timeout, marker=marker)
+    try:
+        session.start([*launcher, *grant_options(), str(program), str(directory)],
+                      cwd, env)
+        while b"CLIPBOARD-SCREEN-READY" not in rendition_bytes(result.screen)[0]:
+            if session.expired() or session.exited():
+                raise RuntimeError("Clipboard Screen never presented its ready marker")
+            session.pump(0.1)
+        # No keyboard event is supplied until the external transfer completes.
+        request()
+        session.send(b"g")
+        session.run()
+    except Exception as error:
+        result.problems.append(f"Clipboard Screen harness failure: {error!r}")
+    finally:
+        session.close()
+    if session.forced_kill:
+        result.problems.append("Clipboard Screen did not exit voluntarily")
+    return result
+
+
 def run_screen(launcher: list[str], program: Path, cwd: Path, env: dict[str, str],
                timeout: float = 180, expected_stages: tuple[str, ...] | None = EXPECTED_STAGES,
                marker: str | None = PASS_MARKER, ignore_winch: bool = False,

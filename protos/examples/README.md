@@ -123,6 +123,8 @@ instead.
 | Draw text, colors and keyboard input on an interactive terminal Screen (`std:terminal/screen`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
 | Place Unicode text by measured display width and apply styles (`textWidth()`, manual terminal) | [`terminal/screen.protos`](terminal/screen.protos) |
 | Read elementary mouse presses, releases and scrolling (`mouse: "buttons"`, manual terminal) | [`terminal/mouse-events.protos`](terminal/mouse-events.protos) |
+| Read, publish and serve CLIPBOARD text on a Wayland seat (`std:clipboard`, manual compositor) | [`clipboard/clipboard.protos`](clipboard/clipboard.protos) |
+| Copy and paste from a terminal Screen with one loop serving the Clipboard (`std:clipboard` with `std:terminal/screen`, manual terminal and compositor) | [`clipboard/terminal-clipboard.protos`](clipboard/terminal-clipboard.protos) |
 | Ask a yes/no question in an owned modal dialog (`std:ui/terminal`, manual terminal) | [`ui/confirmation.protos`](ui/confirmation.protos) |
 | Derive a configuration endpoint and watch it with an explicit invalidation subscription (`std:observable`, no grant) | [`observable/configuration.protos`](observable/configuration.protos) |
 | Report progress counts through a Computed value with a bounded subscription lifetime (`std:observable`, no grant) | [`observable/progress.protos`](observable/progress.protos) |
@@ -309,6 +311,25 @@ current `main` (newer than the 0.4.252 distribution).
   `terminal/mouse-events.protos` explicitly requests mouse reporting; a
   terminal that cannot provide it fails with `ScreenError` kind
   `"unsupported"`. Every example exits with Escape and restores the terminal.
+- The `clipboard/` examples run manually against a Wayland compositor that
+  exposes `ext_data_control_manager_v1`; the compositor socket and the seat
+  are explicit arguments, and only the `libc` grant is needed
+  (`terminal-clipboard.protos` also needs a terminal and the `ncursesw`
+  grant). They report through an explicit Process writer or the Screen, so
+  the print-based regression does not launch them:
+
+  ```sh
+  bin/protos --allow-library libc=libc.so.6 \
+             protos/examples/clipboard/clipboard.protos \
+             "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" seat0
+  ```
+
+  On the portable JVM also pass the FFM provider JAR with
+  `--foreign-provider-path`. Closing a Clipboard stops it from serving its
+  published text; a clipboard manager may already have kept a copy, so
+  neither disappearance nor persistence is guaranteed, and another
+  application's selection is never cleared. See the
+  [clipboard guide](../../docs/guide/library/clipboard/README.md).
 - `modules/public-module-pricing/tests/` holds Test Tool sources of a package
   project, not standalone programs. Run them from `modules/public-module-pricing/` with
   `protos test --project .` as described in its

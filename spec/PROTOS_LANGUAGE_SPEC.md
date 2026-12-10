@@ -50,6 +50,12 @@ by [`semantics/INTERNATIONALIZATION.md`](semantics/INTERNATIONALIZATION.md);
 they introduce neither a Core type nor a Prelude binding nor external
 authority.
 
+The independently importable ordinary Standard Library MODULE `std:clipboard`
+(explicit synchronous text exchange with the CLIPBOARD selection of a Wayland
+seat, with cooperative service of published text) is normatively owned by
+[`io/CLIPBOARD.md`](io/CLIPBOARD.md); it introduces neither a Core type nor a
+Prelude binding nor ambient authority.
+
 The ordinary Standard Library MODULEs `std:ui` (minimal semantic widget
 prototypes) and `std:ui/terminal` (keyboard-only modal presentation of those
 widgets on a terminal Screen) are normatively owned by

@@ -1,0 +1,121 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// std:clipboard without host authorization of libc. Importing the module and
+// rejecting invalid arguments need no native authority; a well-formed
+// acquisition follows native admission: inactive provider, ordinary Error;
+// active provider without libc grant, ForeignError unauthorized-library.
+// Neither is a Clipboard I/O category. Run by the JVM and Native validators.
+
+// Importing acquires nothing: no grant exists, and the import succeeds.
+Clipboard: import("std:clipboard")
+
+// Native CLI without host options leaves the integrated provider inactive.
+args: process.args()
+providerOff: args.size() == 1
+
+
+CheckFailure: Error {}
+
+check: (label, condition) => {
+    (condition === true).ifFalse(() => {
+        failure: CheckFailure { label: label }
+        failure.signal()
+    })
+    null
+}
+
+caught: (body) => {
+    result: null
+    Error.handle(body, (error) => {
+        result = error
+        error
+    })
+    result
+}
+
+/// body signals an Error whose immediate prototype is exactly expected.
+signals: (label, expected, body) => {
+    error: caught(body)
+    check(label + " signals", error !== null)
+    check(label + " has the expected category", error.parent() === expected)
+}
+
+check("expected no arguments or provider-off",
+    (args.size() == 0) || ((args.size() == 1) && (args[0] == "provider-off")))
+check("exactly one public operation", Clipboard.openWayland !== null)
+
+path: "/nonexistent/protos-clipboard/wayland-0"
+/// "/" followed by count copies of "x".
+pathOf: (count) => {
+    text: "/"
+    index: 0
+    while(index < count) {
+        text = text + "x"
+        index = index + 1
+    }
+    text
+}
+long: pathOf(107)
+// Every invalid argument is rejected before native admission.
+invalidCases: Array(
+    Array("non-String path", () => Clipboard.openWayland(1, "seat0", "read", 16, 100)),
+    Array("empty path", () => Clipboard.openWayland("", "seat0", "read", 16, 100)),
+    Array("path over 107 octets", () => Clipboard.openWayland(long, "seat0", "read", 16, 100)),
+    Array("non-String seat", () => Clipboard.openWayland(path, null, "read", 16, 100)),
+    Array("empty seat", () => Clipboard.openWayland(path, "", "read", 16, 100)),
+    Array("unknown mode", () => Clipboard.openWayland(path, "seat0", "rw", 16, 100)),
+    Array("non-String mode", () => Clipboard.openWayland(path, "seat0", true, 16, 100)),
+    Array("negative limit", () => Clipboard.openWayland(path, "seat0", "read", -1, 100)),
+    Array("Float limit", () => Clipboard.openWayland(path, "seat0", "read", 16.0, 100)),
+    Array("limit over range", () => Clipboard.openWayland(path, "seat0", "read", 2147483648, 100)),
+    Array("zero timeout", () => Clipboard.openWayland(path, "seat0", "read", 16, 0)),
+    Array("String timeout", () => Clipboard.openWayland(path, "seat0", "read", 16, "100")),
+    Array("Float timeout", () => Clipboard.openWayland(path, "seat0", "read", 16, 100.0)),
+    Array("timeout over range", () => Clipboard.openWayland(path, "seat0", "read", 16, 2147483648)),
+    Array("path with NUL", () => Clipboard.openWayland("/tmp/way\u{0}land", "seat0", "read", 16, 100)),
+    // 36 four-octet scalars: 36 characters but 145 UTF-8 octets.
+    Array("path over 107 UTF-8 octets", () => Clipboard.openWayland(
+        "/🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍🌍",
+        "seat0", "read", 16, 100)),
+    Array("Boolean seat", () => Clipboard.openWayland(path, true, "read", 16, 100)),
+    Array("null limit", () => Clipboard.openWayland(path, "seat0", "read", null, 100)))
+for(entry in invalidCases) { signals(entry[0], InvalidIOArgument, entry[1]) }
+
+/// A well-formed acquisition refused by native admission.
+/// An inactive provider signals an ordinary resolution Error.
+/// An active provider without libc authorization signals ForeignError
+/// unauthorized-library. Neither refusal is an I/O category.
+denied: (label, body) => {
+    error: caught(body)
+    check(label + " signals", error !== null)
+    if(providerOff) {
+        check(label + " is an ordinary Error", error.parent() === Error)
+    } else {
+        check(label + " is a ForeignError", error.parent() === ForeignError)
+        check(label + " is unauthorized-library", error.foreignCategory == "unauthorized-library")
+    }
+}
+// The admitted boundaries reach native admission.
+denied("zero limit and minimum timeout", () => Clipboard.openWayland(path, "seat0", "read", 0, 1))
+denied("maximum limit and timeout",
+    () => Clipboard.openWayland(path, "seat0", "readWrite", 2147483647, 2147483647))
+
+// A 107-octet path is admitted by argument validation (then refused natively).
+for(mode in Array("read", "write", "readWrite")) {
+    denied("denied " + mode, () => Clipboard.openWayland(pathOf(107 - 1), "seat0", mode, 0, 1))
+}
+
+print("CLIPBOARD-DENIED-PASS")

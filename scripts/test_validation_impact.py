@@ -42,6 +42,21 @@ class ValidationImpactTest(unittest.TestCase):
         ):
             self.assertEqual("observable", IMPACT.library_owner(path))
 
+    def test_clipboard_paths_remain_full(self):
+        # std:clipboard has foreign-provider coverage only, no library owner:
+        # each of its paths keeps the conservative FULL classification.
+        for path in (
+            "protos/lib/clipboard/module.protos",
+            "protos/lib/clipboard/internal/Abi.protos",
+            "protos/lib/clipboard/internal/Wayland.protos",
+            "protos/lib/clipboard/internal/Wire.protos",
+            "protos/tests/foreign-provider/clipboard/clipboard-protocol.protos",
+            "dist/clipboard_tests/clipboard_wayland.py",
+            "dist/clipboard_tests/clipboard_wayland_compositor.py",
+        ):
+            self.assertIsNone(IMPACT.library_owner(path))
+            self.assert_full([path])
+
     def assert_package(self, paths):
         result = IMPACT.classify_paths(paths)
         self.assertEqual("TOOL_LOCAL:PACKAGE", result.impact)

@@ -51,6 +51,13 @@ and examples (``protos/tutorials``, ``protos/examples/ffi``) run from their
 real paths against the same JAR; they validate by assertion and must exit 0
 with empty stdout and stderr.
 
+I205 runs ``std:clipboard`` under the same provider JAR: denial and argument
+admission without a grant, then, with exactly the grant ``libc=libc.so.6``,
+the protocol and publication programs against the scripted test-only
+compositor of ``dist/clipboard_tests/clipboard_wayland.py`` and the interoperability program
+under an isolated headless ``sway`` with the external ``wl-copy``/``wl-paste``
+tools. Without those tools the compositor case is UNSUPPORTED, never PASS.
+
 LIB032 runs ``std:terminal/screen`` under the same provider JAR: denial
 without terminal grants, absence of a controlling terminal, and the real
 program under an isolated controlling pseudoterminal through the shared
@@ -84,6 +91,7 @@ import time
 import zipfile
 
 import build_ffm_provider
+from clipboard_tests import clipboard_wayland
 import terminal_screen_pty
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -242,6 +250,11 @@ RESULT_KEYS = (
     "LIB034_SCREEN_HOST_HANDLER",
     "I201_UI_PTY",
     *I202_KEYS,
+    "I205_CLIPBOARD_DENIED",
+    "I205_CLIPBOARD_PROTOCOL",
+    "I205_CLIPBOARD_PUBLISH",
+    "I205_CLIPBOARD_SCREEN",
+    "I205_CLIPBOARD_COMPOSITOR",
     *(key for key, _, _ in LIB029_CASES),
     *(key for key, _, _ in LIB030_CASES),
     *(key for key, _ in LIB031_CASES),
@@ -629,7 +642,7 @@ def native_keys() -> list[str]:
     """Result keys that need the native FFM provider (Linux x86_64, JDK 25)."""
     return [key for key in RESULT_KEYS
             if (key.startswith(("I144_", "I169_", "I174_", "DOC024_", "LIB030_", "LIB031_",
-                                "LIB032_", "LIB034_", "I201_", "I202_"))
+                                "LIB032_", "LIB034_", "I201_", "I202_", "I205_"))
                 or (key.startswith("LIB029_") and key != "LIB029_MISSING"))
             and key not in I169_PARSE_KEYS]
 
@@ -738,6 +751,57 @@ def plan_i144(runner: Runner, install: Path, protos_jar: Path, plugins: Path,
 
     plan_i169(runner, install, provider, plan)
     plan_lib032(runner, install, provider, plan)
+    plan_i205(runner, install, provider, plan)
+
+
+def plan_i205(runner: Runner, install: Path, provider: Path, plan: list) -> None:
+    """std:clipboard over libc through the FFM provider.
+
+    Denial needs no grant and no compositor. Protocol and publication run
+    against the scripted compositor; interoperability needs sway, wl-copy and
+    wl-paste, and is UNSUPPORTED (never PASS) without them.
+    """
+    plan.append(lambda: check_ffm_program(runner, "I205_CLIPBOARD_DENIED", install,
+                  "clipboard/clipboard-denied.protos", provider, "CLIPBOARD-DENIED-PASS"))
+    launcher = [str(install / "bin" / "protos"), "--foreign-provider-path", str(provider)]
+
+    def clipboard_case(key: str, run) -> None:
+        try:
+            result = run()
+        except Exception as error:  # An unexpected harness failure is FAIL, never UNSUPPORTED.
+            runner.record(key, FAIL, f"harness failure: {type(error).__name__}: {error}")
+            report(key, [provider], ["harness failure"])
+            return
+        (runner.evidence / f"{key.lower()}.log").write_text(result.diagnostics(), encoding="utf-8")
+        report(key, [provider], result.problems)
+        runner.record(key, PASS if result.ok else FAIL,
+                      "; ".join(result.problems) if result.problems else None)
+
+    for key, program, marker, stages in (
+            ("I205_CLIPBOARD_PROTOCOL", "clipboard-protocol.protos", "CLIPBOARD-PROTOCOL-PASS",
+             clipboard_wayland.PROTOCOL_STAGES),
+            ("I205_CLIPBOARD_PUBLISH", "clipboard-publish.protos", "CLIPBOARD-PUBLISH-PASS",
+             clipboard_wayland.PUBLISH_STAGES)):
+        plan.append(lambda key=key, program=program, marker=marker, stages=stages: clipboard_case(
+            key, lambda: clipboard_wayland.run_protocol(
+                launcher, CASES / "clipboard" / program, marker, stages, runner.work,
+                runner.environment())))
+    if terminal_screen_pty.system_ncursesw() is None:
+        runner.record("I205_CLIPBOARD_SCREEN", UNSUPPORTED, "no system libncursesw.so.6")
+    else:
+        plan.append(lambda: clipboard_case("I205_CLIPBOARD_SCREEN",
+                    lambda: clipboard_wayland.run_protocol(
+                        launcher, CASES / "clipboard/clipboard-screen.protos",
+                        "CLIPBOARD-SCREEN-PASS", clipboard_wayland.COMPOSITION_STAGES,
+                        runner.work, runner.environment(), with_screen=True)))
+    missing = clipboard_wayland.compositor_tools()
+    if missing:
+        runner.record("I205_CLIPBOARD_COMPOSITOR", UNSUPPORTED, f"missing external test tools {missing}")
+        return
+    plan.append(lambda: clipboard_case("I205_CLIPBOARD_COMPOSITOR",
+                  lambda: clipboard_wayland.run_compositor(
+                      launcher, CASES / "clipboard/clipboard-wayland.protos", "CLIPBOARD-WAYLAND-PASS",
+                      runner.work, runner.environment())))
 
 
 def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> None:

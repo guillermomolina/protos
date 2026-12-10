@@ -1,0 +1,130 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Wayland wire encoding of std:clipboard: pure Bytes operations with no
+//! native access. Linux x86-64: little-endian 32-bit words; each message is
+//! object u32, then (size << 16 | opcode) u32, then arguments; size includes
+//! the 8-octet header and is a multiple of 4. Strings are length u32
+//! (including the NUL), octets, NUL and padding to 4. Descriptors travel as
+//! SCM_RIGHTS ancillary data in stream order and occupy no argument word.
+
+HEADER: 8
+
+least: (left, right) => {
+    answer: left
+    if(right < left) { answer = right }
+    answer
+}
+
+hasBit: (flags, mask) => (flags.div(mask) % 2) == 1
+
+/// A fresh empty open Bytes.
+emptyBytes: () => Encoding.UTF8.encode("")
+
+/// A fresh Bytes holding octets start..end-1 of bytes.
+copyRange: (bytes, start, end) => {
+    copy: emptyBytes()
+    index: start
+    while(index < end) {
+        copy.add(bytes[index])
+        index = index + 1
+    }
+    copy
+}
+
+/// Little-endian u32 of bytes at offset.
+wordAt: (bytes, offset) => bytes[offset] + (bytes[offset + 1] * 256) + (bytes[offset + 2] * 65536) + (bytes[offset + 3] * 16777216)
+
+addWord: (bytes, value) => {
+    rest: value
+    count: 0
+    while(count < 4) {
+        bytes.add(rest % 256)
+        rest = rest.div(256)
+        count = count + 1
+    }
+    null
+}
+
+/// Appends one non-null Wayland string argument.
+addString: (bytes, text) => {
+    encoded: Encoding.UTF8.encode(text)
+    addWord(bytes, encoded.size() + 1)
+    encoded.each((octet) => bytes.add(octet))
+    bytes.add(0)
+    while((bytes.size() % 4) != 0) { bytes.add(0) }
+    null
+}
+
+/// One complete request: header followed by the argument octets.
+request: (object, opcode, body) => {
+    message: emptyBytes()
+    addWord(message, object)
+    addWord(message, ((HEADER + body.size()) * 65536) + opcode)
+    body.each((octet) => message.add(octet))
+    message
+}
+
+/// The argument octets of a sequence of u32 words.
+words: (values) => {
+    body: emptyBytes()
+    for(value in values) { addWord(body, value) }
+    body
+}
+
+/// A string argument body.
+stringBody: (text) => {
+    body: emptyBytes()
+    addString(body, text)
+    body
+}
+
+/// A cursor over the arguments of one complete event; reject() is invoked
+/// for any malformed argument and never returns.
+cursor: (bytes, start, end, reject) => {
+    position: start
+    unsigned: () => {
+        if((position + 4) > end) { reject() }
+        value: wordAt(bytes, position)
+        position = position + 4
+        value
+    }
+    {
+        unsigned: unsigned
+        /// A non-null string argument without interior NUL and in strict UTF-8.
+        string: () => {
+            length: unsigned()
+            padded: length + ((4 - (length % 4)) % 4)
+            if((length == 0) || ((position + padded) > end)) { reject() }
+            if(bytes[position + length - 1] != 0) { reject() }
+            index: position
+            while(index < (position + length - 1)) {
+                if(bytes[index] == 0) { reject() }
+                index = index + 1
+            }
+            text: null
+            Error.handle(() => {
+                text = Encoding.UTF8.decode(copyRange(bytes, position, position + length - 1))
+            }, (error) => null)
+            if(text === null) { reject() }
+            position = position + padded
+            text
+        }
+        finish: () => {
+            if(position != end) { reject() }
+            null
+        }
+    }
+}

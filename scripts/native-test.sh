@@ -1173,6 +1173,30 @@ count: FFI.bind(first, "ffi_test_touch_count", FFI.i32, Array())
 (refused && (count() == 0)).ifTrue(() => { print("i170-unsupported-refused touched=0") })'
 fi
 
+# Clipboard: exercise the integrated FFM provider against the scripted
+# compositor using the same harness as the distribution validator.
+python3 - "${root}" "${native_bin}" "${tmp_dir}" <<'PYTHON'
+import os
+import sys
+from pathlib import Path
+
+root, native, work = map(Path, sys.argv[1:])
+sys.path.insert(0, str(root / "dist"))
+
+from validate_native import validate_native_clipboard
+
+cwd = work / "clipboard"
+cwd.mkdir()
+
+env = os.environ.copy()
+env["PROTOS_HOME"] = str(root)
+
+validate_native_clipboard(
+    native, cwd, env, include_compositor=False
+)
+PYTHON
+clipboard_status=$?
+
 # Truffle's fallback-runtime warning must be absent: guest JIT is required.
 fallback_markers="$(
     grep -Eic \
@@ -1430,6 +1454,9 @@ elif [[ "${native_hmac_status}" -ne 0 ]] || \
 elif [[ "${native_caller_recovery_failures}" -ne 0 ]]; then
     echo "NATIVE_I115_CALLER_RECOVERY=FAIL" >&2
     false
+elif [[ "${clipboard_status}" -ne 0 ]]; then
+    echo "NATIVE_CLIPBOARD=FAIL" >&2
+    false
 elif [[ "${ffm_failures}" -ne 0 ]]; then
     echo "NATIVE_I170_FFM=FAIL sqlite=${ffm_sqlite_status} fixtures=${ffm_fixture_status}" >&2
     false
@@ -1446,5 +1473,6 @@ else
     echo "NATIVE_RESOLVER=PASS"
     echo "NATIVE_EXTERNAL_EXECUTION=PASS cases=${execution_cases}"
     echo "NATIVE_TIMING=PASS cases=${timing_cases}"
+    echo "NATIVE_CLIPBOARD=PASS"
     echo "NATIVE_REGRESSION_SUITE=PASS"
 fi
