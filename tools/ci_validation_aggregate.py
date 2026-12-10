@@ -27,7 +27,7 @@ from ci_interop import artifacts as interop
 
 LANES = ("prepare", "compilerability", "java-parallel", "java-serial",
          "protos-plan", "protos-suite", "protos-foreign", "native-image",
-         "interoperability-jvm", "interoperability-native")
+         "native-regressions", "interoperability-jvm", "interoperability-native")
 
 
 def check_dependencies(dependencies):

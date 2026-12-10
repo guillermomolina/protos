@@ -16,7 +16,7 @@
 #!/usr/bin/env bash
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-native_bin="${root}/target/native/protos"
+native_bin="${1-${root}/target/native/protos}"
 
 if [[ ! -x "${native_bin}" ]]; then
     echo "NATIVE_BINARY=MISSING" >&2

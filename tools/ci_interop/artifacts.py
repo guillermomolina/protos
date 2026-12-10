@@ -32,6 +32,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "dist"))
 import build_artifact_set
+import build_ffm_provider
 import build_native
 import build_portable
 import validate_native
@@ -44,7 +45,7 @@ ARTIFACT_SCHEMA = "protos.ci.interop-artifact/v1"
 RESULT_SCHEMA = "protos.ci.interop-result/v1"
 ENVIRONMENT = "wayland-clipboard-fedora44"
 FEDORA_BASE = "docker.io/library/fedora:44@sha256:b189269dfee735c54ebcd3b4e43ff2dc0d4a4b07855468970217c9df57968eb0"
-PRODUCERS = {"jvm": "protos-foreign", "native": "native-image"}
+PRODUCERS = {"jvm": "prepare", "native": "native-image"}
 # Freeze the independently checked checkout authority for pure evidence validation.
 PROJECT_VERSION = build_native.project_version(ROOT)
 TOOLCHAIN = build_native.toolchain(ROOT)
@@ -388,20 +389,24 @@ def produce(profile, output):
     if profile == "jvm":
         verify_portable.verify(argparse.Namespace(archive=str(archive), require_clean_source=True,
                                allow_dirty_source=False, public_prerelease=False, release_baseline=None))
+        java_home = os.environ.get("JAVA_HOME")
+        javac = str(Path(java_home) / "bin/javac") if java_home else shutil.which("javac")
+        require(javac is not None and build_ffm_provider.javac_major(javac) == build_ffm_provider.RELEASE,
+                "required provider JDK is unavailable")
         with tempfile.TemporaryDirectory(prefix="interop-provider-") as temporary:
-            provider = Path(temporary) / "ffm-provider.jar"
-            subprocess.run([sys.executable, str(ROOT / "dist/test_external_foreign_providers.py"),
-                            "--archive", str(archive), "--export-tested-provider", str(provider),
-                            "--diagnostics-dir", str(ROOT / "target/ci-logs/interop-foreign-provider")],
-                           cwd=ROOT, check=True)
-            manifest["provider"] = dict(file="ffm-provider.jar", sha256=sha256(regular(provider)))
-            shutil.copy2(provider, output / "ffm-provider.jar")
-            require(sha256(output / "ffm-provider.jar") == manifest["provider"]["sha256"], "provider copy changed")
+            scratch = Path(temporary)
+            protos_jar = build_ffm_provider.protos_jar_from(archive, scratch)
+            sdk_jar = build_ffm_provider.sdk_api_jar_from(archive, scratch)
+            provider = output / "ffm-provider.jar"
+            build_ffm_provider.build_provider_jar(
+                javac, protos_jar, provider, scratch, sdk_jar=sdk_jar)
+            manifest["provider"] = dict(
+                file=provider.name, sha256=sha256(regular(provider)))
     else:
-        require(sha256(ROOT / "target/native/protos") == executable_digest, "tested Native executable changed")
+        require(sha256(ROOT / "target/native/protos") == executable_digest, "Native executable changed")
         require(validate_native.read_outer_checksum(archive) == before, "outer checksum mismatch")
         shutil.copy2(archive.with_suffix(".zip.sha256"), output / (archive.name + ".sha256"))
-    require(sha256(archive) == before, "tested archive changed")
+    require(sha256(archive) == before, "distribution archive changed")
     shutil.copy2(archive, output / archive.name)
     require(sha256(output / archive.name) == before, "archive copy changed")
     if profile == "native":
@@ -409,30 +414,66 @@ def produce(profile, output):
     validate_manifest(manifest, revision, run_id, attempt)
     verify_distribution(output / archive.name, manifest)
     if profile == "native":
-        require(sha256(ROOT / "target/native/protos") == executable_digest, "tested Native executable changed during packaging")
+        require(sha256(ROOT / "target/native/protos") == executable_digest, "Native executable changed during packaging")
     (output / "manifest.json").write_bytes(canonical(manifest))
     print("manifest_sha256=" + document_hash(manifest))
     print("producer_attempt=" + str(attempt))
 
 
-def prepare(args):
+def selected_bundle(args, profile):
     revision = candidate()
     run_id, attempt = run_identity(args.run_id, args.attempt)
-    profile = args.profile
-    require(profile in PRODUCERS, "unknown interoperability profile")
     producer_attempt = positive(args.producer_attempt)
     require(producer_attempt <= attempt, "future producer attempt")
+    require(not args.bundle.is_symlink(), "bundle must not be a symlink")
     directory = args.bundle.resolve()
+    manifest, files = verify_bundle(
+        directory, args.manifest_sha256, revision, run_id, attempt, profile)
+    require(manifest["producerAttempt"] == producer_attempt,
+            "producer attempt mismatch")
+    return directory, manifest, files
+
+
+def test_foreign(args):
+    """Run the existing complete plan against the producer's exact JVM bundle."""
+    directory, manifest, _ = selected_bundle(args, "jvm")
+    archive = directory / manifest["distribution"]["file"]
+    provider = directory / manifest["provider"]["file"]
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "dist/test_external_foreign_providers.py"),
+            "--archive", str(archive),
+            "--archive-sha256", manifest["distribution"]["sha256"],
+            "--ffm-provider", str(provider),
+            "--ffm-provider-sha256", manifest["provider"]["sha256"],
+            "--diagnostics-dir",
+            str(ROOT / "target/ci-logs/interop-foreign-provider"),
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+
+    selected_bundle(args, "jvm")
+
+
+def prepare(args):
+    profile = args.profile
+    require(profile in PRODUCERS, "unknown interoperability profile")
+    directory, manifest, files = selected_bundle(args, profile)
     require(not args.output.is_symlink(), "output must not be a symlink")
     output = args.output.resolve()
     require(not output.is_relative_to(directory)
             and not directory.is_relative_to(output),
             "overlapping preparation paths")
-    manifest, files = verify_bundle(
-        directory, args.manifest_sha256, revision, run_id, attempt, profile)
-    require(manifest["producerAttempt"] == producer_attempt,
-            "producer attempt mismatch")
+    relocate_bundle(directory, manifest, files, output)
+
+
+def relocate_bundle(directory, manifest, files, output):
+    """Relocate an already verified bundle without rebuilding its contents."""
     output = new_output(output)
+    profile = manifest["profile"]
     target = output / profile
     target.mkdir()
     (target / "manifest.json").write_bytes(canonical(manifest))
@@ -448,6 +489,44 @@ def prepare(args):
                 and stat.S_IMODE(path.stat().st_mode) == mode,
                 "extracted file mismatch")
     verify_installed(target, manifest)
+    return target
+
+
+def test_native(args):
+    """Execute the existing Native regressions using the exact producer binary."""
+    directory, manifest, files = selected_bundle(args, "native")
+
+    with tempfile.TemporaryDirectory(prefix="interop-native-regressions-") as raw:
+        target = relocate_bundle(
+            directory, manifest, files, Path(raw) / "prepared")
+
+        root = target / "install" / distribution_root(manifest)
+        executable = root / "libexec/protos-native"
+
+        require(
+            sha256(regular(executable)) == manifest["nativeExecutableSha256"],
+            "Native regression executable digest mismatch",
+        )
+        require(
+            os.access(executable, os.X_OK),
+            "Native regression executable is not executable",
+        )
+
+        before = snapshot(target)
+
+        try:
+            subprocess.run(
+                ["bash", str(ROOT / "scripts/native-test.sh"), str(executable)],
+                cwd=ROOT,
+                check=True,
+            )
+        finally:
+            verify_installed(target, manifest)
+            require(
+                snapshot(target) == before,
+                "Native regression installation mutated (bytes/modes)",
+            )
+            selected_bundle(args, "native")
 
 
 def validate_image_id(value):
@@ -588,6 +667,13 @@ def main(argv=None):
     command.add_argument("--producer-attempt", type=int, required=True)
     command.add_argument("--run-id", type=int)
     command.add_argument("--attempt", type=int)
+    for name in ("test-foreign", "test-native"):
+        command = commands.add_parser(name)
+        command.add_argument("--bundle", type=Path, required=True)
+        command.add_argument("--manifest-sha256", required=True)
+        command.add_argument("--producer-attempt", type=int, required=True)
+        command.add_argument("--run-id", type=int)
+        command.add_argument("--attempt", type=int)
     command = commands.add_parser("verify-results")
     command.add_argument("--result", type=Path, required=True)
     command.add_argument("--result-sha256", required=True)
@@ -610,6 +696,10 @@ def main(argv=None):
             produce(args.command.removeprefix("produce-"), args.output)
         elif args.command == "prepare":
             prepare(args)
+        elif args.command == "test-foreign":
+            test_foreign(args)
+        elif args.command == "test-native":
+            test_native(args)
         else:
             run_id, attempt = run_identity(args.run_id, args.attempt)
             require(os.environ.get("GITHUB_SHA", args.revision) == args.revision, "revision environment mismatch")
@@ -620,7 +710,8 @@ def main(argv=None):
                                          args.producer_attempt))
         return 0
     except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile,
-            build_artifact_set.ArtifactSetError, SystemExit) as error:
+            build_artifact_set.ArtifactSetError, build_ffm_provider.BuildError,
+            SystemExit) as error:
         print("interoperability: " + str(error), file=sys.stderr)
         return 1
 
