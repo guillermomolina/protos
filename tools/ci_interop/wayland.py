@@ -13,7 +13,7 @@
 # WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 # the specific language governing rights and limitations under the License.
 
-"""Run the existing Clipboard case against two read-only relocated installations."""
+"""Run the existing Clipboard case against one read-only relocated installation."""
 
 import argparse
 import os
@@ -119,36 +119,63 @@ def run_profile(profile, directory, manifest, output, missing):
 def execute(args):
     output = args.output
     output.mkdir(parents=True, exist_ok=True)
-    document = dict(schema=artifacts.RESULT_SCHEMA, repository=artifacts.REPOSITORY,
-                    revision=os.environ.get("GITHUB_SHA"), runId=None, consumerAttempt=None,
-                    environment={}, producers={}, results=[], status="FAIL")
+    profile = args.profile
+    document = dict(
+        schema=artifacts.RESULT_SCHEMA,
+        repository=artifacts.REPOSITORY,
+        revision=os.environ.get("GITHUB_SHA"),
+        runId=None,
+        consumerAttempt=None,
+        profile=profile,
+        environment={},
+        producer={},
+        result=None,
+        status="FAIL",
+    )
     try:
         run_id, attempt = artifacts.run_identity()
         revision = artifacts.hex_value(os.environ.get("GITHUB_SHA"), 40)
         document.update(runId=run_id, consumerAttempt=attempt)
-        artifacts.require(os.geteuid() != 0, "Wayland environment requires a non-root UID")
-        # Discovery uses Python's normal PATH; only the Native guest PATH is isolated.
+
+        artifacts.require(profile in artifacts.PRODUCERS,
+                          "unknown interoperability profile")
+        artifacts.require(os.geteuid() != 0,
+                          "Wayland environment requires a non-root UID")
+
         missing = clipboard_wayland.compositor_tools()
         document["environment"] = environment(args.image_id)
-        artifacts.validate_environment(document["environment"], artifacts.ENVIRONMENT)
-        for profile in artifacts.PRODUCERS:
-            directory = args.prepared / profile
-            try:
-                manifest = artifacts.read_json(directory / "manifest.json")
-                artifacts.validate_manifest(manifest, revision, run_id, attempt)
-                artifacts.require(manifest["profile"] == profile, "prepared profile mismatch")
-                document["producers"][profile] = dict(artifactId=artifacts.positive(getattr(args, profile + "_artifact_id")),
-                                                       manifestSha256=artifacts.document_hash(manifest), manifest=manifest)
-                document["results"].append(run_profile(profile, directory, manifest, output, missing))
-            except (Exception, SystemExit) as error:
-                document["results"].append(dict(profile=profile, case="clipboard-wayland", status="FAIL",
-                    distributionSha256=None, providerSha256=None, nativeExecutableSha256=None,
-                    returncode=None, stdout="", stderr="", problems=[str(error)]))
-                (output / (profile + ".log")).write_text(str(error) + "\n", encoding="utf-8")
-        if all(artifacts.case_passed(record) for record in document["results"]):
+        artifacts.validate_environment(
+            document["environment"], artifacts.ENVIRONMENT)
+
+        directory = args.prepared / profile
+        manifest = artifacts.read_json(directory / "manifest.json")
+        artifacts.validate_manifest(manifest, revision, run_id, attempt)
+        artifacts.require(manifest["profile"] == profile,
+                          "prepared profile mismatch")
+        artifacts.require(
+            manifest["producerAttempt"] == artifacts.positive(args.producer_attempt),
+            "prepared producer attempt mismatch")
+
+        manifest_hash = artifacts.document_hash(manifest)
+        artifacts.require(
+            manifest_hash == artifacts.hex_value(args.manifest_sha256, 64),
+            "prepared manifest identity mismatch")
+
+        document["producer"] = dict(
+            artifactId=artifacts.positive(args.artifact_id),
+            manifestSha256=manifest_hash,
+            manifest=manifest,
+        )
+        document["result"] = run_profile(
+            profile, directory, manifest, output, missing)
+
+        if artifacts.case_passed(document["result"]):
             document["status"] = "PASS"
+
     except (Exception, SystemExit) as error:
-        (output / "environment-error.log").write_text(f"{type(error).__name__}: {error}\n", encoding="utf-8")
+        (output / (profile + "-error.log")).write_text(
+            f"{type(error).__name__}: {error}\\n", encoding="utf-8")
+
     (output / "result.json").write_bytes(artifacts.canonical(document))
     return 0 if document["status"] == "PASS" else 1
 
@@ -157,8 +184,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--jvm-artifact-id", type=int, required=True)
-    parser.add_argument("--native-artifact-id", type=int, required=True)
+    parser.add_argument("--profile", choices=tuple(artifacts.PRODUCERS), required=True)
+    parser.add_argument("--artifact-id", type=int, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--producer-attempt", type=int, required=True)
     parser.add_argument("--image-id", required=True)
     return execute(parser.parse_args(argv))
 

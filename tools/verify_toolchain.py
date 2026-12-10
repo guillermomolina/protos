@@ -504,7 +504,7 @@ CI_COMMANDS = {
     "java-serial": ["test-java-serial"],
     "protos-plan": ["prepare-protos-tests"],
     "protos-suite": ["prepare-protos-tests", "test-protos-suite"],
-    "protos-foreign": ["prepare-protos-tests"],
+    "protos-foreign": ["prepare-protos-tests", "test-protos-foreign"],
     "native-image": ["test-native-ci"],
 }
 
@@ -675,13 +675,36 @@ def aggregate_evidence_contract(path):
     gate = step_with(blocks, "tools/ci_validation_aggregate.py")
     if gate is None or "        if: always()\n" not in blocks[gate]:
         return False
-    interop = step_with(blocks, "artifact-ids: ${{ needs.interoperability.outputs.artifact_id }}")
-    if interop is None or interop >= gate:
+
+    downloads = []
+    for profile in ("jvm", "native"):
+        lane = "interoperability-" + profile
+        identity = "artifact-ids: ${{ needs.%s.outputs.artifact_id }}" % lane
+        download = step_with(blocks, identity)
+        if download is None or download >= gate:
+            return False
+
+        block = blocks[download]
+        condition = (
+            "        if: always() && needs.%s.result == 'success'"
+            " && needs.%s.outputs.artifact_id != ''" % (lane, lane)
+        )
+
+        if not all(token in block for token in (
+                "uses: actions/download-artifact@v4",
+                "path: target/ci-interop-evidence/" + profile + "\n",
+                "merge-multiple: true",
+                condition + "\n")):
+            return False
+
+        if re.search(r"(?m)^\s*(name|pattern): .*interop-", block):
+            return False
+
+        downloads.append(download)
+
+    if len(set(downloads)) != 2:
         return False
-    if not all(token in blocks[interop] for token in (
-            "uses: actions/download-artifact@v4", "path: target/ci-interop-evidence", "merge-multiple: true",
-            "if: always() && needs.interoperability.result == 'success' && needs.interoperability.outputs.artifact_id != ''")):
-        return False
+
     if re.search(r"\|\||;|&&|set \+", blocks[gate]):
         return False
     scoped = scoped_workflow(path)
@@ -727,7 +750,9 @@ def workflow_job_test_command(path, job_id):
     text = read_text(path)
     jobs = text.split("\njobs:\n", 1)[-1]
     ids = re.findall(r"(?m)^  ([A-Za-z0-9_-]+):$", jobs)
-    expected = set(CI_MAVEN_JOBS) | {"interoperability", "aggregate"}
+    expected = set(CI_MAVEN_JOBS) | {
+        "interoperability-jvm", "interoperability-native", "aggregate"
+    }
     valid = len(ids) == len(expected) and set(ids) == expected
     valid = valid and "\n  push:\n" in text and "\n  pull_request:\n" in text
     valid = valid and "pull_request_target" not in text
@@ -743,6 +768,7 @@ def workflow_job_test_command(path, job_id):
     # Native profile build or standalone reachability analysis in this workflow.
     valid = valid and not re.search(
         r"-P\s*[\w,-]*native|native_runtime_compilation_gate\.py|ReturnAfterAnalysis", text)
+    valid = valid and "tools/ci_interop/artifacts.py produce-jvm" not in text
     for name, targets in CI_COMMANDS.items():
         body = workflow_job_text(path, name)
         commands = re.findall(r"(?m)^\s*(?:-\s+)?(?:run:\s*)?make\s+([a-zA-Z0-9_-]+)([^\n]*)$", body)
@@ -751,7 +777,7 @@ def workflow_job_test_command(path, job_id):
                               for _, tail in commands)
     aggregate = workflow_job_text(path, "aggregate")
     needs = re.search(r"(?m)^    needs: \[([^\]]+)\]$", aggregate)
-    valid = valid and bool(needs) and [v.strip() for v in needs.group(1).split(",")] == list(CI_MAVEN_JOBS) + ["interoperability"]
+    valid = valid and bool(needs) and [v.strip() for v in needs.group(1).split(",")] == list(CI_MAVEN_JOBS) + ["interoperability-jvm", "interoperability-native"]
     valid = valid and "    if: always()" in aggregate
     scoped = scoped_workflow(path)
     count_tokens = (tuple('%s "$%s"' % (argument, name) for name, _, _, argument in PROTOS_SCOPE_COUNTS)
@@ -763,24 +789,48 @@ def workflow_job_test_command(path, job_id):
                   "protos-evidence-*-${{ github.sha }}", "--protos-plan", "--protos-results") + count_tokens:
         valid = valid and token in aggregate
     valid = valid and protos_evidence_contract(path) and aggregate_evidence_contract(path)
-    caller = workflow_job_text(path, "interoperability")
-    valid = valid and "    needs: [protos-foreign, native-image]\n" in caller
-    valid = valid and "    uses: ./.github/workflows/interop.yml\n" in caller
-    valid = valid and not re.search(r"(?m)^\s*(if|secrets|continue-on-error):", caller)
+
     for profile, lane in (("jvm", "protos-foreign"), ("native", "native-image")):
-        for field, output in (("artifact-id", "artifact_id"), ("manifest-sha256", "manifest_sha256"),
-                              ("producer-attempt", "producer_attempt")):
-            binding = "      %s-%s: ${{ needs.%s.outputs.interop_%s }}\n" % (profile, field, lane, output)
-            valid = valid and caller.count(binding) == 1
+        caller = workflow_job_text(path, "interoperability-" + profile)
+
+        expected_caller = [
+            "    needs: " + lane,
+            "    uses: ./.github/workflows/interop.yml",
+            "    with:",
+            "      profile: " + profile,
+        ]
+
+        for field, output in (
+                ("artifact-id", "artifact_id"),
+                ("manifest-sha256", "manifest_sha256"),
+                ("producer-attempt", "producer_attempt")):
+            expected_caller.append(
+                "      %s: ${{ needs.%s.outputs.interop_%s }}"
+                % (field, lane, output))
+
+        valid = valid and caller.strip() == "\n".join(expected_caller).strip()
+
         body = workflow_job_text(path, lane)
-        command = "python3 tools/ci_interop/artifacts.py produce-%s --output target/ci-interop/%s" % (profile, profile)
+        command = (
+            "make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm"
+            if profile == "jvm" else
+            "python3 tools/ci_interop/artifacts.py produce-native --output target/ci-interop/native"
+        )
+
+        calls = [
+            block for block in workflow_step_blocks(body)
+            if command in block
+        ]
+
         valid = valid and body.count(command) == 1
-        calls = [block for block in workflow_step_blocks(body) if command in block]
-        valid = valid and len(calls) == 1 and not re.search(r"\|\||;|&&|set \+|(?m:^\s*if:)", calls[0])
-    valid = valid and "--interop-result target/ci-interop-evidence/result.json" in aggregate
-    valid = valid and all(token in aggregate for token in (
-        "artifact-ids: ${{ needs.interoperability.outputs.artifact_id }}", "merge-multiple: true",
-        "path: target/ci-interop-evidence"))
+        valid = valid and len(calls) == 1
+        if calls:
+            valid = valid and not re.search(
+                r"\|\||;|&&|set \+|(?m:^\s*if:)", calls[0])
+
+    valid = valid and "--interop-results target/ci-interop-evidence" in aggregate
+    valid = valid and "--interop-result " not in aggregate
+
     for name in ("java-parallel", "java-serial"):
         body = workflow_job_text(path, name)
         valid = valid and "    needs: prepare" in body
@@ -937,7 +987,7 @@ def prepared_maven_contract(blocks, job_id):
         "protos-plan": ("prepare-protos-tests",),
         "protos-suite": ("prepare-protos-tests",),
         "compilerability": ("check-static", "test-native-tls-quick"),
-        "protos-foreign": ("prepare-protos-tests",),
+        "protos-foreign": ("prepare-protos-tests", "test-protos-foreign"),
         "native-image": ("test-native-ci",),
     }
 
@@ -969,13 +1019,10 @@ def prepared_maven_contract(blocks, job_id):
     if job_id != "prepare":
         valid = indices == sorted(indices)
         if job_id == "protos-foreign":
-            export = [i for i, block in enumerate(blocks)
-                      if "python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm" in block]
-            valid = valid and len(export) == 1
-            if valid:
-                valid = indices[-1] < export[0]
-                valid = valid and fields(blocks[export[0]], "MVN_FLAGS") == [PREPARED_MAVEN_FLAGS]
-                valid = valid and not fields(blocks[export[0]], "if")
+            valid = valid and indices[0] < indices[1]
+            valid = valid and (
+                "make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm"
+                in blocks[indices[1]])
         return valid
 
     if not indices[0] < indices[1]:

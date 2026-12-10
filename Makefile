@@ -34,6 +34,9 @@ export PROTOS_SELECTED_LIBRARIES := $(value LIBRARIES)
 # Internal release admission may reuse its already identity-verified archive.
 PROTOS_FOREIGN_TEST_ARCHIVE ?=
 override export PROTOS_FOREIGN_TEST_ARCHIVE := $(value PROTOS_FOREIGN_TEST_ARCHIVE)
+# CI exports the exact tested portable distribution and foreign provider.
+PROTOS_CI_INTEROP_OUTPUT ?=
+override export PROTOS_CI_INTEROP_OUTPUT := $(value PROTOS_CI_INTEROP_OUTPUT)
 PROTOS_TEST_SHARD_COUNT ?= 1
 PROTOS_TEST_SHARD_INDEX ?= 1
 # The Test Tool validates every explicit non-default pair, including empty values.
@@ -750,7 +753,14 @@ test-protos-suite:
 # I085-B: external foreign providers exercised from Protos programs on a
 # development portable distribution built from the already-packaged jar.
 test-protos-foreign:
-	@if [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
+	@if [ -n "$$PROTOS_CI_INTEROP_OUTPUT" ]; then \
+	  if [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
+	    printf '%s\n' 'Cannot combine an external archive with CI artifact export' >&2; \
+	    false; \
+	  else \
+	    $(PYTHON) tools/ci_interop/artifacts.py produce-jvm --output "$$PROTOS_CI_INTEROP_OUTPUT"; \
+	  fi; \
+	elif [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
 	  $(PYTHON) dist/test_external_foreign_providers.py --archive "$$PROTOS_FOREIGN_TEST_ARCHIVE"; \
 	else \
 	  $(PYTHON) dist/build_portable.py --skip-project-build --allow-dirty && \

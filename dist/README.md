@@ -20,11 +20,14 @@ remains unpublished until its separately approved release-candidate gates pass.
 
 ## Dedicated CI external-library interoperability
 
-The mandatory `interoperability` lane consumes artifacts from the existing
-`protos-foreign` and `native-image` jobs. The JVM producer builds the portable
-layout from the already packaged shaded JAR, runs the complete existing foreign
-provider plan once, and explicitly exports the exact FFM provider compiled and
-tested by that plan. The optional `--export-tested-provider PATH` switch adds
+The mandatory `interoperability-jvm` and `interoperability-native` jobs consume
+artifacts from `protos-foreign` and `native-image`, respectively. Each consumer
+starts as soon as its own producer succeeds, without waiting for the unrelated
+producer or consumer. The JVM producer uses `make test-protos-foreign` with
+`PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm` to build the portable layout
+from the already packaged shaded JAR, run the complete existing foreign-provider
+plan once, and explicitly export the exact FFM provider compiled and tested by
+that plan. The optional `--export-tested-provider PATH` switch adds
 strict export prerequisites without changing ordinary `UNSUPPORTED` verdicts.
 The Native producer runs the existing `make test-native-ci`, then packages the
 already-tested executable through the existing Native builder in Oracle Linux 10.
@@ -34,7 +37,8 @@ the exact candidate revision, implementation version, run ID and producing attem
 canonical manifests, source/runtime contracts, ZIP structure, modes and complete
 checksums. Downloads select immutable artifact IDs from producer outputs;
 independent manifest hashes prevent stale artifact substitution. Partial reruns
-may reuse earlier producer attempts within the same run and revision.
+may reuse earlier successful producer and consumer attempts independently within
+the same run and revision.
 
 Ordinary CI retains denial, scripted protocol, publication and Screen coverage.
 The dedicated environment additionally requires the existing actual headless
@@ -43,9 +47,10 @@ provider) and Java-free Native installations. Missing tools, unsupported protoco
 unexpected output, mutation or partial evidence fails the mandatory gate.
 Diagnostic uploads run even on failure. The JVM producer retains failed runner
 files through `--diagnostics-dir target/ci-logs/interop-foreign-provider`, which is
-included in the existing lane upload. Successful evidence is uploaded separately
-only after mandatory runtime observations and independent container image-ID
-verification, and checked again by `protos-pr-exhaustive`.
+included in the existing lane upload. Each consumer uploads its own successful
+evidence only after mandatory runtime observations and independent container
+image-ID verification. `protos-pr-exhaustive` requires both independently verified
+results, even for scoped validation.
 
 See [the interoperability interfaces and local commands](../tools/ci_interop/README.md).
 

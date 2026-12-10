@@ -709,7 +709,7 @@ jobs:
           MVN_FLAGS: ${{ steps.maven-cache.outputs.prepared-maven-flags }}
         run: |
           mkdir -p target/ci-logs
-          python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm 2>&1 | tee target/ci-logs/protos-foreign.log
+          make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm 2>&1 | tee target/ci-logs/protos-foreign.log
       - name: Record JVM interoperability identity
         id: interop-identity
         run: |
@@ -831,20 +831,26 @@ jobs:
             target/native-analysis/
             target/native/*.log
             target/native/*.json
-  interoperability:
-    needs: [protos-foreign, native-image]
+  interoperability-jvm:
+    needs: protos-foreign
     uses: ./.github/workflows/interop.yml
     with:
-      jvm-artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}
-      jvm-manifest-sha256: ${{ needs.protos-foreign.outputs.interop_manifest_sha256 }}
-      jvm-producer-attempt: ${{ needs.protos-foreign.outputs.interop_producer_attempt }}
-      native-artifact-id: ${{ needs.native-image.outputs.interop_artifact_id }}
-      native-manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
-      native-producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
+      profile: jvm
+      artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}
+      manifest-sha256: ${{ needs.protos-foreign.outputs.interop_manifest_sha256 }}
+      producer-attempt: ${{ needs.protos-foreign.outputs.interop_producer_attempt }}
+  interoperability-native:
+    needs: native-image
+    uses: ./.github/workflows/interop.yml
+    with:
+      profile: native
+      artifact-id: ${{ needs.native-image.outputs.interop_artifact_id }}
+      manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
+      producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
   aggregate:
     name: ${{ github.event_name == 'pull_request' && 'protos-pr-exhaustive' || 'aggregate' }}
     if: always()
-    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, interoperability]
+    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, interoperability-jvm, interoperability-native]
     timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
@@ -881,12 +887,19 @@ jobs:
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
-      - name: Download exact interoperability evidence
-        if: always() && needs.interoperability.result == 'success' && needs.interoperability.outputs.artifact_id != ''
+      - name: Download exact JVM interoperability evidence
+        if: always() && needs.interoperability-jvm.result == 'success' && needs.interoperability-jvm.outputs.artifact_id != ''
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.interoperability.outputs.artifact_id }}
-          path: target/ci-interop-evidence
+          artifact-ids: ${{ needs.interoperability-jvm.outputs.artifact_id }}
+          path: target/ci-interop-evidence/jvm
+          merge-multiple: true
+      - name: Download exact NATIVE interoperability evidence
+        if: always() && needs.interoperability-native.result == 'success' && needs.interoperability-native.outputs.artifact_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.interoperability-native.outputs.artifact_id }}
+          path: target/ci-interop-evidence/native
           merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
@@ -905,7 +918,7 @@ jobs:
           --protos-core-shard-count "$PROTOS_CORE_TEST_SHARD_COUNT"
           --protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"
           --protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"
-          --interop-result target/ci-interop-evidence/result.json
+          --interop-results target/ci-interop-evidence
           --output target/ci-aggregate/result.json
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload aggregate evidence

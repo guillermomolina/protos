@@ -17,22 +17,16 @@ name: External-library interoperability
 on:
   workflow_call:
     inputs:
-      jvm-artifact-id:
+      profile:
         required: true
         type: string
-      jvm-manifest-sha256:
+      artifact-id:
         required: true
         type: string
-      jvm-producer-attempt:
+      manifest-sha256:
         required: true
         type: string
-      native-artifact-id:
-        required: true
-        type: string
-      native-manifest-sha256:
-        required: true
-        type: string
-      native-producer-attempt:
+      producer-attempt:
         required: true
         type: string
     outputs:
@@ -61,12 +55,10 @@ jobs:
       consumer_attempt: ${{ steps.verify.outputs.consumer_attempt }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
-      JVM_ARTIFACT_ID: ${{ inputs.jvm-artifact-id }}
-      JVM_MANIFEST_SHA256: ${{ inputs.jvm-manifest-sha256 }}
-      JVM_PRODUCER_ATTEMPT: ${{ inputs.jvm-producer-attempt }}
-      NATIVE_ARTIFACT_ID: ${{ inputs.native-artifact-id }}
-      NATIVE_MANIFEST_SHA256: ${{ inputs.native-manifest-sha256 }}
-      NATIVE_PRODUCER_ATTEMPT: ${{ inputs.native-producer-attempt }}
+      PROFILE: ${{ inputs.profile }}
+      PRODUCER_ARTIFACT_ID: ${{ inputs.artifact-id }}
+      MANIFEST_SHA256: ${{ inputs.manifest-sha256 }}
+      PRODUCER_ATTEMPT: ${{ inputs.producer-attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,33 +68,27 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(id -u)" -ne 0
-          for value in "$JVM_ARTIFACT_ID" "$NATIVE_ARTIFACT_ID" "$JVM_PRODUCER_ATTEMPT" "$NATIVE_PRODUCER_ATTEMPT"; do
-            [[ "$value" =~ ^[1-9][0-9]*$ ]]
-          done
-          for value in "$JVM_MANIFEST_SHA256" "$NATIVE_MANIFEST_SHA256"; do
-            [[ "$value" =~ ^[0-9a-f]{64}$ ]]
-          done
+          [[ "$PROFILE" == jvm || "$PROFILE" == native ]]
+          [[ "$PRODUCER_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$PRODUCER_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
           base=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXX")
-          mkdir "$base/jvm" "$base/native" "$base/prepared" "$base/results"
-          printf 'JVM_BUNDLE=%s\nNATIVE_BUNDLE=%s\nPREPARED=%s\nRESULTS=%s\n' "$base/jvm" "$base/native" "$base/prepared" "$base/results" >> "$GITHUB_ENV"
-      - name: Download exact JVM producer artifact
+          mkdir "$base/bundle" "$base/prepared" "$base/results"
+          printf 'BUNDLE=%s\nPREPARED=%s\nRESULTS=%s\n' "$base/bundle" "$base/prepared" "$base/results" >> "$GITHUB_ENV"
+      - name: Download exact producer artifact
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ inputs.jvm-artifact-id }}
-          path: ${{ env.JVM_BUNDLE }}
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ env.BUNDLE }}
           merge-multiple: true
-      - name: Download exact Native producer artifact
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ inputs.native-artifact-id }}
-          path: ${{ env.NATIVE_BUNDLE }}
-          merge-multiple: true
-      - name: Verify and relocate producer artifacts
+      - name: Verify and relocate producer artifact
         run: |
           python3 tools/ci_interop/artifacts.py prepare \
-            --jvm "$JVM_BUNDLE" --native "$NATIVE_BUNDLE" \
-            --jvm-manifest-sha256 "$JVM_MANIFEST_SHA256" \
-            --native-manifest-sha256 "$NATIVE_MANIFEST_SHA256" --output "$PREPARED"
+            --profile "$PROFILE" \
+            --bundle "$BUNDLE" \
+            --manifest-sha256 "$MANIFEST_SHA256" \
+            --producer-attempt "$PRODUCER_ATTEMPT" \
+            --output "$PREPARED"
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -119,7 +105,7 @@ jobs:
           printf '%s\n' "$IMAGE_ID" > "$RUNNER_TEMP/interop-image-id"
           printf '%s\n' "$IMAGE_REFERENCE" > "$RESULTS/image-reference.txt"
           cp "$RUNNER_TEMP/interop-image-id" "$RESULTS/image-id.txt"
-      - name: Run real JVM and Native Clipboard interoperability
+      - name: Run real Clipboard interoperability
         run: |
           IMAGE_ID=$(cat "$RUNNER_TEMP/interop-image-id")
           [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -136,7 +122,10 @@ jobs:
             --env GITHUB_SHA --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
             "$IMAGE_ID" python3 /checkout/tools/ci_interop/wayland.py \
               --prepared /prepared --output /results \
-              --jvm-artifact-id "$JVM_ARTIFACT_ID" --native-artifact-id "$NATIVE_ARTIFACT_ID" \
+              --profile "$PROFILE" \
+              --artifact-id "$PRODUCER_ARTIFACT_ID" \
+              --manifest-sha256 "$MANIFEST_SHA256" \
+              --producer-attempt "$PRODUCER_ATTEMPT" \
               --image-id "$IMAGE_ID" 2>&1 | tee "$RESULTS/container.log"
       - name: Verify complete mandatory evidence
         id: verify
@@ -147,22 +136,22 @@ jobs:
             --result "$RESULTS/result.json" --result-sha256 "$result_hash" \
             --image-id "$IMAGE_ID" \
             --revision "$GITHUB_SHA" --consumer-attempt "$GITHUB_RUN_ATTEMPT" \
-            --jvm-artifact-id "$JVM_ARTIFACT_ID" --jvm-manifest-sha256 "$JVM_MANIFEST_SHA256" \
-            --jvm-producer-attempt "$JVM_PRODUCER_ATTEMPT" \
-            --native-artifact-id "$NATIVE_ARTIFACT_ID" --native-manifest-sha256 "$NATIVE_MANIFEST_SHA256" \
-            --native-producer-attempt "$NATIVE_PRODUCER_ATTEMPT"
+            --profile "$PROFILE" \
+            --artifact-id "$PRODUCER_ARTIFACT_ID" \
+            --manifest-sha256 "$MANIFEST_SHA256" \
+            --producer-attempt "$PRODUCER_ATTEMPT"
           printf 'result_sha256=%s\nconsumer_attempt=%s\n' "$result_hash" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload mandatory successful evidence
         id: evidence
         uses: actions/upload-artifact@v4
         with:
-          name: interop-result-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: interop-result-${{ inputs.profile }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.RESULTS }}/result.json
           if-no-files-found: error
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: interop-diagnostics-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: interop-diagnostics-${{ inputs.profile }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ env.RESULTS }}
           if-no-files-found: warn

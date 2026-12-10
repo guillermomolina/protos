@@ -418,23 +418,36 @@ def produce(profile, output):
 def prepare(args):
     revision = candidate()
     run_id, attempt = run_identity(args.run_id, args.attempt)
-    output = new_output(args.output)
-    for profile in PRODUCERS:
-        directory = getattr(args, profile).resolve()
-        require(not output.is_relative_to(directory) and not directory.is_relative_to(output), "overlapping preparation paths")
-        manifest, files = verify_bundle(directory, getattr(args, profile + "_manifest_sha256"), revision, run_id, attempt, profile)
-        target = output / profile
-        target.mkdir()
-        (target / "manifest.json").write_bytes(canonical(manifest))
-        if profile == "jvm":
-            shutil.copy2(directory / "ffm-provider.jar", target / "ffm-provider.jar")
-        install = target / "install"
-        install.mkdir()
-        validate_native.extract_preserving_modes(directory / manifest["distribution"]["file"], install)
-        for name, (digest, mode) in files.items():
-            path = install / name
-            require(sha256(regular(path)) == digest and stat.S_IMODE(path.stat().st_mode) == mode, "extracted file mismatch")
-        verify_installed(target, manifest)
+    profile = args.profile
+    require(profile in PRODUCERS, "unknown interoperability profile")
+    producer_attempt = positive(args.producer_attempt)
+    require(producer_attempt <= attempt, "future producer attempt")
+    directory = args.bundle.resolve()
+    require(not args.output.is_symlink(), "output must not be a symlink")
+    output = args.output.resolve()
+    require(not output.is_relative_to(directory)
+            and not directory.is_relative_to(output),
+            "overlapping preparation paths")
+    manifest, files = verify_bundle(
+        directory, args.manifest_sha256, revision, run_id, attempt, profile)
+    require(manifest["producerAttempt"] == producer_attempt,
+            "producer attempt mismatch")
+    output = new_output(output)
+    target = output / profile
+    target.mkdir()
+    (target / "manifest.json").write_bytes(canonical(manifest))
+    if profile == "jvm":
+        shutil.copy2(directory / "ffm-provider.jar", target / "ffm-provider.jar")
+    install = target / "install"
+    install.mkdir()
+    validate_native.extract_preserving_modes(
+        directory / manifest["distribution"]["file"], install)
+    for name, (digest, mode) in files.items():
+        path = install / name
+        require(sha256(regular(path)) == digest
+                and stat.S_IMODE(path.stat().st_mode) == mode,
+                "extracted file mismatch")
+    verify_installed(target, manifest)
 
 
 def validate_image_id(value):
@@ -495,44 +508,62 @@ def case_passed(record):
             and record["stdout"] == "CLIPBOARD-WAYLAND-PASS\n" and record["stderr"] == "" and record["problems"] == [])
 
 
-def validate_result(document, revision, run_id, aggregate_attempt, jvm, native,
-                    consumer_attempt, environment=ENVIRONMENT, image_id=None):
-    """Pure acceptance: expected profile tuples are (artifact ID, manifest hash, attempt)."""
-    fields(document, "schema repository revision runId consumerAttempt environment producers results status")
+def validate_result(document, revision, run_id, aggregate_attempt,
+                    profile, producer, consumer_attempt, image_id,
+                    environment=ENVIRONMENT):
+    """Accept exactly one profile and its independently identified producer."""
+    fields(document, "schema repository revision runId consumerAttempt "
+                     "profile environment producer result status")
+    require(profile in PRODUCERS, "unknown interoperability profile")
     hex_value(revision, 40)
     positive(run_id)
     positive(aggregate_attempt)
-    require(positive(consumer_attempt) <= aggregate_attempt, "future consumer attempt")
-    require(document["schema"] == RESULT_SCHEMA and document["repository"] == REPOSITORY, "wrong result schema or repository")
-    require(hex_value(document["revision"], 40) == revision and positive(document["runId"]) == run_id, "result candidate mismatch")
-    require(positive(document["consumerAttempt"]) == consumer_attempt, "consumer attempt mismatch")
+    require(positive(consumer_attempt) <= aggregate_attempt,
+            "future consumer attempt")
+    require(document["schema"] == RESULT_SCHEMA
+            and document["repository"] == REPOSITORY,
+            "wrong result schema or repository")
+    require(hex_value(document["revision"], 40) == revision
+            and positive(document["runId"]) == run_id,
+            "result candidate mismatch")
+    require(positive(document["consumerAttempt"]) == consumer_attempt,
+            "consumer attempt mismatch")
+    require(document["profile"] == profile, "wrong result profile")
+
     validate_environment(document["environment"], environment)
-    if image_id is not None:
-        require(document["environment"]["imageId"] == validate_image_id(image_id), "built container image identity mismatch")
-    fields(document["producers"], "jvm native")
-    for profile, expected in (("jvm", jvm), ("native", native)):
-        artifact_id, manifest_hash, producer_attempt = expected
-        positive(artifact_id)
-        positive(producer_attempt)
-        hex_value(manifest_hash, 64)
-        entry = document["producers"][profile]
-        fields(entry, "artifactId manifestSha256 manifest")
-        require(positive(entry["artifactId"]) == artifact_id, "wrong producer artifact ID")
-        require(entry["manifestSha256"] == manifest_hash == document_hash(entry["manifest"]), "producer manifest hash mismatch")
-        manifest = validate_manifest(entry["manifest"], revision, run_id, consumer_attempt)
-        require(manifest["profile"] == profile and manifest["producerAttempt"] == producer_attempt, "producer identity mismatch")
-    require(type(document["results"]) is list and len(document["results"]) == 2, "missing required profiles")
-    seen = set()
-    for record in document["results"]:
-        require(case_passed(record), "incomplete mandatory PASS evidence")
-        profile = record["profile"]
-        require(type(profile) is str and profile in PRODUCERS and profile not in seen, "unexpected or duplicate profile")
-        seen.add(profile)
-        manifest = document["producers"][profile]["manifest"]
-        require(record["case"] == "clipboard-wayland", "wrong case")
-        require(record["distributionSha256"] == manifest["distribution"]["sha256"], "case distribution digest mismatch")
-        require(record["providerSha256"] == (manifest["provider"]["sha256"] if profile == "jvm" else None), "case provider digest mismatch")
-        require(record["nativeExecutableSha256"] == manifest["nativeExecutableSha256"], "case Native digest mismatch")
+    require(document["environment"]["imageId"] == validate_image_id(image_id),
+            "locked container image identity mismatch")
+
+    artifact_id, manifest_hash, producer_attempt = producer
+    positive(artifact_id)
+    require(positive(producer_attempt) <= consumer_attempt,
+            "future producer attempt")
+    hex_value(manifest_hash, 64)
+
+    entry = document["producer"]
+    fields(entry, "artifactId manifestSha256 manifest")
+    require(positive(entry["artifactId"]) == artifact_id,
+            "wrong producer artifact ID")
+    require(entry["manifestSha256"] == manifest_hash
+            == document_hash(entry["manifest"]),
+            "producer manifest hash mismatch")
+    manifest = validate_manifest(
+        entry["manifest"], revision, run_id, consumer_attempt)
+    require(manifest["profile"] == profile
+            and manifest["producerAttempt"] == producer_attempt,
+            "producer identity mismatch")
+
+    record = document["result"]
+    require(case_passed(record), "incomplete mandatory PASS evidence")
+    require(record["profile"] == profile, "wrong case profile")
+    require(record["case"] == "clipboard-wayland", "wrong case")
+    require(record["distributionSha256"] == manifest["distribution"]["sha256"],
+            "case distribution digest mismatch")
+    require(record["providerSha256"] ==
+            (manifest["provider"]["sha256"] if profile == "jvm" else None),
+            "case provider digest mismatch")
+    require(record["nativeExecutableSha256"] == manifest["nativeExecutableSha256"],
+            "case Native digest mismatch")
     require(document["status"] == "PASS", "wrong overall status")
     return document
 
@@ -550,10 +581,11 @@ def main(argv=None):
         command = commands.add_parser(name)
         command.add_argument("--output", type=Path, required=True)
     command = commands.add_parser("prepare")
-    for name in ("jvm", "native", "output"):
-        command.add_argument("--" + name, type=Path, required=True)
-    for profile in PRODUCERS:
-        command.add_argument("--" + profile + "-manifest-sha256", required=True)
+    command.add_argument("--profile", choices=tuple(PRODUCERS), required=True)
+    command.add_argument("--bundle", type=Path, required=True)
+    command.add_argument("--output", type=Path, required=True)
+    command.add_argument("--manifest-sha256", required=True)
+    command.add_argument("--producer-attempt", type=int, required=True)
     command.add_argument("--run-id", type=int)
     command.add_argument("--attempt", type=int)
     command = commands.add_parser("verify-results")
@@ -564,10 +596,10 @@ def main(argv=None):
     command.add_argument("--run-id", type=int)
     command.add_argument("--attempt", type=int)
     command.add_argument("--consumer-attempt", type=int, required=True)
-    for profile in PRODUCERS:
-        command.add_argument("--" + profile + "-artifact-id", type=int, required=True)
-        command.add_argument("--" + profile + "-manifest-sha256", required=True)
-        command.add_argument("--" + profile + "-producer-attempt", type=int, required=True)
+    command.add_argument("--profile", choices=tuple(PRODUCERS), required=True)
+    command.add_argument("--artifact-id", type=int, required=True)
+    command.add_argument("--manifest-sha256", required=True)
+    command.add_argument("--producer-attempt", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "image-reference":
@@ -583,8 +615,9 @@ def main(argv=None):
             require(os.environ.get("GITHUB_SHA", args.revision) == args.revision, "revision environment mismatch")
             verify_result_file(args.result, args.result_sha256, revision=args.revision, run_id=run_id,
                                aggregate_attempt=attempt, consumer_attempt=args.consumer_attempt, image_id=args.image_id,
-                               jvm=(args.jvm_artifact_id, args.jvm_manifest_sha256, args.jvm_producer_attempt),
-                               native=(args.native_artifact_id, args.native_manifest_sha256, args.native_producer_attempt))
+                               profile=args.profile,
+                               producer=(args.artifact_id, args.manifest_sha256,
+                                         args.producer_attempt))
         return 0
     except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError, zipfile.BadZipFile,
             build_artifact_set.ArtifactSetError, SystemExit) as error:

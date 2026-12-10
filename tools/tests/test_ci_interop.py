@@ -57,44 +57,68 @@ def environment():
                 packages=["sway-0:1.11-1.fc44.x86_64", "wl-clipboard-0:2.2.1-1.fc44.x86_64"])
 
 
-def evidence(jvm_attempt=1, native_attempt=1, consumer_attempt=1):
-    producers, results = {}, []
-    for profile, attempt, artifact_id in (("jvm", jvm_attempt, 101), ("native", native_attempt, 102)):
-        value = manifest(profile, attempt)
-        producers[profile] = dict(artifactId=artifact_id, manifestSha256=a.document_hash(value), manifest=value)
-        results.append(dict(profile=profile, case="clipboard-wayland", status="PASS",
-                            distributionSha256=value["distribution"]["sha256"],
-                            providerSha256=value["provider"]["sha256"] if profile == "jvm" else None,
-                            nativeExecutableSha256=value["nativeExecutableSha256"], returncode=0,
-                            stdout="CLIPBOARD-WAYLAND-PASS\n", stderr="", problems=[]))
-    return dict(schema=a.RESULT_SCHEMA, repository=a.REPOSITORY, revision=REVISION, runId=123,
-                consumerAttempt=consumer_attempt, environment=environment(), producers=producers,
-                results=results, status="PASS")
+def evidence(profile="jvm", producer_attempt=1, consumer_attempt=1):
+    value = manifest(profile, producer_attempt)
+    producer = dict(
+        artifactId=101 if profile == "jvm" else 102,
+        manifestSha256=a.document_hash(value),
+        manifest=value,
+    )
+    record = dict(
+        profile=profile, case="clipboard-wayland", status="PASS",
+        distributionSha256=value["distribution"]["sha256"],
+        providerSha256=value["provider"]["sha256"] if profile == "jvm" else None,
+        nativeExecutableSha256=value["nativeExecutableSha256"],
+        returncode=0, stdout="CLIPBOARD-WAYLAND-PASS\n",
+        stderr="", problems=[],
+    )
+    return dict(
+        schema=a.RESULT_SCHEMA, repository=a.REPOSITORY,
+        revision=REVISION, runId=123,
+        consumerAttempt=consumer_attempt, profile=profile,
+        environment=environment(), producer=producer,
+        result=record, status="PASS",
+    )
 
 
 def expectations(document, aggregate_attempt=None):
-    result = dict(revision=REVISION, run_id=123,
-                  aggregate_attempt=aggregate_attempt or document["consumerAttempt"],
-                  consumer_attempt=document["consumerAttempt"])
-    for profile in a.PRODUCERS:
-        item = document["producers"][profile]
-        result[profile] = (item["artifactId"], item["manifestSha256"], item["manifest"]["producerAttempt"])
-    return result
+    item = document["producer"]
+    return dict(
+        revision=REVISION, run_id=123,
+        aggregate_attempt=aggregate_attempt or document["consumerAttempt"],
+        consumer_attempt=document["consumerAttempt"],
+        profile=document["profile"],
+        producer=(item["artifactId"], item["manifestSha256"],
+                  item["manifest"]["producerAttempt"]),
+        image_id=document["environment"]["imageId"],
+    )
 
 
-def aggregate_fixture(directory, dependencies, **attempts):
-    document = evidence(**attempts)
-    document["environment"]["imageId"] = a.locked_image()["imageId"]
-    path = directory / "interop-result.json"
-    path.write_bytes(a.canonical(document))
-    for profile, lane in a.PRODUCERS.items():
-        entry = document["producers"][profile]
-        dependencies[lane]["outputs"] = dict(interop_artifact_id=str(entry["artifactId"]),
+def aggregate_fixture(directory, dependencies, *,
+                      jvm_attempt=1, native_attempt=1,
+                      jvm_consumer_attempt=1, native_consumer_attempt=1):
+    root = directory / "interop-evidence"
+    for profile, producer_attempt, consumer_attempt, result_id in (
+            ("jvm", jvm_attempt, jvm_consumer_attempt, 103),
+            ("native", native_attempt, native_consumer_attempt, 104)):
+        document = evidence(profile, producer_attempt, consumer_attempt)
+        document["environment"]["imageId"] = a.locked_image()["imageId"]
+        path = root / profile / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(a.canonical(document))
+
+        entry = document["producer"]
+        dependencies[a.PRODUCERS[profile]]["outputs"] = dict(
+            interop_artifact_id=str(entry["artifactId"]),
             interop_manifest_sha256=entry["manifestSha256"],
-            interop_producer_attempt=str(entry["manifest"]["producerAttempt"]))
-    dependencies["interoperability"]["outputs"] = dict(artifact_id="103", result_sha256=a.sha256(path),
-                                                       consumer_attempt=str(document["consumerAttempt"]))
-    return path
+            interop_producer_attempt=str(producer_attempt),
+        )
+        dependencies["interoperability-" + profile]["outputs"] = dict(
+            artifact_id=str(result_id),
+            result_sha256=a.sha256(path),
+            consumer_attempt=str(consumer_attempt),
+        )
+    return root
 
 
 class ProviderExportTests(unittest.TestCase):
@@ -301,8 +325,10 @@ class ProviderExportTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
+    profile = "jvm"
+
     def setUp(self):
-        self.document = evidence()
+        self.document = evidence(self.profile)
         self.expected = expectations(self.document)
 
     def accept(self, document=None):
@@ -363,26 +389,38 @@ class EvidenceTests(unittest.TestCase):
                 self.accept(dict(self.document, **{key: value}))
 
     def test_missing_duplicate_unexpected_profiles(self):
-        for records in ([], self.document["results"][:1], self.document["results"][:1] * 2,
-                        [dict(self.document["results"][0], profile="other"), self.document["results"][1]]):
-            with self.subTest(records=records), self.assertRaises(ValueError):
-                self.accept(dict(self.document, results=records))
+        other = "native" if self.profile == "jvm" else "jvm"
+        for record in (None, [], [self.document["result"]],
+                       [self.document["result"]] * 2,
+                       evidence(other)["result"]):
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                self.accept(dict(self.document, result=record))
+        with self.assertRaises(ValueError):
+            self.accept(evidence(other))
+        with self.assertRaises(ValueError):
+            self.accept(dict(self.document, profile=other))
+        with self.assertRaises(ValueError):
+            self.accept(dict(self.document, producer=evidence(other)["producer"]))
 
     def test_case_verdicts_are_independently_mandatory(self):
-        changes = dict(case="other", status="FAIL", returncode=1, stdout="wrong\n", stderr="warning\n",
-                       problems=["compositor failed"], distributionSha256="0" * 64,
-                       providerSha256="0" * 64, nativeExecutableSha256="0" * 64)
-        for index in (0, 1):
-            for key, value in changes.items():
-                bad = copy.deepcopy(self.document)
-                bad["results"][index][key] = value
-                with self.subTest(index=index, key=key), self.assertRaises(ValueError):
-                    self.accept(bad)
-            for status in ("UNSUPPORTED", "NOT SELECTED", "SKIPPED"):
-                bad = copy.deepcopy(self.document)
-                bad["results"][index]["status"] = status
-                with self.subTest(status=status), self.assertRaises(ValueError):
-                    self.accept(bad)
+        changes = dict(
+            case="other", status="FAIL", returncode=1,
+            stdout="wrong\n", stderr="warning\n",
+            problems=["compositor failed"],
+            distributionSha256="0" * 64,
+            providerSha256="0" * 64,
+            nativeExecutableSha256="0" * 64,
+        )
+        for key, value in changes.items():
+            bad = copy.deepcopy(self.document)
+            bad["result"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.accept(bad)
+        for status in ("UNSUPPORTED", "NOT SELECTED", "SKIPPED"):
+            bad = copy.deepcopy(self.document)
+            bad["result"]["status"] = status
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.accept(bad)
 
     def test_environment_and_producer_selection(self):
         for key in self.document["environment"]:
@@ -390,22 +428,31 @@ class EvidenceTests(unittest.TestCase):
             bad["environment"][key] = None
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.accept(bad)
-        for profile in a.PRODUCERS:
-            for key, value in (("artifactId", 999), ("manifestSha256", "0" * 64)):
-                bad = copy.deepcopy(self.document)
-                bad["producers"][profile][key] = value
-                with self.subTest(profile=profile, key=key), self.assertRaises(ValueError):
-                    self.accept(bad)
+        for key, value in (("artifactId", 999), ("manifestSha256", "0" * 64)):
+            bad = copy.deepcopy(self.document)
+            bad["producer"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.accept(bad)
+
+        bad = copy.deepcopy(self.document)
+        bad["environment"]["imageId"] = "sha256:" + "f" * 64
+        with self.assertRaisesRegex(ValueError, "image identity mismatch"):
+            self.accept(bad)
 
     def test_retry_identity(self):
-        for jvm, native, consumer, aggregate in ((1, 1, 1, 1), (1, 1, 2, 2), (2, 1, 2, 2),
-                                                   (1, 2, 2, 2), (1, 1, 2, 3)):
-            document = evidence(jvm, native, consumer)
-            with self.subTest(attempts=(jvm, native, consumer, aggregate)):
+        for producer, consumer, aggregate in (
+                (1, 1, 1), (1, 2, 2), (2, 2, 2),
+                (1, 2, 3), (2, 3, 4)):
+            document = evidence(self.profile, producer, consumer)
+            with self.subTest(attempts=(producer, consumer, aggregate)):
                 a.validate_result(document, **expectations(document, aggregate))
-        for document, aggregate in ((evidence(2, 1, 1), 2), (evidence(1, 2, 1), 2), (evidence(1, 1, 3), 2)):
-            with self.assertRaises(ValueError):
-                a.validate_result(document, **expectations(document, aggregate))
+
+        for producer, consumer, aggregate in (
+                (2, 1, 2), (1, 3, 2), (3, 2, 4)):
+            document = evidence(self.profile, producer, consumer)
+            with self.subTest(attempts=(producer, consumer, aggregate)):
+                with self.assertRaises(ValueError):
+                    a.validate_result(document, **expectations(document, aggregate))
 
     def test_outer_result_hash_and_stale_selection(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -416,7 +463,7 @@ class EvidenceTests(unittest.TestCase):
             path.write_bytes(path.read_bytes() + b" ")
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 a.verify_result_file(path, digest, **self.expected)
-        self.expected["jvm"] = (999, self.expected["jvm"][1], 1)
+        self.expected["producer"] = (999, self.expected["producer"][1], 1)
         with self.assertRaises(ValueError):
             self.accept()
 
@@ -434,11 +481,13 @@ class EvidenceTests(unittest.TestCase):
             arguments = ["verify-results", "--result", str(path), "--result-sha256", a.sha256(path),
                          "--revision", REVISION, "--run-id", "123", "--attempt", "1", "--consumer-attempt", "1",
                          "--image-id", "sha256:" + "e" * 64]
-            for profile in a.PRODUCERS:
-                entry = self.document["producers"][profile]
-                arguments += ["--" + profile + "-artifact-id", str(entry["artifactId"]),
-                              "--" + profile + "-manifest-sha256", entry["manifestSha256"],
-                              "--" + profile + "-producer-attempt", "1"]
+            entry = self.document["producer"]
+            arguments += [
+                "--profile", self.profile,
+                "--artifact-id", str(entry["artifactId"]),
+                "--manifest-sha256", entry["manifestSha256"],
+                "--producer-attempt", "1",
+            ]
             self.assertEqual(0, a.main(arguments))
             for expected_image in ("sha256:" + "f" * 64, "e" * 64, "sha256:" + "E" * 64,
                                    "sha256:invalid", "sha256:" + "e" * 63, "sha256:" + "e" * 65):
@@ -478,6 +527,10 @@ class EvidenceTests(unittest.TestCase):
         document["environment"]["wlClipboardVersion"] = "wl-copy 2.3.0\nwl-paste 2.3.0"
         document["environment"]["packages"] = ["sway-0:1.12-2.fc44.x86_64", "wl-clipboard-0:2.3.0-2.fc44.x86_64"]
         self.accept(document)
+
+
+class NativeEvidenceTests(EvidenceTests):
+    profile = "native"
 
 
 def synthetic_archive(directory, profile, source_change=None, runtime_change=None, files_change=None,
@@ -581,22 +634,65 @@ class ArtifactTests(unittest.TestCase):
             self.assertTrue(files)
 
     def test_prepare_reuses_archive_verifiers_and_modes(self):
-        hashes = {}
         for profile in a.PRODUCERS:
-            directory = self.root / profile
-            directory.mkdir()
-            _, value = synthetic_archive(directory, profile)
-            hashes[profile + "_manifest_sha256"] = a.document_hash(value)
-        args = argparse.Namespace(jvm=self.root / "jvm", native=self.root / "native",
-                                  output=self.root / "prepared", run_id=123, attempt=2, **hashes)
-        with patch.object(a, "candidate", return_value=REVISION), patch.dict(os.environ, {}, clear=True):
-            a.prepare(args)
-        for profile in a.PRODUCERS:
+            bundle = self.root / profile
+            bundle.mkdir()
+            _, value = synthetic_archive(bundle, profile)
+            args = argparse.Namespace(
+                profile=profile, bundle=bundle,
+                manifest_sha256=a.document_hash(value), producer_attempt=1,
+                output=self.root / ("prepared-" + profile),
+                run_id=123, attempt=2,
+            )
+            with patch.object(a, "candidate", return_value=REVISION), \
+                    patch.dict(os.environ, {}, clear=True):
+                a.prepare(args)
+
+            self.assertEqual({profile}, {p.name for p in args.output.iterdir()})
             directory = args.output / profile
-            value = a.read_json(directory / "manifest.json")
+            self.assertEqual(value, a.read_json(directory / "manifest.json"))
             a.verify_installed(directory, value)
-            self.assertEqual({"manifest.json", "install", "ffm-provider.jar"} if profile == "jvm"
-                             else {"manifest.json", "install"}, {p.name for p in directory.iterdir()})
+            self.assertEqual(
+                {"manifest.json", "install", "ffm-provider.jar"}
+                if profile == "jvm" else {"manifest.json", "install"},
+                {p.name for p in directory.iterdir()},
+            )
+
+    def test_prepare_rejects_wrong_profile_and_producer_attempt(self):
+        bundle = self.root / "jvm"
+        bundle.mkdir()
+        _, value = synthetic_archive(bundle, "jvm")
+
+        for profile, producer_attempt in (("native", 1), ("jvm", 2), ("jvm", 3)):
+            args = argparse.Namespace(
+                profile=profile, bundle=bundle,
+                manifest_sha256=a.document_hash(value),
+                producer_attempt=producer_attempt,
+                output=self.root / "rejected", run_id=123, attempt=2,
+            )
+            with patch.object(a, "candidate", return_value=REVISION), \
+                    patch.dict(os.environ, {}, clear=True), self.assertRaises(ValueError):
+                a.prepare(args)
+            self.assertFalse(args.output.exists())
+
+    def test_prepare_rejects_symlink_output(self):
+        bundle = self.root / "jvm"
+        bundle.mkdir()
+        _, value = synthetic_archive(bundle, "jvm")
+        actual = self.root / "actual"
+        actual.mkdir()
+        output = self.root / "redirected"
+        output.symlink_to(actual, target_is_directory=True)
+        args = argparse.Namespace(
+            profile="jvm", bundle=bundle,
+            manifest_sha256=a.document_hash(value),
+            producer_attempt=1, output=output,
+            run_id=123, attempt=1,
+        )
+        with patch.object(a, "candidate", return_value=REVISION), \
+                patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "symlink"):
+            a.prepare(args)
+        self.assertEqual([], list(actual.iterdir()))
 
     def test_candidate_checks_sha_and_clean_checkout(self):
         with patch.dict(os.environ, {"GITHUB_SHA": REVISION}), \
@@ -775,7 +871,9 @@ class IsolationTests(unittest.TestCase):
 
                     args = argparse.Namespace(prepared=self.root / "prepared",
                                               output=self.root / (executable + "-" + failure),
-                                              jvm_artifact_id=101, native_artifact_id=102,
+                                              profile="jvm", artifact_id=101,
+                                              manifest_sha256=a.document_hash(manifest("jvm")),
+                                              producer_attempt=1,
                                               image_id=environment()["imageId"])
                     with patch.dict(os.environ, {"GITHUB_SHA": REVISION, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}), \
                             patch.object(w.os, "geteuid", return_value=1000), \
@@ -788,8 +886,8 @@ class IsolationTests(unittest.TestCase):
                     profile.assert_not_called()
                     result = a.read_json(args.output / "result.json")
                     self.assertEqual("FAIL", result["status"])
-                    self.assertEqual([], result["results"])
-                    diagnostic = (args.output / "environment-error.log").read_text()
+                    self.assertIsNone(result["result"])
+                    diagnostic = (args.output / "jvm-error.log").read_text()
                     self.assertIn(executable, diagnostic)
                     self.assertIn({"missing": "FileNotFoundError", "nonzero": "CalledProcessError",
                                    "timeout": "TimeoutExpired", "empty": "empty environment observation"}[failure],
@@ -850,23 +948,60 @@ class IsolationTests(unittest.TestCase):
                 patch.object(w.clipboard_wayland, "run_compositor", return_value=outcome):
             self.assertEqual("FAIL", w.run_profile("native", self.root, manifest("native"), self.root, [])["status"])
 
-    def test_both_profiles_attempted_and_mandatory_failure_nonzero(self):
+    def test_only_selected_profile_attempted_and_failure_nonzero(self):
         prepared = self.root / "prepared"
         for profile in a.PRODUCERS:
-            (prepared / profile).mkdir(parents=True)
-            (prepared / profile / "manifest.json").write_bytes(a.canonical(manifest(profile)))
-        args = argparse.Namespace(prepared=prepared, output=self.root / "results", jvm_artifact_id=101,
-                                  native_artifact_id=102, image_id="sha256:" + "e" * 64)
-        records = evidence()["results"]
-        records[0]["status"] = "FAIL"
-        with patch.dict(os.environ, {"GITHUB_SHA": REVISION, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}), \
-                patch.object(w.os, "geteuid", return_value=1000), \
-                patch.object(w, "environment", return_value=environment()), \
-                patch.object(w.clipboard_wayland, "compositor_tools", return_value=[]), \
-                patch.object(w, "run_profile", side_effect=records) as run:
-            self.assertEqual(1, w.execute(args))
-        self.assertEqual(["jvm", "native"], [call.args[0] for call in run.call_args_list])
-        self.assertEqual("FAIL", a.read_json(args.output / "result.json")["status"])
+            directory = prepared / profile
+            directory.mkdir(parents=True)
+            (directory / "manifest.json").write_bytes(a.canonical(manifest(profile)))
+
+        for profile in a.PRODUCERS:
+            for status in ("PASS", "FAIL"):
+                document = evidence(profile)
+                record = dict(document["result"], status=status)
+                args = argparse.Namespace(
+                    profile=profile, prepared=prepared,
+                    output=self.root / (profile + "-" + status),
+                    artifact_id=document["producer"]["artifactId"],
+                    manifest_sha256=document["producer"]["manifestSha256"],
+                    producer_attempt=1, image_id=environment()["imageId"],
+                )
+                with patch.dict(os.environ, {"GITHUB_SHA": REVISION, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}), \
+                        patch.object(w.os, "geteuid", return_value=1000), \
+                        patch.object(w, "environment", return_value=environment()), \
+                        patch.object(w.clipboard_wayland, "compositor_tools", return_value=[]), \
+                        patch.object(w, "run_profile", return_value=record) as run:
+                    self.assertEqual(0 if status == "PASS" else 1, w.execute(args))
+
+                run.assert_called_once()
+                self.assertEqual(profile, run.call_args.args[0])
+                self.assertEqual(prepared / profile, run.call_args.args[1])
+                actual = a.read_json(args.output / "result.json")
+                self.assertEqual(profile, actual["profile"])
+                self.assertEqual(status, actual["status"])
+                if status == "PASS":
+                    a.validate_result(actual, **expectations(document))
+
+    def test_prepared_identity_mismatch_prevents_execution(self):
+        directory = self.root / "prepared/jvm"
+        directory.mkdir(parents=True)
+        value = manifest("jvm")
+        (directory / "manifest.json").write_bytes(a.canonical(value))
+        for digest, producer_attempt in (("0" * 64, 1), (a.document_hash(value), 2)):
+            args = argparse.Namespace(
+                profile="jvm", prepared=directory.parent,
+                output=self.root / ("invalid-" + str(producer_attempt)),
+                artifact_id=101, manifest_sha256=digest,
+                producer_attempt=producer_attempt, image_id=environment()["imageId"],
+            )
+            with patch.dict(os.environ, {"GITHUB_SHA": REVISION, "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}), \
+                    patch.object(w.os, "geteuid", return_value=1000), \
+                    patch.object(w, "environment", return_value=environment()), \
+                    patch.object(w.clipboard_wayland, "compositor_tools", return_value=[]), \
+                    patch.object(w, "run_profile") as run:
+                self.assertEqual(1, w.execute(args))
+            run.assert_not_called()
+            self.assertEqual("FAIL", a.read_json(args.output / "result.json")["status"])
 
     def test_actual_installed_file_mode_mutation_fails(self):
         bundle = self.root / "bundle"
@@ -886,6 +1021,23 @@ class IsolationTests(unittest.TestCase):
         self.assertEqual("FAIL", record["status"])
         self.assertTrue(any("mutated" in problem for problem in record["problems"]))
 
+
+
+class WorkflowProfileTests(unittest.TestCase):
+    def test_profile_specific_artifact_names(self):
+        workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(
+            encoding="utf-8")
+        suffix = "-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"
+
+        for kind in ("result", "diagnostics"):
+            name = "name: interop-" + kind + "-${{ inputs.profile }}" + suffix
+            self.assertEqual(1, workflow.count(name))
+            self.assertNotIn("name: interop-" + kind + suffix, workflow)
+
+        self.assertEqual(3, workflow.count('--profile "$PROFILE"'))
+        self.assertEqual(1, workflow.count("artifact-ids: ${{ inputs.artifact-id }}"))
+        self.assertNotIn("JVM_ARTIFACT_ID", workflow)
+        self.assertNotIn("NATIVE_ARTIFACT_ID", workflow)
 
 
 class ImageLockTests(unittest.TestCase):
