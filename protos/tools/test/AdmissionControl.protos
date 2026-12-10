@@ -1,0 +1,132 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private Actor-local admission control for the existing logical Case lanes.
+//! Timing and the presentation's existing failure/observation policies are
+//! supplied only by the interactive invocation. No Case owns this authority.
+
+intervalNanoseconds: 250000000
+
+/// Creates the single invocation-local admission control. Its six state
+/// fields are authoritative; presentation status is derived, never stored.
+create: (selected, timing, timingOperation, cancelledState) => {
+    Integer.recognizes(selected).ifFalse(() => Error().signal())
+    (selected >= 0).ifFalse(() => Error().signal())
+    control: {
+        selected: selected
+        admitted: 0
+        completed: 0
+        gate: "open"
+        terminal: false
+        pendingTimer: null
+
+        pause: () => {
+            accepted: !this.terminal && (this.gate == "open") &&
+                (this.admitted < this.selected)
+            if(accepted) { this.gate = "paused" }
+            accepted
+        }
+
+        resume: () => {
+            accepted: !this.terminal && (this.gate == "paused")
+            if(accepted) { this.gate = "open" }
+            accepted
+        }
+
+        // The Tool calls this operation only after explicit confirmation.
+        stop: () => {
+            accepted: !this.terminal && (this.gate != "stopped") &&
+                (this.admitted < this.selected)
+            if(accepted) { this.gate = "stopped" }
+            accepted
+        }
+
+        status: () => {
+            result: "RUNNING"
+            if(this.terminal) {
+                result = "COMPLETED"
+                if(this.gate == "stopped") { result = "STOPPED" }
+            } else {
+                if(this.gate == "paused") {
+                    result = "PAUSING"
+                    if(this.admitted == this.completed) { result = "PAUSED" }
+                }
+                if(this.gate == "stopped") { result = "STOPPING" }
+            }
+            result
+        }
+
+        // A generation is shared by all paused lanes. Clearing the current
+        // generation requires exact Future identity; an older observer must
+        // not clear a newly scheduled timer.
+        awaitPause: () => {
+            if((this.gate == "paused") && (this.admitted < this.selected)) {
+                generation: this.pendingTimer
+                if(generation === null) {
+                    scheduled: timingOperation(() => {
+                        deadline: timing.monotonicNanoseconds() + intervalNanoseconds
+                        timer: timing.atNanoseconds(deadline)
+                        generation = { timer: timer; retiredTimer: null }
+                        control.pendingTimer = generation
+                        null
+                    })
+                    if(!scheduled) { this.resume() }
+                }
+                if(generation !== null) {
+                    timer: generation.timer
+                    observed: timingOperation(() => {
+                        Cancelled.handle(() => {
+                            timer.value()
+                            null
+                        }, (cancelled) => {
+                            expected: (generation.retiredTimer === timer) &&
+                                cancelledState(timer, cancelled)
+                            expected.ifFalse(() => cancelled.signal())
+                            null
+                        })
+                    })
+                    current: this.pendingTimer
+                    if((current !== null) && (current.timer === timer)) {
+                        this.pendingTimer = null
+                    }
+                    if(!observed) { this.resume() }
+                }
+            }
+            null
+        }
+
+        // Exceptional cleanup only. Resume and Stop never cancel a timer.
+        // Record its exact identity before requesting cancellation so all
+        // observers of this generation can distinguish a cancelled Future
+        // from a failed Future storing a Cancelled Error. Releasing a
+        // temporary pause also prevents an abnormal lane from stranding an
+        // earlier lane at the ordered Future.all frontier.
+        retirePause: () => {
+            this.resume()
+            generation: this.pendingTimer
+            if(generation !== null) {
+                timer: generation.timer
+                generation.retiredTimer = timer
+                this.pendingTimer = null
+                timingOperation(() => {
+                    timer.cancel()
+                    null
+                })
+            }
+            null
+        }
+    }
+    control
+}

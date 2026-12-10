@@ -32,6 +32,8 @@ CheckBox: UI.CheckBox
 Row: UI.Row
 Column: UI.Column
 Dialog: UI.Dialog
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
 
 // A small draft of application settings. Each call creates an independent
 // widget instance with its own state.
@@ -109,6 +111,16 @@ fontName.setText("Serif")
 Assertions.require(dialog.validate() === null)
 print(dialog.acceptLabel())                  // Apply
 print(dialog.cancelLabel())                  // Discard
+
+// Titled containment preserves the exact child. Progress is exact Integer
+// state, independent of presentation; an empty workload is complete.
+panel: Panel("Settings", body)
+Assertions.require(panel.content() === body)
+progress: ProgressBar(0, 4)
+Assertions.require(progress.setValue(3) === progress)
+Assertions.require((progress.value() == 3) && (progress.maximum() == 4))
+empty: ProgressBar(0, 0)
+Assertions.require(empty.value() == 0)
 
 // Nothing was displayed and no capability was needed.
 print(context.hasSlot("filesystem"))         // false

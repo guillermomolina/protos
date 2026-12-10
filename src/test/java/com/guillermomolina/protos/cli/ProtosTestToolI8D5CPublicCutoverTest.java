@@ -18,6 +18,7 @@ package com.guillermomolina.protos.cli;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.execution.ProtosBundledToolModuleResolver;
@@ -179,6 +180,25 @@ com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActiv
         assertTrue(report.contains("infrastructure attempts: 1"));
         assertTrue(report.contains("cutover not admitted: 2"));
         assertTrue(report.contains("retained unsafe reservations: 1"));
+    }
+
+    @Test
+    void javaConsumesStoppedClassificationWithoutRequestingInterruption() throws Exception {
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+        PrintStream err = new PrintStream(errBytes, true, StandardCharsets.UTF_8);
+        for (long code : new long[] {130L, 3L}) {
+            ProtosArrayValue outcome = array(prelude, new ProtosStringValue("stopped"),
+                    ProtosNullValue.INSTANCE, ProtosNullValue.INSTANCE, Long.valueOf(code));
+            assertEquals(code, ProtosCli.testToolExitCodeForRuntime(outcome, err));
+        }
+        for (long code : new long[] {0L, 1L, 70L}) {
+            ProtosArrayValue outcome = array(prelude, new ProtosStringValue("stopped"),
+                    ProtosNullValue.INSTANCE, ProtosNullValue.INSTANCE, Long.valueOf(code));
+            assertThrows(IllegalStateException.class,
+                    () -> ProtosCli.testToolExitCodeForRuntime(outcome, err));
+        }
+        assertEquals("", errBytes.toString(StandardCharsets.UTF_8));
     }
 
     @Test

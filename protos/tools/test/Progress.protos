@@ -74,7 +74,7 @@ selectedCount: (plan) => {
 }
 
 // Phase-state layout is private to this module:
-// [phaseName, total, completed, failed, step, nextMilestone, emitLine, live]
+// [phaseName, total, completed, failed, step, nextMilestone, emitLine, live, infrastructure]
 //
 // `live` (default true) controls only the emission made while the phase is
 // running: the initial line, intermediate milestones and per-Case failure
@@ -104,7 +104,8 @@ begin: (phaseName, total, emitLine, live: true) => {
         step,
         step,
         emitLine,
-        live
+        live,
+        0
     )
 
     if(live) {
@@ -282,6 +283,9 @@ observer: (state) => {
         if(failed) {
             state[3] = state[3] + 1
         }
+        if(infrastructureFailed) {
+            state[8] = state[8] + 1
+        }
 
         if(failed && live) {
             kind: "FAIL"
@@ -335,25 +339,30 @@ finishPhase: (state, infrastructureAborted) => {
     }
 
     infrastructureAborted.ifFalse(() => {
-        if(failed == 0) {
+        if((failed == 0) && (completed == total)) {
             line = line + " passed"
         }
         if(failed > 0) {
             line = line + " failed=" + countText(failed)
         }
     })
+    if(completed < total) { line = line + " incomplete" }
 
     state[6](line)
     null
 }
 
 finishInvocation: (states, status, emitLine) => {
+    selected: 0
     completed: 0
     failed: 0
+    infrastructure: 0
 
     for(state in states) {
+        selected = selected + state[1]
         completed = completed + state[2]
         failed = failed + state[3]
+        infrastructure = infrastructure + state[8]
     }
 
     if(status === "completed") {
@@ -374,9 +383,19 @@ finishInvocation: (states, status, emitLine) => {
         )
     }
 
+    if(status === "stopped") {
+        emitLine("stopped: selected=" + countText(selected) +
+            " completed=" + countText(completed) +
+            " PASS=" + countText(completed - failed) +
+            " FAIL=" + countText(failed - infrastructure) +
+            " INFRA=" + countText(infrastructure) +
+            " not-run=" + countText(selected - completed))
+    }
+
     if(
         (status === "completed").not() &&
-        (status === "infrastructure-aborted").not()
+        (status === "infrastructure-aborted").not() &&
+        (status === "stopped").not()
     ) {
         policyError()
     }

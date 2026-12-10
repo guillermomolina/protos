@@ -100,6 +100,28 @@ spacing: (value) => {
     value
 }
 
+/// Answers an exact nonnegative Integer without conversion.
+nonnegativeInteger: (value) => {
+    Integer.recognizes(value).ifFalse(() => fail())
+    (value >= 0).ifFalse(() => fail())
+    value
+}
+
+/// Answers an exact positive Integer without conversion.
+positiveInteger: (value) => {
+    nonnegativeInteger(value)
+    (value > 0).ifFalse(() => fail())
+    value
+}
+
+/// Answers an exact progress value within the admitted maximum.
+progressValue: (value, maximum) => {
+    nonnegativeInteger(maximum)
+    nonnegativeInteger(value)
+    (value <= maximum).ifFalse(() => fail())
+    value
+}
+
 /// Answers null for null, or a fresh frozen snapshot of a genuine Array of
 /// exactly `count` nonnegative exact Integers.
 weights: (value, count) => {
@@ -109,8 +131,7 @@ weights: (value, count) => {
         snapshot = Array(...value)
         (snapshot.size() == count).ifFalse(() => fail())
         for(weight in snapshot) {
-            Integer.recognizes(weight).ifFalse(() => fail())
-            (weight >= 0).ifFalse(() => fail())
+            nonnegativeInteger(weight)
         }
         snapshot.freeze()
     }
@@ -137,4 +158,24 @@ optionalInvokable: (value) => {
 validation: (result) => {
     if(result !== null) { nonemptyText(result) }
     result
+}
+
+/// Answers an exact Screen palette color.
+color: (value) => {
+    String.recognizes(value).ifFalse(() => fail())
+    admitted: false
+    for(name in Array("default", "black", "red", "green", "yellow",
+            "blue", "magenta", "cyan", "white")) {
+        if(value == name) { admitted = true }
+    }
+    admitted.ifFalse(() => fail())
+    value
+}
+
+/// Validates the complete style before it can be stored.
+style: (foreground, background, reverse) => {
+    color(foreground)
+    color(background)
+    boolean(reverse)
+    { foreground: foreground; background: background; reverse: reverse }
 }

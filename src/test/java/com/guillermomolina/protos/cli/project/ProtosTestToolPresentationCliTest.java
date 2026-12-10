@@ -73,6 +73,21 @@ final class ProtosTestToolPresentationCliTest {
     }
 
     @Test
+    void helpDescribesAdmissionControlsAndPagedEvidence() {
+        Result result = run("--help");
+        assertEquals(0, result.code(), result.err());
+        for (String text : new String[] {
+                "p pauses admission", "r resumes", "Admitted Cases drain normally",
+                "Stop exits 130", "3 on infrastructure failure", "y confirms Stop",
+                "n rejects", "v for Raw/Readable", "left/right for evidence blocks",
+                "Runs without failures close automatically", "after the Screen closes"
+        }) {
+            assertTrue(result.out().contains(text), text);
+        }
+        assertFalse(result.out().contains("Live progress is read-only"));
+    }
+
+    @Test
     void selectorAdmissionMatrix() {
         assertNull(ProtosCli.testToolPresentationSelectorError(new String[] {"test"}));
         assertNull(ProtosCli.testToolPresentationSelectorError(new String[] {"test", "--tui"}));

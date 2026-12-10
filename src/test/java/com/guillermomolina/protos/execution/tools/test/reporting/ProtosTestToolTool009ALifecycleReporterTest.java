@@ -83,7 +83,7 @@ final class ProtosTestToolTool009ALifecycleReporterTest {
         String runner = normalized(Files.readString(LOGICAL_CASE_RUNNER, StandardCharsets.UTF_8));
         assertTrue(
                 runner.contains("lifecycleObserver( \"started\", entry, null )"),
-                "the suite-native scheduler must emit CaseStarted before admission");
+                "the suite-native scheduler must emit CaseStarted after reservation and before execution");
         assertTrue(
                 runner.contains("lifecycleObserver( \"terminal\", entry, completion )"),
                 "the suite-native scheduler must emit CaseTerminal after completion");
@@ -106,9 +106,14 @@ final class ProtosTestToolTool009ALifecycleReporterTest {
                 normalized(main)
                         .contains(
                                 "jobs, logicalLifecycleObserver,"
-                                        + " logicalCompletionObserver ).value()"),
+                                        + " logicalCompletionObserver, ...admissionArguments ).value()"),
                 "the suite-native path reports through the logical renderer and"
                         + " the BUG010 incremental completion observer");
+
+        assertTrue(runner.indexOf("control.admitted = nextIndex")
+                < runner.indexOf("lifecycleObserver( \"started\", entry, null )"));
+        assertTrue(runner.indexOf("lifecycleObserver( \"started\", entry, null )")
+                < runner.indexOf("executorAsync("));
 
         // D174/D176 add no mandatory per-Case terminal write: normal output stays the
         // compact D120 aggregate progress.

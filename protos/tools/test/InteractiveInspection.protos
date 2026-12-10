@@ -1,0 +1,125 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private failure-list and evidence framing over the finite regional widgets
+//! constructed by InteractiveScreen. This module owns no polling, Task, timer,
+//! Screen acquisition or widget engine. Only virtual rows and evidence use
+//! the supplied bounded Screen writers directly.
+Progress: import("./Progress.protos")
+InteractiveProgress: import("./InteractiveProgress.protos")
+CapturedOutput: import("./CapturedOutput.protos")
+
+render: (presentation, widgets, putText, putEscaped, statusForeground) => {
+    screen: presentation.screen
+    model: presentation.model
+    size: screen.size()
+    presentation.visibleControls = null
+    presentation.controlsGeometry = null
+    screen.clear()
+    count: InteractiveProgress.failureCount(model)
+    if(model.view == "list") {
+        heading: "Protos Test Tool - " + Progress.countText(count) + " unsuccessful Cases"
+        widgets.listTitle.setText(heading)
+        widgets.selected.setText("total " + Progress.countText(model.total))
+        widgets.completed.setText("completed " + Progress.countText(model.completed))
+        widgets.passed.setText("PASS " + Progress.countText(model.passed))
+        widgets.failed.setText("FAIL " + Progress.countText(model.failed))
+        widgets.infra.setText("INFRA " + Progress.countText(model.infrastructure))
+        endRow: size.rows
+        if(size.rows >= 5) { endRow = endRow - 1 }
+        row: 1
+        if((size.rows >= 2) && widgets.inspectionHeader.draw(0, 0, 2, size.columns)) {
+            row = 2
+        } else {
+            widgets.minimal.setText(CapturedOutput.escapedText(heading, size.columns))
+            widgets.least.draw(0, 0, 1, size.columns)
+        }
+        visible: endRow - row
+        top: InteractiveProgress.listWindow(model, visible)
+        position: top
+        while((row < endRow) && (position < count)) {
+            failure: InteractiveProgress.failureAt(model, position)
+            marker: "  "
+            selected: position == model.selected
+            if(selected) { marker = "> " }
+            column: putText(screen, size, row, marker, reverse: selected)
+            column = column + putText(screen, size, row,
+                InteractiveProgress.label(failure.classification), column,
+                statusForeground(failure.classification), selected)
+            // The selector precedes the path and corpus, so it wins clipping.
+            if(column < size.columns) {
+                putEscaped(screen, size, row, CapturedOutput.escapedParts(Array(" ", failure.selector,
+                    " | ", failure.sourcePath, " | ", failure.corpus), size.columns - column), column, reverse: selected)
+            }
+            row = row + 1
+            position = position + 1
+        }
+        if(size.rows >= 5) {
+            putText(screen, size, endRow, "Up/down: select | Enter: inspect | Q: quit")
+        }
+    }
+    if(model.view == "detail") {
+        failure: InteractiveProgress.failureAt(model, model.selected)
+        classification: InteractiveProgress.label(failure.classification)
+        widgets.detailStatus.setText(CapturedOutput.escapedText(classification, size.columns))
+        remaining: size.columns - widgets.detailStatus.text().size()
+        widgets.detailName.setText("")
+        if(remaining > 0) {
+            widgets.detailName.setText(CapturedOutput.escapedParts(Array(" ", failure.selector), remaining))
+        }
+        widgets.detailPath.setText(CapturedOutput.escapedText(failure.sourcePath, size.columns))
+        header: widgets.detailHeader
+        height: 2
+        if(failure.diagnostic !== null) {
+            widgets.detailDiagnostic.setText(CapturedOutput.escapedParts(
+                Array("diagnostic: ", failure.diagnostic), size.columns))
+            header = widgets.diagnosedHeader
+            height = 3
+        }
+        header.setStyle(widgets.detailStatus, foreground: statusForeground(failure.classification))
+        row: 1
+        if((size.rows >= height) && header.draw(0, 0, height, size.columns)) {
+            row = height
+        } else {
+            widgets.minimal.setText(CapturedOutput.escapedParts(Array(classification, " ", failure.selector), size.columns))
+            widgets.least.draw(0, 0, 1, size.columns)
+        }
+        // Optional context leaves room for the selected block heading and payload.
+        if(size.rows - row >= 5) {
+            putEscaped(screen, size, row, CapturedOutput.escapedParts(Array("corpus: ", failure.corpus), size.columns))
+            row = row + 1
+        }
+        if(size.rows - row >= 4) {
+            putText(screen, size, row, "(up/down: rows, left/right: blocks/streams, v: mode)")
+            row = row + 1
+        }
+        rows: size.rows - row
+        if(rows > 0) {
+            // Evidence lines are already escaped and bounded to the width.
+            for(line in InteractiveProgress.evidenceLines(model, rows, size.columns)) {
+                foreground: "default"
+                if(line.heading) {
+                    if(line.stream == "stdout") { foreground = "cyan" }
+                    if(line.stream == "stderr") { foreground = "red" }
+                }
+                putEscaped(screen, size, row, line.text, foreground: foreground)
+                row = row + 1
+            }
+        }
+    }
+    screen.present(forceRedraw: true)
+    null
+}
+

@@ -185,5 +185,62 @@ check("fresh accepted", Terminal.confirm("UI-FRESH-0F") === true)
 stage("fresh-closed")
 awaitRestored()
 
+// Two borrowed regional presentations share a genuine Screen and one widget.
+// This also exercises ordinary wide-grapheme overwrite across the left boundary;
+// the ASCII test double deliberately cannot model that Screen footprint.
+regionalScreen: Screen.openControlling()
+regionalProgress: UI.ProgressBar
+regionalPanel: UI.Panel
+progress: regionalProgress(1, 3)
+advance: Button("Advance", () => { progress.setValue(progress.value() + 1) })
+regional: null
+waitForG: () => {
+    ready: false
+    polls: 0
+    while(!ready && (polls < 200)) {
+        event: regionalScreen.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "text") && (event.text == "g")) { ready = true }
+        }
+        polls = polls + 1
+    }
+    check("regional gate", ready)
+}
+(() => {
+    regional = Terminal.presentationOn(regionalScreen,
+        regionalPanel("UI-REGION-PANEL-6V", Column(Array(progress, advance))))
+    narrow: Terminal.presentationOn(regionalScreen, progress)
+    regional.setStyle(progress, foreground: "green")
+    regionalScreen.clear()
+    regionalScreen.put(0, 0, "UI-REGION-WIDE-4K")
+    regionalScreen.put(2, 3, "界")
+    regionalScreen.present()
+    stage("regional-wide")
+    waitForG()
+    // The second half of the wide glyph is overwritten inside this region.
+    check("minimum ProgressBar", narrow.draw(2, 4, 1, 8))
+    check("regional Panel", regional.draw(4, 0, 6, regionalScreen.size().columns))
+    regionalScreen.put(0, 0, "UI-REGION-DRAW-9P")
+    regionalScreen.present()
+    stage("regional")
+    changed: false
+    polls: 0
+    while(!changed && (polls < 200)) {
+        event: regionalScreen.nextEvent(100)
+        regional.handle(event)
+        changed = progress.value() == 2
+        polls = polls + 1
+    }
+    check("one regional activation", changed)
+    regional.setEnabled(advance, false)
+    regional.draw(4, 0, 6, regionalScreen.size().columns)
+    regionalScreen.put(0, 0, "UI-REGION-DONE-8Q")
+    regionalScreen.present()
+    stage("regional-updated")
+    waitForG()
+}).ensure(() => regionalScreen.close().value())
+stage("regional-closed")
+awaitRestored()
+
 acknowledgement.close().value()
 print("TERMINAL-UI-PASS")

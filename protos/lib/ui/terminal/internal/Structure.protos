@@ -53,6 +53,9 @@ readNode: (widget, seen, accumulated) => {
         text: null
         label: null
         checked: null
+        title: null
+        value: null
+        maximum: null
         children: null
         spacing: null
         weights: null
@@ -89,6 +92,17 @@ readNode: (widget, seen, accumulated) => {
         node.checked = Domains.boolean(widget.checked())
         addTarget(accumulated, "checkBox", widget, node)
     }
+    if(role == "panel") {
+        known = true
+        node.title = Domains.nonemptyText(widget.title())
+        entry.count = 1
+        node.children = Array(readNode(widget.content(), seen, accumulated))
+    }
+    if(role == "progressBar") {
+        known = true
+        node.maximum = Domains.nonnegativeInteger(widget.maximum())
+        node.value = Domains.progressValue(widget.value(), node.maximum)
+    }
     if((role == "row") || (role == "column")) {
         known = true
         children: Domains.children(widget.children())
@@ -104,9 +118,16 @@ readNode: (widget, seen, accumulated) => {
     node
 }
 
+// Reads content with the caller's existing identity set and accumulators.
+readContent: (body, seen, accumulated) => {
+    node: readNode(body, seen, accumulated)
+    { body: node; entries: accumulated.entries; targets: accumulated.targets }
+}
+
 /// Answers a fresh view of a presentation root. `root` is either
-/// { message: false, dialog } for a dialog presentation or
-/// { message: true, title, body } for the acknowledgement-only presentation.
+/// { message: false, dialog } for a dialog presentation,
+/// { message: true, title, body } for acknowledgement-only presentation,
+/// or { content } for a borrowed regional presentation.
 read: (root) => {
     seen: IdentityMap()
     accumulated: {
@@ -114,7 +135,7 @@ read: (root) => {
         targets: Array()
     }
     view: {
-        message: root.message
+        message: false
         dialog: null
         title: null
         acceptLabel: "OK"
@@ -123,30 +144,36 @@ read: (root) => {
         entries: null
         targets: null
     }
-    body: null
-    if(root.message) {
-        view.title = Domains.nonemptyText(root.title)
-        body = root.body
+    if(root.hasSlot("content")) {
+        view = readContent(root.content, seen, accumulated)
     } else {
-        dialog: root.dialog
-        visit(dialog, seen)
-        role: Domains.text(dialog.role())
-        (role == "dialog").ifFalse(() => fail())
-        view.dialog = dialog
-        view.title = Domains.nonemptyText(dialog.title())
-        view.acceptLabel = Domains.nonemptyText(dialog.acceptLabel())
-        view.cancelLabel = Domains.nonemptyText(dialog.cancelLabel())
-        body = dialog.body()
+        view.message = root.message
+        body: null
+        if(root.message) {
+            view.title = Domains.nonemptyText(root.title)
+            body = root.body
+        } else {
+            dialog: root.dialog
+            visit(dialog, seen)
+            role: Domains.text(dialog.role())
+            (role == "dialog").ifFalse(() => fail())
+            view.dialog = dialog
+            view.title = Domains.nonemptyText(dialog.title())
+            view.acceptLabel = Domains.nonemptyText(dialog.acceptLabel())
+            view.cancelLabel = Domains.nonemptyText(dialog.cancelLabel())
+            body = dialog.body()
+        }
+        contentView: readContent(body, seen, accumulated)
+        view.body = contentView.body
+        if(root.message) {
+            addTarget(accumulated, "acknowledge", null, null)
+        } else {
+            addTarget(accumulated, "accept", null, null)
+            addTarget(accumulated, "cancel", null, null)
+        }
+        view.entries = accumulated.entries
+        view.targets = accumulated.targets
     }
-    view.body = readNode(body, seen, accumulated)
-    if(root.message) {
-        addTarget(accumulated, "acknowledge", null, null)
-    } else {
-        addTarget(accumulated, "accept", null, null)
-        addTarget(accumulated, "cancel", null, null)
-    }
-    view.entries = accumulated.entries
-    view.targets = accumulated.targets
     view
 }
 

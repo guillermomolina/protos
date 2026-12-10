@@ -368,6 +368,7 @@ library/ui/StructureTest.protos	suite-native	-
 library/ui/LayoutTest.protos	suite-native	-
 library/ui/InteractionTest.protos	suite-native	-
 library/ui/ModalTest.protos	suite-native	-
+library/ui/PresentationTest.protos	suite-native	-
 library/observable/ImportContractTest.protos	suite-native	-
 library/observable/ObservableTest.protos	suite-native	-
 library/observable/SubscriptionTest.protos	suite-native	-

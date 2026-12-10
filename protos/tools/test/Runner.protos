@@ -2422,6 +2422,11 @@ testRunOutcomeCompletedWithExit: (run, exitCode) => {
     )
 }
 
+testRunOutcomeStopped: (run, exitCode) => {
+    ((exitCode == 130) || (exitCode == 3)).ifFalse(() => policyError())
+    testRunOutcome("stopped", run, null, exitCode)
+}
+
 testRunOutcomeExitCode: (outcome) => {
     outcome[3]
 }

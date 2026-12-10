@@ -14,8 +14,8 @@
 // the specific language governing rights and limitations under the License.
 
 //! Minimal semantic widgets: ordinary prototypes for static text, commands,
-//! single-line text, Boolean choices, horizontal and vertical composition and
-//! modal dialogs. Importing this module grants no authority and depends on no
+//! single-line text, Boolean choices, horizontal and vertical composition,
+//! titled panels, bounded progress and modal dialogs. Importing this module grants no authority and depends on no
 //! presentation backend; `std:ui/terminal` presents these widgets on a
 //! terminal Screen. Constructors are ordinary prototype invocation:
 //! `UI: import("std:ui")`, `Label: UI.Label`, `label: Label("Hello")`.
@@ -55,3 +55,14 @@ this.Column: Widgets.Column
 /// cancelLabel: "Cancel"): a modal root. validate() invokes the optional
 /// validator once and answers null or a nonempty single-line message.
 this.Dialog: Widgets.Dialog
+
+/// Panel(title, content): a nonempty title and the exact supplied content.
+/// Answers role "panel", title() and content(). Content structure is checked
+/// by the presentation; visual containment does not change delegation.
+this.Panel: Widgets.Panel
+
+/// ProgressBar(value, maximum): exact Integer progress with an immutable
+/// nonnegative maximum and a value between zero and maximum, inclusive.
+/// Answers role "progressBar", value(), maximum() and setValue(value).
+/// Zero maximum represents completed empty work.
+this.ProgressBar: Widgets.ProgressBar

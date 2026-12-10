@@ -131,6 +131,7 @@ instead.
 | Keep an inventory stock value coherent by replacing a composite record (`std:observable`, no grant) | [`observable/inventory.protos`](observable/inventory.protos) |
 | Edit and validate server settings in a modal form (`std:ui`, manual terminal) | [`ui/server-configuration.protos`](ui/server-configuration.protos) |
 | Present a dialog on a Screen the application owns (`showOn`, manual terminal) | [`ui/borrowed-screen.protos`](ui/borrowed-screen.protos) |
+| Compose non-modal Panel, ProgressBar and controls on a borrowed region (`presentationOn`, manual terminal) | [`ui/regional-presentation.protos`](ui/regional-presentation.protos) |
 | Compose a real invoice across root and dependency MODULE exports | `modules/package-invoice/` (`protos run Main`) |
 
 The three matching examples above run through the normal CLI without imports

@@ -43,8 +43,9 @@ protos --foreign-provider-path /path/to/official-ffm.jar test --tui --project . 
 
 - `--tui` must be the first argument after `test`; it cannot be combined with
   `--list-cases`.
-- The live view is read-only: counts of PASS, FAIL and INFRA Cases and a
-  bounded list of running Cases.
+- The live dashboard shows counters, exact progress, elapsed and running/recent
+  Cases. `p` pauses admission, `r` resumes, `s` requests Stop, and `i` inspects
+  available failures. Pause drains admitted work; it never suspends Cases.
 - After the run, the failure view lists unsuccessful Cases in logical order.
   It shows human-readable Case selectors and logical source paths, with corpus
   identity for additional context where space permits. The selected failure
@@ -72,11 +73,9 @@ default foreground. For example:
 FAIL reports a deliberate failure
 tests/FailingTest.protos
 corpus: project/corpus/test-tool-tui-example
-(up/down: scroll, escape: back, q: quit)
-[stdout]
-computed 1 + 1 = 2\n
-[stderr]
-\x1b[31mexpected 3\x1b[0m\n
+(up/down: rows, left/right: blocks/streams, v: mode)
+[stdout readable 0..19]
+computed 1 + 1 = 2
 ```
 
 Opaque CaseRefs remain the internal identities and keep their existing spelling
@@ -87,3 +86,24 @@ The checkout's `bin/protos` launcher selects the JVM path unless a Native
 distribution payload is present in the appropriate installation layout. To use
 an already built Native distribution, select its launcher explicitly as above.
 On JVM, the official FFM provider must still be loaded explicitly.
+
+Pause states are PAUSING (draining) and PAUSED; Stop is STOPPING then STOPPED.
+Partial summaries show selected, completed, PASS, FAIL, INFRA and not-run;
+unadmitted Cases have no synthetic result. Stop exits 130, or 3 with INFRA.
+Without FAIL/INFRA the final frame closes automatically, including after Stop.
+Elapsed freezes at the runner barrier. The independent 30-second watchdog stays
+active while admitted work drains and disarms when no Case is in flight.
+
+Raw preserves reversible octet escapes including `\n`; Readable shows LF as
+physical row breaks. Headers distinguish missing from empty capture, offsets and
+continuation. Resize and mode changes retain the selected byte. Captured ANSI
+remains escaped. See the [Test Tool guide](../../../docs/guide/tools/test-tool.md#interactive-presentation---tui)
+for the exact controls, authority boundary and intentional limitations.
+
+Stop requires a prompt that has actually been published: `s` only requests it,
+`y` or the explicit Yes button confirms, and `n`/Escape reject. A prompt that
+cannot fit after resize is cancelled. Tab and Enter/Space route to visible
+controls; `r` remains available when a paused dashboard is minimal. During live
+inspection `q` returns to the dashboard. Up/Down select or scroll, Enter opens
+detail, Escape/Backspace return, `v` changes mode and Left/Right change blocks,
+then streams. Cases continue while confirmation or inspection is open.

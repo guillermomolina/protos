@@ -51,7 +51,8 @@ run: (
     executorAsync,
     maxInFlight,
     lifecycleObserver,
-    completionObserver
+    completionObserver,
+    control: null
 ) => {
     Integer.recognizes(maxInFlight).ifFalse(() => {
         fail()
@@ -93,60 +94,100 @@ run: (
             null
         })
 
+    if(control !== null) {
+        ((control.selected == workItems.size()) &&
+            (control.admitted == 0) && (control.completed == 0) &&
+            !control.terminal).ifFalse(() => Error().signal())
+    }
+
     nextIndex: 0
 
-    runLane: () => {
-        while(nextIndex < workItems.size()) {
-            index: nextIndex
-            nextIndex = nextIndex + 1
-
-            item: workItems[index]
-            (signature, entry): item
-
-            (lifecycleObserver === null).ifFalse(() => {
-                lifecycleObserver(
-                    "started",
-                    entry,
-                    null
-                )
-            })
-
-            completion: null
-
-            Error.handle(() => {
-                completion =
-                    executorAsync(
-                        CasePlan.sourceAssociation(entry),
-                        signature,
-                        CasePlan.selector(entry)
-                    ).value()
-            }, (error) => {
-                if(error.parent() === Cancelled) {
-                    error.signal()
+    runLaneBody: () => {
+        while((nextIndex < workItems.size()) &&
+                ((control === null) || (control.gate != "stopped"))) {
+            admit: true
+            if(control !== null) {
+                if(control.gate == "paused") {
+                    control.awaitPause()
+                    admit = false
+                }
+            }
+            if(admit) {
+                index: nextIndex
+                nextIndex = nextIndex + 1
+                if(control !== null) {
+                    control.admitted = nextIndex
                 }
 
-                completion = executionErrorCompletion(error)
-            })
+                item: workItems[index]
+                (signature, entry): item
 
-            (lifecycleObserver === null).ifFalse(() => {
-                lifecycleObserver(
-                    "terminal",
-                    entry,
-                    completion
-                )
-            })
+                (lifecycleObserver === null).ifFalse(() => {
+                    lifecycleObserver(
+                        "started",
+                        entry,
+                        null
+                    )
+                })
 
-            (completionObserver === null).ifFalse(() => {
-                completionObserver(
-                    index,
-                    completion
-                )
-            })
+                completion: null
 
-            results[index] = completion
+                Error.handle(() => {
+                    completion =
+                        executorAsync(
+                            CasePlan.sourceAssociation(entry),
+                            signature,
+                            CasePlan.selector(entry)
+                        ).value()
+                }, (error) => {
+                    if(error.parent() === Cancelled) {
+                        error.signal()
+                    }
+
+                    completion = executionErrorCompletion(error)
+                })
+
+                results[index] = completion
+                if(control !== null) {
+                    control.completed = control.completed + 1
+                }
+
+                (lifecycleObserver === null).ifFalse(() => {
+                    lifecycleObserver(
+                        "terminal",
+                        entry,
+                        completion
+                    )
+                })
+
+                (completionObserver === null).ifFalse(() => {
+                    completionObserver(
+                        index,
+                        completion
+                    )
+                })
+
+            }
         }
 
         null
+    }
+
+    // Only interactive lanes own a possible paused timer observation.
+    // An abnormal exit retires that generation without translating the error.
+    runLane: () => {
+        if(control === null) {
+            runLaneBody()
+        } else {
+            finished: false
+            (() => {
+                runLaneBody()
+                finished = true
+                null
+            }).ensure(() => {
+                if(!finished) { control.retirePause() }
+            })
+        }
     }
 
     laneCount: maxInFlight
@@ -166,6 +207,16 @@ run: (
     }
 
     Future.all(...lanes).then((ignored) => {
-        results.freeze()
+        answer: results
+        if(control !== null) {
+            (control.completed == control.admitted).ifFalse(() => Error().signal())
+            (control.admitted == nextIndex).ifFalse(() => Error().signal())
+            if(control.admitted < control.selected) {
+                (control.gate == "stopped").ifFalse(() => Error().signal())
+                answer = Arrays.slice(results, 0, control.admitted)
+            }
+            control.terminal = true
+        }
+        answer.freeze()
     })
 }

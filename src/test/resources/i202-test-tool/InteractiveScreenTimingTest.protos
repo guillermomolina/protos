@@ -23,7 +23,7 @@ tests: [
     Test("one real pending timer is outstanding and retirement cancels it", () => {
         fake: fakeScreen(6, 40)
         presentation: InteractiveScreen.over(fake)
-        InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+        InteractiveScreen.start(presentation, createModel(1), timing)
         yieldUntil(() => presentation.timer !== null)
         outstanding: presentation.timer
         InteractiveScreen.stop(presentation)
@@ -36,7 +36,7 @@ tests: [
     Test("a deadline that won before retirement resolves the timer", () => {
         fake: fakeScreen(6, 40)
         presentation: InteractiveScreen.over(fake)
-        InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+        InteractiveScreen.start(presentation, createModel(1), timing)
         yieldUntil(() => presentation.timer !== null)
         outstanding: presentation.timer
         InteractiveScreen.stop(presentation)
@@ -48,7 +48,7 @@ tests: [
     Test("a failed reading during retirement is one latched Timing failure", () => {
         fake: fakeScreen(6, 40)
         presentation: InteractiveScreen.over(fake)
-        InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+        InteractiveScreen.start(presentation, createModel(1), timing)
         yieldUntil(() => presentation.timer !== null)
         InteractiveScreen.stop(presentation)
         lines: InteractiveScreen.diagnostics(presentation)
@@ -60,7 +60,7 @@ tests: [
     Test("a scheduling failure is latched and the child restores the Screen", () => {
         fake: fakeScreen(6, 40)
         presentation: InteractiveScreen.over(fake)
-        InteractiveScreen.start(presentation, InteractiveProgress.create(1), timing)
+        InteractiveScreen.start(presentation, createModel(1), timing)
         yieldUntil(() => fake.state.closes == 1)
         require(!presentation.stopping)
         InteractiveScreen.stop(presentation)

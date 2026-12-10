@@ -24,8 +24,8 @@
 //! Lifetime: open() acquires the Screen; start() publishes the initial frame
 //! and creates the child, which repeatedly waits on exactly one outstanding
 //! one-shot Timing deadline, polls at most eight events without blocking,
-//! handles only resize and republishes only when the model changed or the
-//! geometry was replaced. Responsibilities stay separate:
+//! routes visible controls and live inspection, and republishes only on model,
+//! geometry or whole-second changes. Responsibilities stay separate:
 //!
 //! - requestRetirement() sets the stop flag and cancels the exact
 //!   outstanding timer, recording that timer as the one whose cancellation
@@ -40,9 +40,18 @@
 //! presentation failures, one record per actual failure occurrence; every
 //! other Error and every genuine cancellation propagates unchanged.
 Screen: import("std:terminal/screen")
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+Label: UI.Label
+Button: UI.Button
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
+Row: UI.Row
+Column: UI.Column
 Progress: import("./Progress.protos")
 InteractiveProgress: import("./InteractiveProgress.protos")
 CapturedOutput: import("./CapturedOutput.protos")
+Inspection: import("./InteractiveInspection.protos")
 
 /// Nominal live refresh interval.
 intervalNanoseconds: 250000000
@@ -84,6 +93,10 @@ latch: (presentation, error, description) => {
         }
     })
     presentation.usable = false
+    if(presentation.model !== null) {
+        control: presentation.model.control
+        if(control !== null) { control.resume() }
+    }
     null
 }
 
@@ -129,6 +142,13 @@ over: (screen) => {
         screen: screen
         model: null
         timing: null
+        dashboard: null
+        inspecting: false
+        confirming: false
+        confirmationGeometry: null
+        visibleControls: null
+        controlsGeometry: null
+        elapsedSecond: 0
         // The exact outstanding timer, and the exact timer whose
         // cancellation retirement requested.
         timer: null
@@ -182,79 +202,324 @@ statusForeground: (classification) => {
     foreground
 }
 
-/// Adjacent counters wrap between segments, retaining their textual order.
-/// The returned row is the first row available for the rest of the frame.
-putCounts: (screen, size, model, row, endRow) => {
-    segments: Array(
-        Array("total " + Progress.countText(model.total), "default"),
-        Array("completed " + Progress.countText(model.completed), "default"),
-        Array("PASS " + Progress.countText(model.passed), "green"),
-        Array("FAIL " + Progress.countText(model.failed), "red"),
-        Array("INFRA " + Progress.countText(model.infrastructure), "yellow")
-    )
-    column: 0
-    for(segment in segments) {
-        text: segment[0]
-        if((row < endRow) && (column > 0)) {
-            if(column + 2 + Encoding.UTF8.encode(text).size() > size.columns) {
-                row = row + 1
-                column = 0
-            } else {
-                column = column + putText(screen, size, row, "  ", column)
-            }
-        }
-        if(row < endRow) {
-            column = column + putText(screen, size, row, text, column, segment[1])
+// The finite widget compositions are built once. Independent presentations
+// may share widgets, but no identity occurs twice inside one composition.
+prepareDashboard: (presentation) => {
+    if(presentation.dashboard === null) {
+        screen: presentation.screen
+        model: presentation.model
+        title: Label("Protos Test Tool")
+        status: Label("")
+        selected: Label("")
+        admitted: Label("")
+        completed: Label("")
+        passed: Label("")
+        failed: Label("")
+        infra: Label("")
+        pending: Label("")
+        compact: Label("")
+        minimal: Label("")
+        progress: ProgressBar(model.completed, model.total)
+        pause: Button("Pause", () => pauseAdmission(presentation))
+        resume: Button("Resume", () => resumeAdmission(presentation))
+        stop: Button("Stop", () => requestStop(presentation))
+        failures: Button("Failures", () => inspectLive(presentation))
+        yes: Button("Yes", () => confirmStop(presentation))
+        no: Button("No", () => rejectStop(presentation))
+        wide: Terminal.presentationOn(screen, Panel("Invocation", Column(Array(
+            title, status, Row(Array(selected, admitted, completed, pending)),
+            Row(Array(passed, failed, infra)), progress), spacing: "none")))
+        small: Terminal.presentationOn(screen, Column(Array(title, status, compact, progress), spacing: "none"))
+        least: Terminal.presentationOn(screen, minimal)
+        controls: Terminal.presentationOn(screen, Row(Array(pause, resume, stop, failures)))
+        confirmation: Terminal.presentationOn(screen, Panel("Confirm Stop", Column(Array(
+            Label("Stop admission? Admitted Cases will drain."), Row(Array(yes, no))), spacing: "none")))
+        running: Terminal.presentationOn(screen, Panel("Running", Label("")))
+        recent: Terminal.presentationOn(screen, Panel("Recent failures", Label("")))
+        listTitle: Label("")
+        inspectionHeader: Terminal.presentationOn(screen, Column(Array(listTitle,
+            Row(Array(selected, completed, passed, failed, infra))), spacing: "none"))
+        inspectionHeader.setStyle(passed, foreground: "green")
+        inspectionHeader.setStyle(failed, foreground: "red")
+        inspectionHeader.setStyle(infra, foreground: "yellow")
+        detailStatus: Label("")
+        detailName: Label("")
+        detailPath: Label("")
+        detailDiagnostic: Label("")
+        detailTitle: Row(Array(detailStatus, detailName), spacing: "none")
+        detailHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath), spacing: "none"))
+        diagnosedHeader: Terminal.presentationOn(screen, Column(Array(detailTitle, detailPath, detailDiagnostic), spacing: "none"))
+        controls.setStyle(stop, foreground: "yellow")
+        wide.setStyle(passed, foreground: "green")
+        wide.setStyle(failed, foreground: "red")
+        wide.setStyle(infra, foreground: "yellow")
+        presentation.dashboard = {
+            status: status; selected: selected; admitted: admitted; completed: completed; passed: passed
+            failed: failed; infra: infra; pending: pending; compact: compact; minimal: minimal
+            progress: progress; pause: pause; resume: resume; stop: stop; failures: failures
+            wide: wide; small: small; least: least; controls: controls
+            confirmation: confirmation; running: running; recent: recent
+            listTitle: listTitle; inspectionHeader: inspectionHeader
+            detailStatus: detailStatus; detailName: detailName; detailPath: detailPath
+            detailDiagnostic: detailDiagnostic; detailHeader: detailHeader; diagnosedHeader: diagnosedHeader
         }
     }
-    next: row + 1
-    if(next > endRow) { next = endRow }
-    next
+    presentation.dashboard
 }
 
-/// Composes and force-publishes the live frame from the current geometry.
-/// Work is bounded by the geometry and the bounded running population.
+canAdmit: (presentation) => {
+    control: presentation.model.control
+    (control !== null) && !control.terminal && (control.admitted < control.selected) &&
+        (control.gate != "stopped")
+}
+
+pauseAdmission: (presentation) => {
+    if(canAdmit(presentation)) { presentation.model.control.pause() }
+    presentation.model.dirty = true
+    null
+}
+
+resumeAdmission: (presentation) => {
+    control: presentation.model.control
+    if(control !== null) { control.resume() }
+    presentation.model.dirty = true
+    null
+}
+
+requestStop: (presentation) => {
+    if(canAdmit(presentation)) {
+        presentation.confirming = true
+        presentation.confirmationGeometry = null
+        presentation.visibleControls = null
+        presentation.controlsGeometry = null
+        presentation.model.dirty = true
+    }
+    null
+}
+
+rejectStop: (presentation) => {
+    presentation.confirming = false
+    presentation.confirmationGeometry = null
+    presentation.visibleControls = null
+    presentation.controlsGeometry = null
+    presentation.model.dirty = true
+    null
+}
+
+sameGeometry: (screen, geometry) => {
+    compatible: false
+    if(geometry !== null) {
+        size: screen.size()
+        compatible = (size.rows == geometry.rows) && (size.columns == geometry.columns)
+    }
+    compatible
+}
+
+confirmStop: (presentation) => {
+    if(presentation.confirming && canAdmit(presentation) &&
+            sameGeometry(presentation.screen, presentation.confirmationGeometry)) {
+        presentation.model.control.stop()
+        rejectStop(presentation)
+    }
+    null
+}
+
+inspectLive: (presentation) => {
+    if(InteractiveProgress.failureCount(presentation.model) > 0) {
+        presentation.inspecting = true
+        presentation.visibleControls = null
+        presentation.controlsGeometry = null
+        rejectStop(presentation)
+    }
+    null
+}
+
+sampleElapsed: (presentation) => {
+    model: presentation.model
+    now: model.finishedAt
+    if((now === null) && (presentation.timing !== null)) {
+        timingOperation(presentation, () => {
+            now = presentation.timing.monotonicNanoseconds()
+            null
+        })
+    }
+    changed: false
+    if(now !== null) {
+        second: (now - model.startedAt).div(1000000000)
+        changed = second != presentation.elapsedSecond
+        presentation.elapsedSecond = second
+    }
+    changed
+}
+
+/// One clear and one forced publication. No regional operation owns Screen.
+/// No-fit probes use the same layout engine and do not write pending cells.
 renderLive: (presentation) => {
     screen: presentation.screen
     model: presentation.model
     size: screen.size()
-    screen.clear()
-    putText(screen, size, 0, "Protos Test Tool")
-    row: putCounts(screen, size, model, 1, size.rows)
-    putText(screen, size, row, "running:")
-    row = row + 1
-    limit: size.rows - row - 1
-    if(limit < 0) { limit = 0 }
-    running: InteractiveProgress.running(model, limit)
-    for(reference in running.shown) {
-        putText(screen, size, row, "  " + reference)
-        row = row + 1
+    widgets: prepareDashboard(presentation)
+    control: model.control
+    status: "RUNNING"
+    admitted: model.completed
+    if(control !== null) {
+        status = control.status()
+        admitted = control.admitted
     }
-    if(running.omitted > 0) {
-        putText(screen, size, row,
-            "  ... " + Progress.countText(running.omitted) + " more running")
+    widgets.status.setText(status + " elapsed " + Progress.countText(presentation.elapsedSecond) + "s in-flight " + Progress.countText(admitted - model.completed))
+    widgets.selected.setText("selected " + Progress.countText(model.total))
+    widgets.admitted.setText("admitted " + Progress.countText(admitted))
+    widgets.completed.setText("completed " + Progress.countText(model.completed))
+    widgets.pending.setText("not run " + Progress.countText(model.total - admitted))
+    widgets.passed.setText("PASS " + Progress.countText(model.passed))
+    widgets.failed.setText("FAIL " + Progress.countText(model.failed))
+    widgets.infra.setText("INFRA " + Progress.countText(model.infrastructure))
+    widgets.compact.setText("S " + Progress.countText(model.total) + " A " + Progress.countText(admitted) +
+        " C " + Progress.countText(model.completed) + " W " + Progress.countText(admitted - model.completed) +
+        " P " + Progress.countText(model.passed) + " F " + Progress.countText(model.failed) +
+        " I " + Progress.countText(model.infrastructure) + " N " + Progress.countText(model.total - admitted))
+    widgets.minimal.setText(CapturedOutput.escapedParts(Array(status, " ", widgets.compact.text()), size.columns))
+    widgets.progress.setValue(model.completed)
+    enabled: canAdmit(presentation)
+    paused: (control !== null) && (control.gate == "paused") && !control.terminal
+    widgets.controls.setEnabled(widgets.pause, enabled && !paused)
+    widgets.controls.setEnabled(widgets.resume, paused)
+    widgets.controls.setEnabled(widgets.stop, enabled)
+    widgets.controls.setEnabled(widgets.failures, InteractiveProgress.failureCount(model) > 0)
+    presentation.visibleControls = null
+    presentation.controlsGeometry = null
+    presentation.confirmationGeometry = null
+    screen.clear()
+    row: 0
+    if((size.rows >= 7) && widgets.wide.draw(0, 0, 7, size.columns)) {
+        row = 7
+    } else {
+        if((size.rows >= 4) && widgets.small.draw(0, 0, 4, size.columns)) {
+            row = 4
+        } else {
+            widgets.least.draw(0, 0, 1, size.columns)
+            row = 1
+        }
+    }
+    if(presentation.confirming && !enabled) { rejectStop(presentation) }
+    confirmationDrawn: false
+    if(presentation.confirming) {
+        if((size.rows - row >= 4) && widgets.confirmation.draw(row, 0, 4, size.columns)) {
+            row = row + 4
+            confirmationDrawn = true
+            presentation.visibleControls = widgets.confirmation
+        } else {
+            rejectStop(presentation)
+        }
+    }
+    if(!presentation.confirming && (row < size.rows)) {
+        if(widgets.controls.draw(row, 0, 1, size.columns)) {
+            row = row + 1
+            presentation.visibleControls = widgets.controls
+        }
+    }
+    remaining: size.rows - row
+    if((remaining >= 3) && (size.columns >= screen.textWidth("Recent failures") + 4)) {
+        runningHeight: remaining.div(2)
+        if(runningHeight < 3) { runningHeight = 3 }
+        if(widgets.running.draw(row, 0, runningHeight, size.columns)) {
+            running: InteractiveProgress.running(model, runningHeight - 3, size.columns - 2)
+            at: row + 1
+            for(reference in running.shown) {
+                putEscaped(screen, size, at, reference, 1)
+                at = at + 1
+            }
+            if(running.omitted > 0) {
+                // The omitted count replaces the last visible name, bounded
+                // by the same viewport rather than rendering hidden names.
+                putEscaped(screen, size, row + runningHeight - 2,
+                    CapturedOutput.escapedText("... " + Progress.countText(running.omitted) + " more running",
+                        size.columns - 2), 1)
+            }
+            row = row + runningHeight
+        }
+        if(size.rows - row >= 3) {
+            if(widgets.recent.draw(row, 0, size.rows - row, size.columns)) {
+                at: row + 1
+                for(reference in InteractiveProgress.recent(model, size.rows - row - 2, size.columns - 2)) {
+                    putEscaped(screen, size, at, reference, 1)
+                    at = at + 1
+                }
+            }
+        }
     }
     screen.present(forceRedraw: true)
+    if(presentation.visibleControls !== null) { presentation.controlsGeometry = size }
+    // Publication is the commit point for confirmation eligibility.
+    if(confirmationDrawn) { presentation.confirmationGeometry = size }
     null
 }
 
-/// One live tick: at most eight non-blocking events, resize only, then a
-/// forced frame only when the model changed or the image was replaced.
+routeLive: (presentation, event) => {
+    model: presentation.model
+    if(event.kind == "resize") {
+        presentation.visibleControls = null
+        presentation.controlsGeometry = null
+        presentation.confirmationGeometry = null
+        InteractiveProgress.relayout(model)
+    } else {
+        if(presentation.inspecting) {
+            selected: action(event)
+            if(selected == "quit") {
+                presentation.inspecting = false
+                model.dirty = true
+            }
+            if((selected !== null) && (selected != "quit")) {
+                if(InteractiveProgress.navigate(model, selected, presentation.screen.size().columns) == "dismiss") {
+                    presentation.inspecting = false
+                }
+            }
+        } else {
+            routed: false
+            if(event.kind == "text") {
+                key: event.text
+                if(key == "r") { resumeAdmission(presentation); routed = true }
+                if(presentation.confirming) {
+                    if(key == "y") { confirmStop(presentation); routed = true }
+                    if(key == "n") { rejectStop(presentation); routed = true }
+                } else {
+                    if((presentation.visibleControls !== null) &&
+                            sameGeometry(presentation.screen, presentation.controlsGeometry)) {
+                        if(key == "p") { pauseAdmission(presentation); routed = true }
+                        if(key == "s") { requestStop(presentation); routed = true }
+                        if(key == "i") { inspectLive(presentation); routed = true }
+                    }
+                }
+            }
+            if((event.kind == "key") && (event.key == "escape") && presentation.confirming) {
+                rejectStop(presentation)
+                routed = true
+            }
+            if(!routed && sameGeometry(presentation.screen, presentation.controlsGeometry) &&
+                    (presentation.visibleControls !== null)) {
+                if(presentation.visibleControls.handle(event)) { model.dirty = true }
+            }
+        }
+    }
+    null
+}
+
+/// At most eight zero-timeout events; Cases can progress at the next suspension.
 tick: (presentation) => {
     screen: presentation.screen
-    recompose: false
     polled: 0
     drained: false
     while((polled < eventsPerTick) && !drained) {
         event: screen.nextEvent(0)
         if(event === null) { drained = true }
-        if(event !== null) {
-            if(event.kind == "resize") { recompose = true }
-        }
+        if(event !== null) { routeLive(presentation, event) }
         polled = polled + 1
     }
+    elapsedChanged: sampleElapsed(presentation)
     dirty: InteractiveProgress.consumeDirty(presentation.model)
-    if(dirty || recompose) { renderLive(presentation) }
+    if(presentation.usable && (dirty || elapsedChanged)) {
+        if(presentation.inspecting) { renderInspection(presentation) } else { renderLive(presentation) }
+    }
     null
 }
 
@@ -348,6 +613,7 @@ childBody: (presentation) => {
 start: (presentation, model, timing) => {
     presentation.model = model
     presentation.timing = timing
+    prepareDashboard(presentation)
     renderLive(presentation)
     InteractiveProgress.consumeDirty(model)
     presentation.child = (() => childBody(presentation)).future()
@@ -413,86 +679,16 @@ publishFinal: (presentation) => {
         (presentation.child === null)
     if(usable) {
         InteractiveProgress.consumeDirty(presentation.model)
-        screenOperation(presentation, () => renderLive(presentation))
+        sampleElapsed(presentation)
+        if(presentation.usable) {
+            screenOperation(presentation, () => renderLive(presentation))
+        }
     }
     null
 }
 
 renderInspection: (presentation) => {
-    screen: presentation.screen
-    model: presentation.model
-    size: screen.size()
-    screen.clear()
-    count: InteractiveProgress.failureCount(model)
-    if(model.view == "list") {
-        putText(screen, size, 0, "Protos Test Tool - " + Progress.countText(count) +
-            " unsuccessful Cases")
-        endRow: size.rows
-        if(size.rows >= 5) { endRow = endRow - 1 }
-        countsEnd: endRow - 1
-        if(countsEnd < 1) { countsEnd = 1 }
-        row: putCounts(screen, size, model, 1, countsEnd)
-        visible: endRow - row
-        top: InteractiveProgress.listWindow(model, visible)
-        position: top
-        while((row < endRow) && (position < count)) {
-            failure: InteractiveProgress.failureAt(model, position)
-            marker: "  "
-            selected: position == model.selected
-            if(selected) { marker = "> " }
-            column: putText(screen, size, row, marker, reverse: selected)
-            column = column + putText(screen, size, row,
-                InteractiveProgress.label(failure.classification), column,
-                statusForeground(failure.classification), selected)
-            // The selector precedes the path and corpus, so it wins clipping.
-            putText(screen, size, row, " " + failure.selector + " | " +
-                failure.sourcePath + " | " + failure.corpus, column, reverse: selected)
-            row = row + 1
-            position = position + 1
-        }
-        if(size.rows >= 5) {
-            putText(screen, size, endRow, "Up/down: select | Enter: inspect | Q: quit")
-        }
-    }
-    if(model.view == "detail") {
-        failure: InteractiveProgress.failureAt(model, model.selected)
-        column: putText(screen, size, 0, InteractiveProgress.label(failure.classification),
-            foreground: statusForeground(failure.classification))
-        putText(screen, size, 0, " " + failure.selector, column)
-        row: 1
-        if(row < size.rows) {
-            putText(screen, size, row, failure.sourcePath)
-            row = row + 1
-        }
-        if((failure.diagnostic !== null) && (row < size.rows)) {
-            putText(screen, size, row, "diagnostic: " + failure.diagnostic)
-            row = row + 1
-        }
-        // Optional context must leave room for at least both stream headings.
-        if(size.rows - row >= 5) {
-            putText(screen, size, row, "corpus: " + failure.corpus)
-            row = row + 1
-        }
-        if(size.rows - row >= 4) {
-            putText(screen, size, row, "(up/down: scroll, escape: back, q: quit)")
-            row = row + 1
-        }
-        rows: size.rows - row
-        if(rows > 0) {
-            // Evidence lines are already escaped and bounded to the width.
-            for(line in InteractiveProgress.evidenceLines(model, rows, size.columns)) {
-                foreground: "default"
-                if(line.heading) {
-                    if(line.stream == "stdout") { foreground = "cyan" }
-                    if(line.stream == "stderr") { foreground = "red" }
-                }
-                putEscaped(screen, size, row, line.text, foreground: foreground)
-                row = row + 1
-            }
-        }
-    }
-    screen.present(forceRedraw: true)
-    null
+    Inspection.render(presentation, prepareDashboard(presentation), putText, putEscaped, statusForeground)
 }
 
 /// Translates one Screen event into a navigation action, or null.
@@ -502,10 +698,13 @@ action: (event) => {
         if(event.key == "up") { answer = "up" }
         if(event.key == "down") { answer = "down" }
         if(event.key == "enter") { answer = "enter" }
+        if(event.key == "left") { answer = "left" }
+        if(event.key == "right") { answer = "right" }
         if((event.key == "escape") || (event.key == "backspace")) { answer = "back" }
     }
     if(event.kind == "text") {
         if(event.text == "q") { answer = "quit" }
+        if(event.text == "v") { answer = "mode" }
     }
     answer
 }

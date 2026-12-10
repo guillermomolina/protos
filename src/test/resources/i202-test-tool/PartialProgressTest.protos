@@ -1,0 +1,58 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+Runner: import("./Runner.protos")
+
+tests: [
+    Test("incomplete groups never report passed and keep their INFRA marker", () => {
+        lines: Array()
+        emit: (line) => { lines = Array(...lines, line) }
+        first: Progress.begin("first", 4, emit, live: false)
+        second: Progress.begin("second", 4, emit, live: false)
+        observe: Progress.observer(first)
+        observe(null, Runner.resultTuple(true, null), false, "pass")
+        observe(null, Runner.resultTuple(false, null), false, "fail")
+        observe(null, null, true, "infra")
+        Progress.finishPhase(first, true)
+        Progress.finishPhase(second, false)
+        Progress.finishInvocation(Array(first, second), "stopped", emit)
+        require(lines[0] == "[first] 3/4 infrastructure-aborted incomplete")
+        require(lines[1] == "[second] 0/4 incomplete")
+        require(lines[2] == "stopped: selected=8 completed=3 PASS=1 FAIL=1 INFRA=1 not-run=5")
+    }),
+    Test("complete and partial passing groups keep distinct summaries", () => {
+        lines: Array()
+        emit: (line) => { lines = Array(...lines, line) }
+        state: Progress.begin("group", 2, emit, live: false)
+        observe: Progress.observer(state)
+        observe(null, Runner.resultTuple(true, null), false, "first")
+        Progress.finishPhase(state, false)
+        require(lines[0] == "[group] 1/2 incomplete")
+        observe(null, Runner.resultTuple(true, null), false, "second")
+        Progress.finishPhase(state, false)
+        Progress.finishInvocation(Array(state), "completed", emit)
+        require(lines[1] == "[group] 2/2 passed")
+        require(lines[2] == "2 passed, 0 failed")
+    }),
+    Test("stopped outcome uses existing result shape and rejects invalid exits", () => {
+        for(code in Array(130, 3)) {
+            result: Runner.testRunOutcomeStopped(null, code)
+            require((result[0] == "stopped") && (Runner.testRunOutcomeExitCode(result) == code))
+        }
+        for(code in Array(0, 1, 2, 70)) {
+            Assertions.signals(Error, () => Runner.testRunOutcomeStopped(null, code))
+        }
+    })
+]

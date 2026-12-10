@@ -53,6 +53,62 @@ rejected: (dialog) => {
 }
 
 tests: [
+    Test("Panel and ProgressBar are recognized structurally", () => {
+        Panel: UI.Panel
+        ProgressBar: UI.ProgressBar
+        content: {
+            role: () => "progressBar"
+            value: () => 1
+            maximum: () => 2
+        }
+        custom: {
+            role: () => "panel"
+            title: () => "Custom"
+            content: () => content
+        }
+        outcome: present(Dialog("Outer",
+            Panel("Inner", custom)), escape)
+        Assertions.require(outcome.result == false)
+        second: present(Dialog("Progress", ProgressBar(0, 0)), escape)
+        Assertions.require(second.result == false)
+    }),
+    Test("Panel uses the shared identity set and rejects nested Dialog", () => {
+        Panel: UI.Panel
+        shared: Label("shared")
+        rejected(Dialog("Duplicate",
+            Row(Array(Panel("A", shared), shared))))
+        rejected(Dialog("Nested",
+            Panel("P", Dialog("Inner", Label("x")))))
+        cycle: {
+            role: () => "panel"
+            title: () => "Cycle"
+            content: () => cycle
+        }
+        rejected(Dialog("Cycle", cycle))
+    }),
+    Test("Invalid structural Panel and ProgressBar domains are rejected", () => {
+        rejected(Dialog("P", { role: () => "panel" }))
+        rejected(Dialog("P", {
+            role: () => "panel"
+            title: () => ""
+            content: () => Label("x")
+        }))
+        rejected(Dialog("P", {
+            role: () => "progressBar"
+            maximum: () => 2
+            value: () => 3
+        }))
+        rejected(Dialog("P", {
+            role: () => "progressBar"
+            maximum: () => 2.0
+            value: () => 1
+        }))
+        rejected(Dialog("P", {
+            role: () => "progressBar"
+            maximum: () => -1
+            value: () => 0
+        }))
+    }),
     Test("focus traversal follows depth-first child order then the footer", () => {
         events: Array(S.key("tab"), S.key("tab"), S.key("tab"), S.key("tab"), S.key("tab"), S.key("escape"))
         dialog: Dialog("Order", Column(Array(
@@ -122,7 +178,7 @@ tests: [
         Assertions.require(outcome.result == false)
     }),
     Test("unknown roles, invalid roles and missing role behavior are rejected", () => {
-        for(role in Array("panel", "Label", "", 1, null, true)) {
+        for(role in Array("unknown", "Label", "", 1, null, true)) {
             unknown: { role: () => role }
             rejected(Dialog("Role", unknown))
         }

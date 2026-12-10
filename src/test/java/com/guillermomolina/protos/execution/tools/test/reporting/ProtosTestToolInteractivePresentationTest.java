@@ -104,7 +104,7 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void capturedOutputPages() throws Exception {
-        verify("CapturedOutputPageTest.protos", 8L);
+        verify("CapturedOutputPageTest.protos", 12L);
     }
 
     @Test
@@ -114,7 +114,17 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void interactiveScreenLifetime() throws Exception {
-        verify("InteractiveScreenTest.protos", 29L, true);
+        verify("InteractiveScreenTest.protos", 35L, true);
+    }
+
+    @Test
+    void interactiveAdmissionUsesExistingLogicalLanes() throws Exception {
+        verify("AdmissionControlTest.protos", 9L, true);
+    }
+
+    @Test
+    void partialProgressRetainsExistingResultAndSummaryContracts() throws Exception {
+        verify("PartialProgressTest.protos", 3L, true);
     }
 
     /**
@@ -204,6 +214,7 @@ final class ProtosTestToolInteractivePresentationTest {
     void presentationModulesKeepTheirAuthorityBoundaries() throws Exception {
         String model = Files.readString(TOOL_ROOT.resolve("InteractiveProgress.protos"));
         String presentation = Files.readString(TOOL_ROOT.resolve("InteractiveScreen.protos"));
+        String inspection = Files.readString(TOOL_ROOT.resolve("InteractiveInspection.protos"));
         String main = Files.readString(TOOL_ROOT.resolve("Main.protos"));
         String progress = Files.readString(TOOL_ROOT.resolve("Progress.protos"));
 
@@ -218,7 +229,9 @@ final class ProtosTestToolInteractivePresentationTest {
         assertFalse(presentation.contains("Future.race"));
         assertFalse(presentation.contains("observeUntil"));
         assertFalse(presentation.contains("mouse"));
-        assertFalse(presentation.contains("std:ui"));
+        assertTrue(presentation.contains("import(\"std:ui\")"));
+        assertTrue(presentation.contains("import(\"std:ui/terminal\")"));
+        assertFalse(presentation.contains("showModal("));
         assertTrue(presentation.contains("intervalNanoseconds: 250000000"));
         assertTrue(presentation.contains("eventsPerTick: 8"));
         assertTrue(presentation.contains("screen.nextEvent(0)"));
@@ -231,7 +244,8 @@ final class ProtosTestToolInteractivePresentationTest {
         assertEquals(1, occurrences(main, "import(\"./InteractiveProgress.protos\")"));
         int selected = main.indexOf(
                 "if(tui) {\n    InteractiveProgress = import(\"./InteractiveProgress.protos\")\n"
-                        + "    InteractiveScreen = import(\"./InteractiveScreen.protos\")\n}");
+                        + "    InteractiveScreen = import(\"./InteractiveScreen.protos\")\n"
+                        + "    AdmissionControl = import(\"./AdmissionControl.protos\")\n}");
         assertTrue(selected > main.indexOf("tui: options[15]"));
         // Inside the invocation cleanup scope, the RootTask registers its private interruption
         // observation before the Screen is acquired; an accepted interrupt acquires nothing.
@@ -257,10 +271,15 @@ final class ProtosTestToolInteractivePresentationTest {
         // One runner invocation; a source comment also names LogicalCaseRunner.run().
         assertEquals(1, occurrences(main, "LogicalCaseRunner.run(\n"));
         assertTrue(main.contains("live: !tui"));
+        assertEquals(1, occurrences(main, "LogicalCaseResult.project(completion)"));
+        assertFalse(main.contains("LogicalCaseResult.projectAll("));
         // Each presentation operation that escapes text applies the policy once; evidence
         // fragments are written unchanged.
-        assertEquals(1, occurrences(presentation, "CapturedOutput.escapedText("));
-        assertTrue(presentation.contains("putEscaped(screen, size, row, line.text, foreground: foreground)"));
+        assertEquals(2, occurrences(presentation, "CapturedOutput.escapedText("));
+        assertTrue(inspection.contains("putEscaped(screen, size, row, line.text, foreground: foreground)"));
+        assertFalse(inspection.contains(".future()"));
+        assertFalse(inspection.contains("nextEvent("));
+        assertFalse(inspection.contains("openControlling("));
         assertTrue(main.trim().endsWith("finalOutcome"));
 
         // Live emission is controllable; final summaries are always emitted.

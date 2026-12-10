@@ -153,7 +153,7 @@ see the [tutorial overview](../../protos/tutorials/README.md).
   controlling terminal.
 - [Semantic widgets and terminal dialogs](library/ui.md) — `std:ui` widget
   objects that need no authority, and `std:ui/terminal` keyboard-only modal
-  presentation of them on an owned or borrowed Screen. Start with the
+  and borrowed regional presentation on a Screen. Start with the
   [terminal and UI tutorials](../../protos/tutorials/19-terminal-and-ui/README.md).
 - [Vectors and matrices](library/linear-algebra.md) — `std:math/linear_algebra`.
 - [Explicit foreign operations](library/interop.md) — `std:interop`.
