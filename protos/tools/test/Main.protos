@@ -77,8 +77,8 @@ presentationReported: false
 // exposed to project declarations or Cases.
 interruption: null
 if(tui) {
-    InteractiveProgress = import("./InteractiveProgress.protos")
-    InteractiveScreen = import("./InteractiveScreen.protos")
+    InteractiveProgress = import("./interactive/InteractiveProgress.protos")
+    InteractiveScreen = import("./interactive/InteractiveScreen.protos")
     AdmissionControl = import("./AdmissionControl.protos")
 }
 
@@ -1030,7 +1030,8 @@ invocationBody: () => {
         while(groupFinishIndex < groupProgressStates.size()) {
             Progress.finishPhase(
                 groupProgressStates[groupFinishIndex],
-                groupInfrastructureFailed[groupFinishIndex]
+                groupInfrastructureFailed[groupFinishIndex],
+                stopped: stopped
             )
 
             groupFinishIndex = groupFinishIndex + 1

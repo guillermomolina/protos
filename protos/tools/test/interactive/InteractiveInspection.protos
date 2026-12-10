@@ -17,9 +17,9 @@
 //! constructed by InteractiveScreen. This module owns no polling, Task, timer,
 //! Screen acquisition or widget engine. Only virtual rows and evidence use
 //! the supplied bounded Screen writers directly.
-Progress: import("./Progress.protos")
+Progress: import("../Progress.protos")
 InteractiveProgress: import("./InteractiveProgress.protos")
-CapturedOutput: import("./CapturedOutput.protos")
+CapturedOutput: import("../CapturedOutput.protos")
 
 render: (presentation, widgets, putText, putEscaped, statusForeground) => {
     screen: presentation.screen

@@ -103,7 +103,7 @@ for the exact controls, authority boundary and intentional limitations.
 Stop requires a prompt that has actually been published: `s` only requests it,
 `y` or the explicit Yes button confirms, and `n`/Escape reject. A prompt that
 cannot fit after resize is cancelled. Tab and Enter/Space route to visible
-controls; `r` remains available when a paused dashboard is minimal. During live
-inspection `q` returns to the dashboard. Up/Down select or scroll, Enter opens
+controls; `r` remains available when a paused dashboard is minimal or during
+live inspection. During live inspection `q` returns to the dashboard. Up/Down select or scroll, Enter opens
 detail, Escape/Backspace return, `v` changes mode and Left/Right change blocks,
 then streams. Cases continue while confirmation or inspection is open.

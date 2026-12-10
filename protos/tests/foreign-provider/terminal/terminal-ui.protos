@@ -221,7 +221,7 @@ waitForG: () => {
     check("minimum ProgressBar", narrow.draw(2, 4, 1, 8))
     check("regional Panel", regional.draw(4, 0, 6, regionalScreen.size().columns))
     regionalScreen.put(0, 0, "UI-REGION-DRAW-9P")
-    regionalScreen.present()
+    regionalScreen.present(forceRedraw: true)
     stage("regional")
     changed: false
     polls: 0
@@ -235,7 +235,7 @@ waitForG: () => {
     regional.setEnabled(advance, false)
     regional.draw(4, 0, 6, regionalScreen.size().columns)
     regionalScreen.put(0, 0, "UI-REGION-DONE-8Q")
-    regionalScreen.present()
+    regionalScreen.present(forceRedraw: true)
     stage("regional-updated")
     waitForG()
 }).ensure(() => regionalScreen.close().value())

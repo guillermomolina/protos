@@ -116,7 +116,7 @@ block: (bytes, blockIndex, width, mode) => {
     ((mode == "raw") || (mode == "readable")).ifFalse(() => Error().signal())
     total: bytes.size()
     start: blockIndex * 256
-    (start <= total).ifFalse(() => Error().signal())
+    ((start < total) || ((start == 0) && (total == 0))).ifFalse(() => Error().signal())
     end: start + 256
     if(end > total) { end = total }
     continuedBefore: false
@@ -143,21 +143,22 @@ block: (bytes, blockIndex, width, mode) => {
         if((mode == "raw") || (octet != lineFeed)) {
             index: 0
             while(index < piece.size()) {
+                // Keep a full row until the next character or source LF.
+                // A wrap coinciding with a line break is one boundary.
+                if(state.text.size() == width) { flush() }
                 if(state.text.size() == 0) { state.first = offset }
                 state.text.add(piece[index])
                 state.end = offset + 1
                 index = index + 1
-                if(state.text.size() == width) { flush() }
             }
         }
         if(octet == lineFeed) {
-            // A readable LF has an anchor even without visible characters.
-            // Do not add a second empty row after a full-width raw LF escape.
-            if((mode == "readable") || (state.text.size() > 0)) {
-                if(state.text.size() == 0) { state.first = offset }
-                state.end = offset + 1
-                flush()
-            }
+            // In Readable, associate the LF with the last row of its
+            // line, or create an empty row for an actually empty line.
+            // In Raw, the escape is already in this row.
+            if(state.text.size() == 0) { state.first = offset }
+            state.end = offset + 1
+            flush()
         }
         offset = offset + 1
     }

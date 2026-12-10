@@ -129,6 +129,35 @@ tests: [
             }
         }
     }),
+    Test("genuine presentation child cancellation releases pause without translating cancellation", () => {
+        fixture: scenario(8, 4)
+        control: fixture.control
+        yieldUntil(() => control.admitted == 4)
+        require(control.pause())
+        fixture.state.releaseCases = true
+        yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+        generation: control.pendingTimer
+
+        model: createModel(8)
+        model.control = control
+        fake: fakeScreen(16, 100)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        yieldUntil(() => presentation.timer !== null)
+        child: presentation.child
+        child.cancel()
+        first: Assertions.signals(Cancelled, () => child.value())
+        second: Assertions.signals(Cancelled, () => child.value())
+        require(first !== second)
+        require(control.gate == "open")
+        require(control.pendingTimer === generation)
+        fixture.state.releaseTimer = true
+        require(fixture.run.value().size() == 8)
+        require(control.pendingTimer === null)
+        require(!InteractiveScreen.failed(presentation))
+        InteractiveScreen.close(presentation)
+        require((fake.state.closes == 1) && (presentation.child === null))
+    }),
     Test("last reservation makes Pause and Stop inoperative", () => {
         fixture: scenario(2, 4)
         yieldUntil(() => fixture.control.admitted == 2)
@@ -183,6 +212,45 @@ tests: [
         settle()
         require(!fixture.state.latched && (control.pendingTimer === null))
         require(control.gate == "open")
+    }),
+    Test("presentation child failure cannot strand a paused runner or reopen Stop", () => {
+        for(stopped in Array(false, true)) {
+            fixture: scenario(8, 4)
+            control: fixture.control
+            yieldUntil(() => control.admitted == 4)
+            require(control.pause())
+            fixture.state.releaseCases = true
+            yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+            generation: control.pendingTimer
+            if(stopped) { require(control.stop()) }
+
+            model: createModel(8)
+            model.control = control
+            fake: fakeScreen(16, 100)
+            presentation: InteractiveScreen.over(fake)
+            occurrence: Error {}
+            fake.state.eventFailure = occurrence
+            InteractiveScreen.start(presentation, model, fakeTiming(1))
+            yieldUntil(() => presentation.childFinished)
+            require(!InteractiveScreen.failed(presentation))
+            require(control.pendingTimer === generation)
+
+            expectedGate: "open"
+            expectedCount: 8
+            if(stopped) {
+                expectedGate = "stopped"
+                expectedCount = 4
+            }
+            require(control.gate == expectedGate)
+            fixture.state.releaseTimer = true
+            require(fixture.run.value().size() == expectedCount)
+            require(control.pendingTimer === null)
+            require(control.terminal)
+            require(fixture.state.executions == expectedCount)
+            require(Assertions.signals(Error, () => InteractiveScreen.close(presentation)) === occurrence)
+            require((fake.state.closes == 1) && (presentation.child === null))
+            require(!InteractiveScreen.failed(presentation))
+        }
     }),
     Test("exceptional retirement records and cancels exactly the current generation", () => {
         fixture: scenario(8, 4)

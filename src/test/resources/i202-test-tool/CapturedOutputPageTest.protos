@@ -77,6 +77,19 @@ tests: [
         require(page.rows[2].text == "\\r")
         require(page.rows[3].text == "\\t")
     }),
+    Test("a full row and its LF have one boundary in either mode", () => {
+        readable: CapturedOutput.block(octets(Array(65, 10, 10, 66, 10)), 0, 1, "readable")
+        require(readable.rows.size() == 3)
+        require((readable.rows[0].text == "A") && (readable.rows[0].start == 0) && (readable.rows[0].end == 2))
+        require((readable.rows[1].text == "") && (readable.rows[1].start == 2) && (readable.rows[1].end == 3))
+        require((readable.rows[2].text == "B") && (readable.rows[2].start == 3) && (readable.rows[2].end == 5))
+        crlf: CapturedOutput.block(octets(Array(13, 10)), 0, 2, "readable")
+        require(crlf.rows.size() == 1)
+        require((crlf.rows[0].text == "\\r") && (crlf.rows[0].start == 0) && (crlf.rows[0].end == 2))
+        rawPage: CapturedOutput.block(octets(Array(13, 10)), 0, 2, "raw")
+        require(rawPage.rows.size() == 2)
+        require((rawPage.rows[0].text == "\\r") && (rawPage.rows[1].text == "\\n"))
+    }),
     Test("empty and invalid block domains", () => {
         bytes: Encoding.UTF8.encode("")
         page: CapturedOutput.block(bytes, 0, 1, "raw")
@@ -86,6 +99,9 @@ tests: [
         }
         Assertions.signals(Error, () => CapturedOutput.block(bytes, -1, 1, "raw"))
         Assertions.signals(Error, () => CapturedOutput.block(bytes, 0, 1, "other"))
+        Assertions.signals(Error, () => CapturedOutput.block(bytes, 1, 1, "raw"))
+        full: { size: () => 256; at: (index) => { Error().signal() } }
+        Assertions.signals(Error, () => CapturedOutput.block(full, 1, 1, "readable"))
     }),
     Test("255 256 and 257 octets have exact block boundaries", () => {
         for(count in Array(255, 256, 257)) {

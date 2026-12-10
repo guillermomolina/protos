@@ -1077,14 +1077,14 @@ A Case still receives Timing when, and only when, its own explicit
 ### Live view and inspection
 
 The dashboard shows state, selected/admitted/completed progress, in-flight work,
-PASS/FAIL/INFRA, not-run counts, monotonic elapsed seconds, running Cases and
-recent failures. It adapts between wide, compact and minimal compositions using
+PASS/FAIL/INFRA, queued counts (not-run after permanent Stop), monotonic
+elapsed seconds, running Cases and recent failures. It adapts between wide, compact and minimal compositions using
 ordinary `std:ui` regional widgets. Color supplements visible focus, disabled
 markers, labels and ASCII progress.
 
 | Key | Effect |
 |---|---|
-| `p`, `r` | Pause admission / Resume; `r` remains available on minimal geometry |
+| `p`, `r` | Pause admission / Resume; `r` remains available on minimal geometry and during live inspection |
 | `s` | Request Stop; Cases keep running while confirmation is pending |
 | `y`, `n`, Escape | Confirm a visible published Stop prompt / reject it |
 | Tab, Enter/Space | Navigate/activate the controls actually visible |
@@ -1115,8 +1115,9 @@ first. After draining, the list switches to logical Case order while preserving
 the selected exact CaseRef, stream, mode and byte anchor. Duplicate visible names
 do not merge identities. Capture blocks retain the original Bytes, with no full
 capture copy, global line index or scan through an enormous preceding line.
-Readable suppresses LF escapes but preserves physical breaks; Raw includes `\n`
-escapes and physical breaks. Both escape all other controls and invalid UTF-8;
+Readable suppresses LF escapes but preserves physical breaks, without adding an
+empty row when an LF coincides with the end of a full-width row. Raw includes
+`\n` escapes and physical breaks. Both escape all other controls and invalid UTF-8;
 ANSI is never interpreted. Trusted headers show stream, mode, source offsets,
 continuation and unavailable versus empty; matching captured text stays payload.
 Resize and mode change rebuild only the selected block around the same byte.
@@ -1127,7 +1128,10 @@ only on dirty state, resize or changed whole second. The existing independent
 watchdog remains armed only with in-flight work: starts do not reset its deadline,
 terminal progress rearms it, and it reports at most eight names plus omissions.
 There is at most one presentation timer and one shared pause timer. Known
-presentation failure reopens temporary pause, never permanent Stop.
+presentation failure reopens temporary pause, never permanent Stop. Unexpected
+presentation-child termination also releases a temporary pause so the runner can
+reach its terminal barrier and the existing child Future can propagate the
+original failure or cancellation.
 
 Complete success and Stop without FAIL/INFRA publish final counters and close
 without waiting. With failures, final inspection follows the child-terminal

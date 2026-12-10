@@ -218,7 +218,14 @@ final class ProtosTestToolFileSelectionMainAdoptionTest {
                 LogicalCaseRunner.run(
                                     logicalProjections,
                 """.strip()));
-        assertTrue(source.contains("if(logicalProjections.size() > 0) {"));
+        // A selected interactive empty plan still crosses the runner's terminal
+        // barrier and publishes completed empty progress. Plain empty plans
+        // retain their no-scheduling path.
+        assertTrue(source.contains("if((logicalProjections.size() > 0) || tui) {"));
+        int runnerGate = source.indexOf("if((logicalProjections.size() > 0) || tui) {", groups);
+        int startPresentation = source.indexOf("InteractiveScreen.start(presentation, interactiveModel, timing)", groups);
+        assertTrue(startPresentation > groups && startPresentation < runnerGate);
+        assertTrue(runnerGate < scheduler);
     }
 
     /** PERF048-A: listing and execution share discovery; execution-only work is mode-guarded. */

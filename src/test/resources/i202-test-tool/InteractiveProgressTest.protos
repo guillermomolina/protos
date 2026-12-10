@@ -21,7 +21,7 @@
 
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
-InteractiveProgress: import("./InteractiveProgress.protos")
+InteractiveProgress: import("./interactive/InteractiveProgress.protos")
 Progress: import("./Progress.protos")
 LogicalCaseResult: import("./LogicalCaseResult.protos")
 CapturedOutput: import("./CapturedOutput.protos")
@@ -106,11 +106,35 @@ tests: [
         observer("started", second, null)
         running: InteractiveProgress.running(model, 1, 80)
         require((running.shown.size() == 1) && (running.omitted == 1))
-        require(running.shown[0] == "fixture:tests/First.protos::first")
+        require(running.shown[0] == "first | tests/First.protos | fixture")
+        require(InteractiveProgress.running(model, 1, 5).shown[0] == "first")
         observer("terminal", first, null)
         require((forwarded == 3) && (Progress.inFlightCount(lifecycle) == 1))
         require(InteractiveProgress.running(model, 0, 1).omitted == 1)
+        require(Progress.inFlightAt(lifecycle, 0) === second)
+        running = InteractiveProgress.running(model, 1, 80)
+        require((running.shown.size() == 1) && (running.omitted == 0))
+        require(running.shown[0] == "second | tests/Second.protos | fixture")
         Assertions.signals(Error, () => observer("terminal", first, null))
+
+        // The viewport must not copy, enumerate or read hidden identities.
+        reads: 0
+        bounded: {
+            size: () => 1000000
+            at: (index) => {
+                require(index == 0)
+                reads = reads + 1
+                second
+            }
+        }
+        model.lifecycle = Array(bounded)
+        running = InteractiveProgress.running(model, 0, 80)
+        require((running.shown.size() == 0) && (running.omitted == 1000000))
+        require(reads == 0)
+        running = InteractiveProgress.running(model, 1, 80)
+        require((running.shown.size() == 1) && (running.omitted == 999999))
+        require(running.shown[0] == "second | tests/Second.protos | fixture")
+        require(reads == 1)
     }),
     Test("live failures are completion ordered and reference original evidence", () => {
         model: fresh()

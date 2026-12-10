@@ -104,7 +104,7 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void capturedOutputPages() throws Exception {
-        verify("CapturedOutputPageTest.protos", 12L);
+        verify("CapturedOutputPageTest.protos", 13L);
     }
 
     @Test
@@ -114,12 +114,12 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void interactiveScreenLifetime() throws Exception {
-        verify("InteractiveScreenTest.protos", 35L, true);
+        verify("InteractiveScreenTest.protos", 37L, true);
     }
 
     @Test
     void interactiveAdmissionUsesExistingLogicalLanes() throws Exception {
-        verify("AdmissionControlTest.protos", 9L, true);
+        verify("AdmissionControlTest.protos", 11L, true);
     }
 
     @Test
@@ -212,9 +212,9 @@ final class ProtosTestToolInteractivePresentationTest {
 
     @Test
     void presentationModulesKeepTheirAuthorityBoundaries() throws Exception {
-        String model = Files.readString(TOOL_ROOT.resolve("InteractiveProgress.protos"));
-        String presentation = Files.readString(TOOL_ROOT.resolve("InteractiveScreen.protos"));
-        String inspection = Files.readString(TOOL_ROOT.resolve("InteractiveInspection.protos"));
+        String model = Files.readString(TOOL_ROOT.resolve("interactive/InteractiveProgress.protos"));
+        String presentation = Files.readString(TOOL_ROOT.resolve("interactive/InteractiveScreen.protos"));
+        String inspection = Files.readString(TOOL_ROOT.resolve("interactive/InteractiveInspection.protos"));
         String main = Files.readString(TOOL_ROOT.resolve("Main.protos"));
         String progress = Files.readString(TOOL_ROOT.resolve("Progress.protos"));
 
@@ -222,6 +222,8 @@ final class ProtosTestToolInteractivePresentationTest {
         assertFalse(model.contains("std:terminal"));
         assertFalse(model.contains("timing."));
         assertFalse(model.contains("process."));
+        assertFalse(model.contains("Progress.inFlightSnapshot("));
+        assertTrue(model.contains("Progress.inFlightAt(model.lifecycle, index)"));
 
         // One cooperative child, one one-shot deadline, no race or deadline observation.
         assertEquals(1, occurrences(presentation, ".future()"));
@@ -240,11 +242,11 @@ final class ProtosTestToolInteractivePresentationTest {
         // The Screen is imported only on the explicitly selected path, and the single runner
         // invocation keeps its executor, jobs and observers.
         // Both presentation modules are loaded only on the explicitly selected path.
-        assertEquals(1, occurrences(main, "import(\"./InteractiveScreen.protos\")"));
-        assertEquals(1, occurrences(main, "import(\"./InteractiveProgress.protos\")"));
+        assertEquals(1, occurrences(main, "import(\"./interactive/InteractiveScreen.protos\")"));
+        assertEquals(1, occurrences(main, "import(\"./interactive/InteractiveProgress.protos\")"));
         int selected = main.indexOf(
-                "if(tui) {\n    InteractiveProgress = import(\"./InteractiveProgress.protos\")\n"
-                        + "    InteractiveScreen = import(\"./InteractiveScreen.protos\")\n"
+                "if(tui) {\n    InteractiveProgress = import(\"./interactive/InteractiveProgress.protos\")\n"
+                        + "    InteractiveScreen = import(\"./interactive/InteractiveScreen.protos\")\n"
                         + "    AdmissionControl = import(\"./AdmissionControl.protos\")\n}");
         assertTrue(selected > main.indexOf("tui: options[15]"));
         // Inside the invocation cleanup scope, the RootTask registers its private interruption
@@ -284,7 +286,7 @@ final class ProtosTestToolInteractivePresentationTest {
 
         // Live emission is controllable; final summaries are always emitted.
         assertTrue(progress.contains("begin: (phaseName, total, emitLine, live: true) => {"));
-        assertTrue(progress.contains("finishPhase: (state, infrastructureAborted) => {"));
+        assertTrue(progress.contains("finishPhase: (state, infrastructureAborted, stopped: false) => {"));
     }
 
     private static int occurrences(String text, String needle) {

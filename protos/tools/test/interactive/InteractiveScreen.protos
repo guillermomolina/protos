@@ -48,9 +48,9 @@ Panel: UI.Panel
 ProgressBar: UI.ProgressBar
 Row: UI.Row
 Column: UI.Column
-Progress: import("./Progress.protos")
+Progress: import("../Progress.protos")
 InteractiveProgress: import("./InteractiveProgress.protos")
-CapturedOutput: import("./CapturedOutput.protos")
+CapturedOutput: import("../CapturedOutput.protos")
 Inspection: import("./InteractiveInspection.protos")
 
 /// Nominal live refresh interval.
@@ -75,6 +75,16 @@ timingFailure: (error) => {
         (parent === IOLifecycleError)
 }
 
+// No Task can leave the runner waiting for a Resume that can no longer be
+// delivered. A permanent Stop is unaffected by resume().
+releasePause: (presentation) => {
+    if(presentation.model !== null) {
+        control: presentation.model.control
+        if(control !== null) { control.resume() }
+    }
+    null
+}
+
 /// Records one known presentation failure occurrence. The first occurrence
 /// is primary; every later distinct occurrence is secondary, even when its
 /// description is identical. Observing the same occurrence again records
@@ -93,10 +103,7 @@ latch: (presentation, error, description) => {
         }
     })
     presentation.usable = false
-    if(presentation.model !== null) {
-        control: presentation.model.control
-        if(control !== null) { control.resume() }
-    }
+    releasePause(presentation)
     null
 }
 
@@ -370,14 +377,20 @@ renderLive: (presentation) => {
     widgets.selected.setText("selected " + Progress.countText(model.total))
     widgets.admitted.setText("admitted " + Progress.countText(admitted))
     widgets.completed.setText("completed " + Progress.countText(model.completed))
-    widgets.pending.setText("not run " + Progress.countText(model.total - admitted))
+    pendingLabel: "queued "
+    pendingMarker: " Q "
+    if((control !== null) && (control.gate == "stopped")) {
+        pendingLabel = "not run "
+        pendingMarker = " N "
+    }
+    widgets.pending.setText(pendingLabel + Progress.countText(model.total - admitted))
     widgets.passed.setText("PASS " + Progress.countText(model.passed))
     widgets.failed.setText("FAIL " + Progress.countText(model.failed))
     widgets.infra.setText("INFRA " + Progress.countText(model.infrastructure))
     widgets.compact.setText("S " + Progress.countText(model.total) + " A " + Progress.countText(admitted) +
         " C " + Progress.countText(model.completed) + " W " + Progress.countText(admitted - model.completed) +
         " P " + Progress.countText(model.passed) + " F " + Progress.countText(model.failed) +
-        " I " + Progress.countText(model.infrastructure) + " N " + Progress.countText(model.total - admitted))
+        " I " + Progress.countText(model.infrastructure) + pendingMarker + Progress.countText(model.total - admitted))
     widgets.minimal.setText(CapturedOutput.escapedParts(Array(status, " ", widgets.compact.text()), size.columns))
     widgets.progress.setValue(model.completed)
     enabled: canAdmit(presentation)
@@ -457,6 +470,8 @@ renderLive: (presentation) => {
 
 routeLive: (presentation, event) => {
     model: presentation.model
+    resumeKey: (event.kind == "text") && (event.text == "r")
+    if(resumeKey) { resumeAdmission(presentation) }
     if(event.kind == "resize") {
         presentation.visibleControls = null
         presentation.controlsGeometry = null
@@ -475,10 +490,9 @@ routeLive: (presentation, event) => {
                 }
             }
         } else {
-            routed: false
+            routed: resumeKey
             if(event.kind == "text") {
                 key: event.text
-                if(key == "r") { resumeAdmission(presentation); routed = true }
                 if(presentation.confirming) {
                     if(key == "y") { confirmStop(presentation); routed = true }
                     if(key == "n") { rejectStop(presentation); routed = true }
@@ -602,6 +616,10 @@ presentationLoop: (presentation) => {
 // substitute for observing the child Future.
 childBody: (presentation) => {
     (() => presentationLoop(presentation)).ensure(() => {
+        // Unexpected failure or cancellation still propagates through the
+        // existing child Future. Release a temporary admission pause before
+        // the runner barrier, so the owner can reach that observation.
+        releasePause(presentation)
         if(presentation.closeOnExit) { retireScreen(presentation) }
         presentation.childFinished = true
     })

@@ -913,7 +913,7 @@ TEST_TOOL_BOOTSTRAP = b"Protos test tool bootstrap"
 TEST_TOOL_PRESENTATION_ERROR = b"Test tool presentation error: "
 TEST_TOOL_PROBE = b"CASE-RAN\n"
 # A frame naming the stalled Case as running: never the initial empty frame.
-TEST_TOOL_RUNNING = b"StalledTest.protos::waits"
+TEST_TOOL_RUNNING = b"waits past the watchdog threshold | tests/StalledTest.protos"
 # The externally observed exit status of an accepted Ctrl+C interruption.
 TEST_TOOL_INTERRUPTED_EXIT = 130
 CTRL_C = b"\x03"
@@ -1022,7 +1022,7 @@ TEST_TOOL_SCENARIOS = {
 
 # The same PTY session and listener drive admission barriers on both providers.
 _CONTROL_OPTIONS = ("--jobs", "4", "--allow-network", "--fixtures", "tests/fixtures")
-_CONTROL_RUNNING = b"ControlledTest.protos::controlled"
+_CONTROL_RUNNING = b"controlled one | tests/ControlledTest.protos"
 TEST_TOOL_SCENARIOS.update({
     "pause-resume": ("controlled", _CONTROL_OPTIONS, 1, (
         ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
@@ -1038,13 +1038,13 @@ TEST_TOOL_SCENARIOS.update({
         ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
     ), (b"stopped: selected=9 completed=5 PASS=4 FAIL=1 INFRA=0 not-run=4",)),
     "stop-infra": ("controlled-infra", _CONTROL_OPTIONS, 3, (
-        ("wait", b"ControlledInfraTest.protos"),
+        ("wait", b"controlled one | tests/ControlledInfraTest.protos"),
         ("key", b"s"), ("wait", b"Confirm Stop"), ("key", b"y"),
         ("wait", b"STOPPING"), ("release", 4),
         ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
     ), (b"stopped: selected=9 completed=5 PASS=4 FAIL=0 INFRA=1 not-run=4",)),
     "stop-without-failures": ("controlled-pass", _CONTROL_OPTIONS, 130, (
-        ("wait", b"ControlledPassTest.protos"), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("wait", b"controlled one | tests/ControlledPassTest.protos"), ("key", b"s"), ("wait", b"Confirm Stop"),
         ("key", b"y"), ("wait", b"STOPPING"), ("release", 4),
     ), (b"stopped: selected=9 completed=5 PASS=5 FAIL=0 INFRA=0 not-run=4",)),
     "stop-paused": ("controlled", _CONTROL_OPTIONS, 130, (
@@ -1272,6 +1272,14 @@ class _TestToolSession(_Session):
     def run(self) -> None:
         if not self.wait_for(TEST_TOOL_LIVE):
             return
+        if self.listener is not None and self.listener.controlled:
+            # One initial nonblocking Case plus four reserved, unreleased
+            # Cases. Wait for the authoritative admission/completion counts
+            # before sending any control, rather than a first visible name.
+            if not self.wait_for(b"admitted 5"):
+                return
+            if not self.wait_for(b"completed 1"):
+                return
         for step in self.steps:
             kind = step[0]
             if kind == "wait":
@@ -1437,8 +1445,12 @@ def run_test_tool_tui(launcher: list[str], scenario: str, cwd: Path, env: dict[s
     for required in evidence:
         if required not in result.stderr:
             result.problems.append(f"missing stderr evidence {required!r}")
-    if expected_exit == 0 and TEST_TOOL_FAILURES in result.screen:
-        result.problems.append("a successful run opened the failure view")
+    screen_text, _, _ = rendition_bytes(result.screen)
+    if (expected_exit == 0 or scenario == "stop-without-failures") and TEST_TOOL_FAILURES in screen_text:
+        result.problems.append("a run without failures opened the failure view")
+    if controlled and not interrupted and expected_exit in (130, 3):
+        if b"STOPPED" not in screen_text:
+            result.problems.append("the final stopped counters were not published")
     if not hangup and TEST_TOOL_PRESENTATION_ERROR in result.stderr:
         result.problems.append("unexpected presentation failure")
     if listener is not None and TEST_TOOL_PROBE not in listener.received:

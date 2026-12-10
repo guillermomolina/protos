@@ -474,7 +474,7 @@ tests: [
         InteractiveScreen.publishFinal(presentation)
         require(fake.state.presents == presents + 1)
         require(fake.state.unforced == 0)
-        require(rowText(fake, 2) == "S 1 A 1 C 1 W 0 P 1 F 0 I 0 N 0")
+        require(rowText(fake, 2) == "S 1 A 1 C 1 W 0 P 1 F 0 I 0 Q 0")
         InteractiveScreen.close(presentation)
         // Closed without waiting for input.
         require(fake.state.polls == polls)
@@ -671,6 +671,33 @@ tests: [
         InteractiveScreen.tick(fixture)
         require(fixture.model.control.gate == "open")
         require(fixture.screen.state.unforced == 0)
+        for(timeout in fixture.screen.state.timeouts) { require(timeout == 0) }
+    }),
+    Test("queued work becomes not-run only after permanent admission stop", () => {
+        fixture: controlledPresentation()
+        fake: fixture.screen
+        requireRendition(fake, "queued 4", "default")
+        fixture.model.control.pause()
+        InteractiveScreen.renderLive(fixture)
+        requireRendition(fake, "queued 4", "default")
+        require(fixture.model.control.stop())
+        InteractiveScreen.renderLive(fixture)
+        requireRendition(fake, "not run 4", "default")
+        fake.state.rows = 6
+        fake.state.columns = 60
+        InteractiveScreen.renderLive(fixture)
+        require(rowText(fake, 2) == "S 8 A 4 C 0 W 4 P 0 F 0 I 0 N 4")
+    }),
+    Test("Resume remains available during live failure inspection at minimal geometry", () => {
+        fixture: controlledPresentation()
+        recordNext(fixture.model, "fail")
+        require(fixture.model.control.pause())
+        InteractiveScreen.routeLive(fixture, text("i"))
+        require(fixture.inspecting)
+        fixture.screen.state.events = Array({ kind: "resize"; rows: 1; columns: 1 }, text("r"))
+        InteractiveScreen.tick(fixture)
+        require(fixture.inspecting)
+        require(fixture.model.control.gate == "open")
         for(timeout in fixture.screen.state.timeouts) { require(timeout == 0) }
     }),
     Test("last admission wins a race against pending confirmation", () => {

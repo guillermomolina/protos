@@ -24,11 +24,11 @@
 //! writing to a terminal. Live failures use completion order; the terminal
 //! barrier switches to logical Case order and retains references into the
 //! existing results instead of copies of their captured evidence.
-Progress: import("./Progress.protos")
-LogicalCaseResult: import("./LogicalCaseResult.protos")
-CapturedOutput: import("./CapturedOutput.protos")
-ArrayAccumulator: import("./ArrayAccumulator.protos")
-CasePlan: import("./LogicalCasePlan.protos")
+Progress: import("../Progress.protos")
+LogicalCaseResult: import("../LogicalCaseResult.protos")
+CapturedOutput: import("../CapturedOutput.protos")
+ArrayAccumulator: import("../ArrayAccumulator.protos")
+CasePlan: import("../LogicalCasePlan.protos")
 
 modelError: () => {
     Error().signal()
@@ -132,14 +132,13 @@ running: (model, limit, width) => {
     shown: ArrayAccumulator.create()
     count: 0
     if(model.lifecycle !== null) {
-        snapshot: Progress.inFlightSnapshot(model.lifecycle)
-        count = snapshot.size()
+        count = Progress.inFlightCount(model.lifecycle)
         index: 0
         while((index < count) && (index < limit)) {
-            entry: snapshot[index]
+            entry: Progress.inFlightAt(model.lifecycle, index)
             association: CasePlan.sourceAssociation(entry)
             ArrayAccumulator.append(shown, CapturedOutput.escapedParts(
-                Array(association[0], ":", association[1], "::", CasePlan.selector(entry)), width))
+                Array(CasePlan.selector(entry), " | ", association[1], " | ", association[0]), width))
             index = index + 1
         }
     }
@@ -275,8 +274,15 @@ page: (model, width) => {
     if((model.page === null) || (model.pageWidth != width) || (model.pageMode != model.mode)) {
         failure: failureAt(model, model.selected)
         bytes: streamBytes(failure, model.stream)
-        answer: { start: 0; end: 0; total: 0; rows: Array();
-            continuedBefore: false; continuedAfter: false; unavailable: bytes === null }
+        answer: {
+            start: 0
+            end: 0
+            total: 0
+            rows: Array()
+            continuedBefore: false
+            continuedAfter: false
+            unavailable: bytes === null
+        }
         if(bytes !== null) {
             last: 0
             if(bytes.size() > 0) { last = (bytes.size() - 1).div(256) }
@@ -317,13 +323,19 @@ evidenceLines: (model, rows, width) => {
         status + before + after + "]"
     lines: ArrayAccumulator.create()
     if(rows > 0) {
-        ArrayAccumulator.append(lines, { text: CapturedOutput.escapedText(heading, width);
-            stream: streamNames[model.stream]; heading: true }.freeze())
+        ArrayAccumulator.append(lines, {
+            text: CapturedOutput.escapedText(heading, width)
+            stream: streamNames[model.stream]
+            heading: true
+        }.freeze())
     }
     index: model.row
     while((index < current.rows.size()) && (index - model.row + 1 < rows)) {
-        ArrayAccumulator.append(lines, { text: current.rows[index].text;
-            stream: streamNames[model.stream]; heading: false }.freeze())
+        ArrayAccumulator.append(lines, {
+            text: current.rows[index].text
+            stream: streamNames[model.stream]
+            heading: false
+        }.freeze())
         index = index + 1
     }
     ArrayAccumulator.finish(lines)

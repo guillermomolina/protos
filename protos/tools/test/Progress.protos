@@ -154,6 +154,11 @@ inFlightSnapshot: (state) => {
     snapshot.freeze()
 }
 
+// Read one authoritative identity without copying the in-flight collection.
+inFlightAt: (state, index) => {
+    state[0][index]
+}
+
 // `displayReference` renders one caseRef into a human-identifiable reference.
 // Each execution path supplies its own renderer because the caseRef shape is
 // owned by that path; the tracker deliberately does not inspect caseRef.
@@ -326,7 +331,7 @@ observer: (state) => {
     }
 }
 
-finishPhase: (state, infrastructureAborted) => {
+finishPhase: (state, infrastructureAborted, stopped: false) => {
     (phaseName, total, completed, failed): state
 
     line:
@@ -339,14 +344,14 @@ finishPhase: (state, infrastructureAborted) => {
     }
 
     infrastructureAborted.ifFalse(() => {
-        if((failed == 0) && (completed == total)) {
+        if((failed == 0) && (!stopped || (completed == total))) {
             line = line + " passed"
         }
         if(failed > 0) {
             line = line + " failed=" + countText(failed)
         }
     })
-    if(completed < total) { line = line + " incomplete" }
+    if(stopped && (completed < total)) { line = line + " incomplete" }
 
     state[6](line)
     null
