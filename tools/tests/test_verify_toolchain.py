@@ -129,6 +129,7 @@ PROTOS_PLAN_STEPS = """      - name: Obtain complete listing
       - uses: actions/upload-artifact@v4
         with:
           name: protos-plan-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: |
             target/protos-test-shards/plan.json
@@ -163,6 +164,8 @@ PROTOS_SUITE_STEPS = """      - name: Obtain listings
         uses: actions/upload-artifact@v4
         with:
           name: protos-evidence-suite-${{ matrix.shard }}-${{ github.sha }}
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/protos-test-evidence/
             target/ci-logs/protos-suite.log
@@ -186,13 +189,179 @@ def diagnostics_text(image):
     return re.sub(r"(?m)^(\s+image: ).+$", lambda m: m.group(1) + image, text)
 
 
+JVM_BUILD_ENV = """      PROTOS_CI_JAVA_BUILD: "1"
+      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input
+      PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256: ${{ needs.prepare.outputs.java_build_manifest_sha256 }}
+      PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.java_build_producer_attempt }}
+"""
+
+FIXTURE_MAVEN_JOBS = (
+    "prepare", "compilerability", "java-parallel",
+    "java-serial", "native-image",
+)
+
+FIXTURE_JVM_CONSUMERS = (
+    "compilerability", "java-parallel", "java-serial",
+    "protos-plan", "protos-suite", "native-image",
+)
+
+FOREIGN_MATRIX = """    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}
+    env:
+      PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}
+      PROTOS_CI_FOREIGN_ARTIFACT_ID: ${{ needs.prepare.outputs.interop_artifact_id }}
+"""
+
+FOREIGN_EVIDENCE_UPLOAD = """      - name: Upload foreign evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: foreign-evidence-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-evidence/result.json
+          if-no-files-found: error
+          overwrite: true
+"""
+
+FOREIGN_EVIDENCE_DOWNLOAD = """      - name: Download foreign evidence
+        if: always() && needs.protos-foreign.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: foreign-evidence-*-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-results
+          merge-multiple: false
+"""
+
+FOREIGN_MATRIX_EXPORT = (
+    "      - name: Export foreign matrix\n"
+    "        id: foreign-partitions\n"
+    '        run: python3 tools/ci_interop/artifacts.py foreign-partitions >> "$GITHUB_OUTPUT"\n'
+)
+
+
+def fixture_outputs(prefix, upload, identity):
+    return "".join(
+        "      %s: ${{ steps.%s.outputs.%s }}\n" % (name, step, field)
+        for name, step, field in (
+            (prefix + "_artifact_id", upload, "artifact-id"),
+            (prefix + "_manifest_sha256", identity, "manifest_sha256"),
+            (prefix + "_producer_attempt", identity, "producer_attempt"),
+        )
+    )
+
+
+def fixture_bundle_env(profile, producer):
+    return (
+        "      PROTOS_CI_BUNDLE: target/ci-interop-input/" + profile + "\n"
+        "      PROTOS_CI_MANIFEST_SHA256: "
+        "${{ needs." + producer + ".outputs.interop_manifest_sha256 }}\n"
+        "      PROTOS_CI_PRODUCER_ATTEMPT: "
+        "${{ needs." + producer + ".outputs.interop_producer_attempt }}\n"
+    )
+
+
+def fixture_download(producer, output, destination):
+    return (
+        "      - name: Download exact producer artifact\n"
+        "        uses: actions/download-artifact@v4\n"
+        "        with:\n"
+        "          artifact-ids: ${{ needs.%s.outputs.%s }}\n"
+        "          path: %s\n"
+        "          merge-multiple: true\n"
+    ) % (producer, output, destination)
+
+
+JVM_BUILD_DOWNLOAD = fixture_download(
+    "prepare", "java_build_artifact_id",
+    "target/ci-java-build-input",
+)
+
+JVM_BUILD_RESTORE = (
+    "      - name: Restore compiled JVM build\n"
+    "        run: make restore-java-ci\n"
+)
+
+
+def fixture_upload(name, identifier, destination):
+    return (
+        "      - name: Upload producer bundle\n"
+        "        id: %s\n"
+        "        uses: actions/upload-artifact@v4\n"
+        "        with:\n"
+        "          name: %s-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}\n"
+        "          path: %s/\n"
+        "          if-no-files-found: error\n"
+        "          compression-level: 0\n"
+    ) % (identifier, name, destination)
+
+
+def fixture_jvm_package():
+    return (
+        "      - name: Package JVM build\n"
+        "        id: java-build-identity\n"
+        '        run: python3 tools/ci_interop/java_build.py pack --output target/ci-java-build >> "$GITHUB_OUTPUT"\n'
+        + fixture_upload(
+            "java-build", "java-build-upload",
+            "target/ci-java-build")
+    )
+
+
+def fixture_interop_package(profile):
+    destination = "target/ci-interop/" + profile
+
+    return (
+        "      - name: Package interoperability producer\n"
+        "        run: python3 tools/ci_interop/artifacts.py produce-%s --output %s\n"
+        "      - name: Record interoperability identity\n"
+        "        id: interop-identity\n"
+        "        run: |\n"
+        """          printf 'manifest_sha256=%%s\\n' "$(sha256sum %s/manifest.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"\n"""
+        """          printf 'producer_attempt=%%s\\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"\n"""
+    ) % (profile, destination, destination) + fixture_upload(
+        "interop-" + profile, "interop-upload", destination)
+
+
+def mutate_job(text, name, before, after):
+    """Apply a negative mutation only to the intended synthetic lane."""
+    marker = "  " + name + ":\n"
+    assert text.count(marker) == 1, name
+
+    start = text.index(marker)
+    tail = text[start + len(marker):]
+
+    next_job = re.search(
+        r"(?m)^  [A-Za-z0-9_-]+:\n", tail)
+
+    end = (
+        start + len(marker) + next_job.start()
+        if next_job else len(text)
+    )
+
+    body = text[start:end]
+
+    assert body.count(before) == 1, (
+        name, before, body.count(before)
+    )
+
+    return text[:start] + body.replace(
+        before, after, 1
+    ) + text[end:]
+
+
 def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="2"):
     extra = ""
+
     if name == "prepare":
         extra = """    outputs:
       count: ${{ steps.plan.outputs.count }}
       indices: ${{ steps.plan.outputs.indices }}
+      foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
 """
+        extra += fixture_outputs(
+            "java_build", "java-build-upload", "java-build-identity")
+        extra += fixture_outputs(
+            "interop", "interop-upload", "interop-identity")
+
     elif name == "java-parallel":
         extra = """    needs: prepare
     strategy:
@@ -203,44 +372,120 @@ def ci_job(name, image, command, cache_action="actions/cache/save@v6", workers="
       JAVA_TEST_SHARD_COUNT: ${{ needs.prepare.outputs.count }}
       JAVA_TEST_SHARD_INDEX: ${{ matrix.shard }}
 """
-    elif name in ("java-serial", "compilerability", "protos-foreign", "native-image"):
-        extra = "    needs: prepare\n"
+
+    elif name in ("java-serial", "compilerability", "protos-plan"):
+        extra = "    needs: prepare\n    env:\n"
+
     elif name == "protos-suite":
-        extra = PROTOS_MATRIX
-    body = "  %s:\n%s    container:\n      image: %s\n    steps:\n" % (name, extra, image)
-    body += RESTORE_STEP
+        extra = "    needs: prepare\n" + PROTOS_MATRIX
+
+    elif name == "protos-foreign":
+        extra = (
+            "    needs: prepare\n"
+            + FOREIGN_MATRIX
+            + fixture_bundle_env("jvm", "prepare")
+        )
+
+    elif name == "native-image":
+        extra = "    needs: prepare\n    outputs:\n"
+        extra += fixture_outputs(
+            "interop", "interop-upload", "interop-identity")
+        extra += "    env:\n"
+
+    elif name == "native-regressions":
+        extra = (
+            "    needs: [prepare, native-image]\n    env:\n"
+            + fixture_bundle_env("native", "native-image")
+            + "      PROTOS_CI_JVM_BUNDLE: target/ci-interop-input/jvm\n"
+            + "      PROTOS_CI_JVM_MANIFEST_SHA256: "
+            + "${{ needs.prepare.outputs.interop_manifest_sha256 }}\n"
+            + "      PROTOS_CI_JVM_PRODUCER_ATTEMPT: "
+            + "${{ needs.prepare.outputs.interop_producer_attempt }}\n"
+        )
+
+    else:
+        raise AssertionError(name)
+
+    if name in FIXTURE_JVM_CONSUMERS:
+        extra += JVM_BUILD_ENV
+
+    body = "  %s:\n%s    container:\n      image: %s\n    steps:\n" % (
+        name, extra, image)
+
+    if name in FIXTURE_MAVEN_JOBS:
+        body += RESTORE_STEP
+
+    if name in FIXTURE_JVM_CONSUMERS:
+        body += JVM_BUILD_DOWNLOAD + JVM_BUILD_RESTORE
+
     if name in ("java-parallel", "java-serial"):
         body += """      - uses: actions/download-artifact@v4
         with:
           name: java-plan-${{ github.sha }}
 """
-    body += "".join(
-        "      - name: Execute target\n"
-        + PREPARED_ENV
-        + "        run: %s\n" % c
-        for c in command.split("\n"))
+
+    if name == "protos-foreign":
+        body += fixture_download(
+            "prepare", "interop_artifact_id",
+            "target/ci-interop-input/jvm")
+
+    if name == "native-regressions":
+        body += fixture_download(
+            "native-image", "interop_artifact_id",
+            "target/ci-interop-input/native")
+        body += fixture_download(
+            "prepare", "interop_artifact_id",
+            "target/ci-interop-input/jvm")
+
+    for item in command.splitlines():
+        body += "      - name: Execute target\n"
+
+        if name in FIXTURE_MAVEN_JOBS:
+            body += PREPARED_ENV
+
+        body += "        run: %s\n" % item
+
     if name == "prepare":
-        body += RESOLVE_STEP + VERIFY_STEP + NATIVE_RESOLVE_STEP + NATIVE_VERIFY_STEP
-    if name == "protos-plan":
-        body += PROTOS_PLAN_STEPS
+        body += RESOLVE_STEP + VERIFY_STEP
+        body += NATIVE_RESOLVE_STEP + NATIVE_VERIFY_STEP
+        body += SAVE_STEP.replace(
+            "actions/cache/save@v6", cache_action)
+        body += '      - run: python3 tools/ci_java_test_shards.py outputs >> "$GITHUB_OUTPUT"\n'
+        body += FOREIGN_MATRIX_EXPORT
+        body += fixture_jvm_package()
+        body += fixture_interop_package("jvm")
+
+    elif name == "protos-plan":
+        body += PROTOS_PLAN_STEPS.replace(
+            "      - uses: actions/upload-artifact@v4\n",
+            "      - name: Verify unchanged JVM build\n"
+            "        run: make verify-java-ci\n"
+            "      - uses: actions/upload-artifact@v4\n",
+            1,
+        )
+
     elif name == "protos-suite":
         body += PROTOS_SUITE_STEPS
-    if name == "prepare":
-        body += SAVE_STEP.replace("actions/cache/save@v6", cache_action)
-        body += '      - run: python3 tools/ci_java_test_shards.py outputs >> "$GITHUB_OUTPUT"\n'
-    return body
 
+    elif name == "protos-foreign":
+        body += FOREIGN_EVIDENCE_UPLOAD
+
+    elif name == "native-image":
+        body += fixture_interop_package("native")
+
+    return body
 
 def ci_workflow(test_image, test_command, cache_action="actions/cache/save@v6", workers="2"):
     commands = {
-        "prepare": "make prepare-java-test-shards\nmake prepare-protos-tests",
+        "prepare": "make prepare-java-ci",
         "compilerability": "make check-static\nmake test-native-tls-quick",
         "java-parallel": test_command,
         "java-serial": "make test-java-serial",
-        "protos-plan": "make prepare-protos-tests",
-        "protos-suite": "make prepare-protos-tests",
-        "protos-foreign": "make prepare-protos-tests\nmake test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm",
-        "native-image": "make test-native-ci\npython3 tools/ci_interop/artifacts.py produce-native --output target/ci-interop/native",
+        "protos-plan": "",
+        "protos-suite": "",
+        "protos-foreign": "make test-protos-foreign-ci",
+        "native-image": "make build-native-ci",
+        "native-regressions": "make test-native-regressions",
     }
     text = """name: CI
 on:
@@ -262,13 +507,13 @@ jobs:
     text += "".join(ci_job(name, test_image, command, cache_action, workers)
                     for name, command in commands.items())
     return text + """  interoperability-jvm:
-    needs: protos-foreign
+    needs: prepare
     uses: ./.github/workflows/interop.yml
     with:
       profile: jvm
-      artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}
-      manifest-sha256: ${{ needs.protos-foreign.outputs.interop_manifest_sha256 }}
-      producer-attempt: ${{ needs.protos-foreign.outputs.interop_producer_attempt }}
+      artifact-id: ${{ needs.prepare.outputs.interop_artifact_id }}
+      manifest-sha256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
+      producer-attempt: ${{ needs.prepare.outputs.interop_producer_attempt }}
   interoperability-native:
     needs: native-image
     uses: ./.github/workflows/interop.yml
@@ -279,7 +524,7 @@ jobs:
       producer-attempt: ${{ needs.native-image.outputs.interop_producer_attempt }}
   aggregate:
     if: always()
-    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, interoperability-jvm, interoperability-native]
+    needs: [prepare, compilerability, java-parallel, java-serial, protos-plan, protos-suite, protos-foreign, native-image, native-regressions, interoperability-jvm, interoperability-native]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -297,7 +542,7 @@ jobs:
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
-      - name: Download exact JVM interoperability evidence
+""" + FOREIGN_EVIDENCE_DOWNLOAD + """      - name: Download exact JVM interoperability evidence
         if: always() && needs.interoperability-jvm.result == 'success' && needs.interoperability-jvm.outputs.artifact_id != ''
         uses: actions/download-artifact@v4
         with:
@@ -313,9 +558,17 @@ jobs:
           merge-multiple: true
       - name: Verify dependencies and coverage
         if: always()
-        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence
+        run: python3 tools/ci_validation_aggregate.py --plan p --results r --dependencies "$DEPENDENCIES" --protos-plan target/protos-test-shards/plan.json --protos-results target/ci-protos-evidence --protos-shard-count "$PROTOS_TEST_SHARD_COUNT" --interop-results target/ci-interop-evidence --foreign-results target/ci-foreign-results
         env:
           DEPENDENCIES: ${{ toJSON(needs) }}
+      - name: Upload aggregate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aggregate-${{ github.sha }}
+          overwrite: true
+          if-no-files-found: error
+          path: target/ci-aggregate/result.json
 """
 
 
@@ -351,6 +604,7 @@ def scoped_ci_workflow(test_image=CI_IMAGE, test_command="make test-java-paralle
         uses: actions/upload-artifact@v4
         with:
           name: validation-requirements-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: target/validation-requirements/requirements.json
 """
@@ -362,9 +616,17 @@ def scoped_ci_workflow(test_image=CI_IMAGE, test_command="make test-java-paralle
                   "    env:\n      PROTOS_REPOSITORY_TEST_SCOPE: ${{ matrix.scope }}\n" + MATRIX_COUNT_BINDING)
         if job == "protos-suite":
             matrix += "      PROTOS_TEST_SHARD_INDEX: ${{ matrix.shard }}\n"
-            text = text.replace(PROTOS_MATRIX, matrix, 1)
+            old = "    needs: prepare\n" + PROTOS_MATRIX + JVM_BUILD_ENV
+            matrix = matrix.replace(
+                "    env:\n", "    env:\n" + JVM_BUILD_ENV, 1)
+            assert text.count(old) == 1
+            text = text.replace(old, matrix, 1)
         else:
-            text = text.replace("  protos-plan:\n", "  protos-plan:\n" + matrix, 1)
+            old = "  protos-plan:\n    needs: prepare\n    env:\n" + JVM_BUILD_ENV
+            matrix = matrix.replace(
+                "    env:\n", "    env:\n" + JVM_BUILD_ENV, 1)
+            assert text.count(old) == 1
+            text = text.replace(old, "  protos-plan:\n" + matrix, 1)
     text = text.replace('--jobs "$PROTOS_TEST_JOBS"\n',
                         '--jobs "$PROTOS_TEST_JOBS"\n          --scope "$PROTOS_REPOSITORY_TEST_SCOPE"\n')
     text = text.replace("name: protos-plan-${{ github.sha }}",
@@ -941,25 +1203,28 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                 "legacy unscoped workflow satisfied the scoped worker contract")
         write(workflow, good_ci)
         for lane in ("prepare", "compilerability", "java-parallel", "java-serial",
-                     "protos-plan", "protos-suite", "protos-foreign", "native-image", "interoperability-jvm", "interoperability-native", "aggregate"):
+                     "protos-plan", "protos-suite", "protos-foreign", "native-image", "native-regressions", "interoperability-jvm", "interoperability-native", "aggregate"):
             write(workflow, good_ci.replace("  " + lane + ":\n", "  missing-lane:\n", 1))
             require(workflow_command(workflow, "aggregate") != "distributed validation gates",
                     "missing lane accepted: " + lane)
         for before, after in (
-                ("artifact-id: ${{ needs.protos-foreign.outputs.interop_artifact_id }}", "artifact-id: stale"),
+                ("artifact-id: ${{ needs.prepare.outputs.interop_artifact_id }}", "artifact-id: stale"),
                 ("manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}", "manifest-sha256: stale"),
                 ("uses: ./.github/workflows/interop.yml", "uses: ./.github/workflows/other.yml"),
                 ("--interop-results target/ci-interop-evidence", ""),
                 ("artifact-ids: ${{ needs.interoperability-jvm.outputs.artifact_id }}", "name: latest-interop"),
                 ("artifact-ids: ${{ needs.interoperability-native.outputs.artifact_id }}", "name: latest-interop"),
-                ("    needs: protos-foreign\n", "    needs: [protos-foreign, native-image]\n"),
-                ("    needs: native-image\n", "    needs: [native-image, protos-foreign]\n"),
+                ("  interoperability-jvm:\n    needs: prepare\n",
+                 "  interoperability-jvm:\n    needs: [prepare, protos-foreign]\n"),
+                ("  interoperability-native:\n    needs: native-image\n",
+                 "  interoperability-native:\n    needs: [native-image, native-regressions]\n"),
                 ("      profile: jvm\n", "      profile: native\n"),
                 ("      profile: native\n", "      profile: jvm\n"),
                 ("path: target/ci-interop-evidence/native", "path: target/ci-interop-evidence/jvm"),
                 ("manifest-sha256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}",
                  "manifest-sha256: ${{ needs.protos-foreign.outputs.interop_manifest_sha256 }}"),
-                ("PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm", "PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/native")):
+                ("PROTOS_CI_BUNDLE: target/ci-interop-input/jvm",
+                 "PROTOS_CI_BUNDLE: target/ci-interop-input/native")):
             changed = good_ci.replace(before, after, 1)
             require(changed != good_ci, "interoperability fixture did not apply: " + before)
             write(workflow, changed)
@@ -967,7 +1232,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                     "interoperability identity drift accepted: " + before)
         for before, after in (("  push:\n", "  disabled-push:\n"),
                               ("  pull_request:\n", "  disabled-pr:\n"),
-                              ("native-image, interoperability-jvm, interoperability-native]", "protos-suite, interoperability-jvm, interoperability-native]"),
+                              ("native-image, native-regressions, interoperability-jvm, interoperability-native]", "protos-suite, interoperability-jvm, interoperability-native]"),
                               ("protos-plan, protos-suite", "protos-suite"),
                               ("run: make check-static", "continue-on-error: true\n        run: make check-static")):
             write(workflow, good_ci.replace(before, after, 1))
@@ -1051,8 +1316,10 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
         # non-blocking save in prepare consuming the precomputed key.
         expected_cache = module["MAVEN_CACHE_EXPECTED"]
         write(workflow, good_ci)
-        for lane in ("prepare", "compilerability", "java-parallel", "java-serial",
-                     "protos-plan", "protos-suite", "protos-foreign", "native-image"):
+        for lane in (
+                "prepare", "compilerability", "java-parallel", "java-serial",
+                "protos-plan", "protos-suite", "protos-foreign", "native-image",
+                "native-regressions"):
             require(workflow_cache(workflow, lane) == expected_cache,
                     "good cache lifecycle rejected: " + lane)
         combined = good_ci.replace(
@@ -1099,8 +1366,8 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                  '"-o -Dmaven.repo.local=', '"-Dmaven.repo.local='), 1)),
             ("Native missing prepared flags", "native-image",
              good_ci.replace(
-                 PREPARED_ENV + "        run: make test-native-ci\n",
-                 "        run: make test-native-ci\n", 1)),
+                 PREPARED_ENV + "        run: make build-native-ci\n",
+                 "        run: make build-native-ci\n", 1)),
             ("Native missing prepare dependency", "native-image",
              good_ci.replace("  native-image:\n    needs: prepare\n",
                              "  native-image:\n", 1)),
@@ -1111,30 +1378,28 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("compilerability missing prepare dependency", "compilerability",
              good_ci.replace("  compilerability:\n    needs: prepare\n",
                              "  compilerability:\n", 1)),
-            ("foreign missing prepare dependency", "protos-foreign",
-             good_ci.replace("  protos-foreign:\n    needs: prepare\n",
-                             "  protos-foreign:\n", 1)),
-            ("foreign missing prepared flags", "protos-foreign",
-             good_ci.replace(
-                 PREPARED_ENV + "        run: make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm\n",
-                 "        run: make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm\n", 1)),
+            ("unexpected foreign Maven cache", "protos-foreign",
+             mutate_job(
+                 good_ci, "protos-foreign",
+                 "    steps:\n", "    steps:\n" + RESTORE_STEP)),
+            ("unexpected foreign Maven flags", "protos-foreign",
+             mutate_job(
+                 good_ci, "protos-foreign",
+                 "        run: make test-protos-foreign-ci\n",
+                 PREPARED_ENV + "        run: make test-protos-foreign-ci\n")),
             ("blocking save", "prepare",
              good_ci.replace("        continue-on-error: true\n", "", 1)),
             ("missing shared restore", "native-image",
-             good_ci.replace("  native-image:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n%s"
-                             % (CI_IMAGE, RESTORE_STEP),
-                             "  native-image:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n" % CI_IMAGE, 1)),
+             mutate_job(good_ci, "native-image", RESTORE_STEP, "")),
             ("save from unexpected job", "compilerability",
-             good_ci.replace("        run: make check-static\n", "        run: make check-static\n" + SAVE_STEP, 1)),
+             good_ci.replace("        run: make check-static\n",
+                             "        run: make check-static\n" + SAVE_STEP, 1)),
             ("restore after validation", "compilerability",
-             good_ci.replace(
-                 "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n%s"
-                 % (CI_IMAGE, RESTORE_STEP)
-                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check-static\n",
-                 "  compilerability:\n    needs: prepare\n    container:\n      image: %s\n    steps:\n"
-                 % CI_IMAGE
-                 + "      - name: Execute target\n" + PREPARED_ENV + "        run: make check-static\n"
-                 + RESTORE_STEP, 1)),
+             mutate_job(
+                 mutate_job(good_ci, "compilerability", RESTORE_STEP, ""),
+                 "compilerability",
+                 "        run: make check-static\n",
+                 "        run: make check-static\n" + RESTORE_STEP)),
         )
         for label, lane, text in lifecycle_drift:
             require(text != good_ci, "cache drift fixture did not apply: " + label)
@@ -1146,7 +1411,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("missing package preparation", good_ci.replace(
                 "      - name: Execute target\n"
                 + PREPARED_ENV
-                + "        run: make prepare-protos-tests\n", "", 1)),
+                + "        run: make prepare-java-ci\n", "", 1)),
                 ("hashFiles expression", good_ci.replace(SAVE_KEY, hashed_key, 1)),
                 ("tolerant validation step",
                  good_ci.replace("run: make check-static", "continue-on-error: true\n        run: make check-static", 1)),
@@ -1177,7 +1442,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             return block.replace("        env:", "        if: %s\n        env:" % condition)
 
         static_step, tls_step, native_step = (step("check-static"), step("test-native-tls-quick"),
-                                              step("test-native-ci"))
+                                              step("build-native-ci"))
         for fixture in (static_step, tls_step, native_step):
             require(good_ci.count(fixture) == 1, "Native ownership fixture missing: " + fixture)
         raw_analysis = ("      - name: Analyze\n        run: mvn -Pnative,native-analysis "
@@ -1213,7 +1478,7 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
             ("compilerability aggregate dependency",
              good_ci.replace("needs: [prepare, compilerability, ", "needs: [prepare, ", 1)),
             ("native-image aggregate dependency",
-             good_ci.replace(", protos-foreign, native-image, interoperability-jvm, interoperability-native]", ", protos-foreign, interoperability-jvm, interoperability-native]", 1)),
+             good_ci.replace(", protos-foreign, native-image, native-regressions, interoperability-jvm, interoperability-native]", ", protos-foreign, interoperability-jvm, interoperability-native]", 1)),
         )
         for label, text in native_ownership_drift:
             require(text != good_ci, "Native ownership fixture did not apply: " + label)
@@ -1255,6 +1520,313 @@ Java version: 25.0.5.1, vendor: GraalVM Community, runtime: /opt/graalvm-communi
                     "good Native ownership rejected: " + lane)
         require(workflow_command(workflow, "aggregate") == "distributed validation gates",
                 "good Native ownership workflow rejected")
+
+        # Compiled artifacts are immutable producer inputs. Each consumer
+        # must download and restore the exact build before validation.
+        build_drift = []
+
+        for lane in FIXTURE_JVM_CONSUMERS:
+            for label, before, after in (
+                    ("missing restoration", JVM_BUILD_RESTORE, ""),
+                    ("missing download", JVM_BUILD_DOWNLOAD, ""),
+                    ("wrong artifact identity",
+                     "${{ needs.prepare.outputs.java_build_artifact_id }}",
+                     "123"),
+                    ("wrong manifest identity",
+                     "${{ needs.prepare.outputs.java_build_manifest_sha256 }}",
+                     "stale"),
+                    ("wrong producer attempt",
+                     "${{ needs.prepare.outputs.java_build_producer_attempt }}",
+                     "1"),
+                    ("local fallback",
+                     'PROTOS_CI_JAVA_BUILD: "1"',
+                     'PROTOS_CI_JAVA_BUILD: "0"'),
+                    ("wrong restore path",
+                     "      PROTOS_CI_JAVA_BUILD_BUNDLE: target/ci-java-build-input",
+                     "      PROTOS_CI_JAVA_BUILD_BUNDLE: target/other"),
+                    ("conditional restoration",
+                     JVM_BUILD_RESTORE,
+                     JVM_BUILD_RESTORE.replace(
+                         "        run:", "        if: false\n        run:")),
+                    ("duplicate compilation",
+                     JVM_BUILD_RESTORE,
+                     JVM_BUILD_RESTORE + "      - run: make prepare-java-ci\n"),
+                    ("restore before download",
+                     JVM_BUILD_DOWNLOAD + JVM_BUILD_RESTORE,
+                     JVM_BUILD_RESTORE + JVM_BUILD_DOWNLOAD)):
+                build_drift.append((
+                    lane + ": " + label,
+                    mutate_job(good_ci, lane, before, after),
+                ))
+
+        build_drift += [
+            (
+                "missing compiled JVM package",
+                mutate_job(
+                    good_ci, "prepare",
+                    fixture_jvm_package(), ""),
+            ),
+            (
+                "wrong compiled JVM upload identity",
+                mutate_job(
+                    good_ci, "prepare",
+                    "java_build_artifact_id: ${{ steps.java-build-upload.outputs.artifact-id }}",
+                    "java_build_artifact_id: 123"),
+            ),
+            (
+                "missing foreign matrix export",
+                mutate_job(
+                    good_ci, "prepare",
+                    FOREIGN_MATRIX_EXPORT, ""),
+            ),
+            (
+                "foreign matrix hardcoded",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}",
+                    "[ffi]"),
+            ),
+            (
+                "foreign fail-fast",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "fail-fast: false", "fail-fast: true"),
+            ),
+            (
+                "foreign partition excluded",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "    env:\n",
+                    "        exclude: [{partition: ffi}]\n    env:\n"),
+            ),
+            (
+                "foreign producer dependency lost",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "    needs: prepare\n",
+                    "    needs: native-image\n"),
+            ),
+            (
+                "foreign partition binding lost",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}",
+                    "PROTOS_CI_FOREIGN_PARTITION: ffi"),
+            ),
+            (
+                "foreign local execution reintroduced",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "make test-protos-foreign-ci",
+                    "make test-protos-foreign"),
+            ),
+            (
+                "foreign evidence lost",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    FOREIGN_EVIDENCE_UPLOAD, ""),
+            ),
+            (
+                "foreign evidence cannot be retried",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "overwrite: true", "overwrite: false"),
+            ),
+            (
+                "foreign evidence loses partition identity",
+                mutate_job(
+                    good_ci, "protos-foreign",
+                    "foreign-evidence-${{ matrix.partition }}-",
+                    "foreign-evidence-"),
+            ),
+            (
+                "foreign evidence download lost",
+                good_ci.replace(FOREIGN_EVIDENCE_DOWNLOAD, "", 1),
+            ),
+            (
+                "foreign evidence files merged",
+                mutate_job(
+                    good_ci, "aggregate",
+                    FOREIGN_EVIDENCE_DOWNLOAD,
+                    FOREIGN_EVIDENCE_DOWNLOAD.replace(
+                        "merge-multiple: false", "merge-multiple: true")),
+            ),
+            (
+                "foreign aggregate input omitted",
+                good_ci.replace(
+                    "--foreign-results target/ci-foreign-results", "", 1),
+            ),
+            (
+                "Native regressions omit JVM producer",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "    needs: [prepare, native-image]\n",
+                    "    needs: native-image\n"),
+            ),
+            (
+                "Native regressions omit Native producer",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "    needs: [prepare, native-image]\n",
+                    "    needs: prepare\n"),
+            ),
+            (
+                "Native regressions omit exact JVM download",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    fixture_download(
+                        "prepare", "interop_artifact_id",
+                        "target/ci-interop-input/jvm"),
+                    ""),
+            ),
+            (
+                "Native regressions use unbound JVM artifact",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "${{ needs.prepare.outputs.interop_artifact_id }}",
+                    "123"),
+            ),
+            (
+                "Native regressions use wrong JVM manifest",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "${{ needs.prepare.outputs.interop_manifest_sha256 }}",
+                    "${{ needs.native-image.outputs.interop_manifest_sha256 }}"),
+            ),
+            (
+                "Native regressions use wrong JVM attempt",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "${{ needs.prepare.outputs.interop_producer_attempt }}",
+                    "${{ needs.native-image.outputs.interop_producer_attempt }}"),
+            ),
+            (
+                "Native regressions overlap bundle destinations",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "path: target/ci-interop-input/jvm",
+                    "path: target/ci-interop-input/native"),
+            ),
+            (
+                "Native regressions missing exact artifact",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "${{ needs.native-image.outputs.interop_artifact_id }}",
+                    "123"),
+            ),
+            (
+                "Native regressions duplicate Native build",
+                mutate_job(
+                    good_ci, "native-regressions",
+                    "make test-native-regressions",
+                    "make build-native-ci"),
+            ),
+            (
+                "Native regressions omitted from acceptance",
+                good_ci.replace(
+                    "native-image, native-regressions, interoperability-jvm",
+                    "native-image, interoperability-jvm", 1),
+            ),
+        ]
+
+        for label, changed in build_drift:
+            require(changed != good_ci,
+                    "compiled topology fixture did not apply: " + label)
+            write(workflow, changed)
+            require(
+                workflow_command(workflow, "aggregate")
+                != "distributed validation gates",
+                "compiled topology drift accepted: " + label,
+            )
+
+        for lane in (
+                "protos-plan", "protos-suite",
+                "protos-foreign", "native-regressions"):
+            changed = mutate_job(
+                good_ci, lane,
+                "    steps:\n", "    steps:\n" + RESTORE_STEP)
+            write(workflow, changed)
+            require(
+                workflow_cache(workflow, lane) != expected_cache,
+                "unnecessary Maven restore accepted: " + lane,
+            )
+
+        write(workflow, good_ci)
+        require(
+            workflow_command(workflow, "aggregate")
+            == "distributed validation gates",
+            "compiled topology positive fixture rejected",
+        )
+
+        retry_drift = (
+            (
+                "aggregate evidence cannot be retried",
+                mutate_job(
+                    good_ci, "aggregate",
+                    "          overwrite: true\n", ""),
+            ),
+            (
+                "stable Protos plan cannot be retried",
+                mutate_job(
+                    good_ci, "protos-plan",
+                    "          overwrite: true\n", ""),
+            ),
+            (
+                "stable Protos evidence cannot be retried",
+                mutate_job(
+                    good_ci, "protos-suite",
+                    "          overwrite: true\n", ""),
+            ),
+            (
+                "missing Protos evidence tolerated",
+                mutate_job(
+                    good_ci, "protos-suite",
+                    "          if-no-files-found: error\n",
+                    "          if-no-files-found: warn\n"),
+            ),
+            (
+                "immutable JVM producer overwritten",
+                mutate_job(
+                    good_ci, "prepare",
+                    fixture_jvm_package(),
+                    fixture_jvm_package().replace(
+                        "          compression-level: 0\n",
+                        "          compression-level: 0\n"
+                        "          overwrite: true\n")),
+            ),
+            (
+                "failed foreign inventory suppressed",
+                mutate_job(
+                    good_ci, "prepare",
+                    FOREIGN_MATRIX_EXPORT,
+                    FOREIGN_MATRIX_EXPORT.replace(
+                        '>> "$GITHUB_OUTPUT"',
+                        '>> "$GITHUB_OUTPUT" || true')),
+            ),
+            (
+                "failed JVM packaging suppressed",
+                mutate_job(
+                    good_ci, "prepare",
+                    fixture_jvm_package(),
+                    fixture_jvm_package().replace(
+                        '>> "$GITHUB_OUTPUT"',
+                        '>> "$GITHUB_OUTPUT" || true')),
+            ),
+        )
+
+        for label, changed in retry_drift:
+            require(changed != good_ci,
+                    "retry fixture did not apply: " + label)
+
+            write(workflow, changed)
+
+            require(
+                workflow_command(workflow, "aggregate")
+                != "distributed validation gates",
+                "retry contract drift accepted: " + label,
+            )
+
+        write(workflow, good_ci)
 
         action_contract = module["maven_cache_action_contract"]
         action_root = tmp / "cache-action"

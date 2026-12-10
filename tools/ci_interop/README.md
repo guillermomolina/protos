@@ -1,48 +1,125 @@
 # External-library CI interoperability
 
-Two mandatory CI consumers reuse the existing JVM foreign-provider and Native
-Image producers through one reusable workflow. `interoperability-jvm` depends
-only on `protos-foreign`; `interoperability-native` depends only on `native-image`.
-Each starts independently when its own producer succeeds. Neither compiles any
-product or provider in the dedicated Fedora environment.
-The initial and only environment is `wayland-clipboard-fedora44`, running the
-existing `clipboard-wayland` scenario unchanged for both profiles. Missing tools,
-unsupported protocols and incomplete evidence are failures.
+The workflow separates artifact production from validation. `prepare` produces
+the compiled JVM build, the portable JVM distribution and the external FFM
+provider. `native-image` consumes that JVM build and produces the Native
+distribution. `interoperability-jvm` depends only on `prepare`;
+`interoperability-native` depends only on `native-image`. The initial dedicated
+environment remains `wayland-clipboard-fedora44`, requiring the existing
+`clipboard-wayland` scenario to pass for both profiles. Missing tools,
+unsupported protocols and incomplete evidence are failures in that environment.
 
 ## Data flow and interfaces
 
-The existing `make prepare-protos-tests` supplies the shaded JAR and runtime
-projection. The JVM producer invokes the canonical `make test-protos-foreign`
-entry point with `PROTOS_CI_INTEROP_OUTPUT` to request CI artifact export.
-The producer packages the inputs using `build_portable.build` with
-`skip_project_build=True` and clean development-source identity, verifies the ZIP,
-then invokes the existing full foreign-provider plan exactly once. Its explicit
-`--export-tested-provider PATH` exports only the retained compiled provider after
-the plan and `DISTRIBUTION_UNMODIFIED` verdict. It checks the original provider and
-input ZIP digests; a failed export retains runner evidence and fails the invocation.
-The optional runner argument `--diagnostics-dir PATH` copies failed-run evidence
-into a new or empty directory without merging earlier evidence. The JVM producer
-supplies `target/ci-logs/interop-foreign-provider`; the existing always-executed
-`protos-foreign` diagnostic upload includes those files. Ordinary invocations
-without this argument keep their existing temporary-evidence behavior. The
-Makefile's optional CI output is mutually exclusive with
-`PROTOS_FOREIGN_TEST_ARCHIVE`; normal local and release-admission invocations
-retain their existing behavior.
+### Shared compiled JVM build
 
-After the unchanged `make test-native-ci`, the Native producer hashes
-`target/native/protos`, packages that binary through `build_native.build`, verifies
-the packaged member against the original hash, and checks that the original has
-not changed. Packaging stays in the existing Oracle Linux 10 producer job.
+`make prepare-java-ci` runs Maven package with tests compiled but not executed,
+then produces the existing revision-bound Java shard plan. The producer resolves
+and verifies the required Maven dependencies before publishing the build.
 
 ```sh
-make test-protos-foreign PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm
+make prepare-java-ci
+python3 tools/ci_interop/java_build.py pack --output target/ci-java-build
+```
+
+The compiled build bundle contains exactly `manifest.json` and `java-build.zip`.
+The ZIP contains the packaged product JAR, `target/classes`,
+`target/test-classes`, `target/generated-sources`, `target/runtime`,
+`target/maven-archiver` and `target/native-libs`, plus complete internal file
+checksums. Execution reports, test plans and unrelated `target` outputs are not
+part of this build bundle. The Java shard plan is transferred separately.
+
+Six consumer lanes restore the exact build: `compilerability`, `java-parallel`,
+`java-serial`, `protos-plan`, `protos-suite` and `native-image`. They select the
+immutable producer artifact ID, verify the independent manifest hash and
+producer attempt, and restore into a checkout without existing owned build
+outputs. Verification checks the complete owned file inventory, bytes and
+file modes. Ordinary local Makefile targets retain their preparation behavior.
+
+```sh
+export PROTOS_CI_JAVA_BUILD=1
+export PROTOS_CI_JAVA_BUILD_BUNDLE='<downloaded-build-directory>'
+export PROTOS_CI_JAVA_BUILD_MANIFEST_SHA256='<independent-manifest-hash>'
+export PROTOS_CI_JAVA_BUILD_PRODUCER_ATTEMPT='<actual-producer-attempt>'
+make restore-java-ci
+make verify-java-ci
+```
+
+Java CI workers invoke the existing Surefire execution directly; Native CI
+uses the existing Native profile staging, initialization and image goals.
+The quick-build TLS JUnit image remains a separate test-only image.
+
+### Distribution producers and foreign partitions
+
+The JVM producer packages the already compiled shaded JAR with
+`build_portable.build(skip_project_build=True)` and compiles the distributable
+FFM provider once against the packaged public SPI. It verifies the bundle before
+upload. The Native producer builds the production image with its compilation
+inventory, then packages the exact resulting executable with
+`build_native.build(skip_project_build=True)` and verifies its digest.
+
+```sh
+python3 tools/ci_interop/artifacts.py produce-jvm --output target/ci-interop/jvm
+make build-native-ci
 python3 tools/ci_interop/artifacts.py produce-native --output target/ci-interop/native
 ```
 
-These commands require a clean candidate checkout with `GITHUB_SHA` equal to
-`git rev-parse HEAD`, plus positive `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`.
-Outputs must be new or empty directories under ignored `target/`. No second Maven
-or native-image build is invoked. Producer failures prevent bundle upload.
+These producer commands require a clean candidate checkout with `GITHUB_SHA`
+equal to `git rev-parse HEAD`, plus positive `GITHUB_RUN_ID` and
+`GITHUB_RUN_ATTEMPT`. Outputs must be new or empty directories under ignored
+`target/`. Packaging invokes no second Maven or Native Image build.
+
+The ordinary `protos-foreign` lane is an independent matrix using the runner's
+explicit partition inventory. It validates the complete registered callback
+plan before selecting a partition. The logical case counts are:
+
+| Partition | Cases |
+| --- | ---: |
+| `providers-cli` | 44 |
+| `sqlite` | 24 |
+| `sqlite-durable` | 9 |
+| `ffi` | 20 |
+| `screen` | 7 |
+| `tui-results` | 7 |
+| `tui-control` | 6 |
+| `tui-repository` | 1 |
+| `clipboard` | 5 |
+| Total | 123 |
+
+Every partition uses the same verified JVM distribution and external provider.
+Common prerequisite checks and small test-only fixtures run in private
+partition-local workspaces. The optional real-compositor case may be reported
+as unexecuted `UNSUPPORTED` in the ordinary environment; it is never counted
+as a passing case. The real Fedora cases are independently mandatory.
+
+```sh
+python3 tools/ci_interop/artifacts.py foreign-partitions
+export PROTOS_CI_BUNDLE='<downloaded-jvm-bundle>'
+export PROTOS_CI_MANIFEST_SHA256='<independent-manifest-hash>'
+export PROTOS_CI_PRODUCER_ATTEMPT='<actual-producer-attempt>'
+export PROTOS_CI_FOREIGN_ARTIFACT_ID='<selected-artifact-id>'
+export PROTOS_CI_FOREIGN_PARTITION='ffi'
+make test-protos-foreign-ci
+```
+
+A successful partition writes `target/ci-foreign-evidence/result.json`. Failed
+runner diagnostics are retained under `target/ci-logs/interop-foreign-provider`
+without merging earlier evidence. The ordinary local `make test-protos-foreign`
+continues to run the complete plan, with optional
+`PROTOS_FOREIGN_TEST_ARCHIVE` for an existing portable distribution. The CI
+partition inputs and the local external archive input are mutually exclusive.
+
+The independent `native-regressions` lane depends on `prepare` and
+`native-image`. It selects the exact Native and portable JVM producer bundles
+and runs `scripts/native-test.sh` with the extracted Native executable and
+JVM launcher. LSP parity remains mandatory. The Native selection uses
+`PROTOS_CI_BUNDLE`, `PROTOS_CI_MANIFEST_SHA256` and
+`PROTOS_CI_PRODUCER_ATTEMPT`; the JVM reference uses
+`PROTOS_CI_JVM_BUNDLE`, `PROTOS_CI_JVM_MANIFEST_SHA256` and
+`PROTOS_CI_JVM_PRODUCER_ATTEMPT`. Both installations and their source bundles
+are verified before and after execution. No Maven build or Native Image build
+is performed by this lane. The ordinary local `make test-native-ci` remains
+the integrated build followed by regression execution.
 
 Each bundle contains exactly `manifest.json` and its canonical distribution ZIP.
 JVM also contains `ffm-provider.jar`; Native also contains `<archive>.sha256`.
@@ -89,7 +166,7 @@ cleanliness and verification requirements remain mandatory.
 
 ## Exact schemas
 
-Both schemas reject extra/missing fields, duplicate JSON keys at any depth, NaN,
+The evidence schemas reject extra/missing fields, duplicate JSON keys at any depth, NaN,
 Infinity, wrong types and Boolean integer identifiers. Revision is lowercase
 40-hex; all SHA-256 values are lowercase 64-hex; run IDs, artifact IDs and attempts
 are positive integers. Canonical encoding is UTF-8 `json.dumps` with sorted keys,
@@ -106,10 +183,10 @@ compact separators, `ensure_ascii=False`, `allow_nan=False`, followed by one new
 | `runId` | Workflow run ID |
 | `producerAttempt` | Actual producing attempt |
 | `profile` | `jvm` or `native` |
-| `producer` | `protos-foreign` for JVM; `native-image` for Native |
+| `producer` | `prepare` for JVM; `native-image` for Native |
 | `distribution` | Exactly `file` (canonical basename) and `sha256` |
 | `provider` | JVM: exactly `file=ffm-provider.jar` and `sha256`; Native: null |
-| `nativeExecutableSha256` | Native: exact tested executable digest; JVM: null |
+| `nativeExecutableSha256` | Native: exact produced executable digest; JVM: null |
 
 `protos.ci.interop-result/v1` has exactly `schema`, `repository`, `revision`,
 `runId`, `consumerAttempt`, `profile`, `environment`, `producer`, `result`,
@@ -139,6 +216,20 @@ A consumer succeeds only with result and document `status=PASS`, integer
 mismatched profiles cannot pass. Aggregate acceptance requires both consumers.
 Failed execution writes `result.json` and human-readable per-profile diagnostics,
 and returns nonzero. Preparation/environment errors also retain failure diagnostics.
+
+`protos.ci.java-build/v1` has exactly `schema`, `repository`, `revision`,
+`implementationVersion`, `runId`, `producerAttempt` and `archive`. The archive
+object contains exactly `file=java-build.zip` and `sha256`.
+
+`protos.ci.foreign-result/v1` has exactly `schema`, `repository`, `revision`,
+`runId`, `consumerAttempt`, `producer`, `result` and `status`. The producer
+object is the same exact artifact identity used by the JVM interoperability
+consumer. Its `result` uses `protos.ci.foreign-partition/v1`, with exactly
+`schema`, `partition`, `archiveSha256`, `providerSha256`, `setup`, `cases` and
+`status`. Each case records `id`, `key`, `status` and Boolean `executed`. Case
+identities use the result key and its ordinal within the partition. All six
+setup results must be `PASS`; all required cases must execute and pass. Only
+the optional ordinary compositor case can be unexecuted `UNSUPPORTED`.
 
 ## Isolation, image authority and local execution
 
@@ -172,7 +263,7 @@ installations, and a writable private `/tmp`. No host desktop socket, devices,
 HOME, credentials or Docker socket is mounted. The existing harness owns private
 headless Pixman Sway, XWayland disabling, sockets and process cleanup.
 
-JVM receives only the explicitly exported external provider and exact GraalVM.
+JVM receives only the selected precompiled external provider and exact GraalVM.
 Native receives no provider; its guest environment removes Java variables and
 uses the existing isolated utility PATH without `java` or `mvn`. Python keeps its
 ordinary PATH for compositor discovery. Both use private writable caches and a
@@ -232,24 +323,41 @@ python3 tools/ci_interop/artifacts.py verify-results \
 
 ## Retry and aggregate acceptance
 
-All producer, result and diagnostic upload names contain the profile, revision,
-run ID and actual producing or consuming attempt. Artifacts are immutable; no
-overwrite or name search selects them. A partial retry retains successful earlier
-producer and consumer IDs/hashes/attempts independently. Acceptance requires
-`producerAttempt <= consumerAttempt <= aggregateAttempt` for each profile and
-exactly the same candidate/run for both. The consumer attempts need not match.
+Compiled build and distribution producer artifact names include the revision,
+run ID and producing attempt. Dedicated interoperability result names also
+include the profile and consuming attempt. These artifacts are selected by
+immutable IDs and independent manifest or result hashes, never by a latest
+artifact name. A partial retry may reuse earlier successful producer and
+consumer attempts within the same candidate and run. Each accepted result must
+satisfy `producerAttempt <= consumerAttempt <= aggregateAttempt`.
 
-The aggregate downloads both exact result artifacts using their respective
-consumer outputs into `target/ci-interop-evidence/jvm/result.json` and
+Foreign partitions publish evidence under stable partition/revision/run names,
+with overwrite enabled so a retry replaces only its corresponding partition.
+The aggregate downloads the nine separate directories into
+`target/ci-foreign-results`. It checks exact partition and ordered case
+coverage, all mandatory prerequisites, canonical evidence and the common JVM
+producer ID, manifest hash and attempt. It rejects missing, additional or
+incompatible partition evidence. A failed, cancelled or skipped matrix lane
+cannot be accepted using previously successful evidence. The optional ordinary
+compositor outcome is reported separately from executed passing cases.
+
+Java and Protos plans and shard evidence with stable names are replaced on a
+retry of their publishing job. Independent diagnostic uploads have attempt-bound
+names. The aggregate still independently verifies the existing Java and Protos
+plan and execution evidence.
+
+The aggregate downloads both exact dedicated interoperability result artifacts
+using their respective consumer outputs into
+`target/ci-interop-evidence/jvm/result.json` and
 `target/ci-interop-evidence/native/result.json`. It rejects missing or extra
 result files, duplicate artifact IDs and mismatched profiles. It checks each
 outer hash before parsing and reuses the pure `verify-results` validator for
 both profiles. Each consumer verifies `environment.imageId` against the
 independently obtained image configuration ID (`--image-id`); the aggregate
 verifies it against the repository image lock. Both scoped and unscoped
-aggregation require both passing consumers, regardless of library selection.
-PR FULL requirements and all eight other lanes remain mandatory. The required
-check remains `protos-pr-exhaustive`.
+aggregation require the complete foreign matrix, independent Native regressions,
+both passing dedicated consumers and all other mandatory lanes. PR FULL
+requirements remain mandatory. The required check remains `protos-pr-exhaustive`.
 
 ## One future concrete environment
 

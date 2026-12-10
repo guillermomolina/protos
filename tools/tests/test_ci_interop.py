@@ -33,6 +33,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ci_interop import artifacts as a
+from ci_interop import java_build as j
 from ci_interop import wayland as w
 import test_external_foreign_providers as foreign
 
@@ -94,6 +95,68 @@ def expectations(document, aggregate_attempt=None):
     )
 
 
+def foreign_evidence(partition, producer, consumer_attempt=1,
+                     compositor_available=False):
+    value = producer["manifest"]
+
+    cases = []
+
+    for key, ordinal in foreign.expected_partition_cases(partition):
+        executed = (
+            key != foreign.OPTIONAL_COMPOSITOR
+            or compositor_available
+        )
+
+        cases.append({
+            "id": f"{key}:{ordinal}",
+            "key": key,
+            "status": foreign.PASS if executed else foreign.UNSUPPORTED,
+            "executed": executed,
+        })
+
+    result = {
+        "schema": foreign.PARTITION_SCHEMA,
+        "partition": partition,
+        "archiveSha256": value["distribution"]["sha256"],
+        "providerSha256": value["provider"]["sha256"],
+        "setup": {
+            key: foreign.PASS
+            for key in foreign.PARTITION_SETUP_KEYS
+        },
+        "cases": cases,
+        "status": foreign.PASS,
+    }
+
+    return {
+        "schema": a.FOREIGN_RESULT_SCHEMA,
+        "repository": a.REPOSITORY,
+        "revision": value["revision"],
+        "runId": value["runId"],
+        "consumerAttempt": consumer_attempt,
+        "producer": copy.deepcopy(producer),
+        "result": result,
+        "status": foreign.PASS,
+    }
+
+
+def foreign_fixture(directory, producer, consumer_attempt=1):
+    root = directory / "foreign-evidence"
+    value = producer["manifest"]
+
+    for partition in foreign.FOREIGN_PARTITIONS:
+        name = (
+            f"foreign-evidence-{partition}-"
+            f"{value['revision']}-{value['runId']}"
+        )
+
+        path = root / name / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(a.canonical(foreign_evidence(
+            partition, producer, consumer_attempt)))
+
+    return root
+
+
 def aggregate_fixture(directory, dependencies, *,
                       jvm_attempt=1, native_attempt=1,
                       jvm_consumer_attempt=1, native_consumer_attempt=1):
@@ -118,10 +181,14 @@ def aggregate_fixture(directory, dependencies, *,
             result_sha256=a.sha256(path),
             consumer_attempt=str(consumer_attempt),
         )
+
+        if profile == "jvm":
+            foreign_fixture(directory, entry, consumer_attempt)
+
     return root
 
 
-class ProviderExportTests(unittest.TestCase):
+class PrebuiltProviderTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -135,64 +202,111 @@ class ProviderExportTests(unittest.TestCase):
         self.runner.input_archive = self.root / "distribution.zip"
         self.runner.input_archive.write_bytes(b"archive")
         self.runner.input_archive_digest = a.sha256(self.runner.input_archive)
-        self.output = self.root / "export.jar"
+        self.runner.prebuilt_provider = self.runner.tested_provider
+        self.runner.prebuilt_provider_digest = self.runner.tested_provider_digest
 
-    def export(self):
-        foreign.export_tested_provider(self.runner, self.output)
+    def validate(self):
+        foreign.validate_prebuilt_provider(self.runner)
+
+    def prebuilt_arguments(self):
+        return [
+            "--ffm-provider", str(self.runner.prebuilt_provider),
+            "--ffm-provider-sha256", self.runner.prebuilt_provider_digest,
+            "--archive-sha256", self.runner.input_archive_digest,
+        ]
 
     def test_exact_provider_and_optional_compositor_unsupported(self):
         self.runner.results["I205_CLIPBOARD_COMPOSITOR"] = foreign.UNSUPPORTED
-        self.export()
-        self.assertEqual(self.output.read_bytes(), self.runner.tested_provider.read_bytes())
+        self.validate()
+        self.assertEqual(
+            self.runner.prebuilt_provider_digest,
+            a.sha256(self.runner.tested_provider),
+        )
 
     def test_missing_or_changed_provider(self):
         self.runner.tested_provider.write_bytes(b"changed")
         with self.assertRaises(ValueError):
-            self.export()
+            self.validate()
         self.runner.tested_provider.unlink()
         with self.assertRaises(ValueError):
-            self.export()
-        self.assertFalse(self.output.exists())
+            self.validate()
 
     def test_every_required_verdict_is_pass(self):
-        for key in foreign.EXPORT_REQUIRED:
+        for key in foreign.REQUIRED_CI_RESULTS:
             for value in (None, foreign.FAIL, foreign.UNSUPPORTED):
                 original = self.runner.results.pop(key)
                 if value is not None:
                     self.runner.results[key] = value
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                    self.export()
+                    self.validate()
                 self.runner.results[key] = original
 
     def test_failed_overall_verdict(self):
-        key = next(key for key in foreign.RESULT_KEYS if key not in foreign.EXPORT_REQUIRED)
+        key = next(key for key in foreign.RESULT_KEYS if key not in foreign.REQUIRED_CI_RESULTS)
         self.runner.results[key] = foreign.FAIL
         with self.assertRaises(ValueError):
-            self.export()
+            self.validate()
 
-    def test_stale_destination_is_preserved(self):
-        self.output.write_bytes(b"stale")
-        with self.assertRaises(FileExistsError):
-            self.export()
-        self.assertEqual(b"stale", self.output.read_bytes())
+    def test_different_provider_path_is_rejected(self):
+        other = self.root / "different.jar"
+        other.write_bytes(self.runner.tested_provider.read_bytes())
+        self.runner.tested_provider = other
 
-    def test_failed_copy_removes_partial_output(self):
-        def partial(source, target):
-            target.write(b"partial")
-            raise OSError("copy failed")
-        with patch.object(foreign.shutil, "copyfileobj", side_effect=partial), self.assertRaises(OSError):
-            self.export()
-        self.assertFalse(self.output.exists())
-        with patch.object(foreign.shutil, "copyfileobj"), self.assertRaises(ValueError):
-            self.export()
-        self.assertFalse(self.output.exists())
+        with self.assertRaisesRegex(ValueError, "different provider"):
+            self.validate()
+
+    def test_missing_prebuilt_provider_is_rejected(self):
+        self.runner.prebuilt_provider = None
+
+        with self.assertRaisesRegex(ValueError, "not selected"):
+            self.validate()
+
+    def test_invalid_or_different_provider_digest_is_rejected(self):
+        original = self.runner.prebuilt_provider_digest
+
+        for digest in (None, "", "invalid", "0" * 64):
+            self.runner.prebuilt_provider_digest = digest
+
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                self.validate()
+
+            self.runner.tested_provider_digest = digest
+
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                self.validate()
+
+        self.runner.prebuilt_provider_digest = original
+        self.runner.tested_provider_digest = original
+        self.validate()
+
+    def test_symlink_provider_is_rejected(self):
+        provider = self.runner.prebuilt_provider
+        saved = provider.with_suffix(".saved")
+        provider.rename(saved)
+        provider.symlink_to(saved)
+
+        with self.assertRaisesRegex(ValueError, "nonregular artifact"):
+            self.validate()
+
+    def test_missing_nonrequired_result_is_rejected(self):
+        key = next(
+            key for key in foreign.RESULT_KEYS
+            if key not in foreign.REQUIRED_CI_RESULTS
+        )
+
+        del self.runner.results[key]
+
+        with self.assertRaisesRegex(ValueError, "overall foreign-provider"):
+            self.validate()
 
     def test_archive_mutation(self):
         self.runner.input_archive.write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "archive changed"):
-            self.export()
+        with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
+            self.validate()
 
     def test_single_compilation_retains_exact_provider(self):
+        self.runner.prebuilt_provider = None
+        self.runner.prebuilt_provider_digest = None
         provider = self.runner.tested_provider
         with patch.object(foreign.build_ffm_provider, "build_provider_jar", return_value=provider) as build, \
                 patch.object(foreign.Runner, "tool", return_value="javac"), \
@@ -204,7 +318,36 @@ class ProviderExportTests(unittest.TestCase):
         self.assertIs(provider, self.runner.tested_provider)
         self.assertEqual(a.sha256(provider), self.runner.tested_provider_digest)
 
-    def test_existing_invocation_without_export_never_calls_exporter(self):
+    def test_prebuilt_provider_is_used_without_compilation(self):
+        provider = self.runner.prebuilt_provider
+        plan = []
+
+        with ExitStack() as stack:
+            build = stack.enter_context(patch.object(
+                foreign.build_ffm_provider, "build_provider_jar"))
+            stack.enter_context(patch.object(
+                foreign, "shared_sqlite", return_value=None))
+            for name in ("plan_i205", "plan_i169", "plan_lib032"):
+                stack.enter_context(patch.object(foreign, name))
+
+            foreign.plan_i144(
+                self.runner, self.root,
+                self.root / "protos.jar", self.root,
+                True, "", plan,
+            )
+
+        build.assert_not_called()
+        self.assertEqual(provider, self.runner.tested_provider)
+        self.assertEqual(
+            a.sha256(provider),
+            self.runner.tested_provider_digest,
+        )
+        self.assertEqual(
+            foreign.PASS,
+            self.runner.results["I144_FFM_PROVIDER_JAR"],
+        )
+
+    def test_ordinary_invocation_does_not_require_prebuilt_identity(self):
         install = self.root / "install"
         (install / "lib").mkdir(parents=True)
         with zipfile.ZipFile(install / "lib/protos.jar", "w") as handle:
@@ -221,17 +364,17 @@ class ProviderExportTests(unittest.TestCase):
             stack.enter_context(patch.object(foreign, "check_i169_baseline", return_value=True))
             for name in ("check_program", "check_failure", "plan_i144", "plan_i169_cli"):
                 stack.enter_context(patch.object(foreign, name))
-            exporter = stack.enter_context(patch.object(foreign, "export_tested_provider"))
+            validator = stack.enter_context(patch.object(foreign, "validate_prebuilt_provider"))
             diagnostics = stack.enter_context(patch.object(foreign, "retain_failure_diagnostics"))
             cleanup = stack.enter_context(patch.object(foreign.shutil, "rmtree"))
             output = stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
             self.runner.results["I205_CLIPBOARD_COMPOSITOR"] = foreign.UNSUPPORTED
             self.assertEqual(0, foreign.main())
-            exporter.assert_not_called()
+            validator.assert_not_called()
             diagnostics.assert_not_called()
             cleanup.assert_called_once_with(self.root)
             self.assertIn("I205_CLIPBOARD_COMPOSITOR=UNSUPPORTED", output.getvalue())
-            self.assertNotIn("provider export", output.getvalue())
+            self.assertNotIn("artifact identity failed", output.getvalue())
 
     def failed_invocation(self, *arguments):
         """Exercise the actual CLI verdict and evidence handling with no programs."""
@@ -262,14 +405,14 @@ class ProviderExportTests(unittest.TestCase):
             cleanup.assert_not_called()
             return code, errors.getvalue()
 
-    def test_explicit_failed_run_retains_actual_and_export_diagnostics(self):
+    def test_explicit_failed_run_retains_actual_and_identity_diagnostics(self):
         destination = self.root / "retained"
         code, _ = self.failed_invocation("--diagnostics-dir", str(destination),
-                                          "--export-tested-provider", str(self.output))
+                                          *self.prebuilt_arguments())
         self.assertEqual(1, code)
         self.assertEqual("actual compiler diagnostic\n", (destination / "compiler.log").read_text())
         self.assertEqual(b"actual guest stderr\n", (destination / "nested/program.stderr").read_bytes())
-        self.assertIn("overall foreign-provider verdict failed", (destination / "provider-export-error.txt").read_text())
+        self.assertIn("overall foreign-provider verdict failed", (destination / "artifact-identity-error.txt").read_text())
         self.assertTrue((self.runner.evidence / "compiler.log").is_file())
 
     def test_failed_ordinary_invocation_does_not_export_diagnostics(self):
@@ -322,6 +465,298 @@ class ProviderExportTests(unittest.TestCase):
         (self.runner.evidence / "failure.log").write_text("failure")
         foreign.retain_failure_diagnostics(self.runner, destination)
         self.assertEqual("failure", (destination / "failure.log").read_text())
+
+
+class ForeignPlanTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.runner = foreign.Runner(self.root, None)
+
+        self.archive = self.root / "distribution.zip"
+        self.archive.write_bytes(b"fixture archive")
+
+        provider_dir = self.root / "producer"
+        provider_dir.mkdir()
+
+        self.provider = provider_dir / "ffm-provider.jar"
+        self.provider.write_bytes(b"fixture provider")
+
+        self.install = self.root / "install"
+        (self.install / "lib").mkdir(parents=True)
+
+        with zipfile.ZipFile(
+            self.install / "lib/protos.jar", "w"
+        ) as handle:
+            handle.writestr(
+                "com/guillermomolina/protos/cli/ProtosCli.class",
+                bytes.fromhex("cafebabe00000045"),
+            )
+
+    def build_plan(self, compositor_available):
+        runner = self.runner
+        actual_selector = foreign.select_partition
+        captured = {}
+
+        class PlanCaptured(Exception):
+            pass
+
+        def plugin(active, name, release, jar, output):
+            path = output / (name + "-provider.jar")
+            path.write_bytes(name.encode())
+            active.record("EXTERNAL_JAR_COMPILE", foreign.PASS)
+            return path
+
+        def baseline(active, install):
+            active.record("I169_DISTRIBUTION_BASELINE", foreign.PASS)
+            return True
+
+        def capture(plan, active, partition):
+            captured["plan"] = plan
+            captured["groups"] = {
+                name: actual_selector(plan, active, name)
+                for name in foreign.FOREIGN_PARTITIONS
+            }
+            raise PlanCaptured()
+
+        args = argparse.Namespace(
+            archive=str(self.archive),
+            archive_sha256=a.sha256(self.archive),
+            ffm_provider=self.provider,
+            ffm_provider_sha256=a.sha256(self.provider),
+            partition="providers-cli",
+            partition_result=self.root / "result.json",
+            keep=True,
+        )
+
+        with ExitStack() as stack:
+            for name, value in (
+                    ("extract", self.install),
+                    ("java_major", 25),
+                    ("shared_sqlite", "/fixture/libsqlite3.so.0")):
+                stack.enter_context(patch.object(
+                    foreign, name, return_value=value))
+
+            stack.enter_context(patch.object(
+                runner, "tool", return_value="java"))
+            stack.enter_context(patch.object(
+                runner, "run",
+                return_value=argparse.Namespace(
+                    returncode=0, stdout="I085-B-LAUNCH\n")))
+            stack.enter_context(patch.object(
+                foreign, "build_plugin", side_effect=plugin))
+            stack.enter_context(patch.object(
+                foreign, "check_i169_baseline", side_effect=baseline))
+            stack.enter_context(patch.object(
+                foreign.platform, "system", return_value="Linux"))
+            stack.enter_context(patch.object(
+                foreign.platform, "machine", return_value="x86_64"))
+            stack.enter_context(patch.object(
+                foreign.shutil, "which", return_value="/fixture/cc"))
+            stack.enter_context(patch.object(
+                foreign.terminal_screen_pty, "system_ncursesw",
+                return_value="/fixture/libncursesw.so.6"))
+            stack.enter_context(patch.object(
+                foreign.clipboard_wayland, "compositor_tools",
+                return_value=[] if compositor_available else ["sway"]))
+            stack.enter_context(patch.object(
+                foreign, "select_partition", side_effect=capture))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+
+            with self.assertRaises(PlanCaptured):
+                foreign.run_foreign_plan(args, self.archive, runner)
+
+        return captured["plan"], captured["groups"]
+
+    def assert_exact_plan(self, compositor_available):
+        plan, groups = self.build_plan(compositor_available)
+
+        counts = {
+            "providers-cli": 44,
+            "sqlite": 24,
+            "sqlite-durable": 9,
+            "ffi": 20,
+            "screen": 7,
+            "tui-results": 7,
+            "tui-control": 6,
+            "tui-repository": 1,
+            "clipboard": 5 if compositor_available else 4,
+        }
+
+        self.assertEqual(counts, {
+            name: len(group)
+            for name, group in groups.items()
+        })
+
+        self.assertEqual(
+            123 if compositor_available else 122,
+            len(plan),
+        )
+
+        complete = {
+            id(callback) for _, callback in plan
+        }
+
+        selected = [
+            id(callback)
+            for group in groups.values()
+            for _, callback in group
+        ]
+
+        self.assertEqual(len(plan), len(complete))
+        self.assertEqual(len(selected), len(set(selected)))
+        self.assertEqual(complete, set(selected))
+
+        for altered in (
+                plan[:-1],
+                plan + [plan[0]],
+                [("UNEXPECTED_CASE", plan[0][1]), *plan[1:]]):
+            with self.assertRaises(ValueError):
+                foreign.select_partition(
+                    altered, self.runner, "providers-cli")
+
+    def test_actual_plan_without_compositor(self):
+        self.assert_exact_plan(False)
+
+    def test_actual_plan_with_compositor(self):
+        self.assert_exact_plan(True)
+
+    def test_case_recording_preserves_the_worst_outcome(self):
+        key = "NO_PROVIDER_NEGATIVE"
+
+        self.runner.record(key, foreign.FAIL)
+        self.runner.case_results = {}
+        self.runner.record(key, foreign.PASS)
+
+        self.assertEqual(
+            foreign.PASS, self.runner.case_results[key])
+        self.assertEqual(
+            foreign.FAIL, self.runner.results[key])
+
+        self.runner.record(key, foreign.UNSUPPORTED)
+        self.runner.record(key, foreign.PASS)
+
+        self.assertEqual(
+            foreign.UNSUPPORTED, self.runner.case_results[key])
+        self.assertEqual(
+            foreign.FAIL, self.runner.results[key])
+
+    def test_variadic_cases_participate_in_complete_verdict(self):
+        for key in (
+                "I195_FFM_VARIADIC",
+                "I195_FFM_VARIADIC_UNREGISTERED_JVM"):
+            self.assertIn(key, foreign.RESULT_KEYS)
+            self.assertIn(key, foreign.native_keys())
+            self.assertIn(key, foreign.COMPILED_FIXTURE_KEYS)
+            self.assertIn(key, foreign.FOREIGN_PARTITIONS["ffi"])
+
+
+class ForeignConsumerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.bundle = self.root / "bundle"
+        self.bundle.mkdir()
+
+        self.producer = evidence()["producer"]
+        self.manifest = self.producer["manifest"]
+
+        self.args = argparse.Namespace(
+            bundle=self.bundle,
+            manifest_sha256=self.producer["manifestSha256"],
+            producer_attempt=1,
+            artifact_id=self.producer["artifactId"],
+            partition="providers-cli",
+            output=self.root / "target/ci-foreign-evidence",
+            run_id=123,
+            attempt=2,
+        )
+
+    def execute(self, mutation=None, process_failure=False):
+        document = foreign_evidence(
+            self.args.partition, self.producer, 2)
+
+        if mutation is not None:
+            mutation(document["result"])
+
+        def runner(command, **kwargs):
+            self.assertEqual(
+                self.args.partition,
+                command[command.index("--partition") + 1],
+            )
+            self.assertEqual(
+                self.manifest["distribution"]["sha256"],
+                command[command.index("--archive-sha256") + 1],
+            )
+            self.assertEqual(
+                self.manifest["provider"]["sha256"],
+                command[command.index("--ffm-provider-sha256") + 1],
+            )
+            self.assertTrue(kwargs["check"])
+            self.assertNotIn("--export-tested-provider", command)
+
+            if process_failure:
+                raise subprocess.CalledProcessError(1, command)
+
+            path = Path(command[
+                command.index("--partition-result") + 1
+            ])
+            path.write_bytes(a.canonical(document["result"]))
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(a, "ROOT", self.root))
+            verify = stack.enter_context(patch.object(
+                a, "selected_bundle",
+                return_value=(self.bundle, self.manifest, {})))
+            stack.enter_context(patch.object(
+                a, "run_identity", return_value=(123, 2)))
+            run = stack.enter_context(patch.object(
+                a.subprocess, "run", side_effect=runner))
+            stack.enter_context(patch("sys.stdout", new_callable=io.StringIO))
+
+            try:
+                a.test_foreign(self.args)
+            finally:
+                self.assertEqual(2, verify.call_count)
+                run.assert_called_once()
+
+    def test_consumer_publishes_exact_canonical_evidence(self):
+        self.execute()
+
+        path = self.args.output / "result.json"
+
+        document = a.verify_foreign_partition_file(
+            path,
+            revision=REVISION,
+            run_id=123,
+            aggregate_attempt=2,
+            partition=self.args.partition,
+            producer=(
+                self.producer["artifactId"],
+                self.producer["manifestSha256"],
+                1,
+            ),
+        )
+
+        self.assertEqual(
+            self.producer, document["producer"])
+        self.assertEqual(2, document["consumerAttempt"])
+
+    def test_missing_case_is_not_published(self):
+        with self.assertRaisesRegex(ValueError, "case count"):
+            self.execute(lambda result: result["cases"].pop())
+
+        self.assertFalse(
+            (self.args.output / "result.json").exists())
+
+    def test_failed_process_is_not_published(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.execute(process_failure=True)
+
+        self.assertFalse(
+            (self.args.output / "result.json").exists())
 
 
 class EvidenceTests(unittest.TestCase):
@@ -658,6 +1093,138 @@ class ArtifactTests(unittest.TestCase):
                 {p.name for p in directory.iterdir()},
             )
 
+    def test_native_regressions_use_exact_producer_executable(self):
+        native_bundle = self.root / "native-regressions"
+        jvm_bundle = self.root / "jvm-regressions"
+
+        native_bundle.mkdir()
+        jvm_bundle.mkdir()
+
+        native_archive, native_manifest = synthetic_archive(
+            native_bundle, "native")
+        jvm_archive, jvm_manifest = synthetic_archive(
+            jvm_bundle, "jvm")
+
+        arguments = argparse.Namespace(
+            bundle=native_bundle,
+            manifest_sha256=a.document_hash(native_manifest),
+            producer_attempt=1,
+            jvm_bundle=jvm_bundle,
+            jvm_manifest_sha256=a.document_hash(jvm_manifest),
+            jvm_producer_attempt=1,
+            run_id=123,
+            attempt=2,
+        )
+
+        native_before = a.snapshot(native_bundle)
+        jvm_before = a.snapshot(jvm_bundle)
+
+        for outcome in (
+                "pass", "failure", "native-mutation",
+                "jvm-mutation", "jvm-mode-mutation"):
+            with self.subTest(outcome=outcome):
+
+                def execute(command, *, cwd, check):
+                    self.assertEqual(
+                        ["bash", str(a.ROOT / "scripts/native-test.sh")],
+                        command[:2],
+                    )
+                    self.assertEqual(4, len(command))
+                    self.assertEqual(a.ROOT, cwd)
+                    self.assertTrue(check)
+
+                    executable = Path(command[2])
+                    launcher = Path(command[3])
+
+                    self.assertEqual("protos-native", executable.name)
+                    self.assertEqual(
+                        native_manifest["nativeExecutableSha256"],
+                        a.sha256(executable),
+                    )
+                    self.assertEqual("protos", launcher.name)
+                    self.assertEqual(b"launcher", launcher.read_bytes())
+
+                    self.assertTrue(os.access(executable, os.X_OK))
+                    self.assertTrue(os.access(launcher, os.X_OK))
+
+                    self.assertFalse(executable.is_relative_to(native_bundle))
+                    self.assertFalse(launcher.is_relative_to(jvm_bundle))
+
+                    self.assertTrue(
+                        (launcher.parent.parent / "lib/protos.jar").is_file()
+                    )
+
+                    self.assertFalse(
+                        (launcher.parent.parent / "libexec/protos-native").exists()
+                    )
+
+                    if outcome == "failure":
+                        raise subprocess.CalledProcessError(1, command)
+
+                    if outcome == "native-mutation":
+                        executable.write_bytes(b"mutated executable")
+
+                    if outcome == "jvm-mutation":
+                        launcher.write_bytes(b"mutated launcher")
+
+                    if outcome == "jvm-mode-mutation":
+                        launcher.chmod(0o700)
+
+                with patch.object(
+                        a, "candidate", return_value=REVISION), \
+                        patch.dict(os.environ, {}, clear=True), \
+                        patch.object(
+                            a.subprocess, "run",
+                            side_effect=execute) as run:
+
+                    if outcome == "pass":
+                        a.test_native(arguments)
+
+                    elif outcome == "failure":
+                        with self.assertRaises(
+                                subprocess.CalledProcessError):
+                            a.test_native(arguments)
+
+                    else:
+                        with self.assertRaises(ValueError):
+                            a.test_native(arguments)
+
+                    run.assert_called_once()
+
+                self.assertEqual(native_before, a.snapshot(native_bundle))
+                self.assertEqual(jvm_before, a.snapshot(jvm_bundle))
+
+        for changes in (
+                {"jvm_bundle": self.root / "missing"},
+                {"jvm_bundle": native_bundle,
+                 "jvm_manifest_sha256": a.document_hash(native_manifest)},
+                {"jvm_manifest_sha256": "0" * 64},
+                {"jvm_producer_attempt": 2},
+                {"jvm_producer_attempt": 3},
+                {"manifest_sha256": "0" * 64}):
+            with self.subTest(changes=changes):
+                invalid = argparse.Namespace(
+                    **(vars(arguments) | changes)
+                )
+
+                with patch.object(
+                        a, "candidate", return_value=REVISION), \
+                        patch.dict(os.environ, {}, clear=True), \
+                        patch.object(a.subprocess, "run") as run:
+                    with self.assertRaises((ValueError, OSError)):
+                        a.test_native(invalid)
+
+                    run.assert_not_called()
+
+        self.assertEqual(
+            native_manifest["distribution"]["sha256"],
+            a.sha256(native_archive),
+        )
+        self.assertEqual(
+            jvm_manifest["distribution"]["sha256"],
+            a.sha256(jvm_archive),
+        )
+
     def test_prepare_rejects_wrong_profile_and_producer_attempt(self):
         bundle = self.root / "jvm"
         bundle.mkdir()
@@ -787,7 +1354,7 @@ class ArtifactTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             a.verify_bundle(self.root, a.document_hash(value), REVISION, 123, 1, "native")
 
-    def test_producer_uses_only_selected_builder_and_exact_foreign_runner(self):
+    def test_producer_builds_provider_once_without_running_foreign_tests(self):
         for profile in a.PRODUCERS:
             source = self.root / (profile + "-source")
             source.mkdir()
@@ -797,12 +1364,14 @@ class ArtifactTests(unittest.TestCase):
             binary = self.root / "target/native/protos"
             binary.parent.mkdir(parents=True, exist_ok=True)
             binary.write_bytes(b"tested Native")
-            def export(command, **kwargs):
-                self.assertEqual(str(archive), command[command.index("--archive") + 1])
-                self.assertEqual(str(self.root / "target/ci-logs/interop-foreign-provider"),
-                                 command[command.index("--diagnostics-dir") + 1])
-                self.assertNotIn("capture_output", kwargs)
-                Path(command[command.index("--export-tested-provider") + 1]).write_bytes(b"provider")
+            def compile_provider(javac, jar, provider, scratch, *, sdk_jar):
+                self.assertEqual("fixture-javac", javac)
+                self.assertEqual(source / "protos.jar", jar)
+                self.assertEqual(source / "sdk.jar", sdk_jar)
+                self.assertEqual(output / "ffm-provider.jar", provider)
+                provider.write_bytes(b"provider")
+                return provider
+
             with patch.object(a, "ROOT", self.root), patch.object(a, "candidate", return_value=REVISION), \
                     patch.object(a, "run_identity", return_value=(123, 1)), \
                     patch.object(a, "verify_distribution"), \
@@ -810,7 +1379,17 @@ class ArtifactTests(unittest.TestCase):
                     patch.object(a, "new_output", return_value=output), \
                     patch.object(a.build_portable, "build", return_value=archive) as jvm, \
                     patch.object(a.build_native, "build", return_value=archive) as native, \
-                    patch.object(a.subprocess, "run", side_effect=export) as run:
+                    patch.dict(os.environ, {}, clear=True), \
+                    patch.object(a.shutil, "which", return_value="fixture-javac"), \
+                    patch.object(a.build_ffm_provider, "javac_major",
+                                 return_value=a.build_ffm_provider.RELEASE), \
+                    patch.object(a.build_ffm_provider, "protos_jar_from",
+                                 return_value=source / "protos.jar") as product, \
+                    patch.object(a.build_ffm_provider, "sdk_api_jar_from",
+                                 return_value=source / "sdk.jar") as sdk, \
+                    patch.object(a.build_ffm_provider, "build_provider_jar",
+                                 side_effect=compile_provider) as compile, \
+                    patch.object(a.subprocess, "run") as run:
                 a.produce(profile, output)
             selected, other = (jvm, native) if profile == "jvm" else (native, jvm)
             selected.assert_called_once()
@@ -819,7 +1398,550 @@ class ArtifactTests(unittest.TestCase):
             self.assertFalse(selected.call_args.args[0].public_prerelease)
             self.assertIsNone(selected.call_args.args[0].release_baseline)
             other.assert_not_called()
-            self.assertEqual(1 if profile == "jvm" else 0, run.call_count)
+            run.assert_not_called()
+            expected = 1 if profile == "jvm" else 0
+            self.assertEqual(expected, compile.call_count)
+            self.assertEqual(expected, product.call_count)
+            self.assertEqual(expected, sdk.call_count)
+
+            if profile == "jvm":
+                self.assertEqual(
+                    b"provider",
+                    (output / "ffm-provider.jar").read_bytes(),
+                )
+                document = a.read_json(output / "manifest.json")
+                self.assertEqual(
+                    a.sha256(output / "ffm-provider.jar"),
+                    document["provider"]["sha256"],
+                )
+
+
+class JavaBuildTransferTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+        self.producer = self.root / "producer"
+        self.consumer = self.root / "consumer"
+
+        self.source = self.producer / "target"
+        self.destination = self.consumer / "target"
+
+        self.source.mkdir(parents=True)
+        self.destination.mkdir(parents=True)
+
+        self.bundle = self.source / "ci-java-build"
+
+        payload = {
+            "classes/com/guillermomolina/protos/cli/ProtosCli.class":
+                (bytes.fromhex("cafebabe00000045"), 0o644),
+            "classes/example/Resource.txt":
+                (b"compiled resource", 0o644),
+            "test-classes/example/ExampleTest.class":
+                (b"compiled test", 0o644),
+            "generated-sources/example/Generated.java":
+                (b"final class Generated {}", 0o644),
+            "runtime/example-runtime.jar":
+                (b"runtime dependency", 0o644),
+            "maven-archiver/pom.properties":
+                (b"artifactId=protos\n", 0o644),
+            "native-libs/libprotos_posix_process.so":
+                (b"compiled shared library", 0o755),
+            j.jar_name():
+                (b"packaged JVM product", 0o644),
+        }
+
+        self.expected_files = {}
+
+        for relative, (data, mode) in payload.items():
+            path = self.source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(mode)
+
+            self.expected_files["target/" + relative] = (
+                hashlib.sha256(data).hexdigest(),
+                mode,
+            )
+
+        for relative in (
+                "surefire-reports/TEST-example.xml",
+                "java-test-shards/plan.json",
+                "ci-logs/build.log",
+                "native/protos",
+                "other.jar"):
+            path = self.source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not owned by the JVM build")
+
+    def pack(self):
+        with patch.object(j, "ROOT", self.producer), \
+                patch.object(a, "ROOT", self.producer), \
+                patch.object(a, "candidate", return_value=REVISION), \
+                patch.dict(os.environ, {
+                    "GITHUB_RUN_ID": "123",
+                    "GITHUB_RUN_ATTEMPT": "1",
+                }, clear=True), \
+                patch("sys.stdout", new_callable=io.StringIO) as stdout:
+
+            j.pack(self.bundle)
+
+        self.document = a.read_json(self.bundle / "manifest.json")
+        self.digest = a.sha256(self.bundle / "manifest.json")
+
+        self.assertIn(
+            "manifest_sha256=" + self.digest,
+            stdout.getvalue(),
+        )
+        self.assertIn("producer_attempt=1", stdout.getvalue())
+
+        return self.document
+
+    def arguments(self, **changes):
+        values = {
+            "bundle": self.bundle,
+            "manifest_sha256": self.digest,
+            "producer_attempt": 1,
+            "run_id": 123,
+            "attempt": 2,
+        }
+
+        values.update(changes)
+
+        return argparse.Namespace(**values)
+
+    def invoke(self, operation, **changes):
+        with patch.object(j, "ROOT", self.consumer), \
+                patch.object(a, "ROOT", self.consumer), \
+                patch.object(a, "candidate", return_value=REVISION), \
+                patch.dict(os.environ, {}, clear=True), \
+                patch("sys.stdout", new_callable=io.StringIO):
+
+            return operation(self.arguments(**changes))
+
+    def rewrite_manifest(self, document):
+        path = self.bundle / "manifest.json"
+        path.write_bytes(a.canonical(document))
+        self.digest = a.sha256(path)
+
+    def assert_no_admitted_outputs(self):
+        for name in j.owned_names():
+            self.assertFalse(
+                os.path.lexists(self.destination / name),
+                "failed restore admitted an output: " + name,
+            )
+
+    def test_exact_pack_restore_and_verify(self):
+        document = self.pack()
+
+        self.assertEqual(j.SCHEMA, document["schema"])
+        self.assertEqual(a.REPOSITORY, document["repository"])
+        self.assertEqual(REVISION, document["revision"])
+        self.assertEqual(a.version(), document["implementationVersion"])
+        self.assertEqual(123, document["runId"])
+        self.assertEqual(1, document["producerAttempt"])
+
+        archive = self.bundle / j.ARCHIVE
+
+        self.assertEqual(
+            {"manifest.json", j.ARCHIVE},
+            {path.name for path in self.bundle.iterdir()},
+        )
+
+        self.assertEqual(
+            a.sha256(archive),
+            document["archive"]["sha256"],
+        )
+
+        self.assertEqual(
+            self.expected_files,
+            j.archive_inventory(archive),
+        )
+
+        self.assertEqual(
+            self.expected_files,
+            j.inventory(self.source),
+        )
+
+        log = self.destination / "ci-logs" / "existing.log"
+        log.parent.mkdir()
+        log.write_bytes(b"consumer log")
+
+        self.invoke(j.restore)
+
+        self.assertEqual(
+            self.expected_files,
+            j.inventory(self.destination),
+        )
+
+        self.assertEqual(b"consumer log", log.read_bytes())
+
+        for name in (
+                "surefire-reports", "native",
+                "java-test-shards", "other.jar"):
+            self.assertFalse((self.destination / name).exists())
+
+        self.assertEqual(
+            0o755,
+            stat.S_IMODE(
+                (self.destination /
+                 "native-libs/libprotos_posix_process.so").stat().st_mode
+            ),
+        )
+
+        self.invoke(j.verify)
+
+    def test_missing_required_output_prevents_packaging(self):
+        for relative in (
+                *j.required_files(),
+                "test-classes/example/ExampleTest.class",
+                "generated-sources/example/Generated.java",
+                "runtime/example-runtime.jar"):
+            path = self.source / relative
+            saved = path.read_bytes()
+            mode = stat.S_IMODE(path.stat().st_mode)
+
+            path.unlink()
+
+            try:
+                with self.subTest(relative=relative):
+                    with self.assertRaises((ValueError, OSError)):
+                        self.pack()
+
+                    self.assertFalse(
+                        (self.bundle / "manifest.json").exists())
+            finally:
+                path.write_bytes(saved)
+                path.chmod(mode)
+
+    def test_source_symlink_is_not_packaged(self):
+        path = self.source / "classes/example/Resource.txt"
+        outside = self.root / "outside.txt"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(outside)
+
+        with self.assertRaises(ValueError):
+            self.pack()
+
+        self.assertFalse(
+            (self.bundle / "manifest.json").exists())
+
+    def test_restore_refuses_existing_build_outputs(self):
+        self.pack()
+
+        for name in j.owned_names():
+            existing = self.destination / name
+            existing.write_bytes(b"existing build output")
+
+            try:
+                with self.subTest(name=name):
+                    with self.assertRaisesRegex(
+                            ValueError, "refusing to overwrite"):
+                        self.invoke(j.restore)
+
+                    self.assertEqual(
+                        b"existing build output",
+                        existing.read_bytes(),
+                    )
+
+                    for other in j.owned_names():
+                        if other != name:
+                            self.assertFalse(
+                                os.path.lexists(self.destination / other))
+            finally:
+                existing.unlink()
+
+        self.assert_no_admitted_outputs()
+
+    def test_restore_refuses_dangling_output_symlink(self):
+        self.pack()
+
+        destination = self.destination / "classes"
+        destination.symlink_to(self.root / "nonexistent")
+
+        with self.assertRaisesRegex(
+                ValueError, "refusing to overwrite"):
+            self.invoke(j.restore)
+
+        self.assertTrue(destination.is_symlink())
+        self.assertFalse(destination.exists())
+
+    def test_producer_identity_rejection(self):
+        original = self.pack()
+
+        mutations = (
+            dict(schema="unknown"),
+            dict(repository="another/repository"),
+            dict(revision="b" * 40),
+            dict(implementationVersion="0.0.0-SNAPSHOT"),
+            dict(runId=124),
+            dict(producerAttempt=2),
+            dict(producerAttempt=True),
+            dict(archive={"file": "other.zip", "sha256": "0" * 64}),
+            dict(unexpected=True),
+        )
+
+        for change in mutations:
+            document = copy.deepcopy(original)
+            document.update(change)
+            self.rewrite_manifest(document)
+
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    self.invoke(j.restore)
+
+                self.assert_no_admitted_outputs()
+
+        self.rewrite_manifest(original)
+
+        for changes in (
+                dict(manifest_sha256="0" * 64),
+                dict(manifest_sha256="invalid"),
+                dict(run_id=124),
+                dict(producer_attempt=2),
+                dict(producer_attempt=3),
+                dict(attempt=0)):
+            with self.subTest(arguments=changes):
+                with self.assertRaises(ValueError):
+                    self.invoke(j.restore, **changes)
+
+                self.assert_no_admitted_outputs()
+
+        self.invoke(j.restore)
+        self.invoke(j.verify)
+
+    def test_noncanonical_manifest_is_rejected(self):
+        self.pack()
+
+        manifest = self.bundle / "manifest.json"
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        self.digest = a.sha256(manifest)
+
+        with self.assertRaisesRegex(ValueError, "canonical JSON"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_modified_archive_rejected_before_restoration(self):
+        self.pack()
+        archive = self.bundle / j.ARCHIVE
+
+        with archive.open("ab") as stream:
+            stream.write(b"changed archive")
+
+        with self.assertRaisesRegex(ValueError, "archive hash mismatch"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_unexpected_bundle_member_is_rejected(self):
+        self.pack()
+        (self.bundle / "unexpected.txt").write_bytes(b"unexpected")
+
+        with self.assertRaisesRegex(ValueError, "bundle inventory"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_archive_symlink_is_rejected(self):
+        self.pack()
+
+        archive = self.bundle / j.ARCHIVE
+        saved = self.root / "saved.zip"
+        archive.rename(saved)
+        archive.symlink_to(saved)
+
+        with self.assertRaisesRegex(ValueError, "ordinary file"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def rewrite_archive(self, omit=None, additional=None,
+                        duplicate=None, recompute_sums=False):
+        archive = self.bundle / j.ARCHIVE
+        replacement = self.root / "replacement.zip"
+
+        with zipfile.ZipFile(archive) as source:
+            entries = [
+                (info, source.read(info))
+                for info in source.infolist()
+                if info.filename != omit
+            ]
+
+        if additional is not None:
+            entries.append(additional)
+
+        if duplicate is not None:
+            entries.append(next(
+                (info, data)
+                for info, data in entries
+                if info.filename == duplicate
+            ))
+
+        if recompute_sums:
+            entries = [
+                (info, data) for info, data in entries
+                if info.filename != "target/SHA256SUMS"
+            ]
+
+            sums = "".join(
+                hashlib.sha256(data).hexdigest()
+                + "  " + info.filename.removeprefix("target/")
+                + "\n"
+                for info, data in sorted(
+                    entries, key=lambda item: item[0].filename)
+                if not info.is_dir()
+            )
+
+            info = zipfile.ZipInfo("target/SHA256SUMS")
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+
+            entries.append((info, sums.encode("utf-8")))
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+
+            with zipfile.ZipFile(replacement, "w") as handle:
+                for info, data in entries:
+                    handle.writestr(info, data)
+
+        replacement.replace(archive)
+
+        document = copy.deepcopy(self.document)
+        document["archive"]["sha256"] = a.sha256(archive)
+        self.rewrite_manifest(document)
+
+    def archive_entry(self, name, mode=stat.S_IFREG | 0o644):
+        info = zipfile.ZipInfo(name)
+        info.create_system = 3
+        info.external_attr = mode << 16
+
+        return info, b"fixture entry"
+
+    def test_archive_internal_checksum_rejection(self):
+        self.pack()
+
+        self.rewrite_archive(
+            additional=self.archive_entry(
+                "target/classes/unrecorded.class"),
+        )
+
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_archive_duplicate_entry_rejection(self):
+        self.pack()
+
+        self.rewrite_archive(
+            duplicate="target/" + j.jar_name(),
+        )
+
+        with self.assertRaisesRegex(ValueError, "duplicate ZIP"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_archive_unowned_output_rejected_even_with_valid_hashes(self):
+        self.pack()
+
+        self.rewrite_archive(
+            additional=self.archive_entry(
+                "target/surefire-reports/TEST-example.xml"),
+            recompute_sums=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "unexpected JVM build member"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_archive_missing_output_rejected_even_with_valid_hashes(self):
+        self.pack()
+
+        self.rewrite_archive(
+            omit="target/" + j.jar_name(),
+            recompute_sums=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "missing JVM build file"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_archive_nonordinary_entry_rejected(self):
+        self.pack()
+
+        self.rewrite_archive(
+            additional=self.archive_entry(
+                "target/classes/nonordinary",
+                stat.S_IFLNK | 0o777),
+            recompute_sums=True,
+        )
+
+        with self.assertRaisesRegex(ValueError, "symlink or special"):
+            self.invoke(j.restore)
+
+        self.assert_no_admitted_outputs()
+
+    def test_consumer_mutation_of_bytes_modes_and_inventory(self):
+        self.pack()
+        self.invoke(j.restore)
+        self.invoke(j.verify)
+
+        path = self.destination / "classes/example/Resource.txt"
+        original = path.read_bytes()
+        original_mode = stat.S_IMODE(path.stat().st_mode)
+
+        path.write_bytes(b"mutated")
+
+        with self.assertRaisesRegex(ValueError, "outputs mutated"):
+            self.invoke(j.verify)
+
+        path.write_bytes(original)
+
+        path.chmod(0o600)
+
+        with self.assertRaisesRegex(ValueError, "outputs mutated"):
+            self.invoke(j.verify)
+
+        path.chmod(original_mode)
+
+        extra = self.destination / "classes/unexpected.class"
+        extra.write_bytes(b"new class")
+
+        with self.assertRaisesRegex(ValueError, "outputs mutated"):
+            self.invoke(j.verify)
+
+        extra.unlink()
+        path.unlink()
+
+        with self.assertRaisesRegex(ValueError, "outputs mutated"):
+            self.invoke(j.verify)
+
+        path.write_bytes(original)
+        path.chmod(original_mode)
+
+        self.invoke(j.verify)
+
+    def test_unrelated_execution_outputs_do_not_invalidate_build(self):
+        self.pack()
+        self.invoke(j.restore)
+
+        for relative in (
+                "surefire-reports/TEST-example.xml",
+                "java-test-shards/plan.json",
+                "ci-logs/consumer.log",
+                "native/protos"):
+            path = self.destination / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"consumer execution evidence")
+
+        self.invoke(j.verify)
 
 
 class IsolationTests(unittest.TestCase):

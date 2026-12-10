@@ -20,37 +20,43 @@ remains unpublished until its separately approved release-candidate gates pass.
 
 ## Dedicated CI external-library interoperability
 
+The `prepare` job compiles and packages the JVM product and Java tests once
+with `make prepare-java-ci`. It publishes the verified compiled build and a
+portable JVM distribution with one separately compiled external FFM provider.
+Java, Protos and Native Image build consumers restore the selected compiled JVM
+build instead of repeating the ordinary Maven compilation lifecycle.
+
+The `protos-foreign` matrix runs nine independent partitions of the existing
+foreign-provider plan against the same portable JVM distribution and provider.
+The ordinary local `make test-protos-foreign` still executes the complete plan.
+Only the existing optional real-compositor case may be unexecuted in the
+ordinary CI matrix; the dedicated Fedora interoperability jobs must pass it.
+Small external test fixtures may be compiled in partition-local workspaces;
+no partition recompiles the product or the distributable FFM provider.
+
+`native-image` builds the production Native Image and its compilation inventory
+from the restored JVM build, then packages the exact executable through the
+existing Native builder in Oracle Linux 10. `native-regressions` runs the existing
+Native regression script against that re-located executable and uses the exact
+portable JVM bundle from `prepare` for LSP parity, without rebuilding either
+product. The separate quick-build TLS test image remains owned by `compilerability`.
+
 The mandatory `interoperability-jvm` and `interoperability-native` jobs consume
-artifacts from `protos-foreign` and `native-image`, respectively. Each consumer
-starts as soon as its own producer succeeds, without waiting for the unrelated
-producer or consumer. The JVM producer uses `make test-protos-foreign` with
-`PROTOS_CI_INTEROP_OUTPUT=target/ci-interop/jvm` to build the portable layout
-from the already packaged shaded JAR, run the complete existing foreign-provider
-plan once, and explicitly export the exact FFM provider compiled and tested by
-that plan. The optional `--export-tested-provider PATH` switch adds
-strict export prerequisites without changing ordinary `UNSUPPORTED` verdicts.
-The Native producer runs the existing `make test-native-ci`, then packages the
-already-tested executable through the existing Native builder in Oracle Linux 10.
+the bundles from `prepare` and `native-image`, respectively. Each starts when
+its own producer succeeds, independently of unrelated consumers. The
+prebuilt digest-pinned Fedora environment compiles neither product nor provider.
 
-Downstream Fedora execution uses the digest-pinned, prebuilt GHCR environment and compiles no product or provider. Preparation verifies
-the exact candidate revision, implementation version, run ID and producing attempt,
-canonical manifests, source/runtime contracts, ZIP structure, modes and complete
-checksums. Downloads select immutable artifact IDs from producer outputs;
-independent manifest hashes prevent stale artifact substitution. Partial reruns
-may reuse earlier successful producer and consumer attempts independently within
-the same run and revision.
+Preparation verifies the candidate revision, implementation version, run ID and
+producer attempt, canonical manifests, source/runtime contracts, ZIP structure,
+modes and complete checksums. Downloads select immutable producer artifact IDs
+and independently supplied manifest hashes. Foreign partition evidence binds
+case identity and producer identity; the aggregate requires every partition,
+the separate Native regressions and both real Fedora results.
 
-Ordinary CI retains denial, scripted protocol, publication and Screen coverage.
-The dedicated environment additionally requires the existing actual headless
-Sway Clipboard scenario to pass for both relocated JVM (with the exported
-provider) and Java-free Native installations. Missing tools, unsupported protocol,
-unexpected output, mutation or partial evidence fails the mandatory gate.
-Diagnostic uploads run even on failure. The JVM producer retains failed runner
-files through `--diagnostics-dir target/ci-logs/interop-foreign-provider`, which is
-included in the existing lane upload. Each consumer uploads its own successful
-evidence only after mandatory runtime observations and independent container
-image-ID verification. `protos-pr-exhaustive` requires both independently verified
-results, even for scoped validation.
+Failed foreign partition diagnostics are retained in
+`target/ci-logs/interop-foreign-provider`; result evidence is written to
+`target/ci-foreign-evidence/result.json` only after a successful validated run.
+The required PR check remains `protos-pr-exhaustive`.
 
 See [the interoperability interfaces and local commands](../tools/ci_interop/README.md).
 

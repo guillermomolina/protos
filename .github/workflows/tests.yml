@@ -66,6 +66,7 @@ jobs:
       indices: ${{ steps.plan.outputs.indices }}
       protos_matrix: ${{ steps.impact.outputs.matrix }}
       protos_planning_matrix: ${{ steps.impact.outputs.planning_matrix }}
+      foreign_partitions: ${{ steps.foreign-partitions.outputs.partitions }}
     container:
       image: ghcr.io/guillermomolina/protos-ci@sha256:9b409221c6f08424e00fa60fd2538acb8b1fc62a7de6439504f73ffdcb698b0c
       credentials:
@@ -118,6 +119,9 @@ jobs:
           python3 tools/tests/test_verify_toolchain.py
           python3 scripts/test_validation_impact.py
           python3 scripts/test_publication_validation.py
+      - name: Export authoritative foreign partition matrix
+        id: foreign-partitions
+        run: python3 tools/ci_interop/artifacts.py foreign-partitions >> "$GITHUB_OUTPUT"
       - name: Select revision-bound validation requirements
         id: impact
         env:
@@ -136,6 +140,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: validation-requirements-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: target/validation-requirements/requirements.json
       - name: Compile and package JVM build once
@@ -149,6 +154,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-plan-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: |
             target/java-test-shards/plan.json
@@ -225,7 +231,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: prepare-${{ github.sha }}
+          name: prepare-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/java-test-shards/plan.json
@@ -313,7 +319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: compilerability-${{ github.sha }}
+          name: compilerability-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/compilerability.log
@@ -410,7 +416,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-evidence-parallel-${{ matrix.shard }}-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/java-test-reports/parallel-${{ matrix.shard }}/
             target/ci-logs/java-parallel.log
@@ -501,7 +508,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: java-evidence-serial-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/java-test-reports/serial/
             target/ci-logs/java-serial.log
@@ -588,6 +596,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: protos-plan-${{ matrix.scopeIndex }}-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: |
             target/protos-test-shards/plan.json
@@ -603,7 +612,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-plan-diagnostics-${{ matrix.scopeIndex }}-${{ github.sha }}
+          name: protos-plan-diagnostics-${{ matrix.scopeIndex }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/protos-test-shards/
@@ -713,7 +722,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: protos-evidence-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}
-          if-no-files-found: warn
+          overwrite: true
+          if-no-files-found: error
           path: |
             target/protos-test-evidence/
             target/ci-logs/protos-suite.log
@@ -722,7 +732,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}
+          name: protos-suite-${{ matrix.scopeIndex }}-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/protos-suite.log
@@ -732,7 +742,13 @@ jobs:
     timeout-minutes: 120
     runs-on: ubuntu-latest
     needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}
     env:
+      PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}
+      PROTOS_CI_FOREIGN_ARTIFACT_ID: ${{ needs.prepare.outputs.interop_artifact_id }}
       PROTOS_CI_BUNDLE: target/ci-interop-input/jvm
       PROTOS_CI_MANIFEST_SHA256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
       PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.interop_producer_attempt }}
@@ -782,10 +798,17 @@ jobs:
           printf 'JAVA_TEST_JOBS=%s\n' "$JAVA_TEST_JOBS"
           printf 'PROTOS_TEST_JOBS=%s\n' "$PROTOS_TEST_JOBS"
 
-      - name: Run protos-foreign
+      - name: Run selected foreign-provider partition
         run: |
           mkdir -p target/ci-logs
-          make test-protos-foreign 2>&1 | tee target/ci-logs/protos-foreign.log
+          make test-protos-foreign-ci 2>&1 | tee target/ci-logs/protos-foreign.log
+      - name: Upload revision-bound foreign partition evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: foreign-evidence-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-evidence/result.json
+          if-no-files-found: error
+          overwrite: true
       - name: Record lane wall time
         if: always()
         run: |
@@ -797,10 +820,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: protos-foreign-${{ github.sha }}
+          name: protos-foreign-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/protos-foreign.log
+            target/ci-logs/foreign-partition.json
             target/ci-logs/interop-foreign-provider/
             target/*report*
             target/dist/
@@ -901,7 +925,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-image-${{ github.sha }}
+          name: native-image-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           path: |
             target/ci-logs/native-image.log
@@ -911,9 +935,12 @@ jobs:
   native-regressions:
     timeout-minutes: 120
     runs-on: ubuntu-latest
-    needs: native-image
+    needs: [prepare, native-image]
     env:
       PROTOS_CI_BUNDLE: target/ci-interop-input/native
+      PROTOS_CI_JVM_BUNDLE: target/ci-interop-input/jvm
+      PROTOS_CI_JVM_MANIFEST_SHA256: ${{ needs.prepare.outputs.interop_manifest_sha256 }}
+      PROTOS_CI_JVM_PRODUCER_ATTEMPT: ${{ needs.prepare.outputs.interop_producer_attempt }}
       PROTOS_CI_MANIFEST_SHA256: ${{ needs.native-image.outputs.interop_manifest_sha256 }}
       PROTOS_CI_PRODUCER_ATTEMPT: ${{ needs.native-image.outputs.interop_producer_attempt }}
     container:
@@ -941,6 +968,13 @@ jobs:
         with:
           artifact-ids: ${{ needs.native-image.outputs.interop_artifact_id }}
           path: target/ci-interop-input/native
+          merge-multiple: true
+
+      - name: Download exact JVM reference bundle
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}
+          path: target/ci-interop-input/jvm
           merge-multiple: true
 
       - name: Execute Native regressions on compiled executable
@@ -1017,6 +1051,13 @@ jobs:
         with:
           pattern: protos-evidence-*-${{ github.sha }}
           path: target/ci-protos-evidence
+      - name: Download revision-bound foreign partition evidence
+        if: always() && needs.protos-foreign.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: foreign-evidence-*-${{ github.sha }}-${{ github.run_id }}
+          path: target/ci-foreign-results
+          merge-multiple: false
       - name: Download exact JVM interoperability evidence
         if: always() && needs.interoperability-jvm.result == 'success' && needs.interoperability-jvm.outputs.artifact_id != ''
         uses: actions/download-artifact@v4
@@ -1049,6 +1090,7 @@ jobs:
           --protos-libraries-shard-count "$PROTOS_LIBRARIES_TEST_SHARD_COUNT"
           --protos-library-shard-count "$PROTOS_LIBRARY_TEST_SHARD_COUNT"
           --interop-results target/ci-interop-evidence
+          --foreign-results target/ci-foreign-results
           --output target/ci-aggregate/result.json
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload aggregate evidence
@@ -1056,5 +1098,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aggregate-${{ github.sha }}
+          overwrite: true
           if-no-files-found: error
           path: target/ci-aggregate/result.json

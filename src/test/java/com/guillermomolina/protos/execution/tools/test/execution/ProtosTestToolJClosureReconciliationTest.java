@@ -84,28 +84,30 @@ final class ProtosTestToolJClosureReconciliationTest {
         // GITHUB026: independent lanes retain Makefile execution ownership.
         String[] requiredLanes = {
             "prepare", "compilerability", "java-parallel", "java-serial",
-            "protos-suite", "protos-foreign", "native-image", "aggregate"
+            "protos-plan", "protos-suite", "protos-foreign",
+            "native-image", "native-regressions",
+            "interoperability-jvm", "interoperability-native", "aggregate"
         };
         for (String lane : requiredLanes) {
             assertEquals(1, occurrences(workflow, "\n  " + lane + ":\n"),
                     "each distributed validation lane must occur exactly once: " + lane);
         }
-        // GITHUB027: compilerability owns the static/JVM checks and the quick-build
-        // Native TLS test image; native-image owns the single production build with
-        // its runtime compilation inventory and the native regressions.
+        // Preparation owns the compiled JVM build. Compilerability owns the
+        // quick-build TLS test image, while native-image owns the production
+        // Native Image; native-regressions consumes both immutable distributions.
         String[][] laneTargets = {
-            {"prepare-java-test-shards"},
+            {"prepare-java-ci"},
             {"check-static", "test-native-tls-quick"},
             {"test-java-parallel"},
             {"test-java-serial"},
+            {"verify-java-ci"},
             {"test-protos-suite"},
-            {"test-protos-foreign"},
-            {"test-native-ci"}
+            {"test-protos-foreign-ci"},
+            {"build-native-ci"},
+            {"test-native-regressions"}
         };
         for (int index = 0; index < laneTargets.length; index++) {
-            String laneHeader = "\n  " + requiredLanes[index] + ":\n";
-            String laneBody = workflow.substring(workflow.indexOf(laneHeader) + laneHeader.length())
-                    .split("\n  [A-Za-z0-9_-]+:\n", 2)[0];
+            String laneBody = workflowLane(workflow, requiredLanes[index]);
             int previous = -1;
             for (String target : laneTargets[index]) {
                 assertEquals(1, makeInvocations(laneBody, target),
@@ -118,8 +120,11 @@ final class ProtosTestToolJClosureReconciliationTest {
                 previous = position;
             }
         }
-        for (String target : new String[] {"check", "test-native", "build-native", "test-native-tls",
-                "check-native-runtime-compilation"}) {
+        for (String target : new String[] {
+                "check", "test-native", "build-native", "test-native-tls",
+                "check-native-runtime-compilation", "test-native-ci",
+                "prepare-java-test-shards", "prepare-protos-tests",
+                "test-protos-foreign"}) {
             assertEquals(0, makeInvocations(workflow, target),
                     "CI must not duplicate Native Image work: " + target);
         }
@@ -128,6 +133,70 @@ final class ProtosTestToolJClosureReconciliationTest {
                             + occurrences(workflow, "make " + target + " "),
                     "CI must not duplicate aggregate execution: " + target);
         }
+        String[] jvmConsumers = {
+            "compilerability", "java-parallel", "java-serial",
+            "protos-plan", "protos-suite", "native-image"
+        };
+        assertEquals(jvmConsumers.length, makeInvocations(workflow, "restore-java-ci"),
+                "only compiled JVM consumers may restore the shared build");
+        for (String lane : jvmConsumers) {
+            String body = workflowLane(workflow, lane);
+            assertEquals(1, makeInvocations(body, "restore-java-ci"),
+                    "each JVM consumer must restore exactly one build: " + lane);
+            assertTrue(body.contains("    needs: prepare\n"),
+                    "each JVM consumer must depend on the JVM producer: " + lane);
+            assertTrue(body.contains("PROTOS_CI_JAVA_BUILD: \"1\""),
+                    "CI must not use the local compilation path: " + lane);
+            int download = body.indexOf(
+                    "artifact-ids: ${{ needs.prepare.outputs.java_build_artifact_id }}");
+            int restore = makeInvocationIndex(body, "restore-java-ci");
+            assertTrue(download >= 0 && restore > download,
+                    "exact JVM artifact selection must precede restoration: " + lane);
+        }
+
+        String foreign = workflowLane(workflow, "protos-foreign");
+        assertTrue(foreign.contains(
+                "partition: ${{ fromJSON(needs.prepare.outputs.foreign_partitions) }}"));
+        assertTrue(foreign.contains("      fail-fast: false\n"));
+        assertTrue(foreign.contains(
+                "artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}"));
+        assertTrue(foreign.contains(
+                "PROTOS_CI_FOREIGN_PARTITION: ${{ matrix.partition }}"));
+        assertTrue(foreign.contains(
+                "foreign-evidence-${{ matrix.partition }}-${{ github.sha }}-${{ github.run_id }}"));
+
+        String nativeRegressions = workflowLane(workflow, "native-regressions");
+        assertTrue(nativeRegressions.contains("    needs: [prepare, native-image]\n"));
+        assertTrue(nativeRegressions.contains(
+                "artifact-ids: ${{ needs.native-image.outputs.interop_artifact_id }}"));
+        assertTrue(nativeRegressions.contains(
+                "artifact-ids: ${{ needs.prepare.outputs.interop_artifact_id }}"));
+        assertTrue(nativeRegressions.contains(
+                "PROTOS_CI_JVM_BUNDLE: target/ci-interop-input/jvm"));
+        assertTrue(nativeRegressions.contains(
+                "PROTOS_CI_JVM_MANIFEST_SHA256: "
+                + "${{ needs.prepare.outputs.interop_manifest_sha256 }}"));
+        assertTrue(nativeRegressions.contains(
+                "PROTOS_CI_JVM_PRODUCER_ATTEMPT: "
+                + "${{ needs.prepare.outputs.interop_producer_attempt }}"));
+
+        assertTrue(workflowLane(workflow, "interoperability-jvm")
+                .contains("    needs: prepare\n"));
+        assertTrue(workflowLane(workflow, "interoperability-native")
+                .contains("    needs: native-image\n"));
+        assertTrue(workflowLane(workflow, "aggregate")
+                .contains("--foreign-results target/ci-foreign-results"));
+
+        assertEquals(1, occurrences(workflow,
+                "tools/ci_interop/artifacts.py produce-jvm"),
+                "the JVM distribution and external provider must be produced once");
+        assertEquals(1, occurrences(workflow,
+                "tools/ci_interop/artifacts.py produce-native"),
+                "the Native distribution must be produced once");
+        assertEquals(1, occurrences(workflow,
+                "tools/ci_interop/java_build.py pack"),
+                "the compiled JVM build must be packaged once");
+
         assertTrue(workflow.contains("tools/ci_validation_aggregate.py"),
                 "CI must verify distributed execution evidence");
         assertTrue(workflow.contains("JAVA_TEST_JOBS: \"2\""),
@@ -223,7 +292,14 @@ final class ProtosTestToolJClosureReconciliationTest {
         assertFalse(cli.contains("Runner.testRunOutcomeInfrastructureAbortedAcrossInvocation("));
     }
 
-    /** Locate a recipe even when several targets share its declaration. */
+    private static String workflowLane(String workflow, String lane) {
+        String header = "\n  " + lane + ":\n";
+        int start = workflow.indexOf(header);
+        assertTrue(start >= 0, "missing workflow lane: " + lane);
+        return workflow.substring(start + header.length())
+                .split("\n  [A-Za-z0-9_-]+:\n", 2)[0];
+    }
+
     /** Invocations of exactly this Make target: complete command tokens, never prefixes. */
     private static int makeInvocations(String text, String target) {
         return occurrences(text, "make " + target + " ") + occurrences(text, "make " + target + "\n");
@@ -234,6 +310,7 @@ final class ProtosTestToolJClosureReconciliationTest {
         return spaced >= 0 ? spaced : text.indexOf("make " + target + "\n");
     }
 
+    /** Locate a recipe even when several targets share its declaration. */
     private static String targetRecipe(String makefile, String target) {
         boolean collecting = false;
         StringBuilder recipe = new StringBuilder();

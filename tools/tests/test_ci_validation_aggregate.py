@@ -59,6 +59,7 @@ class AggregateTests(unittest.TestCase):
         self.plan = shards.make_plan(root, "SerialTest", "**/SerialTest.java", 2, self.rev)
         self.dependencies = {lane: {"result": "success"} for lane in gate.LANES}
         self.interop_path = aggregate_fixture(root, self.dependencies)
+        self.foreign_path = root / "foreign-evidence"
         self.aggregate_attempt = 1
         self.results = []
         for lane, index, classes in (("parallel", 1, ["ATest"]), ("parallel", 2, ["BTest"]),
@@ -77,10 +78,12 @@ class AggregateTests(unittest.TestCase):
     def accept(self):
         return gate.aggregate(self.plan, self.results, self.dependencies, self.rev,
                               self.protos_plan, self.protos_results, self.protos_count,
-                              interop_results=self.interop_path, run_id=123, attempt=self.aggregate_attempt)
+                              interop_results=self.interop_path, foreign_results=self.foreign_path,
+                              run_id=123, attempt=self.aggregate_attempt)
 
     def interop_cli(self):
-        return ["--interop-results", str(self.interop_path), "--run-id", "123",
+        return ["--interop-results", str(self.interop_path),
+                "--foreign-results", str(self.foreign_path), "--run-id", "123",
                 "--attempt", str(self.aggregate_attempt)]
 
     def rebind_protos(self):
@@ -492,7 +495,8 @@ class AggregateTests(unittest.TestCase):
                                      requirements, plans, results,
                                      self.CONFIGURED_COUNTS if configured is None else configured,
                                      require_exhaustive=require_exhaustive,
-                                     interop_results=self.interop_path, run_id=123, attempt=self.aggregate_attempt)
+                                     interop_results=self.interop_path, foreign_results=self.foreign_path,
+                              run_id=123, attempt=self.aggregate_attempt)
 
     def scope_results(self, results, scope):
         return [r for r in results if r["scope"] == scope]
@@ -806,7 +810,7 @@ class AggregateTests(unittest.TestCase):
         for lane, keys in (
                 ("interoperability-jvm", consumer_keys),
                 ("interoperability-native", consumer_keys),
-                ("protos-foreign", producer_keys),
+                ("prepare", producer_keys),
                 ("native-image", producer_keys)):
             for key in keys:
                 self.dependencies = copy.deepcopy(original)
@@ -867,7 +871,7 @@ class AggregateTests(unittest.TestCase):
 
             self.write_interop_result(profile, original)
 
-        for lane in ("protos-foreign", "native-image"):
+        for lane in ("prepare", "native-image"):
             outputs = self.dependencies[lane]["outputs"]
             original = outputs["interop_artifact_id"]
             outputs["interop_artifact_id"] = "999"
@@ -895,6 +899,195 @@ class AggregateTests(unittest.TestCase):
         unexpected.write_bytes((self.interop_path / "jvm/result.json").read_bytes())
         with self.assertRaisesRegex(ValueError, "unexpected interoperability evidence"):
             self.accept()
+
+    def foreign_result_path(self, partition):
+        return self.foreign_path / (
+            f"foreign-evidence-{partition}-{self.rev}-123"
+        ) / "result.json"
+
+    def test_foreign_complete_coverage_scoped_and_unscoped(self):
+        scoped = self.scoped_fixture(["toml"])
+
+        for accepted in (
+                self.accept(), self.accept_scoped(*scoped)):
+            result = accepted["foreignProvider"]
+
+            self.assertEqual("PASS", result["status"])
+            self.assertEqual(9, result["partitionCount"])
+            self.assertEqual(123, result["plannedCaseCount"])
+            self.assertEqual(122, result["passedCaseCount"])
+            self.assertEqual(1, result["unsupportedCaseCount"])
+
+            self.assertEqual(
+                set(gate.interop.foreign_runner.RESULT_KEYS),
+                set(result["results"]),
+            )
+
+            self.assertEqual(
+                accepted["interoperability"]["jvm"]["producer"],
+                result["producer"],
+            )
+
+            text = gate.summary(accepted, self.dependencies)
+            self.assertIn("Foreign-provider: 123 planned", text)
+
+    def test_foreign_missing_and_extra_partitions_are_rejected(self):
+        scoped = self.scoped_fixture(["toml"])
+        path = self.foreign_result_path("ffi")
+
+        saved = self.foreign_path.parent / "saved-foreign"
+        path.parent.rename(saved)
+
+        try:
+            for accept in (
+                    self.accept,
+                    lambda: self.accept_scoped(*scoped)):
+                with self.assertRaises(ValueError):
+                    accept()
+        finally:
+            saved.rename(path.parent)
+
+        extra = self.foreign_path / "duplicate"
+        extra.mkdir()
+        (extra / "result.json").write_bytes(path.read_bytes())
+
+        try:
+            with self.assertRaises(ValueError):
+                self.accept()
+        finally:
+            (extra / "result.json").unlink()
+            extra.rmdir()
+
+        self.assertEqual("pass", self.accept()["status"])
+
+    def test_foreign_invalid_case_evidence_is_rejected(self):
+        path = self.foreign_result_path("providers-cli")
+        original = path.read_bytes()
+        scoped = self.scoped_fixture(["toml"])
+
+        mutations = (
+            lambda d: d["result"]["cases"].pop(),
+            lambda d: d["result"]["cases"].append(
+                copy.deepcopy(d["result"]["cases"][0])),
+            lambda d: d["result"]["cases"][0].update(id="wrong:1"),
+            lambda d: d["result"]["cases"][0].update(status="FAIL"),
+            lambda d: d["result"]["cases"][0].update(
+                status="UNSUPPORTED", executed=False),
+            lambda d: d["result"]["cases"][0].update(executed=False),
+            lambda d: d["result"]["cases"][0].update(executed=1),
+            lambda d: d["result"]["setup"].pop("EXTERNAL_JAR_COMPILE"),
+            lambda d: d["result"]["setup"].update(
+                EXTERNAL_JAR_COMPILE="FAIL"),
+            lambda d: d["result"].update(partition="ffi"),
+            lambda d: d["result"].update(archiveSha256="0" * 64),
+            lambda d: d["result"].update(providerSha256="0" * 64),
+            lambda d: d["producer"].update(artifactId=999),
+            lambda d: d["producer"].update(manifestSha256="0" * 64),
+            lambda d: d["producer"]["manifest"].update(
+                producerAttempt=2),
+            lambda d: d.update(revision="b" * 40),
+            lambda d: d.update(runId=124),
+            lambda d: d.update(consumerAttempt=2),
+            lambda d: d.update(status="FAIL"),
+        )
+
+        try:
+            for index, mutate in enumerate(mutations):
+                document = gate.interop.decode(original)
+                mutate(document)
+                path.write_bytes(gate.interop.canonical(document))
+
+                for accept in (
+                        self.accept,
+                        lambda: self.accept_scoped(*scoped)):
+                    with self.subTest(mutation=index):
+                        with self.assertRaises(ValueError):
+                            accept()
+
+            for malformed in (
+                    b'{"schema":NaN}',
+                    b'{"schema":"x","schema":"y"}',
+                    original + b" "):
+                path.write_bytes(malformed)
+                with self.assertRaises(ValueError):
+                    self.accept()
+        finally:
+            path.write_bytes(original)
+
+        self.assertEqual("pass", self.accept()["status"])
+
+    def test_foreign_partial_retry_accepts_same_producer_only(self):
+        self.aggregate_attempt = 3
+
+        path = self.foreign_result_path("tui-control")
+        document = gate.interop.read_json(path)
+
+        document["consumerAttempt"] = 3
+        path.write_bytes(gate.interop.canonical(document))
+
+        accepted = self.accept()["foreignProvider"]
+
+        attempts = {
+            item["partition"]: item["consumerAttempt"]
+            for item in accepted["partitions"]
+        }
+
+        self.assertEqual(3, attempts["tui-control"])
+        self.assertEqual(
+            {1},
+            {
+                value for key, value in attempts.items()
+                if key != "tui-control"
+            },
+        )
+
+        # A self-consistent manifest for another producer is still invalid.
+        document["producer"]["manifest"]["producerAttempt"] = 2
+        document["producer"]["manifestSha256"] = (
+            gate.interop.document_hash(
+                document["producer"]["manifest"])
+        )
+
+        path.write_bytes(gate.interop.canonical(document))
+
+        with self.assertRaises(ValueError):
+            self.accept()
+
+    def test_foreign_optional_compositor_pass_is_accepted(self):
+        path = self.foreign_result_path("clipboard")
+        document = gate.interop.read_json(path)
+
+        for case in document["result"]["cases"]:
+            if case["key"] == "I205_CLIPBOARD_COMPOSITOR":
+                case.update(status="PASS", executed=True)
+
+        path.write_bytes(gate.interop.canonical(document))
+
+        result = self.accept()["foreignProvider"]
+
+        self.assertEqual(123, result["passedCaseCount"])
+        self.assertEqual(0, result["unsupportedCaseCount"])
+
+    def test_foreign_failed_lane_never_accepts_previous_evidence(self):
+        for status in ("failure", "cancelled", "skipped"):
+            self.dependencies["protos-foreign"]["result"] = status
+
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.accept()
+
+        self.dependencies["protos-foreign"]["result"] = "success"
+        self.assertEqual("pass", self.accept()["status"])
+
+    def test_native_regressions_is_an_independent_mandatory_lane(self):
+        for status in ("failure", "cancelled", "skipped"):
+            self.dependencies["native-regressions"]["result"] = status
+
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                self.accept()
+
+        self.dependencies["native-regressions"]["result"] = "success"
+        self.assertEqual("pass", self.accept()["status"])
+
 
     def test_mixed_attempts_and_both_summary_paths(self):
         self.interop_path = aggregate_fixture(

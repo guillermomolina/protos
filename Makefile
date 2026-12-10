@@ -38,9 +38,13 @@ override export PROTOS_FOREIGN_TEST_ARCHIVE := $(value PROTOS_FOREIGN_TEST_ARCHI
 PROTOS_CI_BUNDLE ?=
 PROTOS_CI_MANIFEST_SHA256 ?=
 PROTOS_CI_PRODUCER_ATTEMPT ?=
+PROTOS_CI_FOREIGN_PARTITION ?=
+PROTOS_CI_FOREIGN_ARTIFACT_ID ?=
 override export PROTOS_CI_BUNDLE := $(value PROTOS_CI_BUNDLE)
 override export PROTOS_CI_MANIFEST_SHA256 := $(value PROTOS_CI_MANIFEST_SHA256)
 override export PROTOS_CI_PRODUCER_ATTEMPT := $(value PROTOS_CI_PRODUCER_ATTEMPT)
+override export PROTOS_CI_FOREIGN_PARTITION := $(value PROTOS_CI_FOREIGN_PARTITION)
+override export PROTOS_CI_FOREIGN_ARTIFACT_ID := $(value PROTOS_CI_FOREIGN_ARTIFACT_ID)
 PROTOS_TEST_SHARD_COUNT ?= 1
 PROTOS_TEST_SHARD_INDEX ?= 1
 # The Test Tool validates every explicit non-default pair, including empty values.
@@ -479,10 +483,16 @@ test-native-regressions:
 	@test -n "$$PROTOS_CI_BUNDLE" && \
 	  test -n "$$PROTOS_CI_MANIFEST_SHA256" && \
 	  test -n "$$PROTOS_CI_PRODUCER_ATTEMPT" && \
+	  test -n "$$PROTOS_CI_JVM_BUNDLE" && \
+	  test -n "$$PROTOS_CI_JVM_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_JVM_PRODUCER_ATTEMPT" && \
 	  $(PYTHON) tools/ci_interop/artifacts.py test-native \
 	    --bundle "$$PROTOS_CI_BUNDLE" \
 	    --manifest-sha256 "$$PROTOS_CI_MANIFEST_SHA256" \
-	    --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT"
+	    --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT" \
+	    --jvm-bundle "$$PROTOS_CI_JVM_BUNDLE" \
+	    --jvm-manifest-sha256 "$$PROTOS_CI_JVM_MANIFEST_SHA256" \
+	    --jvm-producer-attempt "$$PROTOS_CI_JVM_PRODUCER_ATTEMPT"
 
 clean-native:
 	rm -rf target/native
@@ -869,25 +879,33 @@ endif
 # I085-B: external foreign providers exercised from Protos programs on a
 # development portable distribution built from the already-packaged jar.
 test-protos-foreign:
-	@if [ -n "$$PROTOS_CI_BUNDLE$$PROTOS_CI_MANIFEST_SHA256$$PROTOS_CI_PRODUCER_ATTEMPT" ]; then \
-	  if [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
-	    printf '%s\n' 'Cannot combine an external archive with a CI producer bundle' >&2; \
-	    false; \
-	  else \
-	    test -n "$$PROTOS_CI_BUNDLE" && \
-	    test -n "$$PROTOS_CI_MANIFEST_SHA256" && \
-	    test -n "$$PROTOS_CI_PRODUCER_ATTEMPT" && \
-	    $(PYTHON) tools/ci_interop/artifacts.py test-foreign \
-	      --bundle "$$PROTOS_CI_BUNDLE" \
-	      --manifest-sha256 "$$PROTOS_CI_MANIFEST_SHA256" \
-	      --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT"; \
-	  fi; \
+	@if [ -n "$$PROTOS_CI_BUNDLE$$PROTOS_CI_MANIFEST_SHA256$$PROTOS_CI_PRODUCER_ATTEMPT$$PROTOS_CI_FOREIGN_PARTITION$$PROTOS_CI_FOREIGN_ARTIFACT_ID" ]; then \
+	  printf '%s\n' 'CI foreign validation requires test-protos-foreign-ci' >&2; \
+	  false; \
 	elif [ -n "$$PROTOS_FOREIGN_TEST_ARCHIVE" ]; then \
 	  $(PYTHON) dist/test_external_foreign_providers.py --archive "$$PROTOS_FOREIGN_TEST_ARCHIVE"; \
 	else \
 	  $(PYTHON) dist/build_portable.py --skip-project-build --allow-dirty && \
 	  $(PYTHON) dist/test_external_foreign_providers.py; \
 	fi
+
+.PHONY: test-protos-foreign-ci
+
+# Each CI partition consumes the same verified producer bundle.
+test-protos-foreign-ci:
+	@test -z "$$PROTOS_FOREIGN_TEST_ARCHIVE" && \
+	  test -n "$$PROTOS_CI_BUNDLE" && \
+	  test -n "$$PROTOS_CI_MANIFEST_SHA256" && \
+	  test -n "$$PROTOS_CI_PRODUCER_ATTEMPT" && \
+	  test -n "$$PROTOS_CI_FOREIGN_PARTITION" && \
+	  test -n "$$PROTOS_CI_FOREIGN_ARTIFACT_ID" && \
+	  $(PYTHON) tools/ci_interop/artifacts.py test-foreign \
+	    --bundle "$$PROTOS_CI_BUNDLE" \
+	    --manifest-sha256 "$$PROTOS_CI_MANIFEST_SHA256" \
+	    --producer-attempt "$$PROTOS_CI_PRODUCER_ATTEMPT" \
+	    --partition "$$PROTOS_CI_FOREIGN_PARTITION" \
+	    --artifact-id "$$PROTOS_CI_FOREIGN_ARTIFACT_ID" \
+	    --output target/ci-foreign-evidence
 
 # TEST009: compilerability validation is independent from functional tests.
 # `make check` aggregates the static PE guards, the generated-dispatch BCI guard

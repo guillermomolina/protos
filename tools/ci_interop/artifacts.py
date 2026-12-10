@@ -36,6 +36,7 @@ import build_ffm_provider
 import build_native
 import build_portable
 import validate_native
+import test_external_foreign_providers as foreign_runner
 import verify_portable
 from release_identity import require_snapshot_version
 from native_elf import require_glibc_within_policy
@@ -43,6 +44,7 @@ from native_elf import require_glibc_within_policy
 REPOSITORY = "guillermomolina/protos"
 ARTIFACT_SCHEMA = "protos.ci.interop-artifact/v1"
 RESULT_SCHEMA = "protos.ci.interop-result/v1"
+FOREIGN_RESULT_SCHEMA = "protos.ci.foreign-result/v1"
 ENVIRONMENT = "wayland-clipboard-fedora44"
 FEDORA_BASE = "docker.io/library/fedora:44@sha256:b189269dfee735c54ebcd3b4e43ff2dc0d4a4b07855468970217c9df57968eb0"
 PRODUCERS = {"jvm": "prepare", "native": "native-image"}
@@ -435,27 +437,96 @@ def selected_bundle(args, profile):
 
 
 def test_foreign(args):
-    """Run the existing complete plan against the producer's exact JVM bundle."""
+    """Run one foreign partition against the exact producer JVM bundle."""
     directory, manifest, _ = selected_bundle(args, "jvm")
+    run_id, attempt = run_identity(args.run_id, args.attempt)
+
+    producer = (
+        positive(args.artifact_id),
+        hex_value(args.manifest_sha256, 64),
+        positive(args.producer_attempt),
+    )
+
+    require(args.partition in foreign_runner.FOREIGN_PARTITIONS,
+            "unknown foreign partition")
+
     archive = directory / manifest["distribution"]["file"]
     provider = directory / manifest["provider"]["file"]
 
-    subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "dist/test_external_foreign_providers.py"),
-            "--archive", str(archive),
-            "--archive-sha256", manifest["distribution"]["sha256"],
-            "--ffm-provider", str(provider),
-            "--ffm-provider-sha256", manifest["provider"]["sha256"],
-            "--diagnostics-dir",
-            str(ROOT / "target/ci-logs/interop-foreign-provider"),
-        ],
-        cwd=ROOT,
-        check=True,
+    logs = ROOT / "target/ci-logs"
+    destination = args.output.resolve()
+
+    for protected in (directory, logs.resolve()):
+        require(
+            not destination.is_relative_to(protected)
+            and not protected.is_relative_to(destination),
+            "overlapping foreign evidence paths",
+        )
+
+    output = new_output(args.output, producer=True)
+    logs.mkdir(parents=True, exist_ok=True)
+
+    raw_result = logs / "foreign-partition.json"
+
+    require(
+        not raw_result.exists() and not raw_result.is_symlink(),
+        "foreign partition result already exists",
     )
 
-    selected_bundle(args, "jvm")
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "dist/test_external_foreign_providers.py"),
+                "--archive", str(archive),
+                "--archive-sha256", manifest["distribution"]["sha256"],
+                "--ffm-provider", str(provider),
+                "--ffm-provider-sha256", manifest["provider"]["sha256"],
+                "--partition", args.partition,
+                "--partition-result", str(raw_result),
+                "--diagnostics-dir",
+                str(logs / "interop-foreign-provider"),
+            ],
+            cwd=ROOT,
+            check=True,
+        )
+    finally:
+        # Even a failed consumer may not modify its selected producer.
+        selected_bundle(args, "jvm")
+
+    result = read_json(regular(raw_result))
+
+    document = {
+        "schema": FOREIGN_RESULT_SCHEMA,
+        "repository": REPOSITORY,
+        "revision": manifest["revision"],
+        "runId": run_id,
+        "consumerAttempt": attempt,
+        "producer": {
+            "artifactId": producer[0],
+            "manifestSha256": producer[1],
+            "manifest": manifest,
+        },
+        "result": result,
+        "status": result["status"],
+    }
+
+    validate_foreign_partition(
+        document,
+        revision=manifest["revision"],
+        run_id=run_id,
+        aggregate_attempt=attempt,
+        partition=args.partition,
+        producer=producer,
+    )
+
+    with (output / "result.json").open("xb") as stream:
+        stream.write(canonical(document))
+
+    print("FOREIGN_PARTITION=" + args.partition)
+    print("FOREIGN_PARTITION_RESULT=PASS")
+    print("FOREIGN_PARTITION_RESULT_SHA256=" + document_hash(document))
+
 
 
 def prepare(args):
@@ -493,15 +564,38 @@ def relocate_bundle(directory, manifest, files, output):
 
 
 def test_native(args):
-    """Execute the existing Native regressions using the exact producer binary."""
+    """Run Native regressions with verified Native and JVM producer bundles."""
     directory, manifest, files = selected_bundle(args, "native")
+
+    jvm_args = argparse.Namespace(
+        bundle=args.jvm_bundle,
+        manifest_sha256=args.jvm_manifest_sha256,
+        producer_attempt=args.jvm_producer_attempt,
+        run_id=args.run_id,
+        attempt=args.attempt,
+    )
+
+    jvm_directory, jvm_manifest, jvm_files = selected_bundle(
+        jvm_args, "jvm"
+    )
 
     with tempfile.TemporaryDirectory(prefix="interop-native-regressions-") as raw:
         target = relocate_bundle(
-            directory, manifest, files, Path(raw) / "prepared")
+            directory, manifest, files, Path(raw) / "prepared"
+        )
+
+        jvm_target = relocate_bundle(
+            jvm_directory, jvm_manifest, jvm_files,
+            Path(raw) / "jvm-prepared"
+        )
 
         root = target / "install" / distribution_root(manifest)
         executable = root / "libexec/protos-native"
+
+        jvm_root = (
+            jvm_target / "install" / distribution_root(jvm_manifest)
+        )
+        jvm_launcher = jvm_root / "bin/protos"
 
         require(
             sha256(regular(executable)) == manifest["nativeExecutableSha256"],
@@ -511,22 +605,35 @@ def test_native(args):
             os.access(executable, os.X_OK),
             "Native regression executable is not executable",
         )
+        require(
+            os.access(regular(jvm_launcher), os.X_OK),
+            "JVM reference launcher is not executable",
+        )
 
-        before = snapshot(target)
+        installations = (
+            (target, manifest, snapshot(target), args, "native"),
+            (jvm_target, jvm_manifest, snapshot(jvm_target), jvm_args, "jvm"),
+        )
 
         try:
             subprocess.run(
-                ["bash", str(ROOT / "scripts/native-test.sh"), str(executable)],
+                [
+                    "bash",
+                    str(ROOT / "scripts/native-test.sh"),
+                    str(executable),
+                    str(jvm_launcher),
+                ],
                 cwd=ROOT,
                 check=True,
             )
         finally:
-            verify_installed(target, manifest)
-            require(
-                snapshot(target) == before,
-                "Native regression installation mutated (bytes/modes)",
-            )
-            selected_bundle(args, "native")
+            for installed, document, before, selection, profile in installations:
+                verify_installed(installed, document)
+                require(
+                    snapshot(installed) == before,
+                    profile + " regression installation mutated (bytes/modes)",
+                )
+                selected_bundle(selection, profile)
 
 
 def validate_image_id(value):
@@ -587,6 +694,29 @@ def case_passed(record):
             and record["stdout"] == "CLIPBOARD-WAYLAND-PASS\n" and record["stderr"] == "" and record["problems"] == [])
 
 
+def validate_producer_entry(entry, producer, revision, run_id,
+                            consumer_attempt, profile):
+    """Verify an independently selected producer and its canonical manifest."""
+    artifact_id, manifest_hash, producer_attempt = producer
+    positive(artifact_id)
+    require(positive(producer_attempt) <= consumer_attempt,
+            "future producer attempt")
+    hex_value(manifest_hash, 64)
+
+    fields(entry, "artifactId manifestSha256 manifest")
+    require(positive(entry["artifactId"]) == artifact_id,
+            "wrong producer artifact ID")
+    require(entry["manifestSha256"] == manifest_hash
+            == document_hash(entry["manifest"]),
+            "producer manifest hash mismatch")
+    manifest = validate_manifest(
+        entry["manifest"], revision, run_id, consumer_attempt)
+    require(manifest["profile"] == profile
+            and manifest["producerAttempt"] == producer_attempt,
+            "producer identity mismatch")
+    return manifest
+
+
 def validate_result(document, revision, run_id, aggregate_attempt,
                     profile, producer, consumer_attempt, image_id,
                     environment=ENVIRONMENT):
@@ -613,24 +743,9 @@ def validate_result(document, revision, run_id, aggregate_attempt,
     require(document["environment"]["imageId"] == validate_image_id(image_id),
             "locked container image identity mismatch")
 
-    artifact_id, manifest_hash, producer_attempt = producer
-    positive(artifact_id)
-    require(positive(producer_attempt) <= consumer_attempt,
-            "future producer attempt")
-    hex_value(manifest_hash, 64)
-
-    entry = document["producer"]
-    fields(entry, "artifactId manifestSha256 manifest")
-    require(positive(entry["artifactId"]) == artifact_id,
-            "wrong producer artifact ID")
-    require(entry["manifestSha256"] == manifest_hash
-            == document_hash(entry["manifest"]),
-            "producer manifest hash mismatch")
-    manifest = validate_manifest(
-        entry["manifest"], revision, run_id, consumer_attempt)
-    require(manifest["profile"] == profile
-            and manifest["producerAttempt"] == producer_attempt,
-            "producer identity mismatch")
+    manifest = validate_producer_entry(
+        document["producer"], producer, revision,
+        run_id, consumer_attempt, profile)
 
     record = document["result"]
     require(case_passed(record), "incomplete mandatory PASS evidence")
@@ -647,6 +762,139 @@ def validate_result(document, revision, run_id, aggregate_attempt,
     return document
 
 
+def validate_foreign_partition(document, revision, run_id,
+                               aggregate_attempt, partition, producer):
+    """Accept exactly one complete, successful foreign-provider partition."""
+    fields(document, "schema repository revision runId consumerAttempt "
+                     "producer result status")
+
+    require(
+        type(partition) is str
+        and partition in foreign_runner.FOREIGN_PARTITIONS,
+        "unknown foreign partition",
+    )
+
+    require(
+        document["schema"] == FOREIGN_RESULT_SCHEMA
+        and document["repository"] == REPOSITORY,
+        "wrong foreign result schema or repository",
+    )
+
+    require(
+        hex_value(document["revision"], 40) == hex_value(revision, 40)
+        and positive(document["runId"]) == positive(run_id),
+        "foreign result candidate mismatch",
+    )
+
+    consumer_attempt = positive(document["consumerAttempt"])
+
+    require(
+        consumer_attempt <= positive(aggregate_attempt),
+        "future foreign consumer attempt",
+    )
+
+    manifest = validate_producer_entry(
+        document["producer"], producer, revision,
+        run_id, consumer_attempt, "jvm",
+    )
+
+    result = document["result"]
+
+    fields(
+        result,
+        "schema partition archiveSha256 providerSha256 setup cases status",
+    )
+
+    require(
+        result["schema"] == foreign_runner.PARTITION_SCHEMA
+        and result["partition"] == partition,
+        "foreign partition identity mismatch",
+    )
+
+    require(
+        result["archiveSha256"] == manifest["distribution"]["sha256"],
+        "foreign distribution digest mismatch",
+    )
+
+    require(
+        result["providerSha256"] == manifest["provider"]["sha256"],
+        "foreign provider digest mismatch",
+    )
+
+    setup = result["setup"]
+
+    fields(setup, " ".join(foreign_runner.PARTITION_SETUP_KEYS))
+
+    require(
+        all(value == foreign_runner.PASS for value in setup.values()),
+        "foreign partition prerequisite failed",
+    )
+
+    expected = foreign_runner.expected_partition_cases(partition)
+    cases = result["cases"]
+
+    require(
+        type(cases) is list and len(cases) == len(expected),
+        "foreign partition case count mismatch",
+    )
+
+    for case, (key, ordinal) in zip(cases, expected):
+        fields(case, "id key status executed")
+
+        require(
+            case["id"] == f"{key}:{ordinal}"
+            and case["key"] == key,
+            "foreign case identity or order mismatch",
+        )
+
+        require(
+            type(case["executed"]) is bool,
+            "invalid foreign case execution marker",
+        )
+
+        passed = (
+            case["executed"]
+            and case["status"] == foreign_runner.PASS
+        )
+
+        optional_compositor = (
+            key == foreign_runner.OPTIONAL_COMPOSITOR
+            and not case["executed"]
+            and case["status"] == foreign_runner.UNSUPPORTED
+        )
+
+        require(
+            passed or optional_compositor,
+            f"missing or failed foreign case: {key}:{ordinal}",
+        )
+
+        if key in foreign_runner.REQUIRED_CI_RESULTS:
+            require(
+                passed,
+                f"required foreign case is not PASS: {key}:{ordinal}",
+            )
+
+    require(
+        document["status"] == result["status"] == foreign_runner.PASS,
+        "wrong foreign partition verdict",
+    )
+
+    return document
+
+
+def verify_foreign_partition_file(path, **expected):
+    """Read canonical evidence without accepting ambiguous JSON documents."""
+    raw = regular(path).read_bytes()
+    document = decode(raw)
+
+    require(
+        canonical(document) == raw,
+        "foreign partition evidence is not canonical JSON",
+    )
+
+    return validate_foreign_partition(document, **expected)
+
+
 def verify_result_file(path, digest, **expected):
     return validate_result(verified_document(path, digest), **expected)
 
@@ -656,6 +904,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("image-reference")
     commands.add_parser("image-id")
+    commands.add_parser("foreign-partitions")
     for name in ("produce-jvm", "produce-native"):
         command = commands.add_parser(name)
         command.add_argument("--output", type=Path, required=True)
@@ -669,11 +918,24 @@ def main(argv=None):
     command.add_argument("--attempt", type=int)
     for name in ("test-foreign", "test-native"):
         command = commands.add_parser(name)
+        if name == "test-native":
+            command.add_argument("--jvm-bundle", type=Path, required=True)
+            command.add_argument("--jvm-manifest-sha256", required=True)
+            command.add_argument("--jvm-producer-attempt", type=int, required=True)
+
         command.add_argument("--bundle", type=Path, required=True)
         command.add_argument("--manifest-sha256", required=True)
         command.add_argument("--producer-attempt", type=int, required=True)
         command.add_argument("--run-id", type=int)
         command.add_argument("--attempt", type=int)
+        if name == "test-foreign":
+            command.add_argument(
+                "--partition",
+                choices=tuple(foreign_runner.FOREIGN_PARTITIONS),
+                required=True,
+            )
+            command.add_argument("--artifact-id", type=int, required=True)
+            command.add_argument("--output", type=Path, required=True)
     command = commands.add_parser("verify-results")
     command.add_argument("--result", type=Path, required=True)
     command.add_argument("--result-sha256", required=True)
@@ -692,6 +954,11 @@ def main(argv=None):
             print(locked_image()["image"])
         elif args.command == "image-id":
             print(locked_image()["imageId"])
+        elif args.command == "foreign-partitions":
+            print("partitions=" + json.dumps(
+                list(foreign_runner.FOREIGN_PARTITIONS),
+                separators=(",", ":"),
+            ))
         elif args.command.startswith("produce-"):
             produce(args.command.removeprefix("produce-"), args.output)
         elif args.command == "prepare":

@@ -37,6 +37,21 @@ def check_dependencies(dependencies):
             "failed, cancelled, skipped or missing dependency result")
 
 
+def producer_identity(dependencies, producer_lane):
+    outputs = dependencies[producer_lane].get("outputs")
+
+    require(
+        isinstance(outputs, dict),
+        "missing interoperability producer outputs",
+    )
+
+    return (
+        interop.identifier(outputs.get("interop_artifact_id")),
+        interop.hex_value(outputs.get("interop_manifest_sha256"), 64),
+        interop.identifier(outputs.get("interop_producer_attempt")),
+    )
+
+
 def interoperability(dependencies, rev, directory, run_id, attempt):
     directory = Path(directory)
     expected_paths = {
@@ -52,15 +67,7 @@ def interoperability(dependencies, rev, directory, run_id, attempt):
     artifact_ids = set()
 
     for profile, producer_lane in interop.PRODUCERS.items():
-        producer_outputs = dependencies[producer_lane].get("outputs")
-        require(isinstance(producer_outputs, dict),
-                "missing interoperability producer outputs")
-
-        producer = (
-            interop.identifier(producer_outputs.get("interop_artifact_id")),
-            interop.hex_value(producer_outputs.get("interop_manifest_sha256"), 64),
-            interop.identifier(producer_outputs.get("interop_producer_attempt")),
-        )
+        producer = producer_identity(dependencies, producer_lane)
 
         consumer_lane = "interoperability-" + profile
         outputs = dependencies[consumer_lane].get("outputs")
@@ -100,19 +107,204 @@ def interoperability(dependencies, rev, directory, run_id, attempt):
     return evidence
 
 
+def foreign_coverage(dependencies, rev, directory, run_id, attempt):
+    """Accept complete foreign-provider evidence for one exact JVM producer."""
+    foreign = interop.foreign_runner
+    directory = Path(directory)
+
+    interop.hex_value(rev, 40)
+    interop.positive(run_id)
+    interop.positive(attempt)
+
+    producer = producer_identity(dependencies, interop.PRODUCERS["jvm"])
+
+    require(
+        directory.is_dir() and not directory.is_symlink(),
+        "missing or invalid foreign evidence directory",
+    )
+
+    expected_names = {
+        partition: f"foreign-evidence-{partition}-{rev}-{run_id}"
+        for partition in foreign.FOREIGN_PARTITIONS
+    }
+
+    require(
+        bool(expected_names),
+        "empty foreign partition inventory",
+    )
+
+    require(
+        {entry.name for entry in directory.iterdir()}
+        == set(expected_names.values()),
+        "missing, duplicate or unexpected foreign partition artifacts",
+    )
+
+    statuses = {
+        foreign.PASS: 0,
+        foreign.UNSUPPORTED: 1,
+        foreign.FAIL: 2,
+    }
+
+    results = {}
+    case_ids = set()
+    partitions = []
+    common_producer = None
+
+    def record(key, status):
+        require(
+            key in foreign.RESULT_KEYS and status in statuses,
+            "unknown foreign result key or status",
+        )
+
+        previous = results.get(key)
+
+        if previous is None or statuses[status] > statuses[previous]:
+            results[key] = status
+
+    for partition, name in expected_names.items():
+        artifact = directory / name
+
+        require(
+            artifact.is_dir() and not artifact.is_symlink(),
+            "invalid foreign partition artifact directory",
+        )
+
+        require(
+            {entry.name for entry in artifact.iterdir()} == {"result.json"},
+            "unexpected or missing foreign partition evidence files",
+        )
+
+        document = interop.verify_foreign_partition_file(
+            artifact / "result.json",
+            revision=rev,
+            run_id=run_id,
+            aggregate_attempt=attempt,
+            partition=partition,
+            producer=producer,
+        )
+
+        if common_producer is None:
+            common_producer = document["producer"]
+        else:
+            require(
+                document["producer"] == common_producer,
+                "incompatible foreign partition producers",
+            )
+
+        result = document["result"]
+
+        for key, status in result["setup"].items():
+            record(key, status)
+
+        for case in result["cases"]:
+            identity = case["id"]
+
+            require(
+                identity not in case_ids,
+                "duplicate foreign case identity: " + identity,
+            )
+
+            case_ids.add(identity)
+            record(case["key"], case["status"])
+
+        cases = result["cases"]
+
+        partitions.append({
+            "partition": partition,
+            "consumerAttempt": document["consumerAttempt"],
+            "resultSha256": interop.document_hash(document),
+            "plannedCaseCount": len(cases),
+            "passedCaseCount": sum(
+                case["executed"] and case["status"] == foreign.PASS
+                for case in cases
+            ),
+            "unsupportedCaseCount": sum(
+                case["status"] == foreign.UNSUPPORTED
+                for case in cases
+            ),
+        })
+
+    expected_case_ids = {
+        f"{key}:{ordinal}"
+        for partition in foreign.FOREIGN_PARTITIONS
+        for key, ordinal in foreign.expected_partition_cases(partition)
+    }
+
+    expected_case_count = sum(
+        len(keys) for keys in foreign.FOREIGN_PARTITIONS.values()
+    )
+
+    require(
+        len(expected_case_ids) == expected_case_count,
+        "duplicate case identity in authoritative foreign inventory",
+    )
+
+    require(
+        case_ids == expected_case_ids,
+        "incomplete foreign case coverage",
+    )
+
+    require(
+        set(results) == set(foreign.RESULT_KEYS),
+        "incomplete foreign result-key coverage",
+    )
+
+    require(
+        all(status != foreign.FAIL for status in results.values()),
+        "foreign-provider result failed",
+    )
+
+    require(
+        all(
+            status == foreign.PASS or key == foreign.OPTIONAL_COMPOSITOR
+            for key, status in results.items()
+        ),
+        "unexpected unsupported foreign result",
+    )
+
+    require(
+        all(
+            results.get(key) == foreign.PASS
+            for key in foreign.REQUIRED_CI_RESULTS
+        ),
+        "required foreign-provider result is not PASS",
+    )
+
+    planned = sum(item["plannedCaseCount"] for item in partitions)
+    passed = sum(item["passedCaseCount"] for item in partitions)
+    unsupported = sum(item["unsupportedCaseCount"] for item in partitions)
+
+    require(
+        planned == expected_case_count and passed + unsupported == planned,
+        "foreign completion quantity mismatch",
+    )
+
+    return {
+        "status": foreign.PASS,
+        "producer": common_producer,
+        "partitionCount": len(partitions),
+        "plannedCaseCount": planned,
+        "passedCaseCount": passed,
+        "unsupportedCaseCount": unsupported,
+        "results": results,
+        "partitions": partitions,
+    }
+
+
 def aggregate(plan, results, dependencies, rev, protos_plan, protos_results, protos_shard_count,
-              *, interop_results, run_id, attempt):
+              *, interop_results, foreign_results, run_id, attempt):
     """Java and Protos evidence are accepted independently and reported separately."""
     check_dependencies(dependencies)
     java = java_coverage(plan, results, rev)
     protos = protos_shards.check_results(protos_plan, protos_results, rev, protos_shard_count)
     return dict(java, dependencies={n: dependencies[n]["result"] for n in LANES}, protos=protos,
-                interoperability=interoperability(dependencies, rev, interop_results, run_id, attempt))
+                interoperability=interoperability(dependencies, rev, interop_results, run_id, attempt),
+                foreignProvider=foreign_coverage(dependencies, rev, foreign_results, run_id, attempt))
 
 
 def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plans,
                      protos_results, configured_counts, require_exhaustive=False,
-                     *, interop_results, run_id, attempt):
+                     *, interop_results, foreign_results, run_id, attempt):
     """Accept exactly the scopes selected for this immutable candidate.
 
     configured_counts is the independently configured (core, libraries,
@@ -161,6 +353,8 @@ def scoped_aggregate(plan, results, dependencies, rev, requirements, protos_plan
                   unselectedLibraries="NOT SELECTED" if requirements["library_validation"] != "all" else "none",
                   protosScopes=coverage)
     result["interoperability"] = interoperability(dependencies, rev, interop_results, run_id, attempt)
+    result["foreignProvider"] = foreign_coverage(
+        dependencies, rev, foreign_results, run_id, attempt)
     return result
 
 
@@ -231,6 +425,40 @@ def summary(result, dependencies):
         lines.append("| %s | %s |" % (name, status))
     lines += ["", "Acceptance: **%s**" % result["status"]]
     if result["status"] == "pass":
+
+        foreign = result["foreignProvider"]
+
+        lines += [
+            "",
+            "Foreign-provider: %s planned; %s passed; %s unsupported across %s partitions."
+            % (
+                foreign["plannedCaseCount"],
+                foreign["passedCaseCount"],
+                foreign["unsupportedCaseCount"],
+                foreign["partitionCount"],
+            ),
+            "Foreign producer attempt: %s."
+            % foreign["producer"]["manifest"]["producerAttempt"],
+            "",
+            "| Foreign partition | Planned | Passed | Unsupported | Consumer attempt |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+
+        for item in foreign["partitions"]:
+            lines.append(
+                "| %s | %s | %s | %s | %s |"
+                % (
+                    item["partition"],
+                    item["plannedCaseCount"],
+                    item["passedCaseCount"],
+                    item["unsupportedCaseCount"],
+                    item["consumerAttempt"],
+                )
+            )
+
+        lines.append(
+            "Foreign evidence covers individual case identities and exact JVM producer identity."
+        )
 
         evidence = result["interoperability"]
         for profile in interop.PRODUCERS:
@@ -320,6 +548,7 @@ def main():
     parser.add_argument("--summary", required=True, type=Path)
     parser.add_argument("--event", help="CI triggering event; pull_request requires FULL evidence")
     parser.add_argument("--interop-results", type=Path, required=True)
+    parser.add_argument("--foreign-results", type=Path, required=True)
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--attempt", type=int)
     args = parser.parse_args()
@@ -357,7 +586,9 @@ def main():
             result = scoped_aggregate(plan, results, dependencies, rev, requirements,
                                       protos_plans, protos_results, configured,
                                       require_exhaustive=require_exhaustive,
-                                      interop_results=args.interop_results, run_id=run_id, attempt=attempt)
+                                      interop_results=args.interop_results,
+                                      foreign_results=args.foreign_results,
+                                      run_id=run_id, attempt=attempt)
         else:
             require(all(count is None for count in configured),
                     "unscoped aggregation rejects scope-specific Protos shard counts")
@@ -366,7 +597,9 @@ def main():
             protos_plan, protos_results = read_protos_evidence(args.protos_plan, args.protos_results, rev)
             result = aggregate(plan, results, dependencies, rev,
                                protos_plan, protos_results, args.protos_shard_count,
-                               interop_results=args.interop_results, run_id=run_id, attempt=attempt)
+                               interop_results=args.interop_results,
+                               foreign_results=args.foreign_results,
+                               run_id=run_id, attempt=attempt)
     except (ValueError, TypeError, KeyError, OSError) as error:
         result = dict(schema="protos.ci.validation-result/v1", status="fail", reason=str(error))
     write_json(args.output, result)
