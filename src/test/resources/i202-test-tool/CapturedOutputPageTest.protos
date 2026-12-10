@@ -13,147 +13,173 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-// Bounded escaped evidence of the production CapturedOutput source: the
-// shared escaping policy, fragments equivalent to escapedLines, escapes
-// continued across narrow fragments, empty and large captures, and safe
-// escaping of untrusted presentation text.
-
+// Bounded source-block evidence, reversible escaping and instrumented work.
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 CapturedOutput: import("./CapturedOutput.protos")
-ArrayAccumulator: import("./ArrayAccumulator.protos")
-
-require: (condition) => {
-    Assertions.require(condition)
-}
-
+require: (condition) => Assertions.require(condition)
 octets: (values) => {
     bytes: Encoding.UTF8.encode("")
     for(value in values) { bytes.add(value) }
     bytes
 }
-
-width: (text) => Encoding.UTF8.encode(text).size()
-
-// Every fragment from the start of bytes with budget, in order.
-fragments: (bytes, budget) => {
-    texts: ArrayAccumulator.create()
-    cursor: CapturedOutput.fragmentStart
-    while(cursor !== null) {
-        shown: CapturedOutput.fragment(bytes, cursor, budget)
-        require(width(shown.text) <= budget)
-        ArrayAccumulator.append(texts, shown.text)
-        cursor = shown.next
-    }
-    ArrayAccumulator.finish(texts)
+joined: (rows) => {
+    text: ""
+    for(row in rows) { text = text + row.text }
+    text
 }
-
-joined: (texts) => {
-    answer: ""
-    for(text in texts) { answer = answer + text }
-    answer
-}
-
-sameTexts: (left, right) => {
-    equal: left.size() == right.size()
+raw: (bytes, width) => {
     index: 0
-    while(equal && (index < left.size())) {
-        if(left[index] != right[index]) { equal = false }
+    text: ""
+    while(index * 256 < bytes.size()) {
+        block: CapturedOutput.block(bytes, index, width, "raw")
+        for(row in block.rows) {
+            require(row.text.size() <= width)
+            require((row.start >= block.start) && (row.end <= block.end) && (row.start < row.end))
+        }
+        text = text + joined(block.rows)
         index = index + 1
     }
-    equal
+    text
 }
-
-hostile: octets(Array(65, 92, 10, 13, 9, 0, 27, 91, 50, 74, 127, 128, 195, 40, 255, 32, 126, 10, 10, 66))
+expected: (bytes) => {
+    text: ""
+    for(line in CapturedOutput.escapedLines(bytes)) { text = text + line }
+    text
+}
 
 tests: [
     Test("the shared escaping policy is unchanged", () => {
-        lines: CapturedOutput.escapedLines(octets(Array(65, 92, 10, 13, 9, 0, 27, 127, 128, 255, 32, 126)))
+        bytes: octets(Array(65, 92, 10, 13, 9, 0, 27, 127, 128, 255, 32, 126))
+        lines: CapturedOutput.escapedLines(bytes)
         require(lines.size() == 2)
         require(lines[0] == "A\\\\\\n")
         require(lines[1] == "\\r\\t\\x00\\x1b\\x7f\\x80\\xff ~")
-        one: Encoding.UTF8.encode("")
-        CapturedOutput.appendEscapedOctet(one, 27)
-        require(Encoding.UTF8.decode(one) == "\\x1b")
+        require(raw(bytes, 80) == expected(bytes))
     }),
-    Test("wide fragments are exactly the escapedLines lines", () => {
-        for(bytes in Array(hostile, octets(Array(10)), octets(Array(65, 66)), octets(Array(10, 10)))) {
-            require(sameTexts(fragments(bytes, 1000), CapturedOutput.escapedLines(bytes)))
+    Test("all octets reconstruct exactly at narrow widths", () => {
+        bytes: Encoding.UTF8.encode("")
+        index: 0
+        while(index < 256) { bytes.add(index); index = index + 1 }
+        for(width in Array(1, 2, 3, 80, 1024)) { require(raw(bytes, width) == expected(bytes)) }
+    }),
+    Test("split escapes retain the same source byte anchor", () => {
+        page: CapturedOutput.block(octets(Array(0)), 0, 1, "raw")
+        require(page.rows.size() == 4)
+        for(row in page.rows) { require((row.start == 0) && (row.end == 1)) }
+        require(joined(page.rows) == "\\x00")
+    }),
+    Test("readable preserves consecutive LF anchors and CRLF", () => {
+        page: CapturedOutput.block(octets(Array(10, 10, 13, 10, 9)), 0, 80, "readable")
+        require(page.rows.size() == 4)
+        require((page.rows[0].text == "") && (page.rows[0].start == 0))
+        require((page.rows[1].text == "") && (page.rows[1].start == 1))
+        require(page.rows[2].text == "\\r")
+        require(page.rows[3].text == "\\t")
+    }),
+    Test("a full row and its LF have one boundary in either mode", () => {
+        readable: CapturedOutput.block(octets(Array(65, 10, 10, 66, 10)), 0, 1, "readable")
+        require(readable.rows.size() == 3)
+        require((readable.rows[0].text == "A") && (readable.rows[0].start == 0) && (readable.rows[0].end == 2))
+        require((readable.rows[1].text == "") && (readable.rows[1].start == 2) && (readable.rows[1].end == 3))
+        require((readable.rows[2].text == "B") && (readable.rows[2].start == 3) && (readable.rows[2].end == 5))
+        crlf: CapturedOutput.block(octets(Array(13, 10)), 0, 2, "readable")
+        require(crlf.rows.size() == 1)
+        require((crlf.rows[0].text == "\\r") && (crlf.rows[0].start == 0) && (crlf.rows[0].end == 2))
+        rawPage: CapturedOutput.block(octets(Array(13, 10)), 0, 2, "raw")
+        require(rawPage.rows.size() == 2)
+        require((rawPage.rows[0].text == "\\r") && (rawPage.rows[1].text == "\\n"))
+    }),
+    Test("empty and invalid block domains", () => {
+        bytes: Encoding.UTF8.encode("")
+        page: CapturedOutput.block(bytes, 0, 1, "raw")
+        require((page.rows.size() == 0) && (page.start == page.end))
+        for(width in Array(0, -1, null, 1.0)) {
+            Assertions.signals(Error, () => CapturedOutput.block(bytes, 0, width, "raw"))
         }
+        Assertions.signals(Error, () => CapturedOutput.block(bytes, -1, 1, "raw"))
+        Assertions.signals(Error, () => CapturedOutput.block(bytes, 0, 1, "other"))
+        Assertions.signals(Error, () => CapturedOutput.block(bytes, 1, 1, "raw"))
+        full: { size: () => 256; at: (index) => { Error().signal() } }
+        Assertions.signals(Error, () => CapturedOutput.block(full, 1, 1, "readable"))
     }),
-    Test("narrow fragments neither split nor lose an escaped sequence", () => {
-        expected: joined(CapturedOutput.escapedLines(hostile))
-        for(budget in Array(1, 2, 3, 4, 5, 7)) {
-            require(joined(fragments(hostile, budget)) == expected)
-        }
-        // One escape continues across fragments through the cursor.
-        first: CapturedOutput.fragment(octets(Array(0)), CapturedOutput.fragmentStart, 1)
-        require((first.text == "\\") && (first.next.offset == 0) && (first.next.skip == 1))
-        second: CapturedOutput.fragment(octets(Array(0)), first.next, 2)
-        require((second.text == "x0") && (second.next.skip == 3))
-        third: CapturedOutput.fragment(octets(Array(0)), second.next, 2)
-        require((third.text == "0") && (third.next === null))
-    }),
-    Test("control bytes and invalid UTF-8 never appear raw", () => {
-        for(budget in Array(1, 3, 80)) {
-            for(text in fragments(hostile, budget)) {
-                for(octet in Encoding.UTF8.encode(text)) {
-                    require((octet >= 32) && (octet <= 126))
-                }
+    Test("255 256 and 257 octets have exact block boundaries", () => {
+        for(count in Array(255, 256, 257)) {
+            bytes: Encoding.UTF8.encode("")
+            index: 0
+            while(index < count) { bytes.add(65); index = index + 1 }
+            first: CapturedOutput.block(bytes, 0, 3, "raw")
+            end: count
+            if(end > 256) { end = 256 }
+            require((first.start == 0) && (first.end == end))
+            require(first.continuedAfter == (count == 257))
+            require(raw(bytes, 3) == expected(bytes))
+            if(count == 257) {
+                last: CapturedOutput.block(bytes, 1, 3, "raw")
+                require(last.continuedBefore && !last.continuedAfter)
+                require((last.start == 256) && (last.end == 257))
             }
         }
     }),
-    Test("an empty capture is one empty final fragment", () => {
-        shown: CapturedOutput.fragment(Encoding.UTF8.encode(""), CapturedOutput.fragmentStart, 4)
-        require((shown.text == "") && (shown.next === null))
-        Assertions.signals(Error, () => CapturedOutput.fragment(hostile, CapturedOutput.fragmentStart, 0))
-        Assertions.signals(Error, () => CapturedOutput.fragment(hostile, CapturedOutput.fragmentStart, null))
-    }),
-    Test("pages of a large capture examine only the octets they show", () => {
-        large: Encoding.UTF8.encode("")
-        count: 0
-        while(count < 20000) {
-            large.add(97)
-            count = count + 1
+    Test("hostile UTF8 ANSI CSI OSC and backslashes remain ASCII payload", () => {
+        bytes: octets(Array(27, 91, 50, 74, 27, 93, 48, 59, 65, 7, 195, 40, 255, 92))
+        page: CapturedOutput.block(bytes, 0, 2, "raw")
+        require(joined(page.rows) == expected(bytes))
+        for(row in page.rows) {
+            for(octet in Encoding.UTF8.encode(row.text)) { require((octet >= 32) && (octet <= 126)) }
         }
-        page: CapturedOutput.fragment(large, CapturedOutput.fragmentStart, 10)
-        require((page.text == "aaaaaaaaaa") && (page.next.offset == 10))
-        // A cursor deep inside the capture starts there, without a prefix scan.
-        deep: CapturedOutput.fragment(large, { offset: 19995; skip: 0 }.freeze(), 10)
-        require((deep.text == "aaaaa") && (deep.next === null))
-        require(large.size() == 20000)
     }),
-    Test("untrusted presentation text is escaped and clipped", () => {
+    Test("untrusted text is escaped and clipped without changing its prefix", () => {
         require(CapturedOutput.escapedText("a\u{1B}[31mb", 100) == "a\\x1b[31mb")
         require(CapturedOutput.escapedText("abcdef", 3) == "abc")
         require(CapturedOutput.escapedText("tab\there", 100) == "tab\\there")
         require(CapturedOutput.escapedText("\u{E9}", 100) == "\\xc3\\xa9")
         require(CapturedOutput.escapedText("line\nnext", 100) == "line\\n")
     }),
-    Test("forward paging of a large capture is one continuous escaping", () => {
-        large: Encoding.UTF8.encode("")
-        count: 0
-        while(count < 200) {
-            for(octet in Array(92, 0, 10, 27, 65, 200, 13)) { large.add(octet) }
-            count = count + 1
-        }
-        expected: joined(CapturedOutput.escapedLines(large))
-        for(budget in Array(1, 2, 3, 5, 11)) {
-            pages: 0
-            text: ""
-            cursor: CapturedOutput.fragmentStart
-            previous: -1
-            while(cursor !== null) {
-                // Each page starts where the previous page ended, never at zero.
-                require(cursor.offset >= previous)
-                previous = cursor.offset
-                shown: CapturedOutput.fragment(large, cursor, budget)
-                text = text + shown.text
-                cursor = shown.next
-                pages = pages + 1
+    Test("deep previous block reads only its source block and one boundary", () => {
+        state: { reads: 0; minimum: 99999999; maximum: -1 }
+        bytes: {
+            size: () => 8388608
+            at: (index) => {
+                state.reads = state.reads + 1
+                if(index < state.minimum) { state.minimum = index }
+                if(index > state.maximum) { state.maximum = index }
+                65
             }
-            require(text == expected)
-            require(pages >= 200)
         }
+        for(index in Array(32767, 32766, 32765)) {
+            state.reads = 0
+            state.minimum = 99999999
+            state.maximum = -1
+            page: CapturedOutput.block(bytes, index, 1, "raw")
+            require(state.reads == 257)
+            require(state.minimum == index * 256 - 1)
+            require(state.maximum == index * 256 + 255)
+            require(page.rows.size() == 256)
+        }
+    }),
+    Test("full escaped block payload and row storage are bounded", () => {
+        bytes: { size: () => 256; at: (index) => 0 }
+        page: CapturedOutput.block(bytes, 0, 1, "raw")
+        require((page.rows.size() == 1024) && (joined(page.rows).size() == 1024))
+    }),
+    Test("visible name conversion reads only successive visible scalars", () => {
+        state: { reads: 0 }
+        text: {
+            size: () => 8388608
+            at: (index) => { require(index == state.reads); state.reads = state.reads + 1; "a" }
+        }
+        require(CapturedOutput.escapedText(text, 7) == "aaaaaaa")
+        require(state.reads == 7)
+        require(CapturedOutput.escapedParts(Array("prefix", text), 3) == "pre")
+        require(state.reads == 7)
+    }),
+    Test("block boundaries never manufacture a line feed", () => {
+        bytes: { size: () => 512; at: (index) => { if(index == 255) { 10 } else { 65 } } }
+        first: CapturedOutput.block(bytes, 0, 80, "readable")
+        last: CapturedOutput.block(bytes, 1, 80, "readable")
+        require(!first.continuedAfter && !last.continuedBefore)
+        require(joined(first.rows).size() == 255)
+        require(joined(last.rows).size() == 256)
     })
 ]

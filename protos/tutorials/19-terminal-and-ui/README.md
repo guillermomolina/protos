@@ -5,12 +5,13 @@ a real terminal. Run every command from the product root of a source checkout.
 
 | Lesson | What it teaches | Needs |
 |---|---|---|
-| [`01-semantic-widgets.protos`](01-semantic-widgets.protos) | `std:ui` Label, Button, TextBox, CheckBox, Row, Column and Dialog as ordinary objects: state, `toggle()`, Button results, weights, frozen child snapshots, validators | nothing; standalone CLI |
+| [`01-semantic-widgets.protos`](01-semantic-widgets.protos) | `std:ui` Label, Button, TextBox, CheckBox, Row, Column, Dialog, Panel and ProgressBar as ordinary objects: state, `toggle()`, Button results, weights, frozen child snapshots, validators | nothing; standalone CLI |
 | [`02-first-screen.protos`](02-first-screen.protos) | `Screen.openControlling()`, `size()`, `clear()`, `put()`, `present()`, Escape with `nextEvent()`, close in `ensure` | controlling terminal and library grants |
 | [`03-unicode-and-presentation.protos`](03-unicode-and-presentation.protos) | `textWidth()` versus String size, combining, wide, fullwidth and bounded modern Hangul text, colors, reverse video and styled spaces | controlling terminal and library grants |
 | [`04-keyboard-and-resize.protos`](04-keyboard-and-resize.protos) | Text, key and resize events, `null` on timeout, recomposing for the current geometry | controlling terminal and library grants |
 | [`05-modal-dialog.protos`](05-modal-dialog.protos) | `Terminal.showModal()` over draft widgets, a validator, committing only on acceptance, `Terminal.message()` | controlling terminal and library grants |
 | [`06-clipboard.protos`](06-clipboard.protos) | `std:clipboard`: explicit socket and seat, `null` versus `""`, limits and errors, `writeText()` served by `poll()`, `close()` that stops serving without clearing | Wayland compositor and the libc grant |
+| [`07-regional-presentation.protos`](07-regional-presentation.protos) | Panel, exact ProgressBar, borrowed `presentationOn`, draw/handle, local style and enablement; caller clear/present/close | controlling terminal and library grants |
 
 ## The authority-free lesson
 
@@ -26,7 +27,7 @@ and is executed by the standalone-CLI learning-material regression.
 
 ## The terminal lessons
 
-Lessons 02–05 need an actual controlling terminal: run them in an interactive
+Lessons 02–05 and 07 need an actual controlling terminal: run them in an interactive
 terminal window, not with redirected or captured output, and not from a
 service without a terminal. They write nothing to standard output while the
 Screen is active and are therefore not run by the automated print-based
@@ -130,3 +131,19 @@ does.
   [confirmation](../../examples/ui/confirmation.protos),
   [server configuration](../../examples/ui/server-configuration.protos) and
   [a dialog on a borrowed Screen](../../examples/ui/borrowed-screen.protos)
+
+## Borrowed regional composition
+
+Lesson 07 keeps the existing modal lessons intact and introduces the caller's
+single event loop. Run it with the same terminal/library grants:
+
+```sh
+protos --allow-library ncursesw=libncursesw.so.6 --allow-library libc=libc.so.6 protos/tutorials/19-terminal-and-ui/07-regional-presentation.protos
+```
+
+Tab changes focus, Enter/Space advances progress, and Close or Escape exits.
+The application acquires Screen, clears and publishes frames, passes events to
+`handle`, adjusts `setEnabled` after the callback returns, and closes in `ensure`.
+The regional presentation owns none of those duties. No-fit draws nothing;
+resize requires a successful new draw before interaction. Regional writes follow
+Screen's normal wide-glyph overwrite rules, including a glyph crossing a border.

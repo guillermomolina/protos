@@ -1076,32 +1076,68 @@ A Case still receives Timing when, and only when, its own explicit
 
 ### Live view and inspection
 
-- During the run the view is read-only: the total, completed, PASS, FAIL and
-  INFRA counts and a bounded list of running Cases, refreshed at most about
-  four times a second and after each resize. Keys typed during the run are
-  ignored.
-- After every Case terminated, an unsuccessful run opens the failure view: the
-  unsuccessful Cases in logical Case order, by classification, human-readable
-  Case selector and logical source path, with corpus identity for context.
-  The selected row has both a `>` marker and reverse video. Selectors take
-  priority over paths when list rows are clipped; the detail view puts the
-  logical path on its own row and includes corpus context when space permits.
-  Up/down select, Enter inspects one, up/down scroll its evidence, Escape or
-  Backspace returns, and `q` dismisses from anywhere.
-- The detail view shows the diagnostic when one exists and the captured
-  stdout and stderr with the same escaping as `--show-output`; a capture that
-  does not exist is shown as unavailable, never as empty. No raw control byte
-  from a Case reaches the terminal.
-- PASS requests green, FAIL red and INFRA yellow. Stream headings request
-  cyan for stdout and red for stderr; identities and captured content use the
-  default foreground. Color is supplementary: status labels, selection markers
-  and keyboard navigation keep monochrome terminals usable.
-- A fully successful run publishes its final counters once and then closes
-  the Screen automatically, without waiting for input.
-- The Screen is closed before the usual group summaries, the failure list,
-  `--show-output` sections and the final summary are written, so those lines
-  are identical in content to a run without `--tui`. The initial and
-  intermediate progress lines are not written.
+The dashboard shows state, selected/admitted/completed progress, in-flight work,
+PASS/FAIL/INFRA, queued counts (not-run after permanent Stop), monotonic
+elapsed seconds, running Cases and recent failures. It adapts between wide, compact and minimal compositions using
+ordinary `std:ui` regional widgets. Color supplements visible focus, disabled
+markers, labels and ASCII progress.
+
+| Key | Effect |
+|---|---|
+| `p`, `r` | Pause admission / Resume; `r` remains available on minimal geometry and during live inspection |
+| `s` | Request Stop; Cases keep running while confirmation is pending |
+| `y`, `n`, Escape | Confirm a visible published Stop prompt / reject it |
+| Tab, Enter/Space | Navigate/activate the controls actually visible |
+| `i` | Inspect available failures during execution |
+| Up/Down, Enter | Select failure / inspect; in detail scroll rows of this block |
+| Left/Right | Previous/next 256-byte block; across a stream boundary select stdout/stderr at block zero |
+| `v` | Toggle Readable/Raw, retaining the source byte anchor |
+| Escape/Backspace | Return from detail to list, then to the live dashboard |
+| `q` | Return from live inspection; after the run, dismiss final inspection |
+
+Pause closes admission immediately; it does not suspend admitted Cases. State is
+PAUSING while they drain, then PAUSED when none remains in flight. Resume works
+from either state and never cancels a Future to notify lanes. Stop permanently
+closes admission after explicit confirmation from a prompt that has actually
+been published at the current geometry. `s` followed immediately by `y` before
+publication cannot confirm. Resize invalidates the prompt; invisible controls
+cannot activate. Stop is STOPPING while admitted Cases drain and STOPPED after
+the runner barrier. Pause/Stop have no effect after the last reservation;
+natural completion prevails. An empty plan completes normally.
+
+Stopped summaries distinguish selected, completed, PASS, FAIL, INFRA and not-run.
+Unadmitted Cases have no result, lifecycle event or execution grant. Incomplete
+groups never report fully passed. Stop with unadmitted work exits 130, or 3 if
+INFRA occurred. Ctrl+C retains its independent host interruption path.
+
+Failures are available live in completion order; recent failures show newest
+first. After draining, the list switches to logical Case order while preserving
+the selected exact CaseRef, stream, mode and byte anchor. Duplicate visible names
+do not merge identities. Capture blocks retain the original Bytes, with no full
+capture copy, global line index or scan through an enormous preceding line.
+Readable suppresses LF escapes but preserves physical breaks, without adding an
+empty row when an LF coincides with the end of a full-width row. Raw includes
+`\n` escapes and physical breaks. Both escape all other controls and invalid UTF-8;
+ANSI is never interpreted. Trusted headers show stream, mode, source offsets,
+continuation and unavailable versus empty; matching captured text stays payload.
+Resize and mode change rebuild only the selected block around the same byte.
+
+Elapsed starts before the first frame and freezes at the runner barrier, excluding
+final inspection. Frames consume at most eight zero-timeout events and publish
+only on dirty state, resize or changed whole second. The existing independent
+watchdog remains armed only with in-flight work: starts do not reset its deadline,
+terminal progress rearms it, and it reports at most eight names plus omissions.
+There is at most one presentation timer and one shared pause timer. Known
+presentation failure reopens temporary pause, never permanent Stop. Unexpected
+presentation-child termination also releases a temporary pause so the runner can
+reach its terminal barrier and the existing child Future can propagate the
+original failure or cancellation.
+
+Complete success and Stop without FAIL/INFRA publish final counters and close
+without waiting. With failures, final inspection follows the child-terminal
+barrier. Screen closes before ordinary summaries and `--show-output`, whose
+format and escaping remain unchanged. No mouse, Case reexecution, editing,
+clipboard, implicit backend choice or additional Case authority is provided.
 
 Opaque CaseRefs remain the internal identities for selection and captured-output
 attribution. Their spelling and the existing machine-readable and captured-output
@@ -1113,11 +1149,9 @@ failing example can show this detail view when the geometry permits:
 FAIL reports a deliberate failure
 tests/FailingTest.protos
 corpus: project/corpus/test-tool-tui-example
-(up/down: scroll, escape: back, q: quit)
-[stdout]
-computed 1 + 1 = 2\n
-[stderr]
-\x1b[31mexpected 3\x1b[0m\n
+(up/down: rows, left/right: blocks/streams, v: mode)
+[stdout readable 0..19]
+computed 1 + 1 = 2
 ```
 
 From the checkout root, use an **already built Native distribution** explicitly:

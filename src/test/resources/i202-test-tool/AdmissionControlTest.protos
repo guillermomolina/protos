@@ -1,0 +1,272 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Uses the existing runner and genuine cooperative Futures. Test-only flags
+// deterministically release executions and the single shared pause timer.
+AdmissionControl: import("./AdmissionControl.protos")
+LogicalRunner: import("./LogicalCaseRunner.protos")
+CasePlan: import("./LogicalCasePlan.protos")
+
+scenario: (selected, jobs) => {
+    state: { releaseCases: false; releaseTimer: false; timers: 0; timerError: null; latched: false; starts: Array(); terminals: Array(); executions: 0 }
+    timing: {
+        monotonicNanoseconds: () => 0
+        atNanoseconds: (deadline) => {
+            require(deadline == 250000000)
+            state.timers = state.timers + 1
+            (() => {
+                while(!state.releaseTimer) { (() => null).future().value() }
+                if(state.timerError !== null) { state.timerError.signal() }
+                null
+            }).future()
+        }
+    }
+    observe: (body) => {
+        succeeded: true
+        Error.handle(body, (error) => {
+            InteractiveScreen.timingFailure(error).ifFalse(() => error.signal())
+            state.latched = true
+            succeeded = false
+            null
+        })
+        succeeded
+    }
+    control: AdmissionControl.create(selected, timing, observe, InteractiveScreen.cancelledState)
+    signature: Array()
+    index: 0
+    while(index < selected) { signature = Array(...signature, Progress.countText(index)); index = index + 1 }
+    projection: CasePlan.projectionFromSignature(Array("fixture", "tests/Controlled.protos"), signature)
+    lifecycle: (kind, entry, result) => {
+        require((control.completed <= control.admitted) && (control.admitted <= selected))
+        require(control.admitted - control.completed <= jobs)
+        if(kind == "started") {
+            state.starts = Array(...state.starts, entry)
+            require(control.admitted == state.starts.size())
+            require(state.executions == state.starts.size() - 1)
+        }
+        if(kind == "terminal") {
+            state.terminals = Array(...state.terminals, entry)
+            require(control.completed == state.terminals.size())
+        }
+        null
+    }
+    executor: (association, signature, selector) => {
+        state.executions = state.executions + 1
+        (() => {
+            while(!state.releaseCases) { (() => null).future().value() }
+            { phase: "case-execution"; observation: { state: "completed" } }
+        }).future()
+    }
+    run: LogicalRunner.run(Array(projection), executor, jobs, lifecycle, null, control)
+    { state: state; control: control; run: run }
+}
+
+tests: [
+    Test("pause drains admitted Cases and one timer is shared by all lanes", () => {
+        for(jobs in Array(1, 4)) {
+            fixture: scenario(8, jobs)
+            control: fixture.control
+            yieldUntil(() => control.admitted == jobs)
+            require(control.pause())
+            require(control.status() == "PAUSING")
+            fixture.state.releaseCases = true
+            yieldUntil(() => (control.completed == jobs) && (control.pendingTimer !== null))
+            settle()
+            require((control.status() == "PAUSED") && (fixture.state.timers == 1))
+            timer: control.pendingTimer.timer
+            require(control.resume())
+            require(control.pendingTimer.timer === timer)
+            fixture.state.releaseTimer = true
+            answer: fixture.run.value()
+            require((answer.size() == 8) && control.terminal)
+            require((fixture.state.starts.size() == 8) && (fixture.state.terminals.size() == 8))
+            require(control.pendingTimer === null)
+        }
+    }),
+    Test("resume during PAUSING never cancels or rolls back admission", () => {
+        fixture: scenario(8, 4)
+        control: fixture.control
+        yieldUntil(() => control.admitted == 4)
+        require(control.pause())
+        require(control.resume())
+        require(control.status() == "RUNNING")
+        fixture.state.releaseCases = true
+        require(fixture.run.value().size() == 8)
+        require(fixture.state.timers == 0)
+    }),
+    Test("Stop from running pausing and paused returns only a terminal prefix", () => {
+        for(from in Array("running", "pausing", "paused")) {
+            for(jobs in Array(1, 4)) {
+                fixture: scenario(8, jobs)
+                control: fixture.control
+                yieldUntil(() => control.admitted == jobs)
+                if(from != "running") { require(control.pause()) }
+                if(from == "paused") {
+                    fixture.state.releaseCases = true
+                    yieldUntil(() => (control.completed == jobs) && (control.pendingTimer !== null))
+                }
+                require(control.stop())
+                require(!control.stop() && !control.resume() && !control.pause())
+                fixture.state.releaseCases = true
+                fixture.state.releaseTimer = true
+                answer: fixture.run.value()
+                require((answer.size() == jobs) && (control.status() == "STOPPED"))
+                require((fixture.state.executions == jobs) && (fixture.state.starts.size() == jobs))
+                require(fixture.state.terminals.size() == jobs)
+                for(completion in answer) { require(completion !== null) }
+            }
+        }
+    }),
+    Test("genuine presentation child cancellation releases pause without translating cancellation", () => {
+        fixture: scenario(8, 4)
+        control: fixture.control
+        yieldUntil(() => control.admitted == 4)
+        require(control.pause())
+        fixture.state.releaseCases = true
+        yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+        generation: control.pendingTimer
+
+        model: createModel(8)
+        model.control = control
+        fake: fakeScreen(16, 100)
+        presentation: InteractiveScreen.over(fake)
+        InteractiveScreen.start(presentation, model, fakeTiming(0))
+        yieldUntil(() => presentation.timer !== null)
+        child: presentation.child
+        child.cancel()
+        first: Assertions.signals(Cancelled, () => child.value())
+        second: Assertions.signals(Cancelled, () => child.value())
+        require(first !== second)
+        require(control.gate == "open")
+        require(control.pendingTimer === generation)
+        fixture.state.releaseTimer = true
+        require(fixture.run.value().size() == 8)
+        require(control.pendingTimer === null)
+        require(!InteractiveScreen.failed(presentation))
+        InteractiveScreen.close(presentation)
+        require((fake.state.closes == 1) && (presentation.child === null))
+    }),
+    Test("last reservation makes Pause and Stop inoperative", () => {
+        fixture: scenario(2, 4)
+        yieldUntil(() => fixture.control.admitted == 2)
+        require(!fixture.control.pause() && !fixture.control.stop())
+        fixture.state.releaseCases = true
+        require(fixture.run.value().size() == 2)
+        require(fixture.control.status() == "COMPLETED")
+    }),
+    Test("empty plan terminates naturally without executor or timer authority", () => {
+        fixture: scenario(0, 4)
+        require(fixture.run.value().size() == 0)
+        require((fixture.state.executions == 0) && (fixture.state.timers == 0))
+        require(fixture.control.status() == "COMPLETED")
+    }),
+    Test("Stop before any reservation creates no execution or lifecycle result", () => {
+        fixture: scenario(8, 4)
+        require(fixture.control.stop())
+        require(fixture.run.value().size() == 0)
+        require((fixture.state.executions == 0) && (fixture.state.starts.size() == 0))
+        require(fixture.control.status() == "STOPPED")
+    }),
+    Test("known pause Timing failure releases pause but never permanent Stop", () => {
+        for(stopped in Array(false, true)) {
+            fixture: scenario(8, 4)
+            control: fixture.control
+            yieldUntil(() => control.admitted == 4)
+            control.pause()
+            fixture.state.releaseCases = true
+            yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+            fixture.state.timerError = IOError {}
+            if(stopped) { control.stop() }
+            fixture.state.releaseTimer = true
+            answer: fixture.run.value()
+            require(fixture.state.latched)
+            expected: 8
+            if(stopped) { expected = 4 }
+            require((answer.size() == expected) && (control.pendingTimer === null))
+            require((control.gate == "stopped") == stopped)
+        }
+    }),
+    Test("a timer failed with a stored Cancelled Error remains that exact failure", () => {
+        fixture: scenario(8, 4)
+        control: fixture.control
+        yieldUntil(() => control.admitted == 4)
+        control.pause()
+        fixture.state.releaseCases = true
+        yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+        occurrence: Cancelled {}
+        fixture.state.timerError = occurrence
+        fixture.state.releaseTimer = true
+        require(Assertions.signals(Cancelled, () => fixture.run.value()) === occurrence)
+        settle()
+        require(!fixture.state.latched && (control.pendingTimer === null))
+        require(control.gate == "open")
+    }),
+    Test("presentation child failure cannot strand a paused runner or reopen Stop", () => {
+        for(stopped in Array(false, true)) {
+            fixture: scenario(8, 4)
+            control: fixture.control
+            yieldUntil(() => control.admitted == 4)
+            require(control.pause())
+            fixture.state.releaseCases = true
+            yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+            generation: control.pendingTimer
+            if(stopped) { require(control.stop()) }
+
+            model: createModel(8)
+            model.control = control
+            fake: fakeScreen(16, 100)
+            presentation: InteractiveScreen.over(fake)
+            occurrence: Error {}
+            fake.state.eventFailure = occurrence
+            InteractiveScreen.start(presentation, model, fakeTiming(1))
+            yieldUntil(() => presentation.childFinished)
+            require(!InteractiveScreen.failed(presentation))
+            require(control.pendingTimer === generation)
+
+            expectedGate: "open"
+            expectedCount: 8
+            if(stopped) {
+                expectedGate = "stopped"
+                expectedCount = 4
+            }
+            require(control.gate == expectedGate)
+            fixture.state.releaseTimer = true
+            require(fixture.run.value().size() == expectedCount)
+            require(control.pendingTimer === null)
+            require(control.terminal)
+            require(fixture.state.executions == expectedCount)
+            require(Assertions.signals(Error, () => InteractiveScreen.close(presentation)) === occurrence)
+            require((fake.state.closes == 1) && (presentation.child === null))
+            require(!InteractiveScreen.failed(presentation))
+        }
+    }),
+    Test("exceptional retirement records and cancels exactly the current generation", () => {
+        fixture: scenario(8, 4)
+        control: fixture.control
+        yieldUntil(() => control.admitted == 4)
+        control.pause()
+        fixture.state.releaseCases = true
+        yieldUntil(() => (control.completed == 4) && (control.pendingTimer !== null))
+        generation: control.pendingTimer
+        timer: generation.timer
+        control.retirePause()
+        require((generation.retiredTimer === timer) && (control.pendingTimer === null))
+        first: Assertions.signals(Cancelled, () => timer.value())
+        second: Assertions.signals(Cancelled, () => timer.value())
+        require(first !== second)
+        control.retirePause()
+        require(fixture.run.value().size() == 8)
+    })
+]

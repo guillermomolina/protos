@@ -13,7 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! The seven common widget prototypes: construction, roles, accessors, named
+//! The common widget prototypes: construction, roles, accessors, named
 //! and default arguments, receiver-local state, argument domains and frozen
 //! shallow container snapshots.
 
@@ -28,6 +28,8 @@ CheckBox: UI.CheckBox
 Row: UI.Row
 Column: UI.Column
 Dialog: UI.Dialog
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
 
 rejects: (body) => {
     Assertions.signals(Error, body)
@@ -41,8 +43,101 @@ forbidden: Array("\u{0}", "\u{1F}", "\u{7F}", "\u{80}", "\u{9F}", "\u{2028}", "\
 admitted: Array(" ", "~", "\u{A0}", "\u{2027}", "\u{202A}", "é", "界", "e\u{301}", "😀")
 
 tests: [
+    Test("Panel preserves exact content without changing delegation", () => {
+        content: Label("child")
+        panel: Panel("Heading", content)
+        Assertions.require(panel.parent() === Panel)
+        Assertions.require(panel.title() == "Heading")
+        Assertions.require(panel.content() === content)
+        Assertions.require(content.parent() === Label)
+        Assertions.require(Panel("Deferred", null).content() === null)
+        Assertions.require(Panel("Deferred", 42).content() == 42)
+        content.setText("changed")
+        Assertions.require(panel.content().text() == "changed")
+    }),
+    Test("Panel title uses the common nonempty text domain", () => {
+        rejects(() => Panel("", Label("x")))
+        for(value in forbidden) {
+            rejects(() => Panel(value, Label("x")))
+        }
+        for(value in admitted) {
+            Assertions.require(Panel(value, null).title() == value)
+        }
+        for(value in Array(null, 1, 1.0, true, Array())) {
+            rejects(() => Panel(value, null))
+        }
+        true
+    }),
+    Test("Panel state is receiver-local and shallow freeze is ordinary", () => {
+        first: Panel("First", Label("one"))
+        second: Panel("Second", Label("two"))
+        Assertions.require(first.title() == "First")
+        Assertions.require(second.title() == "Second")
+        rejects(() => Panel.title())
+        rejects(() => Panel.content())
+        derived: first {}
+        rejects(() => derived.title())
+        rejects(() => derived.content())
+        first.freeze()
+        first.content().setText("mutable child")
+        Assertions.require(first.content().text() == "mutable child")
+    }),
+    Test("ProgressBar admits both bounds and completed empty work", () => {
+        empty: ProgressBar(0, 0)
+        Assertions.require(empty.value() == 0)
+        Assertions.require(empty.maximum() == 0)
+        Assertions.require(empty.setValue(0) === empty)
+        rejects(() => empty.setValue(1))
+        progress: ProgressBar(0, 10)
+        Assertions.require(progress.parent() === ProgressBar)
+        Assertions.require(progress.setValue(10) === progress)
+        Assertions.require(progress.value() == 10)
+        Assertions.require(progress.setValue(0) === progress)
+        Assertions.require(progress.maximum() == 10)
+        Assertions.require(progress.hasSlot("setMaximum") == false)
+    }),
+    Test("ProgressBar uses exact Integers beyond host width", () => {
+        huge: 340282366920938463463374607431768211456
+        progress: ProgressBar(huge - 1, huge)
+        Assertions.require(progress.maximum() - progress.value() == 1)
+        progress.setValue(huge)
+        Assertions.require(progress.maximum() == progress.value())
+        rejects(() => progress.setValue(huge + 1))
+        Assertions.require(progress.value() == huge)
+    }),
+    Test("ProgressBar rejects invalid domains without changing state", () => {
+        progress: ProgressBar(3, 5)
+        for(value in Array(null, true, false, "3", 3.0, -1, Array())) {
+            rejects(() => ProgressBar(value, 5))
+            rejects(() => ProgressBar(0, value))
+            rejects(() => progress.setValue(value))
+            Assertions.require(progress.value() == 3)
+            Assertions.require(progress.maximum() == 5)
+        }
+        rejects(() => ProgressBar(6, 5))
+        rejects(() => ProgressBar(1, 0))
+        rejects(() => progress.setValue(6))
+        Assertions.require(progress.value() == 3)
+    }),
+    Test("ProgressBar state is receiver-local and freeze rejects mutation", () => {
+        first: ProgressBar(1, 5)
+        second: ProgressBar(2, 8)
+        first.setValue(4)
+        Assertions.require(second.value() == 2)
+        Assertions.require(second.maximum() == 8)
+        rejects(() => ProgressBar.value())
+        rejects(() => ProgressBar.maximum())
+        rejects(() => ProgressBar.setValue(0))
+        derived: first {}
+        rejects(() => derived.value())
+        rejects(() => derived.maximum())
+        rejects(() => derived.setValue(0))
+        first.freeze()
+        rejects(() => first.setValue(3))
+        Assertions.require(first.value() == 4)
+    }),
     Test("every prototype delegates directly to Object and answers its role", () => {
-        for(prototype in Array(Label, Button, TextBox, CheckBox, Row, Column, Dialog)) {
+        for(prototype in Array(Label, Button, TextBox, CheckBox, Row, Column, Dialog, Panel, ProgressBar)) {
             Assertions.require(prototype.parent() === Object)
         }
         Assertions.require(Label("x").role() == "label")
@@ -52,6 +147,8 @@ tests: [
         Assertions.require(Row(Array()).role() == "row")
         Assertions.require(Column(Array()).role() == "column")
         Assertions.require(Dialog("T", Label("")).role() == "dialog")
+        Assertions.require(Panel("T", Label("")).role() == "panel")
+        Assertions.require(ProgressBar(0, 0).role() == "progressBar")
     }),
     Test("Label text, empty text and setText identity", () => {
         label: Label("")

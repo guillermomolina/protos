@@ -1,0 +1,445 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Borrowed regional widget conformance.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+UI: import("std:ui")
+Terminal: import("std:ui/terminal")
+S: import("./Support.protos")
+
+Label: UI.Label
+Button: UI.Button
+TextBox: UI.TextBox
+CheckBox: UI.CheckBox
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
+Row: UI.Row
+Column: UI.Column
+Dialog: UI.Dialog
+Boom: Error {}
+
+enter: S.key("enter")
+tab: S.key("tab")
+escape: S.key("escape")
+space: S.text(" ")
+fake: () => S.screen(12, 60, Array())
+rejects: (body) => { Assertions.signals(Error, body); true }
+line: (screen, row) => "".concat(...screen.lines[row])
+
+untouched: (screen) => {
+    Assertions.require(screen.clears == 0)
+    Assertions.require(screen.presents == 0)
+    Assertions.require(screen.polls == 0)
+    Assertions.require(screen.closes == 0)
+    true
+}
+
+lastPut: (screen, text) => {
+    result: null
+    for(record in screen.puts) {
+        if(record.text == text) { result = record }
+    }
+    Assertions.require(result !== null)
+    result
+}
+
+escapeFromCallback: () => {
+    presentation: Terminal.presentationOn(fake(), Button("Leave", () => { ^"escaped" }))
+    Assertions.require(presentation.draw(0, 0, 1, 20))
+    presentation.handle(enter)
+    "normal"
+}
+
+tests: [
+    Test("construction preflights without Screen operations", () => {
+        screen: {}
+        presentation: Terminal.presentationOn(screen, Label("x"))
+        Assertions.require(presentation.handle(null) === false)
+        Assertions.require(presentation.slotNames().size() == 4)
+        for(name in Array("draw", "handle", "setEnabled", "setStyle")) {
+            Assertions.require(presentation.hasSlot(name))
+        }
+        rejects(() => Terminal.presentationOn(screen, Panel("P", null)))
+        rejects(() => Terminal.presentationOn(screen, Dialog("D", Label("x"))))
+        shared: Label("x")
+        rejects(() => Terminal.presentationOn(screen, Row(Array(shared, Panel("P", shared)))))
+    }),
+    Test("drawing replaces only the borrowed rectangle", () => {
+        screen: fake()
+        screen.put(2, 0, "LEFT")
+        screen.put(2, 20, "RIGHT")
+        screen.put(1, 5, "ABOVE")
+        presentation: Terminal.presentationOn(screen, Label("hello"))
+        Assertions.require(presentation.draw(2, 5, 2, 10))
+        Assertions.require(S.has(line(screen, 2), "LEFT"))
+        Assertions.require(S.has(line(screen, 2), "RIGHT"))
+        Assertions.require(S.has(line(screen, 1), "ABOVE"))
+        Assertions.require(lastPut(screen, "hello").row == 2)
+        Assertions.require(lastPut(screen, "hello").column == 5)
+        untouched(screen)
+    }),
+    Test("no-fit never modifies the pending image", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, Label("long text"))
+        Assertions.require(presentation.draw(1, 1, 1, 10))
+        count: screen.puts.size()
+        before: line(screen, 1)
+        Assertions.require(presentation.draw(1, 1, 1, 3) === false)
+        Assertions.require(screen.puts.size() == count)
+        Assertions.require(line(screen, 1) == before)
+        untouched(screen)
+    }),
+    Test("invalid region domains reject before drawing", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, Label("x"))
+        rejects(() => presentation.draw(-1, 0, 1, 1))
+        rejects(() => presentation.draw(0, -1, 1, 1))
+        rejects(() => presentation.draw(0, 0, 0, 1))
+        rejects(() => presentation.draw(0, 0, 1, 0))
+        rejects(() => presentation.draw(0.0, 0, 1, 1))
+        rejects(() => presentation.draw(0, true, 1, 1))
+        rejects(() => presentation.draw(11, 0, 2, 1))
+        rejects(() => presentation.draw(0, 59, 1, 2))
+        rejects(() => presentation.draw(0, 0, 1, 340282366920938463463374607431768211456))
+        Assertions.require(screen.puts.size() == 0)
+        untouched(screen)
+    }),
+    Test("no eligible target means no interaction", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, Panel("P", ProgressBar(0, 0)))
+        Assertions.require(presentation.draw(0, 0, 4, 20))
+        for(event in Array(enter, tab, space, escape, null)) {
+            Assertions.require(presentation.handle(event) === false)
+        }
+        untouched(screen)
+    }),
+    Test("successful compatible draw is required for activation", () => {
+        screen: fake()
+        calls: { count: 0 }
+        button: Button("Run", () => { calls.count = calls.count + 1 })
+        presentation: Terminal.presentationOn(screen, button)
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(presentation.draw(0, 0, 1, 2) === false)
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        rejects(() => presentation.draw(0, 0, 0, 20))
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(calls.count == 1)
+        untouched(screen)
+    }),
+    Test("resize and logical geometry change invalidate interaction", () => {
+        screen: fake()
+        calls: { count: 0 }
+        presentation: Terminal.presentationOn(screen,
+            Button("Run", () => { calls.count = calls.count + 1 }))
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(presentation.handle(S.resize(12, 60)) === false)
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        screen.columns = 59
+        Assertions.require(presentation.handle(null) === false)
+        screen.columns = 60
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(calls.count == 1)
+    }),
+    Test("depth-first focus skips disabled buttons and wraps", () => {
+        screen: fake()
+        calls: { last: null; count: 0 }
+        action: (name) => () => { calls.last = name; calls.count = calls.count + 1 }
+        first: Button("One", action("one"))
+        second: Button("Two", action("two"))
+        third: Button("Three", action("three"))
+        content: Column(Array(first, Panel("P", Column(Array(second, third), spacing: "none"))), spacing: "none")
+        presentation: Terminal.presentationOn(screen, content)
+        Assertions.require(presentation.draw(0, 0, 8, 30))
+        presentation.handle(enter)
+        Assertions.require(calls.last == "one")
+        Assertions.require(presentation.setEnabled(first, false) === presentation)
+        presentation.handle(enter)
+        Assertions.require(calls.last == "two")
+        presentation.setEnabled(second, false)
+        presentation.handle(space)
+        Assertions.require(calls.last == "three")
+        presentation.handle(tab)
+        presentation.handle(enter)
+        Assertions.require(calls.last == "three")
+        presentation.setEnabled(first, true)
+        presentation.handle(S.key("down"))
+        presentation.handle(enter)
+        Assertions.require(calls.last == "one")
+        presentation.handle(S.key("up"))
+        presentation.handle(enter)
+        Assertions.require(calls.last == "three")
+        Assertions.require(calls.count == 6)
+    }),
+    Test("all disabled removes focus; enabling restores first eligible", () => {
+        screen: fake()
+        calls: { count: 0 }
+        button: Button("Run", () => { calls.count = calls.count + 1 })
+        presentation: Terminal.presentationOn(screen, button)
+        presentation.setEnabled(button, false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(S.has(line(screen, 0), "![ Run ]!"))
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.handle(tab) === false)
+        presentation.setEnabled(button, true)
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(calls.count == 1)
+    }),
+    Test("enablement validates identity role and Boolean before mutation", () => {
+        screen: fake()
+        button: Button("Run", () => null)
+        label: Label("x")
+        presentation: Terminal.presentationOn(screen, Row(Array(button, label)))
+        rejects(() => presentation.setEnabled(label, false))
+        rejects(() => presentation.setEnabled(Button("Run", () => null), false))
+        for(value in Array(null, 0, 1, "false", 1.0)) {
+            rejects(() => presentation.setEnabled(button, value))
+        }
+        Assertions.require(screen.puts.size() == 0)
+        Assertions.require(presentation.draw(0, 0, 1, 30))
+        Assertions.require(S.has(line(screen, 0), ">[ Run ]<"))
+    }),
+    Test("presentations sharing Screen and widget retain independent state", () => {
+        screen: fake()
+        calls: { count: 0 }
+        button: Button("Run", () => { calls.count = calls.count + 1 })
+        first: Terminal.presentationOn(screen, button)
+        second: Terminal.presentationOn(screen, button)
+        Assertions.require(first !== second)
+        first.setEnabled(button, false)
+        first.setStyle(button, foreground: "red")
+        Assertions.require(first.draw(0, 0, 1, 20))
+        Assertions.require(second.draw(1, 0, 1, 20))
+        Assertions.require(first.handle(enter) === false)
+        Assertions.require(second.handle(enter))
+        Assertions.require(calls.count == 1)
+        Assertions.require(lastPut(screen, "![ Run ]!").foreground == "red")
+        Assertions.require(lastPut(screen, ">[ Run ]<").foreground == "default")
+        untouched(screen)
+    }),
+    Test("Panel style affects border and title without inheritance", () => {
+        screen: fake()
+        child: Label("child")
+        panel: Panel("Heading", child)
+        presentation: Terminal.presentationOn(screen, panel)
+        Assertions.require(presentation.setStyle(panel, foreground: "cyan", background: "blue", reverse: true) === presentation)
+        Assertions.require(presentation.draw(0, 0, 4, 20))
+        title: lastPut(screen, "Heading")
+        border: lastPut(screen, "|")
+        content: lastPut(screen, "child")
+        Assertions.require(title.foreground == "cyan")
+        Assertions.require(title.background == "blue")
+        Assertions.require(title.reverse === true)
+        Assertions.require(border.foreground == "cyan")
+        Assertions.require(content.foreground == "default")
+        Assertions.require(content.background == "default")
+        Assertions.require(content.reverse === false)
+        presentation.setStyle(child, foreground: "yellow")
+        presentation.setStyle(panel)
+        presentation.draw(0, 0, 4, 20)
+        Assertions.require(lastPut(screen, "Heading").foreground == "default")
+        Assertions.require(lastPut(screen, "child").foreground == "yellow")
+    }),
+    Test("invalid styles leave the previous complete style intact", () => {
+        screen: fake()
+        label: Label("styled")
+        content: Column(Array(label))
+        presentation: Terminal.presentationOn(screen, content)
+        presentation.setStyle(label, foreground: "red", reverse: true)
+        rejects(() => presentation.setStyle(label, foreground: "RED"))
+        rejects(() => presentation.setStyle(label, background: "orange"))
+        rejects(() => presentation.setStyle(label, reverse: 1))
+        rejects(() => presentation.setStyle(label, foreground: null))
+        rejects(() => presentation.setStyle(Label("styled")))
+        rejects(() => presentation.setStyle(content))
+        Assertions.require(screen.puts.size() == 0)
+        Assertions.require(presentation.draw(0, 0, 2, 20))
+        record: lastPut(screen, "styled")
+        Assertions.require(record.foreground == "red")
+        Assertions.require(record.reverse === true)
+    }),
+    Test("regional editing shares ASCII caret semantics without acceptance", () => {
+        screen: fake()
+        field: TextBox("Name", text: "ab")
+        check: CheckBox("Ready")
+        presentation: Terminal.presentationOn(screen, Column(Array(field, check)))
+        Assertions.require(presentation.draw(0, 0, 4, 30))
+        Assertions.require(presentation.handle(S.key("left")))
+        Assertions.require(presentation.handle(S.text("X")))
+        Assertions.require(field.text() == "aXb")
+        Assertions.require(presentation.handle(space))
+        Assertions.require(field.text() == "aX b")
+        Assertions.require(presentation.handle(S.key("backspace")))
+        Assertions.require(field.text() == "aXb")
+        Assertions.require(presentation.handle(S.text("é")))
+        Assertions.require(field.text() == "aXb")
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(presentation.handle(escape) === false)
+        Assertions.require(presentation.handle(tab))
+        Assertions.require(presentation.handle(space))
+        Assertions.require(check.checked() === true)
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(check.checked() === false)
+    }),
+    Test("unsupported and invalid events cannot activate a control", () => {
+        screen: fake()
+        presentation: Terminal.presentationOn(screen, Button("Run", () => Boom().signal()))
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        for(event in Array({ kind: "mouse" }, S.key("unknown"), S.text("q"), escape, null)) {
+            Assertions.require(presentation.handle(event) === false)
+        }
+        rejects(() => presentation.handle({ kind: "key"; key: 1 }))
+        rejects(() => presentation.handle({ kind: "text"; text: "" }))
+        rejects(() => presentation.handle({ kind: "text"; text: "ab" }))
+        rejects(() => presentation.handle({ kind: "resize"; rows: 0; columns: 60 }))
+    }),
+    Test("changed structure is rejected without writes", () => {
+        screen: fake()
+        current: { child: Label("first") }
+        custom: { role: () => "panel"; title: () => "P"; content: () => current.child }
+        presentation: Terminal.presentationOn(screen, custom)
+        Assertions.require(presentation.draw(0, 0, 4, 20))
+        count: screen.puts.size()
+        current.child = Label("second")
+        rejects(() => presentation.draw(0, 0, 4, 20))
+        Assertions.require(screen.puts.size() == count)
+        Assertions.require(presentation.handle(enter) === false)
+    }),
+    Test("changed text that no longer fits invalidates interaction", () => {
+        screen: fake()
+        label: Label("short")
+        button: Button("Run", () => Boom().signal())
+        presentation: Terminal.presentationOn(screen, Column(Array(label, button)))
+        Assertions.require(presentation.draw(0, 0, 4, 12))
+        count: screen.puts.size()
+        label.setText("123456789012345")
+        Assertions.require(presentation.handle(enter) === false)
+        Assertions.require(screen.puts.size() == count)
+        label.setText("short")
+        Assertions.require(presentation.handle(enter) === false)
+    }),
+    Test("callbacks execute once and propagate exact Error identities", () => {
+        screen: fake()
+        calls: { count: 0 }
+        failure: Boom {}
+        button: Button("Fail", () => { calls.count = calls.count + 1; failure.signal() })
+        presentation: Terminal.presentationOn(screen, button)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(Assertions.signals(Boom, () => presentation.handle(enter)) === failure)
+        Assertions.require(calls.count == 1)
+        another: Terminal.presentationOn(screen, Label("after"))
+        Assertions.require(another.draw(1, 0, 1, 20))
+    }),
+    Test("callback Future results are not awaited or adopted", () => {
+        screen: fake()
+        holder: { future: null }
+        button: Button("Later", () => {
+            holder.future = (() => Boom().signal()).future()
+            holder.future
+        })
+        presentation: Terminal.presentationOn(screen, button)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(presentation.handle(enter))
+        Assertions.signals(Boom, () => holder.future.value())
+        untouched(screen)
+    }),
+    Test("non-local callback return releases the guard", () => {
+        Assertions.require(escapeFromCallback() == "escaped")
+        presentation: Terminal.presentationOn(fake(), Label("after"))
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+    }),
+    Test("all regional operations share the modal guard", () => {
+        screen: fake()
+        holder: { presentation: null; button: null }
+        other: Terminal.presentationOn(screen, Label("other"))
+        button: Button("Nested", () => {
+            rejects(() => holder.presentation.draw(0, 0, 1, 20))
+            rejects(() => holder.presentation.handle(null))
+            rejects(() => holder.presentation.setEnabled(holder.button, false))
+            rejects(() => holder.presentation.setStyle(holder.button))
+            rejects(() => other.draw(0, 0, 1, 20))
+            rejects(() => Terminal.presentationOn(screen, Label("new")))
+            rejects(() => Terminal.showOn(screen, Dialog("D", Label("x"))))
+            null
+        })
+        holder.button = button
+        holder.presentation = Terminal.presentationOn(screen, button)
+        Assertions.require(holder.presentation.draw(0, 0, 1, 20))
+        Assertions.require(holder.presentation.handle(enter))
+        Assertions.require(other.draw(1, 0, 1, 20))
+        untouched(screen)
+    }),
+    Test("guard remains held across explicit callback suspension", () => {
+        screen: fake()
+        observed: { value: null }
+        other: Terminal.presentationOn(screen, Label("other"))
+        button: Button("Suspend", () => {
+            attempt: (() => {
+                Error.handle(() => { other.draw(1, 0, 1, 20); "entered" }, (error) => "rejected")
+            }).future()
+            observed.value = attempt.value()
+            null
+        })
+        presentation: Terminal.presentationOn(screen, button)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(presentation.handle(enter))
+        Assertions.require(observed.value == "rejected")
+        Assertions.require(other.draw(1, 0, 1, 20))
+    }),
+    Test("regional and modal presentations reuse borrowed Screen sequentially", () => {
+        screen: S.screen(12, 60, Array(escape))
+        presentation: Terminal.presentationOn(screen, Label("before"))
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(Terminal.showOn(screen, Dialog("D", Label("modal"))) === false)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        Assertions.require(screen.presents == 1)
+        Assertions.require(screen.clears == 1)
+        Assertions.require(screen.polls == 1)
+        Assertions.require(screen.closes == 0)
+    }),
+    Test("genuine callback Task cancellation releases the shared guard", () => {
+        screen: fake()
+        entered: false
+        button: Button("Wait", () => {
+            entered = true
+            while(true) { (() => null).future().value() }
+            null
+        })
+        presentation: Terminal.presentationOn(screen, button)
+        Assertions.require(presentation.draw(0, 0, 1, 20))
+        task: (() => presentation.handle(enter)).future()
+        turns: 0
+        while(!entered && (turns < 1000)) {
+            (() => null).future().value()
+            turns = turns + 1
+        }
+        Assertions.require(entered)
+        task.cancel()
+        first: Assertions.signals(Cancelled, () => task.value())
+        second: Assertions.signals(Cancelled, () => task.value())
+        Assertions.require(first !== second)
+        other: Terminal.presentationOn(screen, Label("after cancellation"))
+        Assertions.require(other.draw(1, 0, 1, 20))
+        untouched(screen)
+    })
+]
+tests.freeze()

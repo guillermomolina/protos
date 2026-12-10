@@ -19,8 +19,8 @@
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 ScreenModule: import("std:terminal/screen")
-InteractiveScreen: import("./InteractiveScreen.protos")
-InteractiveProgress: import("./InteractiveProgress.protos")
+InteractiveScreen: import("./interactive/InteractiveScreen.protos")
+InteractiveProgress: import("./interactive/InteractiveProgress.protos")
 LogicalCaseResult: import("./LogicalCaseResult.protos")
 CapturedOutput: import("./CapturedOutput.protos")
 Progress: import("./Progress.protos")
@@ -54,6 +54,7 @@ fakeScreen: (rows, columns) => {
         puts: Array()
         // Called on every Screen operation; tests use it to observe custody.
         observer: null
+        clears: 0
         presentFailure: null
         eventFailure: null
         closeFailure: null
@@ -62,7 +63,12 @@ fakeScreen: (rows, columns) => {
     screen = {
         state: state
         size: () => { { rows: state.rows; columns: state.columns }.freeze() }
+        textWidth: (text) => {
+            for(octet in Encoding.UTF8.encode(text)) { require((octet >= 32) && (octet <= 126)) }
+            text.size()
+        }
         clear: () => {
+            state.clears = state.clears + 1
             state.rowsWritten = Array()
             state.puts = Array()
             screen
@@ -230,12 +236,13 @@ failureIdentities: () => {
 }
 
 inspection: (results, identities, rows: 8, columns: 120) => {
-    model: InteractiveProgress.create(results.size())
+    model: null
     ordinal: 0
     refs: Arrays.map(identities, (entry) => {
         ordinal = ordinal + 1
         "v1.0000000000000000000000000000000" + Progress.countText(ordinal)
     })
+    model = InteractiveProgress.create(results.size(), null, results, refs, identities, 0)
     InteractiveProgress.prepareFailures(model, results, refs, identities)
     presentation: InteractiveScreen.over(fakeScreen(rows, columns))
     presentation.model = model
@@ -253,7 +260,8 @@ requireRendition: (fake, text, foreground, reverse: false) => {
 requireDisjointWrites: (fake) => {
     for(left in fake.state.puts) {
         for(right in fake.state.puts) {
-            if((left !== right) && (left[0] == right[0])) {
+            // Regional default-space erasure intentionally precedes content.
+            if((left !== right) && (left[0] == right[0]) && !blankWrite(left[2]) && !blankWrite(right[2])) {
                 require((left[1] + Encoding.UTF8.encode(left[2]).size() <= right[1]) ||
                     (right[1] + Encoding.UTF8.encode(right[2]).size() <= left[1]))
             }
@@ -274,4 +282,59 @@ failingResults: () => {
         LogicalCaseResult.project({ phase: "case-execution"; observation: { state: "completed" } }),
         LogicalCaseResult.project({ phase: "rematerialization-error"; observation: { state: "failed" } })
     )
+}
+
+// Fixtures allocate the aligned model inputs explicitly; production has no
+// compatibility overload for the previous private model signature.
+createModel: (total) => {
+    values: Array()
+    refs: Array()
+    names: Array()
+    index: 0
+    while(index < total) {
+        values = Array(...values, null)
+        refs = Array(...refs, {})
+        names = Array(...names, identity("Case", "tests/Case.protos"))
+        index = index + 1
+    }
+    InteractiveProgress.create(total, null, values, refs, names, 0)
+}
+
+recordNext: (model, classification) => {
+    projected: null
+    if(classification == "pass") { projected = failingResults()[1] }
+    if(classification == "fail") { projected = failingResults()[0] }
+    if(classification == "tool-error") { projected = failingResults()[2] }
+    index: model.completed
+    model.results[index] = projected
+    InteractiveProgress.record(model, index, projected)
+}
+
+Admission: import("./AdmissionControl.protos")
+controlledPresentation: () => {
+    presentation: InteractiveScreen.over(fakeScreen(16, 100))
+    model: createModel(8)
+    model.control = Admission.create(8, fakeTiming(0), (body) => { body(); true }, InteractiveScreen.cancelledState)
+    model.control.admitted = 4
+    presentation.model = model
+    InteractiveScreen.renderLive(presentation)
+    presentation
+}
+
+blankWrite: (text) => {
+    blank: true
+    for(octet in Encoding.UTF8.encode(text)) { if(octet != 32) { blank = false } }
+    blank
+}
+
+// The pending image retains explicit regional background spaces. Assertions
+// about visible headings ignore those trailing default-space cells only.
+rowText: (fake, row) => {
+    bytes: Encoding.UTF8.encode(fake.state.rowsWritten[row])
+    end: bytes.size()
+    while((end > 0) && (bytes[end - 1] == 32)) { end = end - 1 }
+    result: Encoding.UTF8.encode("")
+    index: 0
+    while(index < end) { result.add(bytes[index]); index = index + 1 }
+    Encoding.UTF8.decode(result)
 }

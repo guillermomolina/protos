@@ -34,6 +34,8 @@ CheckBox: UI.CheckBox
 Row: UI.Row
 Column: UI.Column
 Dialog: UI.Dialog
+Panel: UI.Panel
+ProgressBar: UI.ProgressBar
 Terminal: import("std:ui/terminal")
 S: import("./Support.protos")
 
@@ -69,6 +71,48 @@ labels: (texts) => {
 }
 
 tests: [
+    Test("Panel places content inside its one-cell border", () => {
+        fake: show(Panel("Title", Label("child")), 6, 20)
+        Assertions.require(columnOf(fake, "Title") == 2)
+        Assertions.require(rowOf(fake, "Title") == 1)
+        Assertions.require(columnOf(fake, "child") == 1)
+        Assertions.require(rowOf(fake, "child") == 2)
+        Assertions.require(S.frame(fake)[1] == "+ Title -----------+")
+        Assertions.require(S.frame(fake)[3] == "+------------------+")
+    }),
+    Test("Nested Panel allocation preserves both interior margins", () => {
+        fake: show(Panel("Outer", Panel("Inner", Label("x"))), 8, 20)
+        Assertions.require(columnOf(fake, "Inner") == 3)
+        Assertions.require(rowOf(fake, "Inner") == 2)
+        Assertions.require(columnOf(fake, "x") == 2)
+        Assertions.require(rowOf(fake, "x") == 3)
+    }),
+    Test("Panel minimum includes the complete title and child border", () => {
+        fake: show(Panel("1234567890123456", Label("x")), 6, 20)
+        Assertions.require(!warned(fake))
+        Assertions.require(warned(show(
+            Panel("1234567890123456", Label("x")), 6, 19)))
+        Assertions.require(warned(show(Panel("P", Label("x")), 5, 20)))
+    }),
+    Test("ProgressBar fits at exactly eight cells", () => {
+        body: Row(Array(ProgressBar(1, 2), Label("1234567")),
+            spacing: "none")
+        fake: show(body, 4, 15)
+        Assertions.require(columnOf(fake, "[-]  50%") == 0)
+        Assertions.require(columnOf(fake, "1234567") == 8)
+        Assertions.require(warned(show(body, 4, 14)))
+    }),
+    Test("ProgressBar renders completed empty work as one hundred percent", () => {
+        fake: show(ProgressBar(0, 0), 4, 15)
+        Assertions.require(columnOf(fake, "[========] 100%") == 0)
+    }),
+    Test("ProgressBar percentage and fill remain exact for large Integers", () => {
+        huge: 340282366920938463463374607431768211456
+        fake: show(ProgressBar(huge - 1, huge), 4, 15)
+        Assertions.require(columnOf(fake, "[=======-]  99%") == 0)
+        full: show(ProgressBar(huge, huge), 4, 15)
+        Assertions.require(columnOf(full, "[========] 100%") == 0)
+    }),
     Test("Row natural sizes with both spacing policies", () => {
         tight: show(Row(labels(Array("aa", "bbb", "c")), spacing: "none"), 6, 40)
         Assertions.require(columnOf(tight, "aa") == 0)

@@ -38,26 +38,93 @@ join: (parts, start, end) => {
     "".concat(...Arrays.slice(parts, start, end))
 }
 
-spaces: (count) => {
+repeatMarker: (marker, count) => {
     result: ""
     index: 0
     while(index < count) {
-        result = result + " "
+        result = result + marker
         index = index + 1
     }
     result
 }
 
-focusedTarget: (view, state) => view.targets[state.focus]
+spaces: (count) => repeatMarker(" ", count)
 
-isFocused: (view, state, widget) => focusedTarget(view, state).widget === widget
+percentageText: (percentage) => {
+    digits: "0123456789"
+    text: ""
+    if(percentage >= 100) {
+        text = "100"
+    } else {
+        if(percentage >= 10) {
+            text = digits[percentage.div(10)]
+        }
+        text = text + digits[percentage.mod(10)]
+    }
+    spaces(3 - text.size()) + text + "%"
+}
 
-isFooterFocused: (view, state, kind) => focusedTarget(view, state).kind == kind
+progressText: (node, width) => {
+    barLength: width - 7
+    percentage: 100
+    filled: barLength
+    if(node.maximum != 0) {
+        percentage = (100 * node.value).div(node.maximum)
+        filled = (barLength * node.value).div(node.maximum)
+    }
+    "[" + repeatMarker("=", filled) +
+        repeatMarker("-", barLength - filled) +
+        "] " + percentageText(percentage)
+}
+
+focusedTarget: (view, state) => {
+    target: null
+    if(state.focus !== null) {
+        if((state.focus >= 0) && (state.focus < view.targets.size())) {
+            target = view.targets[state.focus]
+        }
+    }
+    target
+}
+
+isFocused: (view, state, widget) => {
+    target: focusedTarget(view, state)
+    (target !== null) && (target.widget === widget)
+}
+
+isFooterFocused: (view, state, kind) => {
+    target: focusedTarget(view, state)
+    (target !== null) && (target.kind == kind)
+}
 
 // Draws a nonempty String; an empty String occupies no cell.
-draw: (screen, row, column, text) => {
-    if(text.size() > 0) { screen.put(row, column, text) }
+draw: (screen, row, column, text, style: null) => {
+    if(text.size() > 0) {
+        if(style === null) {
+            screen.put(row, column, text)
+        } else {
+            screen.put(row, column, text, foreground: style.foreground,
+                background: style.background, reverse: style.reverse)
+        }
+    }
     null
+}
+
+styleOf: (state, widget) => {
+    result: null
+    if(state.styles !== null) {
+        if(state.styles.containsKey(widget)) { result = state.styles[widget] }
+    }
+    result
+}
+
+/// Shared enablement query for rendering and keyboard eligibility.
+buttonEnabled: (state, widget) => {
+    result: true
+    if(state.enabled !== null) {
+        if(state.enabled.containsKey(widget)) { result = state.enabled[widget] }
+    }
+    result
 }
 
 // The ASCII viewport of a focused or unfocused text box. The caret position
@@ -82,24 +149,59 @@ drawNode: (screen, node, view, state) => {
     rect: node.rect
     role: node.role
     widget: node.widget
-    if(role == "label") { draw(screen, rect.row, rect.column, node.text) }
+    style: styleOf(state, widget)
+    paint: (row, column, text) => draw(screen, row, column, text, style: style)
+    if(role == "label") { paint(rect.row, rect.column, node.text) }
     if(role == "button") {
-        draw(screen, rect.row, rect.column, Layout.buttonText(node.label, isFocused(view, state, widget)))
+        paint(rect.row, rect.column,
+            Layout.buttonText(node.label, isFocused(view, state, widget),
+                enabled: buttonEnabled(state, widget)))
     }
     if(role == "checkBox") {
-        draw(screen, rect.row, rect.column,
+        paint(rect.row, rect.column,
             Layout.checkText(node.label, node.checked, isFocused(view, state, widget)))
     }
     if(role == "textBox") {
         focused: isFocused(view, state, widget)
-        draw(screen, rect.row, rect.column, Layout.fieldPrefix(node.label, focused))
+        paint(rect.row, rect.column, Layout.fieldPrefix(node.label, focused))
         cells: rect.width - node.prefixWidth - 1
-        draw(screen, rect.row, rect.column + node.prefixWidth,
+        paint(rect.row, rect.column + node.prefixWidth,
             field(node, state.edits[widget], focused, cells))
+    }
+    if(role == "panel") {
+        paint(rect.row, rect.column, "+ ")
+        paint(rect.row, rect.column + 2, node.title)
+        paint(rect.row, rect.column + 2 + node.titleWidth,
+            " " + repeatMarker("-", rect.width - node.titleWidth - 4) + "+")
+        row: rect.row + 1
+        bottom: rect.row + rect.height - 1
+        while(row < bottom) {
+            paint(row, rect.column, "|")
+            paint(row, rect.column + rect.width - 1, "|")
+            row = row + 1
+        }
+        paint(bottom, rect.column, "+" + repeatMarker("-", rect.width - 2) + "+")
+        drawNode(screen, node.children[0], view, state)
+    }
+    if(role == "progressBar") {
+        paint(rect.row, rect.column, progressText(node, rect.width))
     }
     if((role == "row") || (role == "column")) {
         for(child in node.children) { drawNode(screen, child, view, state) }
     }
+    null
+}
+
+/// Replaces only the region's pending image, without publication.
+composeRegion: (screen, view, rectangle, state) => {
+    blank: spaces(rectangle.width)
+    row: rectangle.row
+    end: row + rectangle.height
+    while(row < end) {
+        screen.put(row, rectangle.column, blank)
+        row = row + 1
+    }
+    drawNode(screen, view.body, view, state)
     null
 }
 

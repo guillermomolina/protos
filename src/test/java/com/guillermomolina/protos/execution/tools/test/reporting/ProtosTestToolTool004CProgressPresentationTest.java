@@ -76,7 +76,7 @@ com.guillermomolina.protos.execution.ProtosTestExecutionSupport.toolHarnessActiv
                         "lifecycleObserver: (state, displayReference) => {"));
         assertTrue(progress.contains("inFlightCount: (state) => {"));
         assertTrue(progress.contains("inFlightSnapshot: (state) => {"));
-        assertTrue(progress.contains("finishPhase: (state, infrastructureAborted) => {"));
+        assertTrue(progress.contains("finishPhase: (state, infrastructureAborted, stopped: false) => {"));
         assertTrue(progress.contains("finishInvocation: (states, status, emitLine) => {"));
         assertTrue(progress.contains("\"FAIL\""));
         assertTrue(progress.contains("\"INFRA\""));

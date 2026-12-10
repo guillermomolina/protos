@@ -70,14 +70,16 @@ emitProgress: (line) => {
 // Timing, interruption observation or presentation resource exists.
 InteractiveProgress: null
 InteractiveScreen: null
+AdmissionControl: null
 presentation: null
 presentationReported: false
 // The private interruption observation of this invocation only; it is never
 // exposed to project declarations or Cases.
 interruption: null
 if(tui) {
-    InteractiveProgress = import("./InteractiveProgress.protos")
-    InteractiveScreen = import("./InteractiveScreen.protos")
+    InteractiveProgress = import("./interactive/InteractiveProgress.protos")
+    InteractiveScreen = import("./interactive/InteractiveScreen.protos")
+    AdmissionControl = import("./AdmissionControl.protos")
 }
 
 finalOutcome: null
@@ -844,8 +846,7 @@ invocationBody: () => {
         })
         logicalProgressGroupIndexes.freeze()
 
-        logicalResults: Array()
-        logicalResults.freeze()
+        logicalResults: Arrays.map(logicalCaseMetadata, (ignored) => null)
 
         // D174: lifecycle observation exists before suite-native Case execution.
         // Presentation policy is deliberately separate and remains unchanged here.
@@ -874,21 +875,28 @@ invocationBody: () => {
         // initial frame is published and the single presentation child started
         // before any Case executes, with the Tool's own Timing grant.
         interactiveModel: null
+        control: null
+        admissionArguments: Array()
+        failureOrder: null
         if(tui) {
-            interactiveModel = InteractiveProgress.create(logicalCaseMetadata.size())
+            startedAt: timing.monotonicNanoseconds()
+            control = AdmissionControl.create(logicalCaseMetadata.size(), timing,
+                (body) => InteractiveScreen.timingOperation(presentation, body),
+                InteractiveScreen.cancelledState)
+            admissionArguments = Array(control)
+            interactiveModel = InteractiveProgress.create(logicalCaseMetadata.size(),
+                control, logicalResults, outputCaseRefs, presentationIdentities, startedAt)
+            failureOrder = interactiveModel.failureOrder
             logicalLifecycleObserver =
                 InteractiveProgress.observeLifecycle(
                     interactiveModel,
                     invocationLifecycle,
-                    logicalCaseDisplayReference,
                     logicalLifecycleObserver
                 )
             InteractiveScreen.start(presentation, interactiveModel, timing)
         }
 
-        // BUG020: every FAIL/INFRA Case, in completion order, listed again after
-        // the run so parallel progress output does not hide which Cases failed.
-        failedCaseLines: Array()
+        if(!tui) { failureOrder = { indexes: Map(); count: 0 } }
 
         // BUG010: the narrow completion hook LogicalCaseRunner exposes alongside its
         // D174 lifecycle observer. It fires the instant one logical Case's physical
@@ -903,10 +911,11 @@ invocationBody: () => {
             targetGroupIndex: logicalProgressGroupIndexes[index]
 
             projected: LogicalCaseResult.project(completion)
+            logicalResults[index] = projected
             classification: LogicalCaseResult.classification(projected)
 
             if(tui) {
-                InteractiveProgress.record(interactiveModel, classification)
+                InteractiveProgress.record(interactiveModel, index, projected)
             }
 
             evaluation: null
@@ -940,34 +949,17 @@ invocationBody: () => {
                 logicalCaseReferences[index]
             )
 
-            (classification == "pass").ifFalse(() => {
-                kind: "FAIL"
-                if(resultInfrastructureFailed) {
-                    kind = "INFRA"
-                }
-
-                line: kind + " " + logicalCaseReferences[index]
-
-                // BUG039: an INFRA line names its safe completion-derived reason
-                // when one exists; otherwise it stays compact.
-                if(resultInfrastructureFailed) {
-                    reason: LogicalCaseResult.diagnostic(completion)
-                    (reason === null).ifFalse(() => {
-                        line = line + " (" + reason + ")"
-                    })
-                }
-
-                failedCaseLines =
-                    Array(
-                        ...failedCaseLines,
-                        line
-                    )
-            })
-
+            // Preserve the existing noninteractive failure-summary order,
+            // after the progress observer has emitted its live lines.
+            if(!tui && (classification != "pass")) {
+                failureOrder.indexes[failureOrder.count] = index
+                failureOrder.count = failureOrder.count + 1
+            }
             null
         }
 
-        if(logicalProjections.size() > 0) {
+        admitted: 0
+        if((logicalProjections.size() > 0) || tui) {
             logicalCompletions:
                 LogicalCaseRunner.run(
                     logicalProjections,
@@ -977,22 +969,38 @@ invocationBody: () => {
                     ),
                     jobs,
                     logicalLifecycleObserver,
-                    logicalCompletionObserver
+                    logicalCompletionObserver,
+                    ...admissionArguments
                 ).value()
 
-            logicalResults =
-                LogicalCaseResult.projectAll(
-                    logicalCompletions
-                )
+            admitted = logicalCompletions.size()
         }
 
         (Progress.inFlightCount(invocationLifecycle) == 0).ifFalse(() => {
             Error().signal()
         })
 
-        (logicalResults.size() == logicalCaseMetadata.size()).ifFalse(() => {
-            Error().signal()
-        })
+        selected: logicalCaseMetadata.size()
+        stopped: admitted < selected
+        (admitted <= selected).ifFalse(() => Error().signal())
+        if(tui) {
+            (control.terminal && (control.admitted == admitted) &&
+                (control.completed == admitted)).ifFalse(() => Error().signal())
+            InteractiveScreen.timingOperation(presentation, () => {
+                interactiveModel.finishedAt = timing.monotonicNanoseconds()
+                null
+            })
+        }
+        if(stopped) {
+            (tui && (control.gate == "stopped")).ifFalse(() => Error().signal())
+            logicalCaseMetadata = Arrays.slice(logicalCaseMetadata, 0, admitted).freeze()
+            logicalProgressGroupIndexes = Arrays.slice(logicalProgressGroupIndexes, 0, admitted).freeze()
+            logicalCaseReferences = Arrays.slice(logicalCaseReferences, 0, admitted).freeze()
+            outputCaseRefs = Arrays.slice(outputCaseRefs, 0, admitted).freeze()
+            presentationIdentities = Arrays.slice(presentationIdentities, 0, admitted).freeze()
+            logicalResults = Arrays.slice(logicalResults, 0, admitted)
+        }
+        logicalResults.freeze()
 
         // --tui: every admitted Case terminated. The presentation child is
         // stopped and joined before the main Task uses the Screen; unsuccessful
@@ -1006,12 +1014,11 @@ invocationBody: () => {
                 outputCaseRefs,
                 presentationIdentities
             )
-            if(LogicalCaseResult.exitCode(logicalResults) != 0) {
+            // Final counters are published after both terminal barriers,
+            // including when the retained inspection view is already detail.
+            InteractiveScreen.publishFinal(presentation)
+            if(failureOrder.count > 0) {
                 InteractiveScreen.inspect(presentation, interruption)
-            } else {
-                // A successful run publishes its final counters, then closes
-                // without waiting for input.
-                InteractiveScreen.publishFinal(presentation)
             }
             InteractiveScreen.close(presentation)
         }
@@ -1023,7 +1030,8 @@ invocationBody: () => {
         while(groupFinishIndex < groupProgressStates.size()) {
             Progress.finishPhase(
                 groupProgressStates[groupFinishIndex],
-                groupInfrastructureFailed[groupFinishIndex]
+                groupInfrastructureFailed[groupFinishIndex],
+                stopped: stopped
             )
 
             groupFinishIndex = groupFinishIndex + 1
@@ -1033,12 +1041,16 @@ invocationBody: () => {
             Error().signal()
         })
 
-        // D155 precedence, derived solely from the current Logical Case result
-        // projection: any tool error => infrastructure-aborted/3; otherwise any guest
-        // failure => completed/1; otherwise completed/0.
+        // The stopped outcome records permanent admission cutover; the exact
+        // admitted classifications still determine INFRA precedence.
         logicalExitCode: LogicalCaseResult.exitCode(logicalResults)
 
-        if(logicalExitCode == 3) {
+        if(stopped) {
+            if(logicalExitCode != 3) { logicalExitCode = 130 }
+            finalOutcome = Runner.testRunOutcomeStopped(null, logicalExitCode)
+        }
+
+        if(!stopped && (logicalExitCode == 3)) {
             finalOutcome =
                 Runner.testRunOutcome(
                     "infrastructure-aborted",
@@ -1048,13 +1060,13 @@ invocationBody: () => {
                 )
         }
 
-        (logicalExitCode == 3).ifFalse(() => {
+        if(!stopped && (logicalExitCode != 3)) {
             finalOutcome =
                 Runner.testRunOutcomeCompletedWithExit(
                     null,
                     logicalExitCode
                 )
-        })
+        }
 
         // A known presentation failure changes only an otherwise successful exit
         // to 1; Case classifications, group counters and INFRA precedence stay.
@@ -1068,8 +1080,20 @@ invocationBody: () => {
             }
         }
 
-        for(line in failedCaseLines) {
+        failureOrdinal: 0
+        while(failureOrdinal < failureOrder.count) {
+            index: failureOrder.indexes[failureOrdinal]
+            projected: logicalResults[index]
+            classification: LogicalCaseResult.classification(projected)
+            kind: "FAIL"
+            if(classification == "tool-error") { kind = "INFRA" }
+            line: kind + " " + logicalCaseReferences[index]
+            if(classification == "tool-error") {
+                reason: LogicalCaseResult.diagnostic(LogicalCaseResult.completion(projected))
+                if(reason !== null) { line = line + " (" + reason + ")" }
+            }
             emitProgress(line)
+            failureOrdinal = failureOrdinal + 1
         }
 
         if(tui) {

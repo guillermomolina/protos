@@ -144,13 +144,17 @@ screen: (rows, columns, script, widths: null) => {
         blank()
         fake
     }
-    fake.put: (row, column, value) => {
+    fake.put: (row, column, value, foreground: "default",
+            background: "default", reverse: false) => {
         Integer.recognizes(row).ifFalse(() => scriptFail())
         Integer.recognizes(column).ifFalse(() => scriptFail())
         ((row >= 0) && (row < fake.rows)).ifFalse(() => scriptFail())
         ((column >= 0) && (column < fake.columns)).ifFalse(() => scriptFail())
         fake.textWidth(value)
-        record: { row: row; column: column; text: value }
+        record: {
+            row: row; column: column; text: value
+            foreground: foreground; background: background; reverse: reverse
+        }
         fake.puts = Arrays.append(fake.puts, record.freeze())
         // ASCII text is written cell by cell and clipped at the right edge;
         // a fixture String occupies its first cell only in this test image.

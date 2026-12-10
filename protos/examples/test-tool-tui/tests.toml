@@ -5,3 +5,4 @@ test-manifest-version = 1
 default = ["tests/PassingTest.protos", "tests/FailingTest.protos"]
 # A source is registered at most once across all groups.
 passing = ["tests/AuthorityTest.protos"]
+admission = ["tests/AdmissionDemoTest.protos"]

@@ -2375,6 +2375,14 @@ public final class ProtosCli {
             return exitCode;
         }
 
+        if (status.equals("stopped")) {
+            if (exitCode != INTERRUPTED_EXIT_CODE && exitCode != 3) {
+                throw new IllegalStateException(
+                        "stopped TestRunOutcome must select CLI exit 130 or 3");
+            }
+            return exitCode;
+        }
+
         if (!status.equals("infrastructure-aborted") || exitCode != 3) {
             throw new IllegalStateException(
                     "Test tool returned an unknown outcome classification");
@@ -3427,9 +3435,13 @@ public final class ProtosCli {
                         + "--tui with --list-cases, fails with exit 1 before any Case runs. "
                         + "Cases do not inherit the interactive Tool's native libraries or "
                         + "Timing; their own explicit grants stay independent. "
-                        + "Live progress is read-only; after the run, unsuccessful Cases can be "
-                        + "inspected with up/down, enter, escape/backspace and q, and a fully "
-                        + "successful run closes automatically. Summaries and --show-output "
+                        + "Live controls: p pauses admission, r resumes, s requests confirmed "
+                        + "Stop, and i inspects available failures. Admitted Cases drain normally. "
+                        + "Stop exits 130 if Cases remain unadmitted, or 3 on infrastructure failure. "
+                        + "Use tab and enter/space for visible controls; y confirms Stop, n rejects. "
+                        + "Inspection uses up/down, enter, escape/backspace, q, v for Raw/Readable "
+                        + "and left/right for evidence blocks. Runs without failures close automatically. "
+                        + "Summaries and --show-output "
                         + "are written after the Screen closes. A presentation failure turns "
                         + "an otherwise successful exit 0 into 1.\n"
                         + "Application arguments are available through process.args(); "

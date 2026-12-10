@@ -106,53 +106,106 @@ escapedLines: (bytes) => {
     result.freeze()
 }
 
-/// The cursor at the beginning of a byte stream for `fragment`.
-fragmentStart: { offset: 0; skip: 0 }.freeze()
-
-/// One bounded visible fragment of the escaped representation of `bytes`,
-/// starting at `cursor` ({ offset, skip }: the next source octet and the
-/// number of characters of its escape already shown). The fragment holds at
-/// most `budget` (a positive Integer) ASCII characters and ends after a `\n`
-/// escape, like an escapedLines line. Only the octets the fragment shows are
-/// examined, and an escape cut by the budget continues in the next fragment.
-/// Answers a frozen { text, next } where next is null at the end of `bytes`.
-fragment: (bytes, cursor, budget) => {
-    Integer.recognizes(budget).ifFalse(() => Error().signal())
-    if(budget < 1) { Error().signal() }
+/// One source block, independently addressable without scanning line boundaries.
+/// Rows retain half-open source ranges, including split escapes and empty LF
+/// rows. Only the block and its immediately preceding octet are read.
+block: (bytes, blockIndex, width, mode) => {
+    Integer.recognizes(blockIndex).ifFalse(() => Error().signal())
+    Integer.recognizes(width).ifFalse(() => Error().signal())
+    ((blockIndex >= 0) && (width > 0)).ifFalse(() => Error().signal())
+    ((mode == "raw") || (mode == "readable")).ifFalse(() => Error().signal())
     total: bytes.size()
-    offset: cursor.offset
-    skip: cursor.skip
-    line: Encoding.UTF8.encode("")
-    stopped: false
-
-    while((offset < total) && !stopped) {
+    start: blockIndex * 256
+    ((start < total) || ((start == 0) && (total == 0))).ifFalse(() => Error().signal())
+    end: start + 256
+    if(end > total) { end = total }
+    continuedBefore: false
+    if(start > 0) { continuedBefore = bytes[start - 1] != lineFeed }
+    rows: ArrayAccumulator.create()
+    state: { text: Encoding.UTF8.encode(""); first: start; end: start }
+    flush: () => {
+        ArrayAccumulator.append(rows, {
+            text: Encoding.UTF8.decode(state.text)
+            start: state.first
+            end: state.end
+        }.freeze())
+        state.text = Encoding.UTF8.encode("")
+        state.first = state.end
+        null
+    }
+    offset: start
+    last: null
+    while(offset < end) {
         octet: bytes[offset]
+        last = octet
         piece: Encoding.UTF8.encode("")
         appendEscapedOctet(piece, octet)
-        while((skip < piece.size()) && (line.size() < budget)) {
-            line.add(piece[skip])
-            skip = skip + 1
+        if((mode == "raw") || (octet != lineFeed)) {
+            index: 0
+            while(index < piece.size()) {
+                // Keep a full row until the next character or source LF.
+                // A wrap coinciding with a line break is one boundary.
+                if(state.text.size() == width) { flush() }
+                if(state.text.size() == 0) { state.first = offset }
+                state.text.add(piece[index])
+                state.end = offset + 1
+                index = index + 1
+            }
         }
-        if(skip == piece.size()) {
-            offset = offset + 1
-            skip = 0
-            if(octet == lineFeed) { stopped = true }
+        if(octet == lineFeed) {
+            // In Readable, associate the LF with the last row of its
+            // line, or create an empty row for an actually empty line.
+            // In Raw, the escape is already in this row.
+            if(state.text.size() == 0) { state.first = offset }
+            state.end = offset + 1
+            flush()
         }
-        if(line.size() >= budget) { stopped = true }
+        offset = offset + 1
     }
-
-    next: null
-    if(offset < total) {
-        next = { offset: offset; skip: skip }.freeze()
-    }
-    { text: Encoding.UTF8.decode(line); next: next }.freeze()
+    if(state.text.size() > 0) { flush() }
+    visible: ArrayAccumulator.finish(rows)
+    visible.freeze()
+    {
+        start: start
+        end: end
+        total: total
+        rows: visible
+        continuedBefore: continuedBefore
+        continuedAfter: (end < total) && (last !== null) && (last != lineFeed)
+    }.freeze()
 }
 
-/// The safely escaped single visible line of untrusted `text`, clipped to
-/// `budget` characters with the same escaping policy as captured output.
-escapedText: (text, budget) => {
-    fragment(Encoding.UTF8.encode(text), fragmentStart, budget).text
+/// Escapes only the visible scalar prefix, sharing a budget across parts.
+/// No complete String encoding or unbounded intermediate concatenation occurs.
+escapedParts: (parts, budget) => {
+    Integer.recognizes(budget).ifFalse(() => Error().signal())
+    (budget > 0).ifFalse(() => Error().signal())
+    output: Encoding.UTF8.encode("")
+    stopped: false
+    for(text in parts) {
+        index: 0
+        while(!stopped && (index < text.size()) && (output.size() < budget)) {
+            scalar: text[index]
+            index = index + 1
+            for(octet in Encoding.UTF8.encode(scalar)) {
+                if(!stopped && (output.size() < budget)) {
+                    piece: Encoding.UTF8.encode("")
+                    appendEscapedOctet(piece, octet)
+                    at: 0
+                    while((at < piece.size()) && (output.size() < budget)) {
+                        output.add(piece[at])
+                        at = at + 1
+                    }
+                    if(octet == lineFeed) { stopped = true }
+                }
+            }
+        }
+    }
+    Encoding.UTF8.decode(output)
 }
+
+/// Safely escaped single visible line; work is bounded by the visible budget.
+escapedText: (text, budget) => escapedParts(Array(text), budget)
 
 writeSection: (writer, caseRef, streamName, bytes) => {
     writer.writeLine("[output] " + caseRef + " " + streamName).value()

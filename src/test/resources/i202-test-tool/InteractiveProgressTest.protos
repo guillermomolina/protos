@@ -21,7 +21,7 @@
 
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
-InteractiveProgress: import("./InteractiveProgress.protos")
+InteractiveProgress: import("./interactive/InteractiveProgress.protos")
 Progress: import("./Progress.protos")
 LogicalCaseResult: import("./LogicalCaseResult.protos")
 CapturedOutput: import("./CapturedOutput.protos")
@@ -71,275 +71,193 @@ identities: Array(
 
 refs: Array("v1.00", "v1.01", "v1.02", "v1.03", "v1.04")
 
+fresh: () => InteractiveProgress.create(5, null, results(), refs, identities, 0)
 prepared: () => {
-    model: InteractiveProgress.create(5)
-    InteractiveProgress.prepareFailures(model, results(), refs, identities)
+    model: fresh()
+    InteractiveProgress.prepareFailures(model, model.results, refs, identities)
     model
 }
 
 tests: [
-    Test("counters follow out-of-order authoritative classifications", () => {
-        model: InteractiveProgress.create(5)
-        require(model.total == 5)
+    Test("counters follow exact out-of-order indexed projections", () => {
+        model: fresh()
         require(InteractiveProgress.consumeDirty(model))
         require(!InteractiveProgress.consumeDirty(model))
-        for(kind in Array("fail", "pass", "tool-error", "pass", "fail")) {
-            InteractiveProgress.record(model, kind)
+        for(index in Array(4, 0, 2, 3, 1)) {
+            InteractiveProgress.record(model, index, model.results[index])
             require(InteractiveProgress.consumeDirty(model))
         }
         require((model.completed == 5) && (model.passed == 2))
         require((model.failed == 2) && (model.infrastructure == 1))
-        Assertions.signals(Error, () => InteractiveProgress.record(model, "pass"))
-        Assertions.signals(Error, () => InteractiveProgress.record(InteractiveProgress.create(1), "skip"))
-        Assertions.signals(Error, () => InteractiveProgress.create(-1))
+        Assertions.signals(Error, () => InteractiveProgress.record(model, 0, results()[0]))
+        Assertions.signals(Error, () => InteractiveProgress.create(-1, null, Array(), Array(), Array(), 0))
         require(InteractiveProgress.label("tool-error") == "INFRA")
-        require(InteractiveProgress.label("fail") == "FAIL")
-        require(InteractiveProgress.label("pass") == "PASS")
     }),
-    Test("running identities come from the lifecycle tracker and stay bounded", () => {
-        model: InteractiveProgress.create(12)
+    Test("running uses the lifecycle tracker and bounded source association parts", () => {
+        model: fresh()
         lifecycle: Progress.beginLifecycle(null)
-        forwarded: Array()
+        forwarded: 0
         authoritative: Progress.lifecycleObserver(lifecycle, null)
-        counting: (kind, caseRef, result) => {
-            forwarded = Array(...forwarded, kind)
-            authoritative(kind, caseRef, result)
+        observer: InteractiveProgress.observeLifecycle(model, lifecycle,
+            (kind, entry, result) => { forwarded = forwarded + 1; authoritative(kind, entry, result) })
+        first: Array(Array("fixture", "tests/First.protos"), "first", 0)
+        second: Array(Array("fixture", "tests/Second.protos"), "second", 1)
+        observer("started", first, null)
+        observer("started", second, null)
+        running: InteractiveProgress.running(model, 1, 80)
+        require((running.shown.size() == 1) && (running.omitted == 1))
+        require(running.shown[0] == "first | tests/First.protos | fixture")
+        require(InteractiveProgress.running(model, 1, 5).shown[0] == "first")
+        observer("terminal", first, null)
+        require((forwarded == 3) && (Progress.inFlightCount(lifecycle) == 1))
+        require(InteractiveProgress.running(model, 0, 1).omitted == 1)
+        require(Progress.inFlightAt(lifecycle, 0) === second)
+        running = InteractiveProgress.running(model, 1, 80)
+        require((running.shown.size() == 1) && (running.omitted == 0))
+        require(running.shown[0] == "second | tests/Second.protos | fixture")
+        Assertions.signals(Error, () => observer("terminal", first, null))
+
+        // The viewport must not copy, enumerate or read hidden identities.
+        reads: 0
+        bounded: {
+            size: () => 1000000
+            at: (index) => {
+                require(index == 0)
+                reads = reads + 1
+                second
+            }
         }
-        observer: InteractiveProgress.observeLifecycle(model, lifecycle, (entry) => entry.name, counting)
-        InteractiveProgress.consumeDirty(model)
-        entries: Array()
-        index: 0
-        while(index < 12) {
-            entry: { name: "case-" + Progress.countText(index) }
-            entries = Array(...entries, entry)
-            observer("started", entry, null)
-            index = index + 1
-        }
-        require(forwarded.size() == 12)
-        require(InteractiveProgress.consumeDirty(model))
-        running: InteractiveProgress.running(model, 8)
-        require((running.shown.size() == 8) && (running.omitted == 4))
-        require(running.shown[0] == "case-0")
-        observer("terminal", entries[0], null)
-        require(Progress.inFlightCount(lifecycle) == 11)
-        none: InteractiveProgress.running(model, 0)
-        require((none.shown.size() == 0) && (none.omitted == 11))
-        // An authoritative policy failure is not hidden by the wrapper.
-        Assertions.signals(Error, () => observer("terminal", entries[0], null))
+        model.lifecycle = Array(bounded)
+        running = InteractiveProgress.running(model, 0, 80)
+        require((running.shown.size() == 0) && (running.omitted == 1000000))
+        require(reads == 0)
+        running = InteractiveProgress.running(model, 1, 80)
+        require((running.shown.size() == 1) && (running.omitted == 999999))
+        require(running.shown[0] == "second | tests/Second.protos | fixture")
+        require(reads == 1)
     }),
-    Test("failures are prepared once in logical order with original evidence", () => {
-        model: prepared()
+    Test("live failures are completion ordered and reference original evidence", () => {
+        model: fresh()
+        for(index in Array(4, 2, 1)) { InteractiveProgress.record(model, index, model.results[index]) }
         require(InteractiveProgress.failureCount(model) == 3)
-        first: InteractiveProgress.failureAt(model, 0)
-        require((first.caseRef == "v1.01") && (first.classification == "fail"))
-        require(first.stdout === model.results[1][1].observation.stdout)
-        infra: InteractiveProgress.failureAt(model, 1)
-        require((infra.caseRef == "v1.02") && (infra.diagnostic == "case rematerialization failed"))
-        require(infra.stdout === null)
-        last: InteractiveProgress.failureAt(model, 2)
-        require((last.caseRef == "v1.04") && (last.stdout === null) && (last.stderr === null))
-        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(
-            InteractiveProgress.create(1), results(), Array("v1.00"), identities))
+        require(InteractiveProgress.failureAt(model, 0).caseRef === refs[4])
+        require(InteractiveProgress.failureAt(model, 2).stdout ===
+            LogicalCaseResult.completion(model.results[1]).observation.stdout)
+        recent: InteractiveProgress.recent(model, 1, 80)
+        require(recent.size() == 1)
+        require(recent[0] == "FAIL duplicate selector | tests/First.protos | fixture")
     }),
-    Test("list navigation clamps and dismisses", () => {
+    Test("final logical order preserves selected exact reference and evidence state", () => {
+        model: fresh()
+        for(index in Array(4, 2, 1)) { InteractiveProgress.record(model, index, model.results[index]) }
+        InteractiveProgress.navigate(model, "enter", 10)
+        model.stream = 1
+        model.mode = "raw"
+        InteractiveProgress.prepareFailures(model, model.results, refs, identities)
+        require((model.selected == 2) && (model.view == "detail"))
+        require((model.stream == 1) && (model.mode == "raw"))
+        require(InteractiveProgress.failureAt(model, model.selected).caseRef === refs[4])
+        require(model.failureOrder.indexes[0] == 4)
+        require(InteractiveProgress.failureAt(model, 0).caseRef === refs[1])
+    }),
+    Test("list navigation clamps keeps its selection visible and dismisses", () => {
         model: prepared()
-        require(InteractiveProgress.navigate(model, "up", 10) === null)
+        InteractiveProgress.navigate(model, "up", 10)
         require(model.selected == 0)
-        InteractiveProgress.navigate(model, "down", 10)
-        InteractiveProgress.navigate(model, "down", 10)
-        InteractiveProgress.navigate(model, "down", 10)
+        for(action in Array("down", "down", "down")) { InteractiveProgress.navigate(model, action, 10) }
         require(model.selected == 2)
-        // Tiny geometry keeps the selection visible.
-        require(InteractiveProgress.listWindow(model, 1) == 2)
         require(InteractiveProgress.listWindow(model, 0) == 2)
         InteractiveProgress.navigate(model, "up", 10)
         require(InteractiveProgress.listWindow(model, 1) == 1)
-        require(InteractiveProgress.listWindow(model, 5) == 1)
         require(InteractiveProgress.navigate(model, "back", 10) == "dismiss")
     }),
-    Test("evidence lines page the escaped captured streams", () => {
+    Test("evidence is readable by default and raw mode uses the same original Bytes", () => {
         model: prepared()
-        InteractiveProgress.navigate(model, "enter", 4)
-        require(model.view == "detail")
-        lines: InteractiveProgress.evidenceLines(model, 20, 4)
-        expected: Array("[std", "out\\", "n", "\\x1b", "[2Jx", "[std", "err")
-        require(lines.size() == expected.size())
-        index: 0
-        for(line in lines) {
-            require(line.text == expected[index])
-            index = index + 1
-        }
-        // Scrolling moves by one visible line and back through history.
-        InteractiveProgress.navigate(model, "down", 4)
-        require(InteractiveProgress.evidenceLines(model, 1, 4)[0].text == "out\\")
-        InteractiveProgress.navigate(model, "down", 4)
-        InteractiveProgress.navigate(model, "up", 4)
-        require(InteractiveProgress.evidenceLines(model, 1, 4)[0].text == "out\\")
-        InteractiveProgress.navigate(model, "up", 4)
-        InteractiveProgress.navigate(model, "up", 4)
-        require(InteractiveProgress.evidenceLines(model, 1, 4)[0].text == "[std")
-        // Resize restarts the evidence at its beginning.
-        InteractiveProgress.navigate(model, "down", 4)
-        InteractiveProgress.relayout(model)
-        require(InteractiveProgress.evidenceLines(model, 1, 80)[0].text == "[stdout]")
-        require(InteractiveProgress.navigate(model, "back", 4) === null)
-        require(model.view == "list")
-    }),
-    Test("unavailable and empty captures are explicit", () => {
-        model: prepared()
-        InteractiveProgress.navigate(model, "down", 80)
-        InteractiveProgress.navigate(model, "down", 80)
         InteractiveProgress.navigate(model, "enter", 80)
         lines: InteractiveProgress.evidenceLines(model, 10, 80)
-        require(lines.size() == 2)
-        require((lines[0].text == "[stdout unavailable]") && (lines[1].text == "[stderr unavailable]"))
-        empty: InteractiveProgress.create(1)
-        InteractiveProgress.prepareFailures(empty,
-            Array(LogicalCaseResult.project(completion("failed", bytes(""), bytes("")))), Array("v1.aa"), Array(identity("one Case", "tests/One.protos")))
+        require(lines[0].heading && (lines[0].text == "[stdout readable 0..9]"))
+        require((lines[1].text == "out") && !lines[1].heading)
+        require(lines[2].text == "\\x1b[2Jx")
+        InteractiveProgress.navigate(model, "mode", 80)
+        raw: InteractiveProgress.evidenceLines(model, 10, 80)
+        require(raw[1].text == "out\\n")
+        require(InteractiveProgress.failureAt(model, 0).stdout ===
+            LogicalCaseResult.completion(model.results[1]).observation.stdout)
+    }),
+    Test("empty and unavailable streams remain distinct trusted framing", () => {
+        model: prepared()
+        InteractiveProgress.navigate(model, "down", 80)
+        InteractiveProgress.navigate(model, "enter", 80)
+        require(InteractiveProgress.evidenceLines(model, 5, 80)[0].text == "[stdout readable 0..0 unavailable]")
+        InteractiveProgress.navigate(model, "right", 80)
+        require(InteractiveProgress.evidenceLines(model, 5, 80)[0].text == "[stderr readable 0..0 unavailable]")
+        result: LogicalCaseResult.project(completion("failed", bytes(""), bytes("")))
+        empty: InteractiveProgress.create(1, null, Array(result), Array(refs[0]), Array(identities[0]), 0)
+        InteractiveProgress.prepareFailures(empty, empty.results, empty.caseRefs, empty.identities)
         InteractiveProgress.navigate(empty, "enter", 80)
-        both: InteractiveProgress.evidenceLines(empty, 10, 80)
-        require((both[0].text == "[stdout empty]") && (both[1].text == "[stderr empty]"))
-        // The last line cannot scroll further.
-        InteractiveProgress.navigate(empty, "down", 80)
-        InteractiveProgress.navigate(empty, "down", 80)
-        require(InteractiveProgress.evidenceLines(empty, 10, 80)[0].text == "[stderr empty]")
+        require(InteractiveProgress.evidenceLines(empty, 5, 80)[0].text == "[stdout readable 0..0 empty]")
     }),
     Test("an all-success run has nothing to inspect", () => {
-        model: InteractiveProgress.create(1)
-        InteractiveProgress.prepareFailures(model,
-            Array(LogicalCaseResult.project(completion("completed", bytes(""), bytes("")))), Array("v1.bb"), Array(identity("one Case", "tests/One.protos")))
+        model: InteractiveProgress.create(1, null, Array(results()[0]), Array(refs[0]), Array(identities[0]), 0)
+        InteractiveProgress.prepareFailures(model, model.results, model.caseRefs, model.identities)
         require(InteractiveProgress.failureCount(model) == 0)
-        require(InteractiveProgress.navigate(model, "enter", 10) === null)
+        InteractiveProgress.navigate(model, "enter", 1)
         require(model.view == "list")
     }),
-    Test("enter is interpreted once, in the view that received it", () => {
+    Test("enter is interpreted once and back returns to list before dismissal", () => {
         model: prepared()
-        require(InteractiveProgress.navigate(model, "enter", 4) === null)
-        require(model.view == "detail")
-        require((model.detailTop.stream == 0) && (model.detailTop.cursor === null))
-        require(InteractiveProgress.evidenceLines(model, 1, 4)[0].text == "[std")
-        // back in the detail view returns to the list; only back in the list dismisses.
+        InteractiveProgress.navigate(model, "enter", 4)
+        require((model.view == "detail") && (model.stream == 0) && (model.blockIndex == 0))
         require(InteractiveProgress.navigate(model, "back", 4) === null)
         require(model.view == "list")
         require(InteractiveProgress.navigate(model, "back", 4) == "dismiss")
     }),
-    Test("forward and backward evidence navigation are exact inverses with bounded state", () => {
-        large: Encoding.UTF8.encode("")
-        count: 0
-        while(count < 120) {
-            for(octet in Array(97, 92, 10, 27, 0, 255, 9, 13, 98)) { large.add(octet) }
-            count = count + 1
-        }
-        model: InteractiveProgress.create(1)
-        InteractiveProgress.prepareFailures(model,
-            Array(LogicalCaseResult.project(completion("failed", large, bytes("z\n")))), Array("v1.0d"), Array(identity("one Case", "tests/One.protos")))
-        for(width in Array(1, 3, 7)) {
-            InteractiveProgress.navigate(model, "enter", width)
-            visited: ArrayAccumulator.create()
-            moving: true
-            while(moving) {
-                top: model.detailTop
-                ArrayAccumulator.append(visited, InteractiveProgress.evidenceLines(model, 1, width)[0])
-                InteractiveProgress.navigate(model, "down", width)
-                moving = model.detailTop !== top
-            }
-            seen: ArrayAccumulator.finish(visited)
-            // Only the current position is retained, never a page history.
-            require(!model.hasSlot("detailHistory"))
-            index: seen.size() - 1
-            while(index > 0) {
-                InteractiveProgress.navigate(model, "up", width)
-                index = index - 1
-                line: InteractiveProgress.evidenceLines(model, 1, width)[0]
-                require(line.text == seen[index].text)
-                require((line.stream == seen[index].stream) && (line.heading == seen[index].heading))
-            }
-            InteractiveProgress.navigate(model, "up", width)
-            require((model.detailTop.stream == 0) && (model.detailTop.cursor === null))
-            // Every displayed stdout fragment concatenates to the single escaping.
-            expected: ""
-            for(line in CapturedOutput.escapedLines(large)) { expected = expected + line }
-            joined: ""
-            for(line in seen) {
-                if(!line.heading) {
-                    joined = joined + line.text
-                }
-            }
-            require(joined == expected + "z\\n")
-            InteractiveProgress.navigate(model, "back", width)
-        }
+    Test("arithmetic block navigation clamps without retaining history", () => {
+        large: { size: () => 8388608; at: (index) => 65 }
+        result: LogicalCaseResult.project(completion("failed", large, bytes("z")))
+        model: InteractiveProgress.create(1, null, Array(result), Array(refs[0]), Array(identities[0]), 0)
+        InteractiveProgress.prepareFailures(model, model.results, model.caseRefs, model.identities)
+        InteractiveProgress.navigate(model, "enter", 3)
+        model.blockIndex = 32767
+        model.anchor = 32767 * 256
+        InteractiveProgress.navigate(model, "left", 3)
+        require((model.blockIndex == 32766) && (model.anchor == 32766 * 256))
+        InteractiveProgress.navigate(model, "right", 3)
+        InteractiveProgress.navigate(model, "right", 3)
+        require((model.stream == 1) && (model.blockIndex == 0))
+        InteractiveProgress.navigate(model, "right", 3)
+        require((model.stream == 1) && (model.blockIndex == 0))
+        require(!model.hasSlot("detailHistory"))
     }),
-    Test("aligned identities distinguish selectors, sources and corpora without replacing refs", () => {
+    Test("duplicate visible names retain distinct source corpus and CaseRef identities", () => {
         model: prepared()
         first: InteractiveProgress.failureAt(model, 0)
         second: InteractiveProgress.failureAt(model, 1)
         last: InteractiveProgress.failureAt(model, 2)
+        require((first.selector == second.selector) && (first.sourcePath != second.sourcePath))
+        require((first.selector == last.selector) && (first.sourcePath == last.sourcePath))
+        require(first.corpus != last.corpus)
+        require((first.caseRef === refs[1]) && (last.caseRef === refs[4]))
         require(model.identities === identities)
-        require(first.selector == identities[1].selector)
-        require(second.selector == first.selector)
-        require(second.sourcePath != first.sourcePath)
-        require((last.selector == first.selector) && (last.sourcePath == first.sourcePath))
-        require(last.corpus != first.corpus)
-        require(first.caseRef === refs[1])
-        require(first.stdout === model.results[1][1].observation.stdout)
-        require(first.stderr === model.results[1][1].observation.stderr)
-        // Physical completion updates cannot change prepared logical selection.
-        for(kind in Array("fail", "pass", "tool-error", "fail", "pass")) {
-            InteractiveProgress.record(model, kind)
-        }
-        require(InteractiveProgress.failureAt(model, 0).caseRef === refs[1])
-        InteractiveProgress.navigate(model, "down", 80)
-        require(InteractiveProgress.failureAt(model, model.selected).caseRef === refs[2])
-        InteractiveProgress.navigate(model, "down", 80)
-        require(InteractiveProgress.failureAt(model, model.selected).caseRef === refs[4])
     }),
-    Test("every inconsistent aligned array length is rejected before model mutation", () => {
-        model: InteractiveProgress.create(5)
-        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(
-            model, Array(results()[0]), refs, identities))
-        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(
-            model, results(), Array(refs[0]), identities))
-        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(
-            model, results(), refs, Array(identities[0])))
-        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(
-            model, results(), Array(refs[0]), Array(identities[0])))
-        require((model.results === null) && (model.caseRefs === null) && (model.identities === null))
+    Test("inconsistent aligned arrays are rejected before mutation", () => {
+        model: fresh()
+        original: model.results
+        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(model, results(), Array(refs[0]), identities))
+        Assertions.signals(Error, () => InteractiveProgress.prepareFailures(model, results(), refs, Array(identities[0])))
+        require(model.results === original)
     }),
-    Test("stream headings are semantic and captured heading text is ordinary content", () => {
-        model: InteractiveProgress.create(1)
-        InteractiveProgress.prepareFailures(model,
-            Array(LogicalCaseResult.project(completion("failed", bytes("[stdout]"), bytes("[stderr]")))),
-            Array("v1.ff"), Array(identity("literal headings", "tests/Literal.protos")))
-        InteractiveProgress.navigate(model, "enter", 80)
-        lines: InteractiveProgress.evidenceLines(model, 4, 80)
-        require(lines.size() == 4)
-        require((lines[0].text == lines[1].text) && (lines[2].text == lines[3].text))
-        require(lines[0].heading && !lines[1].heading)
-        require(lines[2].heading && !lines[3].heading)
-        require((lines[0].stream == "stdout") && (lines[1].stream == "stdout"))
-        require((lines[2].stream == "stderr") && (lines[3].stream == "stderr"))
-        unavailable: prepared()
-        InteractiveProgress.navigate(unavailable, "down", 80)
-        InteractiveProgress.navigate(unavailable, "enter", 80)
-        for(line in InteractiveProgress.evidenceLines(unavailable, 4, 80)) {
-            require(line.heading)
-        }
-        empty: InteractiveProgress.create(1)
-        InteractiveProgress.prepareFailures(empty,
-            Array(LogicalCaseResult.project(completion("failed", bytes(""), bytes("")))),
-            Array("v1.fe"), Array(identity("empty streams", "tests/Empty.protos")))
-        InteractiveProgress.navigate(empty, "enter", 80)
-        lines = InteractiveProgress.evidenceLines(empty, 4, 80)
-        require(lines[0].heading && (lines[0].stream == "stdout"))
-        require(lines[1].heading && (lines[1].stream == "stderr"))
-    }),
-    Test("resize restarts detail evidence without losing the selection", () => {
+    Test("resize and mode change retain the source anchor across split escapes", () => {
         model: prepared()
-        InteractiveProgress.navigate(model, "down", 4)
-        InteractiveProgress.navigate(model, "enter", 4)
-        InteractiveProgress.navigate(model, "down", 4)
+        InteractiveProgress.navigate(model, "enter", 1)
+        for(action in Array("down", "down", "down", "down")) { InteractiveProgress.navigate(model, action, 1) }
+        anchor: model.anchor
         InteractiveProgress.relayout(model)
-        require((model.view == "detail") && (model.selected == 1))
-        require((model.detailTop.stream == 0) && (model.detailTop.cursor === null))
+        current: InteractiveProgress.page(model, 3)
+        require((current.rows[model.row].start <= anchor) && (anchor < current.rows[model.row].end))
+        InteractiveProgress.navigate(model, "mode", 3)
+        current = InteractiveProgress.page(model, 2)
+        require((current.rows[model.row].start <= anchor) && (anchor < current.rows[model.row].end))
+        require(model.selected == 0)
     })
 ]

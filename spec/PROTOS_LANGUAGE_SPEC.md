@@ -57,7 +57,7 @@ seat, with cooperative service of published text) is normatively owned by
 Prelude binding nor ambient authority.
 
 The ordinary Standard Library MODULEs `std:ui` (minimal semantic widget
-prototypes) and `std:ui/terminal` (keyboard-only modal presentation of those
+prototypes) and `std:ui/terminal` (keyboard-only modal and borrowed regional presentation of those
 widgets on a terminal Screen) are normatively owned by
 [`ui/WIDGETS.md`](ui/WIDGETS.md); they introduce neither a Core type nor a
 Prelude binding nor ambient terminal authority.

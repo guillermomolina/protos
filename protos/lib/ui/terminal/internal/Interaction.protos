@@ -25,11 +25,36 @@ Rendering: import("./Rendering.protos")
 // Shown when a focused text box receives a scalar outside printable ASCII.
 UNSUPPORTED: "Only printable ASCII characters can be typed here"
 
-/// A fresh presentation state: initial focus on the first target, no caret
-/// records and no status message.
-create: () => {
-    state: { focus: 0; edits: IdentityMap(); status: null }
+/// Fresh presentation-local state, with enablement and styles only for
+/// borrowed regional presentations.
+create: (regional: false) => {
+    state: {
+        focus: null
+        edits: IdentityMap()
+        status: null
+        enabled: null
+        styles: null
+    }
+    if(regional) {
+        state.enabled = IdentityMap()
+        state.styles = IdentityMap()
+    }
     state
+}
+
+eligible: (state, target) => {
+    (target.kind != "button") || Rendering.buttonEnabled(state, target.widget)
+}
+
+focused: (state, view) => {
+    result: null
+    if(state.focus !== null) {
+        if((state.focus >= 0) && (state.focus < view.targets.size())) {
+            target: view.targets[state.focus]
+            if(eligible(state, target)) { result = target }
+        }
+    }
+    result
 }
 
 /// Creates the caret of every newly seen text box at the end of its text and
@@ -46,16 +71,27 @@ sync: (state, view) => {
             }
         }
     }
+    if(focused(state, view) === null) { move(state, view, 1) }
     state
 }
 
 // Focus navigation wraps in both directions.
 move: (state, view, delta) => {
     count: view.targets.size()
-    next: state.focus + delta
-    if(next >= count) { next = 0 }
-    if(next < 0) { next = count - 1 }
-    state.focus = next
+    next: state.focus
+    if(next === null) {
+        next = -1
+        if(delta < 0) { next = 0 }
+    }
+    state.focus = null
+    visited: 0
+    while((visited < count) && (state.focus === null)) {
+        next = next + delta
+        if(next >= count) { next = 0 }
+        if(next < 0) { next = count - 1 }
+        if(eligible(state, view.targets[next])) { state.focus = next }
+        visited = visited + 1
+    }
     null
 }
 
@@ -94,7 +130,7 @@ erase: (state, target) => {
 
 // Activates the focused target with Enter (`enter` true) or Space. Answers
 // "accept", "cancel", "acknowledge" or null.
-activate: (state, target, enter) => {
+activate: (state, target, enter, regional: false) => {
     command: null
     kind: target.kind
     if(kind == "button") {
@@ -107,45 +143,85 @@ activate: (state, target, enter) => {
         state.status = null
     }
     if(kind == "textBox") {
-        if(enter) { command = "accept" } else { insert(state, target, " ") }
+        if(enter) {
+            if(!regional) { command = "accept" }
+        } else {
+            insert(state, target, " ")
+        }
     }
     if((kind == "accept") || (kind == "cancel") || (kind == "acknowledge")) { command = kind }
     command
 }
 
-/// Applies one recognized Screen event to the refreshed `view` and answers
-/// "accept", "cancel", "acknowledge" or null. While the dialog does not fit,
-/// only Escape (and the recomposition after resize) has an effect.
-handle: (state, view, layout, event) => {
+// Shared event dispatch distinguishes consumption from modal commands.
+dispatch: (state, view, layout, event, regional) => {
     command: null
+    consumed: false
     kind: event.kind
     if(kind == "key") {
         key: event.key
-        if(key == "escape") { command = "cancel" }
+        if((key == "escape") && !regional) { command = "cancel" }
         if(layout.fits) {
-            target: view.targets[state.focus]
-            if((key == "tab") || (key == "down")) { move(state, view, 1) }
-            if(key == "up") { move(state, view, -1) }
-            if(key == "left") { moveCaret(state, target, -1) }
-            if(key == "right") { moveCaret(state, target, 1) }
-            if(key == "backspace") { erase(state, target) }
-            if(key == "enter") { command = activate(state, target, true) }
-        }
-    }
-    if((kind == "text") && layout.fits) {
-        target: view.targets[state.focus]
-        if(event.text == " ") {
-            command = activate(state, target, false)
-        } else {
-            if(target.kind == "textBox") {
-                if(Domains.isEditable(event.text)) {
-                    insert(state, target, event.text)
-                } else {
-                    // Unsupported input leaves the text and the caret unchanged.
-                    state.status = UNSUPPORTED
+            target: focused(state, view)
+            if(target !== null) {
+                if((key == "tab") || (key == "down")) {
+                    move(state, view, 1)
+                    consumed = true
+                }
+                if(key == "up") {
+                    move(state, view, -1)
+                    consumed = true
+                }
+                if(target.kind == "textBox") {
+                    if(key == "left") {
+                        moveCaret(state, target, -1)
+                        consumed = true
+                    }
+                    if(key == "right") {
+                        moveCaret(state, target, 1)
+                        consumed = true
+                    }
+                    if(key == "backspace") {
+                        erase(state, target)
+                        consumed = true
+                    }
+                }
+                if(key == "enter") {
+                    if(!regional || (target.kind != "textBox")) {
+                        command = activate(state, target, true, regional: regional)
+                        consumed = true
+                    }
                 }
             }
         }
     }
-    command
+    if((kind == "text") && layout.fits) {
+        target: focused(state, view)
+        if(target !== null) {
+            if(event.text == " ") {
+                command = activate(state, target, false, regional: regional)
+                consumed = true
+            } else {
+                if(target.kind == "textBox") {
+                    if(Domains.isEditable(event.text)) {
+                        insert(state, target, event.text)
+                    } else {
+                        if(!regional) { state.status = UNSUPPORTED }
+                    }
+                    consumed = true
+                }
+            }
+        }
+    }
+    { command: command; consumed: consumed }
+}
+
+/// Applies an event using the existing modal command contract.
+handle: (state, view, layout, event) => {
+    dispatch(state, view, layout, event, false).command
+}
+
+/// Applies an event without a modal command or implicit status row.
+handleRegion: (state, view, layout, event) => {
+    dispatch(state, view, layout, event, true).consumed
 }

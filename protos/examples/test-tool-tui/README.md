@@ -19,10 +19,17 @@ From this directory, in a real terminal:
 protos --foreign-provider-path /path/to/official-ffm.jar test --tui --project . --group default
 ```
 
-The live view shows the counters and the running Cases. When the run ends, the
-failing Case stays selected in the failure view: press Enter to inspect it,
-up/down to scroll its escaped captured output, Escape or Backspace to go back,
-and `q` to dismiss. The exit status is 1 because a Case failed.
+The live dashboard shows counters, progress, elapsed, running Cases and recent
+failures. Press `p` to pause admission, `r` to resume, `s` to request Stop and
+`i` to inspect available failures. Stop needs `y` or the explicit Yes button
+after its prompt is visibly published; `n`/Escape reject, and resize invalidates
+the prompt. Already admitted Cases drain normally. Stop cannot be resumed.
+
+Use Enter to inspect a selected failure, Up/Down to scroll the current block,
+Left/Right to change 256-byte blocks (then stdout/stderr), and `v` to toggle
+Readable/Raw. Escape/Backspace return; `q` returns to the live dashboard or
+exits final inspection. Final logical ordering preserves the selected Case.
+A naturally completed run exits 1 because this group contains a deliberate failure.
 
 Ctrl+C during the run or in the failure view interrupts it cooperatively: the
 terminal is restored by the Tool's ordinary cleanup, already started Cases are
@@ -41,11 +48,9 @@ default foreground for the captured contents:
 FAIL reports a deliberate failure
 tests/FailingTest.protos
 corpus: project/corpus/test-tool-tui-example
-(up/down: scroll, escape: back, q: quit)
-[stdout]
-computed 1 + 1 = 2\n
-[stderr]
-\x1b[31mexpected 3\x1b[0m\n
+(up/down: rows, left/right: blocks/streams, v: mode)
+[stdout readable 0..19]
+computed 1 + 1 = 2
 ```
 
 Opaque CaseRefs remain internal identities, unchanged in existing machine-readable
@@ -65,3 +70,30 @@ closes the Screen automatically after the run and exits 0.
 
 See [the Test Tool guide](../../../docs/guide/tools/test-tool.md#interactive-presentation---tui)
 for prerequisites and limitations.
+
+Pause states are PAUSING (draining) and PAUSED; Stop is STOPPING then STOPPED.
+Partial summaries show selected, completed, PASS, FAIL, INFRA and not-run;
+unadmitted Cases have no synthetic result. Stop exits 130, or 3 with INFRA.
+Without FAIL/INFRA the final frame closes automatically, including after Stop.
+Elapsed freezes at the runner barrier. The independent 30-second watchdog stays
+active while admitted work drains and disarms when no Case is in flight.
+
+Raw preserves reversible octet escapes including `\n`; Readable shows LF as
+physical row breaks. Headers distinguish missing from empty capture, offsets and
+continuation. Resize and mode changes retain the selected byte. Captured ANSI
+remains escaped. See the [Test Tool guide](../../../docs/guide/tools/test-tool.md#interactive-presentation---tui)
+for the exact controls, authority boundary and intentional limitations.
+
+To leave time for Pause/Resume and Stop with draining, run the optional admission
+group. Its eight Cases each await an explicit five-second monotonic deadline;
+the first deliberately fails and its capture spans several evidence blocks.
+This is demonstration pacing, not a performance assertion:
+
+```sh
+protos test --tui --project . --group admission --jobs 4 --allow-timing
+```
+
+Pause before all eight are admitted, then resume; request Stop and reject once,
+then request and confirm while work remains unadmitted. Inspect the first failure
+with `i` while other Cases run. The ordinary default and passing groups keep
+their grant-free behavior. Use the same explicit provider path on the JVM.

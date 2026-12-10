@@ -731,7 +731,7 @@ Timing authority has its own lifecycle: service READY preserves the grant;
 Process termination, Context shutdown or host revocation retires it and its
 registrations without guest execution (`TIMING.md` §7).
 
-### Bundled Test Tool interactive presentation authority (D292-C1-R1)
+### Bundled Test Tool interactive presentation authority (D292-C1-R1, D293-C1-R1)
 
 When the bundled Test Tool's interactive presentation is explicitly selected
 (`protos test --tui`), the CLI may provision the Test Tool's own Process with
@@ -744,7 +744,11 @@ which keep the authority they have without the selection, and they neither
 imply nor are implied by any explicit Case grant, such as the Test Tool's
 `--allow-timing`. Without the selection no such grant exists. This introduces
 no general bundled Tool authority mechanism and does not change the embedding
-or native-access permission contract.
+or native-access permission contract. The same existing Timing grant serves
+both the presentation refresh deadline and the single shared cooperative
+admission-pause timer. Pause and irreversible Stop affect admission only;
+already admitted Cases retain their independent execution authority. No grant
+is acquired for unadmitted work, and no new authority or delegation is added.
 
 ### Root external execution capability provisioning (D229-B1)
 

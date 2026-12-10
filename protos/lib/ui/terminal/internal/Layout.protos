@@ -20,6 +20,7 @@
 //! consecutive cumulative floor quotients.
 
 Arrays: import("std:collections/array")
+Domains: import("../../internal/Domains.protos")
 
 // Presentation policy: the natural TextBox viewport, in cells, including the
 // cell reserved for the insertion-position indicator.
@@ -35,9 +36,10 @@ larger: (left, right) => {
 
 // Focus is marked with ASCII characters, so it is visible without color.
 /// The drawable String of a button or footer target.
-buttonText: (caption, focused) => {
+buttonText: (caption, focused, enabled: true) => {
     result: " [ " + caption + " ] "
     if(focused) { result = ">[ " + caption + " ]<" }
+    if(!enabled) { result = "![ " + caption + " ]!" }
     result
 }
 
@@ -58,8 +60,14 @@ fieldPrefix: (label, focused) => {
 }
 
 /// The width of the widest drawable form of a button caption.
-buttonWidth: (screen, caption) => {
-    larger(screen.textWidth(buttonText(caption, true)), screen.textWidth(buttonText(caption, false)))
+buttonWidth: (screen, caption, regional: false) => {
+    width: larger(screen.textWidth(buttonText(caption, true)),
+        screen.textWidth(buttonText(caption, false)))
+    if(regional) {
+        width = larger(width,
+            screen.textWidth(buttonText(caption, false, enabled: false)))
+    }
+    width
 }
 
 define: (node, minWidth, naturalWidth, minHeight, naturalHeight) => {
@@ -78,14 +86,14 @@ gapOf: (node) => {
 }
 
 /// Measures `node` and its descendants bottom-up.
-measure: (screen, node) => {
+measure: (screen, node, regional: false) => {
     role: node.role
     if(role == "label") {
         width: screen.textWidth(node.text)
         define(node, width, width, 1, 1)
     }
     if(role == "button") {
-        width: buttonWidth(screen, node.label)
+        width: buttonWidth(screen, node.label, regional: regional)
         define(node, width, width, 1, 1)
     }
     if(role == "checkBox") {
@@ -100,6 +108,19 @@ measure: (screen, node) => {
         // The viewport is followed by the closing "]".
         define(node, prefix + MINIMUM_FIELD + 1, prefix + NATURAL_FIELD + 1, 1, 1)
     }
+    if(role == "panel") {
+        child: node.children[0]
+        measure(screen, child, regional: regional)
+        node.titleWidth: screen.textWidth(node.title)
+        define(node,
+            larger(node.titleWidth + 4, child.minWidth + 2),
+            larger(node.titleWidth + 4, child.naturalWidth + 2),
+            child.minHeight + 2,
+            child.naturalHeight + 2)
+    }
+    if(role == "progressBar") {
+        define(node, 8, 24, 1, 1)
+    }
     if((role == "row") || (role == "column")) {
         horizontal: role == "row"
         mainMin: 0
@@ -107,7 +128,7 @@ measure: (screen, node) => {
         crossMin: 0
         crossNatural: 0
         for(child in node.children) {
-            measure(screen, child)
+            measure(screen, child, regional: regional)
             if(horizontal) {
                 mainMin = mainMin + child.minWidth
                 mainNatural = mainNatural + child.naturalWidth
@@ -198,6 +219,10 @@ distribute: (minimums, naturals, weights, available) => {
 /// descendants inside it, leading-edge aligned on the cross axis.
 allocate: (node, row, column, width, height) => {
     node.rect = { row: row; column: column; width: width; height: height }
+    if(node.role == "panel") {
+        allocate(node.children[0], row + 1, column + 1,
+            width - 2, height - 2)
+    }
     if((node.role == "row") || (node.role == "column")) {
         children: node.children
         count: children.size()
@@ -265,4 +290,39 @@ compute: (screen, view) => {
         layout.footerRow = size.rows - 2
     }
     layout
+}
+
+/// Validates a positive region contained in the current logical Screen.
+region: (screen, row, column, height, width) => {
+    Domains.nonnegativeInteger(row)
+    Domains.nonnegativeInteger(column)
+    Domains.positiveInteger(height)
+    Domains.positiveInteger(width)
+    size: screen.size()
+    ((row + height) <= size.rows).ifFalse(() => Error().signal())
+    ((column + width) <= size.columns).ifFalse(() => Error().signal())
+    {
+        row: row
+        column: column
+        height: height
+        width: width
+        rows: size.rows
+        columns: size.columns
+    }
+}
+
+/// Measures and allocates regional content without modal decoration.
+computeRegion: (screen, view, rectangle) => {
+    measure(screen, view.body, regional: true)
+    fits: (rectangle.width >= view.body.minWidth) &&
+        (rectangle.height >= view.body.minHeight)
+    if(fits) {
+        allocate(view.body, rectangle.row, rectangle.column,
+            rectangle.width, rectangle.height)
+    }
+    {
+        fits: fits
+        rows: rectangle.rows
+        columns: rectangle.columns
+    }
 }

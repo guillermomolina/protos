@@ -13,7 +13,8 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! Keyboard-only modal presentation of `std:ui` widgets on a terminal Screen.
+//! Keyboard-only modal and borrowed regional presentation of `std:ui`
+//! widgets on a terminal Screen.
 //! Importing this module acquires no terminal, loads no native library and
 //! grants no authority. showModal, confirm and message own the Screen they
 //! acquire with Screen.openControlling() (RootActor and the host-authorized
@@ -29,6 +30,7 @@ Dialog: UI.Dialog
 Screen: import("std:terminal/screen")
 Structure: import("./internal/Structure.protos")
 Modal: import("./internal/Modal.protos")
+Presentation: import("./internal/Presentation.protos")
 
 // Actor-local presentation guard shared by every public function.
 presenting: false
@@ -82,4 +84,13 @@ this.confirm: (text, title: "Confirm") => guarded(() => {
 this.message: (text, title: "Message") => guarded(() => {
     root: { message: true; title: title; body: Label(text) }
     owned(root)
+})
+
+/// Creates a structurally preflighted presentation over borrowed Screen
+/// and content. Construction does not call Screen. draw modifies only its
+/// region; handle consumes caller-supplied events. setEnabled and setStyle
+/// change presentation-local state. The caller retains Screen custody,
+/// polling and publication.
+this.presentationOn: (screen, content) => guarded(() => {
+    Presentation.create(screen, content, guarded)
 })

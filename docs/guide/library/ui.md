@@ -1,8 +1,9 @@
-# Semantic widgets and terminal dialogs: `std:ui`, `std:ui/terminal`
+# Semantic widgets and terminal presentation: `std:ui`, `std:ui/terminal`
 
 Use `std:ui` to describe a small form or dialog out of semantic widgets
 (labels, buttons, text boxes, check boxes, rows and columns), and
-`std:ui/terminal` to show it as a keyboard-only modal dialog in the terminal.
+`std:ui/terminal` to show it as a keyboard-only modal dialog or a borrowed
+non-modal region in the terminal.
 
 The normative authority is [WIDGETS.md](../../../spec/ui/WIDGETS.md). This
 guide explains that contract; neither module adds a Core type or a Prelude
@@ -105,6 +106,8 @@ U+007F–U+009F) or the line/paragraph separators U+2028 and U+2029.
 | `CheckBox` | `CheckBox(label, checked: false)` | `role()` → `"checkBox"`, `label()`, `checked()`, `setChecked(value)`, `toggle()` → receiver |
 | `Row` | `Row(children, spacing: "normal", weights: null)` | `role()` → `"row"`, `children()`, `spacing()`, `weights()` |
 | `Column` | `Column(children, spacing: "normal", weights: null)` | `role()` → `"column"`, `children()`, `spacing()`, `weights()` |
+| `Panel` | `Panel(title, content)` | `role()` → `"panel"`, `title()`, `content()` (exact supplied object) |
+| `ProgressBar` | `ProgressBar(value, maximum)` | `role()` → `"progressBar"`, `value()`, `maximum()`, `setValue(value)` → receiver |
 | `Dialog` | `Dialog(title, body, validate: null, acceptLabel: "OK", cancelLabel: "Cancel")` | `role()` → `"dialog"`, `title()`, `body()`, `validate()`, `acceptLabel()`, `cancelLabel()` |
 
 Labels, captions and titles of controls must be nonempty, except `Label`
@@ -154,8 +157,9 @@ prototypes.
   draws an application screen, presents a dialog with `showOn`, then
   recomposes and closes its Screen in its own `ensure`.
 
-Only one presentation can run at a time in an Actor; starting another one
-(for example from a Button action) signals an Error.
+The Actor shares one guard across modal calls and each regional operation.
+Reentrant or overlapping calls (including from suspended callbacks) signal an
+Error. Inactive regional presentations hold no guard and can coexist.
 
 ## Layout
 
@@ -223,3 +227,42 @@ of the same Actor are not guaranteed to make progress during that time.
 This version is deliberately small: one terminal backend, keyboard only, no
 scrolling, no multi-line text, no tables or trees, and no full Unicode
 editing. Browser and other graphical backends are not part of it.
+
+## Borrowed non-modal regions
+
+`Terminal.presentationOn(screen, content)` preflights structure without touching
+Screen and returns a fresh ordinary presentation. It draws no Dialog, footer or
+status row. The [regional example](../../../protos/examples/ui/regional-presentation.protos)
+and [lesson 07](../../../protos/tutorials/19-terminal-and-ui/07-regional-presentation.protos)
+show explicit Screen custody and a single application event loop.
+
+- `draw(row, column, height, width)` validates a contained positive rectangle,
+  measures all complete fixed text and answers `false` on no-fit without writing.
+  Success fills just that rectangle with default spaces and draws its content.
+- `handle(event)` consumes navigation, ASCII editing or activation and returns
+  a Boolean. It draws nothing. Draw successfully before handling input; resize,
+  changed Screen size or no-fit invalidates interaction until another draw.
+- `setEnabled(button, boolean)` changes local Button enablement by exact identity.
+  Disabled Buttons are visibly marked and skipped by focus navigation.
+- `setStyle(widget, foreground: "default", background: "default", reverse: false)`
+  sets that drawable member's complete local Screen style. Palette and Boolean
+  validation precede mutation; style never inherits. Panel styles affect its
+  border/title only. Rows and Columns cannot be styled.
+
+The caller clears, presents, polls and closes Screen. Regional operations never
+perform those actions. Two presentations can share widgets while keeping distinct
+focus, styles and enablement. A write inside a region may clear the outside half
+of an existing wide glyph crossing its boundary, under Screen's normal overwrite
+rules. Arrange regions accordingly; no special clipping or rollback is added.
+
+`Panel` retains its exact content. `ProgressBar` uses exact unbounded Integers:
+`maximum >= 0`, `0 <= value <= maximum`. Maximum has no mutator; zero maximum
+means completed empty work. A frozen progress widget cannot update its own slot;
+freezing a Panel does not freeze its child. Progress is displayed with ASCII fill,
+empty cells and an Integer percentage, at minimum width eight.
+
+Regional keys share the dialog's focus and editing engine: Tab/Down advance,
+Up retreats with wrap; Enter/Space activate Buttons or CheckBoxes. TextBox Space
+inserts, Left/Right move, Backspace erases. Enter on TextBox and Escape do nothing
+regionally. No targets is valid. Button Future results are ignored without waiting;
+Errors, cancellation and non-local returns propagate unchanged.

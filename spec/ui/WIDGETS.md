@@ -5,9 +5,9 @@ Status: Draft
 Last updated: 2026-12-08
 
 This document is the single normative owner of the ordinary Standard Library
-MODULEs `std:ui` and `std:ui/terminal` (D290-C1-R1). `std:ui` defines seven
+MODULEs `std:ui` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1). `std:ui` defines nine
 minimal semantic widget prototypes. `std:ui/terminal` presents a widget
-composition as a keyboard-only modal dialog on a terminal Screen
+composition as a keyboard-only modal dialog or a borrowed non-modal region on a terminal Screen
 (`../io/TERMINAL.md`).
 
 Neither MODULE adds a Core type, a Prelude binding, a terminal control
@@ -36,7 +36,7 @@ Terminal: import("std:ui/terminal")
 `std:ui` exports exactly:
 
 ```text
-Label  Button  TextBox  CheckBox  Row  Column  Dialog
+Label  Button  TextBox  CheckBox  Row  Column  Dialog  Panel  ProgressBar
 ```
 
 `std:ui/terminal` exports exactly:
@@ -46,6 +46,7 @@ confirm(text, title: "Confirm")  -> Boolean
 message(text, title: "Message")  -> null
 showModal(dialog)                -> Boolean
 showOn(screen, dialog)           -> Boolean
+presentationOn(screen, content)  -> ordinary presentation object
 ```
 
 No other public member exists. Importing either MODULE is admitted in every
@@ -196,12 +197,45 @@ the empty String, multi-line Strings and Futures; nothing is awaited. Errors
 and non-local returns propagate unchanged. `validate()` adds no transaction,
 rollback or persistence.
 
+### 3.7 Panel
+
+```text
+Panel(title, content)
+role()    -> "panel"
+title()   -> nonempty text
+content() -> exact supplied content
+```
+
+Content is retained by exact reference, without validation or mutation during
+construction. Presentation validates its structure. A Panel is not focusable;
+visual containment changes neither the content nor its delegation.
+
+### 3.8 ProgressBar
+
+```text
+ProgressBar(value, maximum)
+role()          -> "progressBar"
+value()         -> Integer
+maximum()       -> Integer
+setValue(value) -> receiver
+```
+
+Both arguments are exact Integers: `maximum >= 0` and `0 <= value <= maximum`.
+The maximum is immutable through this protocol. All validation precedes mutation;
+an invalid update leaves the value unchanged. Maximum zero admits only value
+zero and denotes 100% complete empty work. A ProgressBar is not focusable.
+
+Both new prototypes use the ordinary receiver-local construction rules above.
+Shallow freeze prevents mutation of a frozen ProgressBar's own value slot and
+does not freeze a Panel's content. Reflection and overriding remain ordinary;
+there is no separate hidden state or privilege.
+
 ## 4. Presentation protocol
 
 A presentation accepts any ordinary object whose `role()` answers a
 recognized role and which implements that role's queries; prototype identity
 is never consulted. Recognized roles are exactly `label`, `button`,
-`textBox`, `checkBox`, `row`, `column` and `dialog`.
+`textBox`, `checkBox`, `row`, `column`, `panel`, `progressBar` and `dialog`.
 
 | Role | Queries used | Interaction messages used |
 |---|---|---|
@@ -210,6 +244,8 @@ is never consulted. Recognized roles are exactly `label`, `button`,
 | `textBox` | `label()`, `text()` | `setText(value)` |
 | `checkBox` | `label()`, `checked()` | `toggle()` |
 | `row`, `column` | `children()`, `spacing()`, `weights()` | — |
+| `panel` | `title()`, `content()` | — |
+| `progressBar` | `value()`, `maximum()` | — |
 | `dialog` | `title()`, `body()`, `acceptLabel()`, `cancelLabel()` | `validate()` |
 
 Query answers must satisfy the domains of §2–§3. Queries must be
@@ -218,8 +254,8 @@ requirement on the objects, not a runtime-enforced guarantee.
 
 ## 5. Structural validation
 
-The presentation root must answer role `dialog`; `dialog` is permitted only as
-the root. Before anything is drawn the presentation validates the complete
+A modal presentation root must answer role `dialog`; `dialog` is permitted
+only as a modal root. A regional root is arbitrary content and admits no Dialog. Before anything is drawn the presentation validates the complete
 composition and signals an ordinary `Error` for:
 
 - a missing or invalid `role()` answer, or an unknown role;
@@ -311,7 +347,7 @@ dialog is *undersized* (§7.7).
 
 ### 7.1 Rendering
 
-The presentation draws only through `size()`, `textWidth(text)`, `clear()`,
+The modal presentation draws only through `size()`, `textWidth(text)`, `clear()`,
 `put(row, column, text)` and `present()` of the Screen it was given. It
 recomposes the complete pending image from validated current state, then calls
 `present()`. Fixed controls never draw outside their allocated rectangles;
@@ -414,7 +450,8 @@ semantics. Callback Futures are never implicitly awaited.
 
 ### 8.1 Presentation guard
 
-One Actor-local guard is shared by all four functions. A call while another
+One Actor-local guard is shared by all public functions and every regional
+presentation operation (§10). A call while another
 presentation of the same Actor is active, including during explicit callback
 suspension, signals an ordinary `Error` before any acquisition or input. The
 guard covers backend-independent preflight, acquisition, backend-dependent
@@ -479,3 +516,107 @@ callback captures unchanged (`../concurrency/ACTORS.md`,
 The common widget contract does not anticipate other backends; browser or GUI
 presentation, mouse input, scrolling, multiline editing and full grapheme
 editing are outside this version.
+
+## 10. Borrowed regional presentation (D293-C1-R1)
+
+`presentationOn(screen, content)` creates a new ordinary object with exactly
+these public operations:
+
+```text
+draw(row, column, height, width) -> Boolean
+handle(event) -> Boolean
+setEnabled(widget, enabled) -> receiver
+setStyle(widget, foreground: "default", background: "default", reverse: false) -> receiver
+```
+
+Construction performs complete backend-independent structural preflight without
+calling any Screen operation. The content is traversed with the same identity
+set and depth-first structural snapshot as modal content. A Panel contributes
+exactly one child; nested Dialogs, unknown roles, cycles, repeated identities
+and invalid domains are rejected. No `enabled()` or `style()` query is required
+of structural widgets. Independent presentations may share widgets or Screen;
+their focus, carets, enablement, styles and successful draw geometry are separate.
+
+### 10.1 Layout and drawing
+
+Modal and regional presentation share measurement, allocation, interaction and
+node drawing. Regional geometry has no outer title, Dialog, footer or status row.
+A Panel has these exact extents, using the full title's Screen-measured width:
+
+```text
+minimumWidth = max(titleWidth + 4, childMinimumWidth + 2)
+naturalWidth = max(titleWidth + 4, childNaturalWidth + 2)
+minimumHeight = childMinimumHeight + 2
+naturalHeight = childNaturalHeight + 2
+```
+
+Its child receives the interior rectangle, inset by one cell on each side.
+ASCII borders surround the full title and child. Panel style affects only its
+border and title, never its child. ProgressBar minimum width is 8, natural width
+24, and height 1. For allocated width `w`, its bracketed ASCII bar has length
+`w - 7`, followed by one space and a percentage right-aligned in four cells
+(including `%`). Fill and empty markers are distinguishable without color.
+Percentage is `floor(100 * value / maximum)` and fill is
+`floor((w - 7) * value / maximum)`, all exact Integer arithmetic. For maximum
+zero percentage is 100 and the bar is full. No Float or host-width limit applies.
+These node rules apply in modal compositions too; existing modal geometry and
+behavior are unchanged.
+
+Each `draw` first invalidates its previous interactive geometry. Row and column
+are nonnegative exact Integers; height and width are positive exact Integers.
+The rectangle must be wholly contained in the current logical Screen geometry.
+It refreshes and verifies structure, admits and measures every complete fixed
+text, and computes layout before writing. If minimum extents do not fit, it
+answers `false` without changing the pending image or emitting a warning.
+On fit it fills only the rectangle with default-style spaces, draws through the
+shared node renderer, records this successful geometry and answers `true`.
+It does not call `clear`, `present`, `nextEvent` or `close`, and supplies no
+transactional guarantee for operational failures during writes.
+
+Screen's existing wide-grapheme overwrite contract remains authoritative:
+a write inside a region may clear the outside part of a preexisting wide glyph
+crossing the boundary. Regional presentation adds neither clipping nor cell
+inspection. The caller arranges compatible regions and retains all Screen
+acquisition, publication, polling and close responsibilities.
+
+### 10.2 Events and local state
+
+`handle(null)` answers `false`. Recognized events validate the fields they use;
+resize invalidates geometry and answers `false`. A changed logical Screen size
+also invalidates it. Without a compatible successful draw there is no interaction.
+Before acting, `handle` refreshes and verifies structure and fit. It performs no
+drawing, polling or publication. Unsupported events, Escape, mouse, and absence
+of eligible targets answer `false` without implicit action.
+
+Targets are Button, TextBox and CheckBox in depth-first order; Panel and
+ProgressBar contribute none. Initial focus is the first eligible target, or
+none. Tab/Down advance, Up retreats, with wrap and disabled Buttons skipped.
+Enter and Space activate a Button or toggle a CheckBox. TextBox uses the same
+ASCII editing, caret and viewport engine as modal presentation: Space inserts,
+Left/Right move, Backspace erases. Enter neither accepts nor consumes on a
+TextBox. Unsupported text leaves its value unchanged; no regional status row
+is created. A recognized consumed navigation, editing or activation answers
+`true`. A Button's ordinary `activate()` is invoked exactly once; its result,
+including a Future, is ignored without observation, waiting or transformation.
+Error, non-local return and cancellation propagate unchanged.
+
+`setEnabled` accepts only an exact identity member whose role is button and a
+canonical Boolean, validated before mutation. Buttons start enabled. Disabling
+the focused Button selects the next eligible target with wrap or removes focus;
+enabling when no focus exists selects the first eligible target.
+
+`setStyle` accepts only exact members with roles label, button, textBox,
+checkBox, panel or progressBar. It validates the complete palette and Boolean
+before mutation, using precisely Screen's foreground, background and reverse
+domains (`../io/TERMINAL.md` §6). Style belongs to this widget identity in this
+presentation, never inherits, draws nothing and invokes no callback. Disabled
+Buttons have a visible non-color indication included in measurement.
+
+### 10.3 Guard, errors and custody
+
+Construction and every operation hold the same Actor-local guard as modal
+functions, releasing it by ordinary `ensure` on every exit. A reentrant or
+overlapping operation, including during explicitly suspended callbacks, signals
+an ordinary Error. An inactive regional presentation holds no guard. There is
+no lifecycle method, background service, implicit wait, Screen ownership or
+restoration operation. Callback failures are never captured or replaced.

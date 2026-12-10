@@ -13,7 +13,7 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-//! The seven ordinary common widget prototypes. Each delegates directly to
+//! The ordinary common widget prototypes. Each delegates directly to
 //! Object; construction is the ordinary inherited call -> construct -> init.
 //! State lives in receiver-local slots created by the receiver's own init, so
 //! inherited methods on an uninitialized descendant signal an ordinary Error
@@ -161,6 +161,46 @@ Column: {
     spacing: () => local(this, "containerSpacing")
     /// Answers the frozen weight snapshot or null.
     weights: () => local(this, "containerWeights")
+}
+
+/// A titled composition preserving the exact supplied content identity.
+/// The presentation validates the content structure.
+Panel: {
+    init: (title, content) => {
+        heading: Domains.nonemptyText(title)
+        this.panelTitle: heading
+        this.panelContent: content
+    }
+    /// Answers "panel".
+    role: () => "panel"
+    /// Answers the nonempty title.
+    title: () => local(this, "panelTitle")
+    /// Answers the exact supplied content.
+    content: () => local(this, "panelContent")
+}
+
+/// Exact bounded progress with an immutable maximum.
+ProgressBar: {
+    init: (value, maximum) => {
+        limit: Domains.nonnegativeInteger(maximum)
+        admitted: Domains.progressValue(value, limit)
+        this.progressMaximum: limit
+        this.progressValue: admitted
+    }
+    /// Answers "progressBar".
+    role: () => "progressBar"
+    /// Answers the current exact Integer progress.
+    value: () => local(this, "progressValue")
+    /// Answers the exact nonnegative Integer maximum.
+    maximum: () => local(this, "progressMaximum")
+    /// Replaces the progress after validation; answers the receiver.
+    setValue: (value) => {
+        local(this, "progressValue")
+        admitted: Domains.progressValue(value,
+            local(this, "progressMaximum"))
+        this.progressValue = admitted
+        this
+    }
 }
 
 /// A titled modal composition with an optional validator and footer captions.

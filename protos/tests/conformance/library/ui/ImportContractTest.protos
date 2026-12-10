@@ -22,8 +22,9 @@ Assertions: import("std:test/assertions")
 Test: import("std:test/test")
 Support: import("./Support.protos")
 
-common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column", "Dialog")
-terminal: Array("confirm", "message", "showModal", "showOn")
+common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
+    "Dialog", "Panel", "ProgressBar")
+terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn")
 
 exactly: (module, names) => {
     Assertions.require(module.slotNames().size() == names.size())
@@ -35,14 +36,14 @@ exactly: (module, names) => {
 errorOf: (body) => Assertions.signals(Error, body)
 
 tests: [
-    Test("common import is cached and exports exactly the seven widgets", () => {
+    Test("common import is cached and exports exactly the nine widgets", () => {
         first: import("std:ui")
         second: import("std:ui")
         Assertions.require(first === second)
         exactly(first, common)
         Assertions.require(first.Label === second.Label)
     }),
-    Test("terminal import is cached and exports exactly four functions", () => {
+    Test("terminal import is cached and exports exactly five functions", () => {
         first: import("std:ui/terminal")
         second: import("std:ui/terminal")
         Assertions.require(first === second)
@@ -58,7 +59,7 @@ tests: [
             Assertions.require(UI.hasSlot(name) == false)
         }
         for(name in Array("UI", "Screen", "Structure", "Modal", "presenting", "guarded",
-                "owned", "dialogRoot", "Layout", "Rendering", "Interaction")) {
+                "owned", "dialogRoot", "Layout", "Rendering", "Interaction", "Presentation")) {
             Assertions.require(Terminal.hasSlot(name) == false)
         }
         true

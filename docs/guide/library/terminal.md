@@ -30,7 +30,9 @@ The complete interactive demonstration is
 For dialogs and forms (confirmations, messages, text fields, check boxes and
 validation) built from semantic widgets instead of individual cells, use the
 higher-level [`std:ui` and `std:ui/terminal`](ui.md) library, which presents
-on this Screen.
+on this Screen, including borrowed non-modal regions via `presentationOn`.
+The application retains clear/present/poll/close for regional composition;
+normal wide-grapheme overwrite can clear a footprint across a region boundary.
 
 ## Learning progression
 

@@ -756,6 +756,10 @@ UI_SCRIPT = {
     "error-closed": _restored_step(),
     "fresh": (("wait", b"UI-FRESH-0F"), ("send", ENTER)),
     "fresh-closed": _restored_step(),
+    "regional-wide": (("wait", b"UI-REGION-WIDE-4K"), ("send", b"g")),
+    "regional": (("wait", b"UI-REGION-DRAW-9P"), ("send", ENTER)),
+    "regional-updated": (("wait", b"UI-REGION-DONE-8Q"), ("send", b"g")),
+    "regional-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
 # A lone Escape must resolve before any following byte arrives.
@@ -909,7 +913,7 @@ TEST_TOOL_BOOTSTRAP = b"Protos test tool bootstrap"
 TEST_TOOL_PRESENTATION_ERROR = b"Test tool presentation error: "
 TEST_TOOL_PROBE = b"CASE-RAN\n"
 # A frame naming the stalled Case as running: never the initial empty frame.
-TEST_TOOL_RUNNING = b"StalledTest.protos::waits"
+TEST_TOOL_RUNNING = b"waits past the watchdog threshold | tests/StalledTest.protos"
 # The externally observed exit status of an accepted Ctrl+C interruption.
 TEST_TOOL_INTERRUPTED_EXIT = 130
 CTRL_C = b"\x03"
@@ -953,7 +957,7 @@ TEST_TOOL_SCENARIOS = {
         ("wait", b"> FAIL " + TEST_TOOL_SECOND_IDENTITY),
         ("key", ENTER), ("wait", b"FAIL second failure"),
         ("wait", b"tests/FailingTest.protos"),
-        ("wait", TEST_TOOL_SECOND_LINE), ("wait", TEST_TOOL_SECOND_ESCAPES),
+        ("key", b"v"), ("wait", TEST_TOOL_SECOND_LINE), ("wait", TEST_TOOL_SECOND_ESCAPES),
         ("key", DOWN), ("wait", TEST_TOOL_SECOND_ESCAPES),
         ("key", UP), ("wait", TEST_TOOL_SECOND_LINE),
         ("key", BACKSPACE), ("wait", TEST_TOOL_FAILURES),
@@ -1016,10 +1020,78 @@ TEST_TOOL_SCENARIOS = {
 }
 
 
+# The same PTY session and listener drive admission barriers on both providers.
+_CONTROL_OPTIONS = ("--jobs", "4", "--allow-network", "--fixtures", "tests/fixtures")
+_CONTROL_RUNNING = b"controlled one | tests/ControlledTest.protos"
+TEST_TOOL_SCENARIOS.update({
+    "pause-resume": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
+        ("release", 4), ("wait", b"PAUSED"),
+        ("resize", (1, 8)), ("wait", b"PAUSED"),
+        ("key", b"r"), ("wait", b"RUNNING"),
+        ("resize", INITIAL_SIZE), ("wait", TEST_TOOL_LIVE),
+        ("release", 4), ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    "stop-confirmed": ("controlled", _CONTROL_OPTIONS, 130, (
+        ("wait", _CONTROL_RUNNING), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("key", b"y"), ("wait", b"STOPPING"), ("release", 4),
+        ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"stopped: selected=9 completed=5 PASS=4 FAIL=1 INFRA=0 not-run=4",)),
+    "stop-infra": ("controlled-infra", _CONTROL_OPTIONS, 3, (
+        ("wait", b"controlled one | tests/ControlledInfraTest.protos"),
+        ("key", b"s"), ("wait", b"Confirm Stop"), ("key", b"y"),
+        ("wait", b"STOPPING"), ("release", 4),
+        ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"stopped: selected=9 completed=5 PASS=4 FAIL=0 INFRA=1 not-run=4",)),
+    "stop-without-failures": ("controlled-pass", _CONTROL_OPTIONS, 130, (
+        ("wait", b"controlled one | tests/ControlledPassTest.protos"), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("key", b"y"), ("wait", b"STOPPING"), ("release", 4),
+    ), (b"stopped: selected=9 completed=5 PASS=5 FAIL=0 INFRA=0 not-run=4",)),
+    "stop-paused": ("controlled", _CONTROL_OPTIONS, 130, (
+        ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
+        ("release", 4), ("wait", b"PAUSED"),
+        ("key", b"s"), ("wait", b"Confirm Stop"), ("key", b"y"),
+        ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"stopped: selected=9 completed=5 PASS=4 FAIL=1 INFRA=0 not-run=4",)),
+    "stop-rejected": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("key", b"n"), ("wait", b"RUNNING"), ("release", 8),
+        ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    "confirmation-resize": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("resize", (1, 8)), ("wait", b"RUNNING"), ("key", b"y"),
+        ("resize", INITIAL_SIZE), ("wait", TEST_TOOL_LIVE),
+        ("release", 8), ("wait", TEST_TOOL_FAILURES), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    "live-evidence": ("controlled", _CONTROL_OPTIONS, 1, (
+        ("wait", _CONTROL_RUNNING), ("key", b"i"), ("wait", TEST_TOOL_FAILURES),
+        ("key", ENTER), ("wait", b"LIVE-OUT-7K"),
+        ("key", b"v"), ("wait", b"raw 0..256"),
+        ("key", b"\x1bOC"), ("wait", b"raw 256..512"),
+        ("key", b"\x1bOD"), ("wait", b"raw 0..256"),
+        ("key", b"q"), ("wait", TEST_TOOL_LIVE), ("release", 8),
+        ("wait", b"FAIL live evidence"), ("key", b"q"),
+    ), (b"8 passed, 1 failed",)),
+    "interrupt-paused": ("controlled", _CONTROL_OPTIONS, 130, (
+        ("wait", _CONTROL_RUNNING), ("key", b"p"), ("wait", b"PAUSING"),
+        ("release", 4), ("wait", b"PAUSED"), ("interrupt", "keyboard"),
+    ), ()),
+    "interrupt-draining": ("controlled", _CONTROL_OPTIONS, 130, (
+        ("wait", _CONTROL_RUNNING), ("key", b"s"), ("wait", b"Confirm Stop"),
+        ("key", b"y"), ("wait", b"STOPPING"), ("interrupt", "keyboard"),
+        ("release", 4),
+    ), ()),
+})
+
+
 class _ProbeListener:
     """Loopback listener recording whether any Case connected and reported."""
 
-    def __init__(self) -> None:
+    def __init__(self, controlled: bool = False) -> None:
+        self.controlled = controlled
+        self.release_condition = threading.Condition()
+        self.release_budget = 0
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.socket.bind(("127.0.0.1", 0))
         self.socket.listen(4)
@@ -1032,6 +1104,11 @@ class _ProbeListener:
     @property
     def port(self) -> int:
         return self.socket.getsockname()[1]
+
+    def release(self, count: int) -> None:
+        with self.release_condition:
+            self.release_budget += count
+            self.release_condition.notify_all()
 
     def serve(self) -> None:
         while not self.stopped:
@@ -1047,6 +1124,15 @@ class _ProbeListener:
                         if not chunk:
                             break
                         self.received += chunk
+                        if self.controlled and b"\n" in chunk:
+                            with self.release_condition:
+                                self.release_condition.wait_for(
+                                    lambda: self.release_budget > 0 or self.stopped,
+                                    timeout=180)
+                                if self.release_budget > 0:
+                                    self.release_budget -= 1
+                                    connection.sendall(b"x")
+                            break
                 except OSError:
                     pass
 
@@ -1057,6 +1143,7 @@ class _ProbeListener:
         the shutdown race; no fixed delay is used as evidence either way.
         """
         self.stopped = True
+        self.release(1024)
         self.thread.join(timeout=5)
         self.socket.setblocking(False)
         while True:
@@ -1089,8 +1176,9 @@ class _TestToolSession(_Session):
     """Drives protos test --tui: every action needs its own subsequent frame."""
 
     def __init__(self, result: Result, timeout: float, steps: tuple,
-                 ignore_hup: bool = False) -> None:
+                 ignore_hup: bool = False, listener: _ProbeListener | None = None) -> None:
         super().__init__(result, timeout, marker=None)
+        self.listener = listener
         self.steps = steps
         self.offset = 0
         self.ignore_hup = ignore_hup
@@ -1184,11 +1272,23 @@ class _TestToolSession(_Session):
     def run(self) -> None:
         if not self.wait_for(TEST_TOOL_LIVE):
             return
+        if self.listener is not None and self.listener.controlled:
+            # One initial nonblocking Case plus four reserved, unreleased
+            # Cases. Wait for the authoritative admission/completion counts
+            # before sending any control, rather than a first visible name.
+            if not self.wait_for(b"admitted 5"):
+                return
+            if not self.wait_for(b"completed 1"):
+                return
         for step in self.steps:
             kind = step[0]
             if kind == "wait":
                 if not self.wait_for(step[1]):
                     return
+            elif kind == "release":
+                if self.listener is None:
+                    raise ValueError("release requires the existing probe listener")
+                self.listener.release(step[1])
             elif kind == "stderr":
                 if not self.wait_for_stderr(step[1]):
                     return
@@ -1228,8 +1328,7 @@ def test_tool_presentation_problems(screen: bytes, scenario: str) -> list[str]:
     if b"diagnostic: none" in text:
         problems.append("a missing diagnostic consumed a presentation row")
     required = [(b"FAIL first failure", (1, -1, False)),
-                (b"[stdout]", (6, -1, False)),
-                (b"[stderr empty]", (1, -1, False))]
+                (b"[stdout readable ", (6, -1, False))]
     if scenario == "infra":
         required = [(b"INFRA signals a non-transferable error", (3, -1, False))]
         if TEST_TOOL_INFRA_DIAGNOSTIC not in text:
@@ -1317,8 +1416,9 @@ def run_test_tool_tui(launcher: list[str], scenario: str, cwd: Path, env: dict[s
     result = Result()
     hangup = any(step[0] == "hangup" for step in steps)
     interrupted = any(step[0] == "interrupt" for step in steps)
-    session = _TestToolSession(result, timeout, steps, ignore_hup=hangup)
-    listener = _ProbeListener() if group == "probe" else None
+    controlled = group in ("controlled", "controlled-infra", "controlled-pass")
+    listener = _ProbeListener(controlled) if group == "probe" or controlled else None
+    session = _TestToolSession(result, timeout, steps, ignore_hup=hangup, listener=listener)
     with tempfile.TemporaryDirectory(prefix="protos-tui-") as raw:
         try:
             project = _private_project(Path(raw), listener)
@@ -1345,13 +1445,21 @@ def run_test_tool_tui(launcher: list[str], scenario: str, cwd: Path, env: dict[s
     for required in evidence:
         if required not in result.stderr:
             result.problems.append(f"missing stderr evidence {required!r}")
-    if expected_exit == 0 and TEST_TOOL_FAILURES in result.screen:
-        result.problems.append("a successful run opened the failure view")
+    screen_text, _, _ = rendition_bytes(result.screen)
+    if (expected_exit == 0 or scenario == "stop-without-failures") and TEST_TOOL_FAILURES in screen_text:
+        result.problems.append("a run without failures opened the failure view")
+    if controlled and not interrupted and expected_exit in (130, 3):
+        if b"STOPPED" not in screen_text:
+            result.problems.append("the final stopped counters were not published")
     if not hangup and TEST_TOOL_PRESENTATION_ERROR in result.stderr:
         result.problems.append("unexpected presentation failure")
     if listener is not None and TEST_TOOL_PROBE not in listener.received:
         result.problems.append("the probe Case never reported its execution")
     result.problems.extend(test_tool_presentation_problems(result.screen, scenario))
+    if controlled and listener is not None:
+        expected_cases = 4 if expected_exit in (130, 3) else 8
+        if not interrupted and listener.received.count(TEST_TOOL_PROBE) != expected_cases:
+            result.problems.append("controlled admission/drain count differs from the expected prefix")
     return result
 
 

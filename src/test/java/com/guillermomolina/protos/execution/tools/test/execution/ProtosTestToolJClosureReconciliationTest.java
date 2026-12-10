@@ -216,6 +216,8 @@ final class ProtosTestToolJClosureReconciliationTest {
 
         assertTrue(cli.contains("return testToolExitCodeForRuntime(toolResult, err);"));
         assertTrue(cli.contains("if (status.equals(\"completed\"))"));
+        assertTrue(cli.contains("if (status.equals(\"stopped\"))"));
+        assertTrue(cli.contains("exitCode != INTERRUPTED_EXIT_CODE && exitCode != 3"));
         assertTrue(cli.contains("if (!status.equals(\"infrastructure-aborted\") || exitCode != 3)"));
         assertFalse(cli.contains("Runner.testRunOutcomeCompletedAcrossRuns("));
         assertFalse(cli.contains("Runner.testRunOutcomeInfrastructureAbortedAcrossInvocation("));
