@@ -12,7 +12,7 @@
  *
  * Software distributed under the License is distributed on an "AS IS" basis,
  * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
- * the specific language governing rights and limitations under the LICENSE.
+ * the specific language governing rights and limitations under the License.
  */
 
 package com.guillermomolina.protos.execution;
@@ -613,7 +613,7 @@ final class ProtosPerf006B4DErrorHandlersTest {
 
     private static ProtosClosureValue nativeClosure(
             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody body) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static ProtosClosureValue sourceClosure(

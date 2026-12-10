@@ -550,7 +550,7 @@ final class ProtosI115StringAdditionTest {
             int[] calls = new int[1];
             Object[] seen = new Object[2];
             ProtosObjectValue custom = new ProtosObjectValue(ProtosObjectValue.rootObject());
-            custom.createLocalSlot("+", ProtosClosureValue.nativeClosure(
+            custom.createLocalSlot("+", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         calls[0]++;
                         seen[0] = supplied.isEmpty() ? null : supplied.get(supplied.size() - 1);
@@ -650,7 +650,7 @@ final class ProtosI115StringAdditionTest {
 
             int[] calls = new int[1];
             Object[] seen = new Object[1];
-            ProtosClosureValue plus = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue plus = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         calls[0]++;
                         seen[0] = supplied.isEmpty() ? null : supplied.get(supplied.size() - 1);
@@ -658,7 +658,7 @@ final class ProtosI115StringAdditionTest {
                     });
             int[] afters = new int[1];
             Object[] observed = new Object[1];
-            ProtosClosureValue after = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue after = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         afters[0]++;
                         observed[0] = supplied.get(supplied.size() - 1);
@@ -727,16 +727,16 @@ final class ProtosI115StringAdditionTest {
                 assertEquals("😀", stringOf(call(read, module, text, 1L)));
                 assertEquals(4L, call(length, module, text));
                 assertEquals(Boolean.TRUE, call(equality, module, text, text.copyForRuntime()));
-                string.assignLocalSlot("at", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                string.assignLocalSlot("at", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                     calls[0]++;
                     return text("custom");
                 }));
-                string.assignLocalSlot("size", ProtosClosureValue.nativeClosure((activation, supplied) -> 99L));
-                string.createLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> false));
+                string.assignLocalSlot("size", ProtosClosureValue.externalClosure( (activation, supplied) -> 99L));
+                string.createLocalSlot("==", ProtosClosureValue.externalClosure( (activation, supplied) -> false));
                 assertEquals("custom", stringOf(call(read, module, text, 1L)));
                 assertEquals(99L, call(length, module, text));
                 assertEquals(Boolean.FALSE, call(equality, module, text, text.copyForRuntime()));
-                string.assignLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> true));
+                string.assignLocalSlot("==", ProtosClosureValue.externalClosure( (activation, supplied) -> true));
                 assertEquals(Boolean.TRUE, call(equality, module, text, 0L));
                 string.assignLocalSlot("at", standardAt);
                 string.assignLocalSlot("size", standardSize);
@@ -776,12 +776,12 @@ final class ProtosI115StringAdditionTest {
             int[] steps = new int[1];
             Object[] observed = new Object[1];
             int[] afters = new int[1];
-            ProtosClosureValue step = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue step = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         steps[0]++;
                         return supplied.get(supplied.size() - 1);
                     });
-            ProtosClosureValue after = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue after = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         afters[0]++;
                         observed[0] = ProtosNumericValueSupport.guestValue(

@@ -313,7 +313,7 @@ final class ProtosSemanticTransferMaterializationTest {
             value.createLocalSlot("text", new ProtosStringValue(text));
             value.createLocalSlot(
                     "describe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, arguments) -> {
                                 sourceDescribeCalls.incrementAndGet();
                                 return new ProtosStringValue("source-only");

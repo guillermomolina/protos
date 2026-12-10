@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.guillermomolina.protos.parser.ProtosParser;
 import com.guillermomolina.protos.runtime.ProtosActivation;
@@ -18,6 +19,7 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
@@ -36,11 +38,21 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 
-/**
- * I109-A / PLAT063-C: actual execution of the common untagged
- * C-prime loop with non-inline, dynamically selected callbacks.
+/*
+ * THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+ * ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+ * DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+ * DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+ * OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+ * THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+ * OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+ * THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+ * FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+ * https://github.com/guillermomolina/protos
  *
- * <p>This is distinct from PERF026-D's literal-callback inline tests.
+ * Software distributed under the License is distributed on an "AS IS" basis,
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+ * the specific language governing rights and limitations under the License.
  */
 final class ProtosI109ADynamicLocalEachTest {
 
@@ -103,6 +115,73 @@ final class ProtosI109ADynamicLocalEachTest {
                     List.of(
                             List.of("A", "one"),
                             List.of("B", "two"))));
+
+    @Test
+    void onePhysicalEachSiteAcceptsEveryConcreteCarrier() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosPrelude prelude = core();
+
+            List<EachCase> cases = new ArrayList<>(CASES);
+            cases.add(new EachCase(
+                    "String",
+                    "r: \"ab\"",
+                    "r: \"\"",
+                    "character",
+                    "character",
+                    "",
+                    List.of(List.of("a"), List.of("b"))));
+
+            ProtosBytecodeRootNode site = lowerRoot(
+                    scope.language(),
+                    "result: r.each(probe)\nresult === r",
+                    "i109-a-polymorphic-local-each");
+
+            site.getBytecodeNode().setUncachedThreshold(0);
+            RootCallTarget target = site.getCallTarget();
+
+            for (int round = 0; round < 2; round++) {
+                for (EachCase each : cases) {
+                    ProtosActorExecutionDomain domain =
+                            new ProtosActorExecutionDomain();
+
+                    ProtosActivation module = activation(prelude, domain);
+
+                    if (each.name().equals("Environment")) {
+                        installEnvironmentIfNeeded(
+                                each, module, prelude, false);
+                    } else {
+                        ProtosActivation initializer =
+                                activation(prelude, domain);
+
+                        String initialization =
+                                each.initialization()
+                                        .replace("\n    ", "\n");
+
+                        Object receiver = lowerRoot(
+                                scope.language(),
+                                initialization + "\nr",
+                                "i109-a-receiver-" + each.name())
+                                .getCallTarget().call(initializer);
+
+                        module.context().createLocalSlot("r", receiver);
+                    }
+
+                    List<List<String>> visits = new ArrayList<>();
+                    AtomicBoolean sawCPrime = new AtomicBoolean();
+                    installProbe(module, visits, sawCPrime);
+
+                    assertSame(target, site.getCallTarget(),
+                            each.name() + ": stable physical target");
+
+                    assertSame(Boolean.TRUE, target.call(module),
+                            each.name() + ": receiver identity");
+
+                    assertEquals(each.expected(), visits,
+                            each.name() + ": ordered arguments");
+                }
+            }
+        }
+    }
 
     @Test
     void dynamicCallbacksSuspendAndResumeWithoutReplay() throws Exception {
@@ -258,6 +337,29 @@ final class ProtosI109ADynamicLocalEachTest {
                     assertTrue(
                             sawCPrime.get(),
                             each.name() + ": abnormal exit via C-prime");
+                }
+            }
+        }
+    }
+
+    @Test
+    void invalidDynamicCallbackIsRejectedEvenForEmptyReceivers() throws Exception {
+        try (LanguageScope scope = languageScope()) {
+            ProtosPrelude prelude = core();
+            for (EachCase each : CASES) {
+                for (boolean empty : new boolean[] {false, true}) {
+                    ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                    ProtosActivation module = activation(prelude, domain);
+                    installEnvironmentIfNeeded(each, module, prelude, empty);
+                    String program = "run: () => {\n"
+                            + "    " + (empty ? each.emptyInitialization() : each.initialization()) + "\n"
+                            + "    callback: { call: 1 }\n"
+                            + "    r.each(callback)\n"
+                            + "}\nrun()\n";
+                    ProtosBytecodeRootNode root = lowerRoot(scope.language(), program,
+                            "i109-a-invalid-callback-" + each.name() + "-" + empty);
+                    assertThrows(ProtosSignalException.class,
+                            () -> root.getCallTarget().call(module), each.name() + ": empty=" + empty);
                 }
             }
         }
@@ -422,7 +524,7 @@ final class ProtosI109ADynamicLocalEachTest {
 
                 module.context().createLocalSlot(
                         "cleanupProbe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     cleanups.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -807,7 +909,7 @@ final class ProtosI109ADynamicLocalEachTest {
             AtomicBoolean sawCPrime) {
         module.context().createLocalSlot(
                 "probe",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             List<String> arguments = new ArrayList<>();
 

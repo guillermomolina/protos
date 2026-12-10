@@ -80,7 +80,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 .newArray(List.of(b, c)));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -125,7 +125,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 .newArray(List.of()));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -174,7 +174,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                 module.context().createLocalSlot("items", items);
                 module.context().createLocalSlot(
                         "mutate",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     items.indexedPut(
                                             0,
@@ -183,7 +183,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 }));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -229,14 +229,14 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 ProtosObjectValue.rootObject()));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
                                 }));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     targetCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -286,7 +286,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                 AtomicReference<List<?>> seen = new AtomicReference<>();
 
                 ProtosClosureValue target =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     targetCount.incrementAndGet();
                                     seen.set(List.copyOf(supplied));
@@ -294,7 +294,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 });
                 module.context().createLocalSlot(
                         "maker",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     makerCount.incrementAndGet();
                                     return target;
@@ -308,7 +308,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 "perf006-b2d5a-yielding-spread.protos"));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return tail;
@@ -382,7 +382,7 @@ final class ProtosPerf006B2D5ABodyCallSpreadTest {
                                 "perf006-b2d5a-later-yield.protos"));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;

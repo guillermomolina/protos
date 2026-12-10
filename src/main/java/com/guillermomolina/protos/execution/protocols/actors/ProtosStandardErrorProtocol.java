@@ -63,10 +63,10 @@ final class ProtosStandardErrorProtocol {
         }
         errorPrototype.createLocalSlot(
                 "signal",
-                ProtosClosureValue.nativeClosure(STANDARD_SIGNAL_BODY));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ERROR_PROTOCOL_SIGNAL, STANDARD_SIGNAL_BODY));
         errorPrototype.createLocalSlot(
                 "handle",
-                ProtosClosureValue.nativeClosure(STANDARD_HANDLE_BODY));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ERROR_PROTOCOL_HANDLE, STANDARD_HANDLE_BODY));
     }
 
     private static Object signal(ProtosActivation activation, List<?> supplied) {

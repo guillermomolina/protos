@@ -857,7 +857,7 @@ final class ProtosPerf044MatchingInlineTest {
         ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
         AtomicInteger hashes = new AtomicInteger();
         ProtosObjectValue customHash = new ProtosObjectValue(core.smallIntegerPrototype());
-        customHash.createLocalSlot("hash", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+        customHash.createLocalSlot("hash", ProtosClosureValue.externalClosure( (activation, supplied) -> {
             hashes.incrementAndGet();
             return 0L;
         }));
@@ -869,7 +869,7 @@ final class ProtosPerf044MatchingInlineTest {
         assertEquals(3, hashes.get(), "each Integer key is hashed before any action is selected");
 
         ProtosObjectValue customEquality = new ProtosObjectValue(core.smallIntegerPrototype());
-        customEquality.createLocalSlot("==", ProtosClosureValue.nativeClosure((activation, supplied) -> 7L));
+        customEquality.createLocalSlot("==", ProtosClosureValue.externalClosure( (activation, supplied) -> 7L));
         customEquality.freeze();
         ProtosPrelude compared = matchingPrelude(core, customEquality);
         assertFalse(ProtosBytecodeRootNode.AdmitsStandardLongMatch.frozenLongMatch(compared));
@@ -883,7 +883,7 @@ final class ProtosPerf044MatchingInlineTest {
     void redefinedIntegerCaseOfReceivesTheRealMapAndLiteralActions() throws Exception {
         ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosObjectValue custom = new ProtosObjectValue(core.smallIntegerPrototype());
-        custom.createLocalSlot("caseOf", ProtosClosureValue.nativeClosure(
+        custom.createLocalSlot("caseOf", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> supplied.get(0)));
         custom.freeze();
         ProtosPrelude prelude = matchingPrelude(core, custom);
@@ -977,7 +977,7 @@ final class ProtosPerf044MatchingInlineTest {
 
         AtomicInteger calls = new AtomicInteger();
 
-        custom.createLocalSlot("%", ProtosClosureValue.nativeClosure(
+        custom.createLocalSlot("%", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> {
                     calls.incrementAndGet();
                     return 91L;
@@ -1006,7 +1006,7 @@ final class ProtosPerf044MatchingInlineTest {
                     core.smallIntegerPrototype());
 
             custom.createLocalSlot(selector,
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> 91L));
             custom.freeze();
 
@@ -1067,7 +1067,7 @@ final class ProtosPerf044MatchingInlineTest {
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
                         ProtosObjectValue custom = new ProtosObjectValue(core.smallIntegerPrototype());
                         custom.createLocalSlot(selector,
-                                ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
+                                ProtosClosureValue.externalClosure( (activation, supplied) -> 991L));
                         custom.freeze();
                         ProtosPrelude changed = matchingPrelude(core, custom);
                         assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(changed, bit, false), selector);

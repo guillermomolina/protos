@@ -68,7 +68,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
                     lower[index].resolve(f.target, f.module);
                     f.module.context().createLocalSlot("gate", gates[index]);
                     f.module.context().createLocalSlot("lower", lower[index]);
-                    f.module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    f.module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertTrue(activation.task().isEmpty());
                         assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
                         ProtosBytesValue payload = assertInstanceOf(ProtosBytesValue.class, supplied.get(0));
@@ -143,7 +143,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             f.module.context().createLocalSlot("lower", lower);
             f.module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 prefixCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -207,7 +207,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicInteger writes = new AtomicInteger();
             f.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 writes.incrementAndGet();
                                 assertEquals(1, supplied.size());
@@ -274,14 +274,14 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicInteger failedWrites = new AtomicInteger();
             failedFixture.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 failedWrites.incrementAndGet();
                                 return failedLower;
                             }));
             failedFixture.target.createLocalSlot(
                     "flush",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) ->
                                     fail("poisoned TextWriter must not reach target.flush")));
             ProtosObjectValue failedWriter = writer(failedFixture, false);
@@ -336,7 +336,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicInteger cancelledWrites = new AtomicInteger();
             cancelledFixture.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 cancelledWrites.incrementAndGet();
                                 return cancelledLower;
@@ -391,7 +391,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicInteger writes = new AtomicInteger();
             f.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 writes.incrementAndGet();
                                 throw new ProtosSignalException(signalled);
@@ -443,7 +443,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             /* TextWriter construction still requires ByteWritable even for this flush-only proof. */
             f.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue immediate = future(f);
                                 immediate.resolve(f.target, activation);
@@ -453,7 +453,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             f.module.context().createLocalSlot("lower", lower);
             f.module.context().createLocalSlot(
                     "flushProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 flushPrefix.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
@@ -525,7 +525,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicReference<ProtosIoOperation> captured = new AtomicReference<>();
             f.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue immediate = future(f);
                                 immediate.resolve(f.target, activation);
@@ -533,7 +533,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
                             }));
             f.target.createLocalSlot(
                     "flush",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 flushes.incrementAndGet();
                                 assertEquals(0, supplied.size());
@@ -637,7 +637,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             /* TextWriter construction requires ByteWritable even for a flush-only proof. */
             f.target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue immediate = future(f);
                                 immediate.resolve(f.target, activation);
@@ -645,7 +645,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
                             }));
             f.target.createLocalSlot(
                     "flush",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 flushes.incrementAndGet();
                                 throw cancellation;
@@ -706,7 +706,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
             AtomicInteger writes = probe(f, "writeProbe");
             f.module.context().createLocalSlot(
                     "writeGate",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> gate));
             f.module.context().createLocalSlot(
                     "returnToOwner",
                     homedSourceClosure(
@@ -745,7 +745,7 @@ final class ProtosPerf006Plat029TextWriterCallbackTest {
         AtomicInteger count = new AtomicInteger();
         f.module.context().createLocalSlot(
                 name,
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             count.incrementAndGet();
                             return ProtosNullValue.INSTANCE;

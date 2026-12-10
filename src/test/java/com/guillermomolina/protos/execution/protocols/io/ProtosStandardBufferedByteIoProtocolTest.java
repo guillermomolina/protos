@@ -238,13 +238,13 @@ class ProtosStandardBufferedByteIoProtocolTest {
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         readOnly.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> ProtosNullValue.INSTANCE));
         ProtosObjectValue writeOnly =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
         writeOnly.createLocalSlot(
                 "write",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> ProtosNullValue.INSTANCE));
 
         assertSame(
@@ -342,7 +342,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         ProtosObjectValue source = new ProtosObjectValue(ProtosObjectValue.rootObject());
         source.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             ProtosFutureValue future =
                                     new ProtosFutureValue(
@@ -382,7 +382,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         ProtosObjectValue source = new ProtosObjectValue(ProtosObjectValue.rootObject());
         source.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             supplied.add(args);
                             firstSeen.add(args.get(0));
@@ -844,7 +844,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         SequencedReadSource sequenced = new SequencedReadSource(source, activation);
         source.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> sequenced.lowers.get(sequenced.reads++)));
         return sequenced;
     }
@@ -901,7 +901,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                 });
         source.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure((x, args) -> lower));
+                ProtosClosureValue.externalClosure( (x, args) -> lower));
         return pending;
     }
 
@@ -935,7 +935,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
 
         target.createLocalSlot(
                 "write",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.writes++;
                             ProtosFutureValue future =
@@ -951,7 +951,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         target.createLocalSlot(
                 "flush",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.flushes++;
                             ProtosFutureValue future =
@@ -996,7 +996,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
 
         target.createLocalSlot(
                 "write",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.writes++;
                             ProtosFutureValue future =
@@ -1013,7 +1013,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         target.createLocalSlot(
                 "flush",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.flushes++;
                             ProtosFutureValue future =
@@ -1027,7 +1027,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         target.createLocalSlot(
                 "close",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.closes++;
                             ProtosFutureValue future =
@@ -1050,7 +1050,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         source.createLocalSlot("counter", counter);
         source.createLocalSlot(
                 "read",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.reads++;
                             ProtosFutureValue future =
@@ -1072,7 +1072,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         source.createLocalSlot(
                 "close",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.closes++;
                             ProtosFutureValue future =
@@ -1099,7 +1099,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         for (String selector : List.of("write", "flush", "close")) {
             target.createLocalSlot(
                     selector,
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (x, args) -> {
                                 log.add(selector);
                                 arguments.add(List.copyOf(args));
@@ -1189,7 +1189,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
         target.createLocalSlot("counter", counter);
         target.createLocalSlot(
                 "write",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.writes++;
                             ProtosFutureValue future =
@@ -1203,7 +1203,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         target.createLocalSlot(
                 "flush",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.flushes++;
                             ProtosFutureValue future =
@@ -1217,7 +1217,7 @@ class ProtosStandardBufferedByteIoProtocolTest {
                         }));
         target.createLocalSlot(
                 "close",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (x, args) -> {
                             counter.closes++;
                             ProtosFutureValue future =

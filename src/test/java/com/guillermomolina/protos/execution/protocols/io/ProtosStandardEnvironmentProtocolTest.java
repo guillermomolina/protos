@@ -135,7 +135,7 @@ final class ProtosStandardEnvironmentProtocolTest {
                                         "B", invalidUnicode)));
         AtomicInteger callbacks = new AtomicInteger();
         ProtosClosureValue callback =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (callActivation, supplied) -> {
                             callbacks.incrementAndGet();
                             return ProtosNullValue.INSTANCE;

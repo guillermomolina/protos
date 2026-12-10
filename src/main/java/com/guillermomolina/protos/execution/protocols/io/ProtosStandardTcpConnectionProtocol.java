@@ -53,6 +53,7 @@ public final class ProtosStandardTcpConnectionProtocol {
         prototype.createLocalSlot(
                 "read",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_READ,
                         (activation, supplied) -> {
                             ProtosTcpConnectionValue connection =
                                     requireConnection(activation, supplied, 1, prototype);
@@ -61,6 +62,7 @@ public final class ProtosStandardTcpConnectionProtocol {
         prototype.createLocalSlot(
                 "write",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_WRITE,
                         (activation, supplied) -> {
                             ProtosTcpConnectionValue connection =
                                     requireConnection(activation, supplied, 1, prototype);
@@ -69,24 +71,28 @@ public final class ProtosStandardTcpConnectionProtocol {
         prototype.createLocalSlot(
                 "close",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_CLOSE,
                         (activation, supplied) ->
                                 requireConnection(activation, supplied, 0, prototype)
                                         .closeForRuntime(activation)));
         prototype.createLocalSlot(
                 "shutdownRead",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_SHUTDOWN_READ,
                         (activation, supplied) ->
                                 requireConnection(activation, supplied, 0, prototype)
                                         .shutdownReadForRuntime(activation)));
         prototype.createLocalSlot(
                 "shutdownWrite",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_SHUTDOWN_WRITE,
                         (activation, supplied) ->
                                 requireConnection(activation, supplied, 0, prototype)
                                         .shutdownWriteForRuntime(activation)));
         prototype.createLocalSlot(
                 "localEndpoint",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_LOCAL_ENDPOINT,
                         (activation, supplied) ->
                                 endpointSnapshot(
                                         requireEndpointConnection(activation, supplied, prototype),
@@ -95,6 +101,7 @@ public final class ProtosStandardTcpConnectionProtocol {
         prototype.createLocalSlot(
                 "remoteEndpoint",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_REMOTE_ENDPOINT,
                         (activation, supplied) ->
                                 endpointSnapshot(
                                         requireEndpointConnection(activation, supplied, prototype),
@@ -105,7 +112,7 @@ public final class ProtosStandardTcpConnectionProtocol {
     /** Private lexical access to the connection's existing resource retirement machinery. */
     public static ProtosObjectValue createAbortBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        bridge.createLocalSlot("abort", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+        bridge.createLocalSlot("abort", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_CONNECTION_PROTOCOL_ABORT, (activation, supplied) -> {
             if (activation.receiver() != bridge || supplied.size() != 1
                     || !(supplied.get(0) instanceof ProtosTcpConnectionValue connection)
                     || connection.parent().orElse(null)

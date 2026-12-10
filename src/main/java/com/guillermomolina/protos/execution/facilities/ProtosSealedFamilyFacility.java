@@ -67,14 +67,17 @@ public final class ProtosSealedFamilyFacility {
         facility.createLocalSlot(
                 "seal",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.SEALED_FAMILY_FACILITY_SEAL,
                         (activation, supplied) -> seal(family, activation, supplied)));
         facility.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.SEALED_FAMILY_FACILITY_RECOGNIZES,
                         (activation, supplied) -> recognizes(family, activation, supplied)));
         facility.createLocalSlot(
                 "state",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.SEALED_FAMILY_FACILITY_STATE,
                         (activation, supplied) -> state(family, activation, supplied)));
         return facility.freeze();
     }

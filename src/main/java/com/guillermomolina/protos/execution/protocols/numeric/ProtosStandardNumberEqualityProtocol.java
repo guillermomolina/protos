@@ -61,7 +61,7 @@ public final class ProtosStandardNumberEqualityProtocol {
 
         numberPrototype.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(STANDARD_EQUALITY_BODY));
+                ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_NUMBER_EQUALITY_PROTOCOL_INSTALL, STANDARD_EQUALITY_BODY));
     }
 
     /**

@@ -117,7 +117,7 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
                 module.context().createLocalSlot("marker", marker);
                 holder.createLocalSlot(
                         "make",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> target));
                 module.context().createLocalSlot("holder", holder);
 
@@ -151,21 +151,21 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
                 List<String> order = new ArrayList<>();
 
                 ProtosClosureValue target =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("invoke");
                                     return supplied.get(0);
                                 });
                 module.context().createLocalSlot(
                         "maker",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("target");
                                     return target;
                                 }));
                 module.context().createLocalSlot(
                         "argument",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     order.add("argument");
                                     return marker;
@@ -206,14 +206,14 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
                 AtomicInteger targetCount = new AtomicInteger();
 
                 ProtosClosureValue target =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     targetCount.incrementAndGet();
                                     return supplied.get(0);
                                 });
                 module.context().createLocalSlot(
                         "maker",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     makerCount.incrementAndGet();
                                     return target;
@@ -341,11 +341,11 @@ final class ProtosPerf006B2D4AComposedCallTargetTest {
                         new ProtosObjectValue(ProtosObjectValue.rootObject());
 
                 ProtosClosureValue target =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> marker);
                 module.context().createLocalSlot(
                         "maker",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> target));
 
                 String characters =

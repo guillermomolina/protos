@@ -34,15 +34,16 @@ public final class ProtosStandardNumberOrderingProtocol {
 
     public static void install(ProtosObjectValue numberPrototype) {
         Objects.requireNonNull(numberPrototype, "numberPrototype");
-        install(numberPrototype, "<", Relation.LESS);
-        install(numberPrototype, "<=", Relation.LESS_EQUAL);
-        install(numberPrototype, ">", Relation.GREATER);
-        install(numberPrototype, ">=", Relation.GREATER_EQUAL);
+        install(numberPrototype, "<", ProtosBuiltinDeclaration.NUMBER_LESS, Relation.LESS);
+        install(numberPrototype, "<=", ProtosBuiltinDeclaration.NUMBER_LESS_EQUAL, Relation.LESS_EQUAL);
+        install(numberPrototype, ">", ProtosBuiltinDeclaration.NUMBER_GREATER, Relation.GREATER);
+        install(numberPrototype, ">=", ProtosBuiltinDeclaration.NUMBER_GREATER_EQUAL, Relation.GREATER_EQUAL);
     }
 
     private static void install(
             ProtosObjectValue numberPrototype,
             String selector,
+            ProtosBuiltinDeclaration declaration,
             Relation relation) {
         if (numberPrototype.hasLocalSlot(selector)) {
             throw new IllegalStateException(
@@ -50,7 +51,7 @@ public final class ProtosStandardNumberOrderingProtocol {
         }
         StandardOrderingBody body =
                 new StandardOrderingBody(numberPrototype, selector, relation);
-        ProtosClosureValue closure = ProtosClosureValue.nativeClosure(body);
+        ProtosClosureValue closure = ProtosClosureValue.nativeClosure(declaration, body);
         body.bindOwner(closure);
         numberPrototype.createLocalSlot(selector, closure);
     }

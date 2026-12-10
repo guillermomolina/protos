@@ -76,7 +76,7 @@ final class ProtosActorSendOperationTest {
         assertEquals(0, target.mailboxForRuntime().size());
 
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure((activation, arguments) -> ProtosNullValue.INSTANCE);
+                ProtosClosureValue.externalClosure( (activation, arguments) -> ProtosNullValue.INSTANCE);
         ProtosSignalException nonTransferable =
                 assertThrows(
                         ProtosSignalException.class,
@@ -100,7 +100,7 @@ final class ProtosActorSendOperationTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "take",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> {
                             received.set(arguments.get(0));
                             return new ProtosStringValue("ignored result");
@@ -202,7 +202,7 @@ final class ProtosActorSendOperationTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "boom",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> {
                             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
                         }));
@@ -244,7 +244,7 @@ final class ProtosActorSendOperationTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "noop",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> new ProtosStringValue("ignored")));
         return behavior;
     }

@@ -98,6 +98,7 @@ public final class ProtosStandardFractionProtocol {
         prototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_RECOGNIZES,
                         (activation, supplied) -> {
                             if (activation.receiver() != prototype || supplied.size() != 1) {
                                 throw invalid(activation);
@@ -115,6 +116,7 @@ public final class ProtosStandardFractionProtocol {
         kernel.createLocalSlot(
                 "numerator",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_NUMERATOR,
                         (activation, supplied) -> {
                             Object value = requireExactReal(activation, supplied, kernel);
                             return ProtosNumericValueSupport.isFraction(value)
@@ -124,6 +126,7 @@ public final class ProtosStandardFractionProtocol {
         kernel.createLocalSlot(
                 "denominator",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_DENOMINATOR,
                         (activation, supplied) -> {
                             Object value = requireExactReal(activation, supplied, kernel);
                             return ProtosNumericValueSupport.isFraction(value)
@@ -133,10 +136,12 @@ public final class ProtosStandardFractionProtocol {
         kernel.createLocalSlot(
                 "normalize",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_NORMALIZE,
                         (activation, supplied) -> normalize(activation, supplied, kernel)));
         kernel.createLocalSlot(
                 "toFloat",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FRACTION_PROTOCOL_TO_FLOAT,
                         (activation, supplied) -> {
                             if (activation.receiver() != kernel
                                     || supplied.size() != 1

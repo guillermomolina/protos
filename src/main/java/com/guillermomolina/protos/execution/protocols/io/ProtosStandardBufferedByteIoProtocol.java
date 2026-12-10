@@ -79,6 +79,8 @@ public final class ProtosStandardBufferedByteIoProtocol {
         factory.createLocalSlot(
                 "construct",
                 ProtosClosureValue.nativeClosure(
+                        reader ? ProtosBuiltinDeclaration.BUFFERED_BYTE_READER_CONSTRUCT
+                                : ProtosBuiltinDeclaration.BUFFERED_BYTE_WRITER_CONSTRUCT,
                         (activation, args) ->
                                 construct(
                                         activation,
@@ -89,6 +91,8 @@ public final class ProtosStandardBufferedByteIoProtocol {
         factory.createLocalSlot(
                 "owning",
                 ProtosClosureValue.nativeClosure(
+                        reader ? ProtosBuiltinDeclaration.BUFFERED_BYTE_READER_OWNING
+                                : ProtosBuiltinDeclaration.BUFFERED_BYTE_WRITER_OWNING,
                         (activation, args) ->
                                 construct(
                                         activation,
@@ -107,12 +111,13 @@ public final class ProtosStandardBufferedByteIoProtocol {
         ProtosBufferedByteIo io=reader?ProtosBufferedByteIo.reader(wrapper,target,bp,a,owning):ProtosBufferedByteIo.writer(wrapper,target,bp,a,owning);
         if(reader) wrapper.createLocalSlot("read",readerReadClosure(io,wrapper));
         else {
-            wrapper.createLocalSlot("write",ProtosClosureValue.nativeClosure((x,xs)->xs.size()==1&&x.receiver()==wrapper?io.write(x,xs.get(0)):invalid(x)));
+            wrapper.createLocalSlot("write",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BUFFERED_BYTE_IO_PROTOCOL_WRITE, (x,xs)->xs.size()==1&&x.receiver()==wrapper?io.write(x,xs.get(0)):invalid(x)));
             wrapper.createLocalSlot("flush",writerFlushClosure(io,wrapper));
         }
         wrapper.createLocalSlot(
                 "close",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_BUFFERED_BYTE_IO_PROTOCOL_CLOSE,
                         (x,xs) ->
                                 xs.isEmpty() && x.receiver() == wrapper
                                         ? io.closeForCPrimeRuntime(
@@ -140,7 +145,7 @@ public final class ProtosStandardBufferedByteIoProtocol {
                                 activation,
                                 supplied,
                                 true);
-        return ProtosClosureValue.suspensionCapableNativeClosure(ordinary, cPrime);
+        return ProtosClosureValue.suspensionCapableNativeClosure(ProtosBuiltinDeclaration.BUFFERED_BYTE_WRITER_FLUSH, ordinary, cPrime);
     }
 
     private static Object invokeWriterFlush(
@@ -179,7 +184,7 @@ public final class ProtosStandardBufferedByteIoProtocol {
                                 activation,
                                 supplied,
                                 true);
-        return ProtosClosureValue.suspensionCapableNativeClosure(ordinary, cPrime);
+        return ProtosClosureValue.suspensionCapableNativeClosure(ProtosBuiltinDeclaration.BUFFERED_BYTE_READER_READ, ordinary, cPrime);
     }
 
     private static Object invokeReaderRead(

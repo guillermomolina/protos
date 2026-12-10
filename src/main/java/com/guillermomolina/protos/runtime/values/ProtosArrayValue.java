@@ -17,13 +17,17 @@
 
 package com.guillermomolina.protos.runtime;
 
+import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 
 import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.InvalidArrayIndexException;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.nodes.Node;
 
 import java.util.AbstractList;
 import java.util.Arrays;
@@ -305,6 +309,149 @@ public final class ProtosArrayValue extends ProtosObjectValue {
 
     public boolean requiresTransferPopulationForRuntime() {
         return indexedGeneration.elements != null;
+    }
+
+    /**
+     * Positional Array construction from the values a construction site supplies. The site
+     * profiles the storage representation its constructions produced: while every element keeps
+     * that primitive family, values are normalized once and written straight into fresh
+     * primitive storage; on the first construction, and after an element of another family is
+     * seen, the general classification of the indexed storage decides, so a homogeneous
+     * construction still gets primitive storage. Every construction owns fresh storage; the node
+     * retains no Array, element, prototype or resource, and never the supplied values array.
+     */
+    public static final class FromArrayNode extends Node {
+        private static final int UNINITIALIZED = 0;
+        private static final int LONG = 1;
+        private static final int DOUBLE = 2;
+        private static final int BOOLEAN = 3;
+        private static final int GENERIC = 4;
+
+        private static final FromArrayNode UNCACHED = new FromArrayNode(GENERIC);
+
+        @CompilationFinal private int representation;
+
+        private FromArrayNode(int representation) {
+            this.representation = representation;
+        }
+
+        public static FromArrayNode create() {
+            return new FromArrayNode(UNINITIALIZED);
+        }
+
+        /** The uncached variant: always the general classification, with identical results. */
+        public static FromArrayNode getUncached() {
+            return UNCACHED;
+        }
+
+        @Override
+        public boolean isAdoptable() {
+            return this != UNCACHED;
+        }
+
+        public ProtosArrayValue execute(Object parent, Object[] values) {
+            return new ProtosArrayValue(parent, createGeneration(values));
+        }
+
+        private IndexedGeneration createGeneration(Object[] values) {
+            int length = values.length;
+            if (length == 0) {
+                return new IndexedGeneration(new Object[0]);
+            }
+            int current = representation;
+            if (current == LONG) {
+                long[] storage = new long[length];
+                for (int index = 0; index < length; index++) {
+                    Object value = ProtosNumericValueSupport.guestValue(values[index]);
+                    if (!(value instanceof Long number)) {
+                        return generalize(values, index, value, storage);
+                    }
+                    storage[index] = number.longValue();
+                }
+                return new IndexedGeneration(storage);
+            }
+            if (current == DOUBLE) {
+                double[] storage = new double[length];
+                for (int index = 0; index < length; index++) {
+                    Object value = ProtosNumericValueSupport.guestValue(values[index]);
+                    if (!(value instanceof Double number)) {
+                        return generalize(values, index, value, storage);
+                    }
+                    storage[index] = number.doubleValue();
+                }
+                return new IndexedGeneration(storage);
+            }
+            if (current == BOOLEAN) {
+                boolean[] storage = new boolean[length];
+                for (int index = 0; index < length; index++) {
+                    Object value = ProtosNumericValueSupport.guestValue(values[index]);
+                    if (!(value instanceof Boolean flag)) {
+                        return generalize(values, index, value, storage);
+                    }
+                    storage[index] = flag.booleanValue();
+                }
+                return new IndexedGeneration(storage);
+            }
+            if (current == GENERIC) {
+                return new IndexedGeneration(normalized(values, new Object[length], 0));
+            }
+            return initialize(values);
+        }
+
+        @InliningCutoff
+        private IndexedGeneration initialize(Object[] values) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            IndexedGeneration generation;
+            try {
+                generation =
+                        new IndexedGeneration(normalized(values, new Object[values.length], 0));
+                if (generation.longElements != null) {
+                    representation = LONG;
+                } else if (generation.doubleElements != null) {
+                    representation = DOUBLE;
+                } else if (generation.booleanElements != null) {
+                    representation = BOOLEAN;
+                } else {
+                    representation = GENERIC;
+                }
+            } catch (Throwable failure) {
+                // A failed first construction never leaves the site uninitialized.
+                representation = GENERIC;
+                throw failure;
+            }
+            return generation;
+        }
+
+        /*
+         * An element outside the profiled family: the site generalizes for good, and this
+         * construction keeps the values already normalized, boxed from the primitive prefix,
+         * before the general classification decides its storage.
+         */
+        private IndexedGeneration generalize(
+                Object[] values, int index, Object value, Object primitivePrefix) {
+            CompilerDirectives.transferToInterpreterAndInvalidate();
+            representation = GENERIC;
+            Object[] elements = new Object[values.length];
+            for (int position = 0; position < index; position++) {
+                if (primitivePrefix instanceof long[] longs) {
+                    elements[position] = Long.valueOf(longs[position]);
+                } else if (primitivePrefix instanceof double[] doubles) {
+                    elements[position] = Double.valueOf(doubles[position]);
+                } else {
+                    elements[position] = Boolean.valueOf(((boolean[]) primitivePrefix)[position]);
+                }
+            }
+            elements[index] = Objects.requireNonNull(value, "element");
+            return new IndexedGeneration(normalized(values, elements, index + 1));
+        }
+
+        private static Object[] normalized(Object[] values, Object[] elements, int from) {
+            for (int index = from; index < values.length; index++) {
+                elements[index] = Objects.requireNonNull(
+                        ProtosNumericValueSupport.guestValue(values[index]), "element");
+            }
+            return elements;
+        }
     }
 
     public ProtosArrayValue(Object parent, List<?> elements) {

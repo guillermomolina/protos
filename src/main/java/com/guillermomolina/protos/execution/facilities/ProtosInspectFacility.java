@@ -93,12 +93,14 @@ public final class ProtosInspectFacility {
         facility.createLocalSlot(
                 "representation",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.INSPECT_FACILITY_REPRESENTATION,
                         (activation, supplied) ->
                                 representation(
                                         argument(facility, activation, supplied), activation)));
         facility.createLocalSlot(
                 "callableInfo",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.INSPECT_FACILITY_CALLABLE_INFO,
                         (activation, supplied) ->
                                 callableInfo(
                                         closureArgument(facility, activation, supplied),
@@ -106,6 +108,7 @@ public final class ProtosInspectFacility {
         facility.createLocalSlot(
                 "bytecode",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.INSPECT_FACILITY_BYTECODE,
                         (activation, supplied) ->
                                 bytecode(
                                         closureArgument(facility, activation, supplied),
@@ -113,6 +116,7 @@ public final class ProtosInspectFacility {
         facility.createLocalSlot(
                 "truffleTree",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.INSPECT_FACILITY_TRUFFLE_TREE,
                         (activation, supplied) ->
                                 truffleTree(
                                         closureArgument(facility, activation, supplied),

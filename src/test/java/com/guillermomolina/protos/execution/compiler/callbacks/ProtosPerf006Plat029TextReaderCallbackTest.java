@@ -63,7 +63,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
                     fixtures[index] = f;
                     lower[index] = future(f);
                     lower[index].attachCancellationProducer(cancels[index]::incrementAndGet);
-                    f.source.createLocalSlot("read", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                    f.source.createLocalSlot("read", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                         assertTrue(activation.task().isEmpty());
                         assertTrue(activation.deferredCPrimeOperationForRuntime().isPresent());
                         reads[index].incrementAndGet();
@@ -144,18 +144,18 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
 
             f.module.context().createLocalSlot(
                     "readProbe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> reads.get() == 1 ? gate1 : gate2));
             f.module.context().createLocalSlot(
                     "nextRead",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> reads.get() == 1 ? lower1 : lower2));
             f.source.createLocalSlot(
                     "read",
@@ -229,7 +229,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
 
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 assertTrue(activation.task().isEmpty());
@@ -293,7 +293,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             Fixture f = fixture();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 ProtosFutureValue eof = future(f);
                                 eof.resolve(ProtosNullValue.INSTANCE, activation);
@@ -369,7 +369,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             AtomicInteger reads = new AtomicInteger();
             f.source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 reads.incrementAndGet();
                                 throw cancellation;
@@ -429,7 +429,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
             AtomicInteger reads = probe(f, "readProbe");
             f.module.context().createLocalSlot(
                     "readGate",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> gate));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> gate));
             f.module.context().createLocalSlot(
                     "returnToOwner",
                     homedSourceClosure(
@@ -467,7 +467,7 @@ final class ProtosPerf006Plat029TextReaderCallbackTest {
         AtomicInteger count = new AtomicInteger();
         f.module.context().createLocalSlot(
                 name,
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             count.incrementAndGet();
                             return ProtosNullValue.INSTANCE;

@@ -301,7 +301,7 @@ final class ProtosStandardBufferedByteIoPlacementTest {
         for (String selector : new String[] {"read", "write", "flush", "close"}) {
             lower.createLocalSlot(
                     selector,
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, args) -> ProtosNullValue.INSTANCE));
         }
         return lower;

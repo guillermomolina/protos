@@ -146,7 +146,7 @@ final class ProtosPerf028AResolvedCurrentLexicalWriteTest {
                     int[] rhsEvaluations = new int[1];
                     fixture.module.context().createLocalSlot(
                             "touch",
-                            ProtosClosureValue.nativeClosure(
+                            ProtosClosureValue.externalClosure(
                                     (nativeActivation, supplied) -> {
                                         rhsEvaluations[0]++;
                                         return ProtosNullValue.INSTANCE;

@@ -90,14 +90,14 @@ final class ProtosGroupRefPublicApiTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "capture",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             observed.set(supplied.get(0));
                             return ProtosNullValue.INSTANCE;
                         }));
         behavior.createLocalSlot(
                 "echo",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> supplied.get(0)));
         ProtosActor target = readyActor(prelude, actorRefPrototype, behavior, "target");
         ProtosActorGroupRuntime group = new ProtosActorGroupRuntime();

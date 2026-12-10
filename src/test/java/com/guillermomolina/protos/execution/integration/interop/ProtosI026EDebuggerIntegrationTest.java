@@ -481,7 +481,7 @@ final class ProtosI026EDebuggerIntegrationTest {
         AtomicReference<Throwable> callbackFailure = new AtomicReference<>();
 
         ProtosClosureValue gate =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             if (!supplied.isEmpty()) {
                                 throw new AssertionError("gate must receive no arguments");

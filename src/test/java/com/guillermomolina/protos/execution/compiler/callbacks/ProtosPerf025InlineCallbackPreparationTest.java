@@ -420,7 +420,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
                             if (Long.valueOf(1L).equals(element)) {
                                 values.createLocalSlot(
                                         "each",
-                                        ProtosClosureValue.nativeClosure(
+                                        ProtosClosureValue.externalClosure(
                                                 (activation, supplied) ->
                                                         ProtosNullValue.INSTANCE));
                             }
@@ -544,7 +544,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
         List<Object> visits = new java.util.ArrayList<>();
         module.context().createLocalSlot(
                 "recorder",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             Object element = supplied.get(supplied.size() - 1);
                             visits.add(element);
@@ -661,7 +661,7 @@ final class ProtosPerf025InlineCallbackPreparationTest {
             module.context()
                     .createLocalSlot(
                             "probe",
-                            ProtosClosureValue.nativeClosure(
+                            ProtosClosureValue.externalClosure(
                                     (activation, supplied) -> {
                                         if (supplied.size() == 1
                                                 && supplied.get(0) instanceof ProtosObjectValue observed) {

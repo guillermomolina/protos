@@ -48,6 +48,7 @@ public final class ProtosStandardIpAddressProtocol {
         prototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_IP_ADDRESS_PROTOCOL_RECOGNIZES,
                         (activation, supplied) -> recognizes(activation, supplied, prototype)));
         return prototype.freeze();
     }

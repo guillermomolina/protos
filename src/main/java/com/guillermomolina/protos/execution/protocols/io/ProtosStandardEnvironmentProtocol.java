@@ -41,7 +41,7 @@ public final class ProtosStandardEnvironmentProtocol {
     private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
             ProtosStandardEnvironmentProtocol::each;
     private static final ProtosClosureValue STANDARD_EACH =
-            ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
 
     private ProtosStandardEnvironmentProtocol() {}
 
@@ -76,6 +76,7 @@ public final class ProtosStandardEnvironmentProtocol {
         prototype.createLocalSlot(
                 "get",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_GET,
                         (activation, supplied) -> {
                             ProtosEnvironmentValue environment = requireReceiver(activation);
                             ProtosStringValue name = requireName(supplied, activation);
@@ -92,6 +93,7 @@ public final class ProtosStandardEnvironmentProtocol {
         prototype.createLocalSlot(
                 "contains",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_ENVIRONMENT_PROTOCOL_CONTAINS,
                         (activation, supplied) -> {
                             ProtosEnvironmentValue environment = requireReceiver(activation);
                             ProtosStringValue name = requireName(supplied, activation);
@@ -146,17 +148,16 @@ public final class ProtosStandardEnvironmentProtocol {
     static void requireInvokableForStructured(
             Object candidate,
             ProtosActivation activation) {
-        var prelude =
-                activation.prelude()
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "Environment.each requires an owning Core prelude"));
+        var prelude = activation.prelude().orElse(null);
+        if (prelude == null) {
+            throw new IllegalStateException("Environment.each requires an owning Core prelude");
+        }
         ProtosSlotLookupResult selected;
         try {
-            selected =
-                    ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(() -> error(activation));
+            selected = ProtosValueLookup.lookup(candidate, "call", prelude).orElse(null);
+            if (selected == null) {
+                throw error(activation);
+            }
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw error(activation);
         }

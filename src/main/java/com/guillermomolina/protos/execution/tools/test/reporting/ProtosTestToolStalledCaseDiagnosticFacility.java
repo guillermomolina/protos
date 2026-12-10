@@ -110,6 +110,7 @@ public final class ProtosTestToolStalledCaseDiagnosticFacility implements AutoCl
                 .createLocalSlot(
                         slotName,
                         ProtosClosureValue.nativeClosure(
+                                ProtosBuiltinDeclaration.TEST_TOOL_STALLED_CASE_DIAGNOSTIC_FACILITY_INSTALL,
                                 (caller, supplied) -> facility.observe(caller, supplied)));
 
         facility.watchdog.start();

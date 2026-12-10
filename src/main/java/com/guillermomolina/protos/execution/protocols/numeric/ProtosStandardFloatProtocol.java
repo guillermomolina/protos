@@ -46,6 +46,7 @@ public final class ProtosStandardFloatProtocol {
         floatPrototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FLOAT_PROTOCOL_RECOGNIZES,
                         (activation, supplied) -> {
                             if (activation.receiver() != floatPrototype
                                     || supplied.size() != 1) {
@@ -57,10 +58,10 @@ public final class ProtosStandardFloatProtocol {
                                             supplied.get(0)));
                         }));
 
-        installBinary(floatPrototype, "+");
-        installBinary(floatPrototype, "-");
-        installBinary(floatPrototype, "*");
-        installBinary(floatPrototype, "/");
+        installBinary(floatPrototype, "+", ProtosBuiltinDeclaration.FLOAT_ADD);
+        installBinary(floatPrototype, "-", ProtosBuiltinDeclaration.FLOAT_SUBTRACT);
+        installBinary(floatPrototype, "*", ProtosBuiltinDeclaration.FLOAT_MULTIPLY);
+        installBinary(floatPrototype, "/", ProtosBuiltinDeclaration.FLOAT_DIVIDE);
     }
 
     enum CanonicalFloatOperation {
@@ -176,7 +177,7 @@ public final class ProtosStandardFloatProtocol {
 
     private static void installBinary(
             ProtosObjectValue floatPrototype,
-            String selector) {
+            String selector, ProtosBuiltinDeclaration declaration) {
         if (floatPrototype.hasLocalSlot(selector)) {
             throw new IllegalStateException(
                     "Core Float already defines a local " + selector + " slot");
@@ -197,7 +198,7 @@ public final class ProtosStandardFloatProtocol {
         };
         CanonicalFloatBody canonical =
                 new CanonicalFloatBody(floatPrototype, selector, delegate);
-        ProtosClosureValue installed = ProtosClosureValue.nativeClosure(canonical);
+        ProtosClosureValue installed = ProtosClosureValue.nativeClosure(declaration, canonical);
         canonical.bindOwner(installed);
         floatPrototype.createLocalSlot(selector, installed);
 

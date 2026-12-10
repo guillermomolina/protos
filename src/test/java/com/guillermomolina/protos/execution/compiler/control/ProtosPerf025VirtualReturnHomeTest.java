@@ -350,7 +350,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
     void nativeAndUnpreparedClosuresKeepAFreshPhysicalHome() throws Exception {
         withCore(module -> {
             ProtosClosureValue nativeClosure =
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> ProtosNullValue.INSTANCE);
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> ProtosNullValue.INSTANCE);
             ProtosReturnHome nativeHome = nativeClosure.invocationReturnHomeForRuntime();
             assertTrue(nativeHome.isMaterialized());
             assertTrue(nativeHome.isActive());
@@ -395,7 +395,7 @@ final class ProtosPerf025VirtualReturnHomeTest {
             assertI115aHome(false, planOf(escaper).bytecodeActivationTargetForComposition(), escaper, context);
 
             ProtosClosureValue nativeClosure =
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> ProtosNullValue.INSTANCE);
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> ProtosNullValue.INSTANCE);
             assertFalse(nativeClosure.hasUnobservableInvocationReturnHomeForRuntime());
             // I115: a native Closure has no source CallTarget and is not a source function.
             assertEquals(null, ProtosClosureCallPreparation.functionCallTarget(nativeClosure, context));

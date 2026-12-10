@@ -72,19 +72,19 @@ public final class ProtosExternalExecutionHostFacility {
     public static ProtosObjectValue createBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
 
-        operation(bridge, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(bridge, "start", 5, ProtosExternalExecutionHostFacility::start);
-        operation(bridge, "childStdin", 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDIN));
-        operation(bridge, "childStdout", 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDOUT));
-        operation(bridge, "childStderr", 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDERR));
-        operation(bridge, "childWait", 1, ProtosExternalExecutionHostFacility::childWait);
-        operation(bridge, "childTerminate", 1, ProtosExternalExecutionHostFacility::childTerminate);
-        operation(bridge, "endpointRead", 2, ProtosExternalExecutionHostFacility::endpointRead);
-        operation(bridge, "endpointWrite", 2, ProtosExternalExecutionHostFacility::endpointWrite);
-        operation(bridge, "endpointClose", 1, ProtosExternalExecutionHostFacility::endpointClose);
-        operation(bridge, "statusExited", 1, (a, s) -> status(a, s.get(0)).exited());
-        operation(bridge, "statusExitCode", 1, (a, s) -> status(a, s.get(0)).exitCode());
-        operation(bridge, "statusSignaled", 1, (a, s) -> status(a, s.get(0)).signaled());
+        operation(bridge, "failed", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(bridge, "start", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_START, 5, ProtosExternalExecutionHostFacility::start);
+        operation(bridge, "childStdin", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDIN, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDIN));
+        operation(bridge, "childStdout", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDOUT, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDOUT));
+        operation(bridge, "childStderr", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_STDERR, 1, (a, s) -> endpoint(a, s, ProtosExternalChildValue.Stream.STDERR));
+        operation(bridge, "childWait", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_WAIT, 1, ProtosExternalExecutionHostFacility::childWait);
+        operation(bridge, "childTerminate", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_CHILD_TERMINATE, 1, ProtosExternalExecutionHostFacility::childTerminate);
+        operation(bridge, "endpointRead", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_READ, 2, ProtosExternalExecutionHostFacility::endpointRead);
+        operation(bridge, "endpointWrite", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_WRITE, 2, ProtosExternalExecutionHostFacility::endpointWrite);
+        operation(bridge, "endpointClose", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_ENDPOINT_CLOSE, 1, ProtosExternalExecutionHostFacility::endpointClose);
+        operation(bridge, "statusExited", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_STATUS_EXITED, 1, (a, s) -> status(a, s.get(0)).exited());
+        operation(bridge, "statusExitCode", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_STATUS_EXIT_CODE, 1, (a, s) -> status(a, s.get(0)).exitCode());
+        operation(bridge, "statusSignaled", ProtosBuiltinDeclaration.EXTERNAL_EXECUTION_HOST_FACILITY_STATUS_SIGNALED, 1, (a, s) -> status(a, s.get(0)).signaled());
 
         return bridge.freeze();
     }
@@ -379,10 +379,11 @@ public final class ProtosExternalExecutionHostFacility {
     }
 
     private static void operation(
-            ProtosObjectValue receiver, String name, int arity, ProtosNativeClosureBody body) {
+            ProtosObjectValue receiver, String name, ProtosBuiltinDeclaration declaration, int arity, ProtosNativeClosureBody body) {
         receiver.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != receiver || supplied.size() != arity) {
                                 throw new ProtosSignalException(

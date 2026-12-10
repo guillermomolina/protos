@@ -75,6 +75,7 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                             com.guillermomolina.protos.runtime.ProtosPrelude.class,
                             ProtosClosureExecutionPlan.class,
                             com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody.class,
+                            ProtosBuiltinDeclaration.class,
                             java.util.function.Supplier.class);
                     constructor.setAccessible(true);
                     java.util.function.Supplier<ProtosClosureExecutionPlan> rematerializer = () -> {
@@ -84,7 +85,7 @@ final class ProtosPerf006B5ABytecodeDebuggerScopeTest {
                     ProtosClosureValue deferred = constructor.newInstance(
                             original.definition(), List.of(), original.capturedReceiver(), null, null,
                             owner.numericFactoryPreludeForRuntime(), original.executionPlan().orElseThrow(),
-                            null, rematerializer);
+                            null, null, rematerializer);
                     deferred.installCapturedCellsForRuntime(original.capturedCellsForRuntime());
                     deferred.detachExecutionPlanForGlobalPublicationForRuntime();
                     var template = deferred.executionTemplateOrNullForRuntime();

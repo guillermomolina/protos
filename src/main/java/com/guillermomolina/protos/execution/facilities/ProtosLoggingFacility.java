@@ -56,10 +56,12 @@ public final class ProtosLoggingFacility {
         facility.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.LOGGING_FACILITY_RECOGNIZES,
                         (activation, supplied) -> recognizes(activation, supplied)));
         facility.createLocalSlot(
                 "isAttachableError",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.LOGGING_FACILITY_IS_ATTACHABLE_ERROR,
                         (activation, supplied) -> isAttachableError(activation, supplied)));
         return facility.freeze();
     }

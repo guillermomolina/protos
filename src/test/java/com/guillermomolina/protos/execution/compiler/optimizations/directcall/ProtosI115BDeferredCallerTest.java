@@ -100,7 +100,7 @@ final class ProtosI115BDeferredCallerTest {
                     assertFalse(home.isActive());
                 }
             }
-            ProtosClosureValue nativeEntry = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue nativeEntry = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         assertTrue(activation.returnHome().orElseThrow().isActive());
                         return Long.valueOf(42);
@@ -129,7 +129,7 @@ final class ProtosI115BDeferredCallerTest {
                 var expectedTask = new java.util.concurrent.atomic.AtomicReference<ProtosTask>();
                 Object token = new ProtosObjectValue(ProtosObjectValue.rootObject());
                 module.context().createLocalSlot("token", token);
-                module.context().createLocalSlot("observeHome", ProtosClosureValue.nativeClosure(
+                module.context().createLocalSlot("observeHome", ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             ProtosReturnHome observed = ((ProtosClosureValue) supplied.get(0))
                                     .returnHome().orElseThrow();
@@ -1521,7 +1521,7 @@ final class ProtosI115BDeferredCallerTest {
         withCore(module -> {
             List<ProtosReturnHome> observed = new ArrayList<>();
             var expectedTask = new java.util.concurrent.atomic.AtomicReference<ProtosTask>();
-            module.context().createLocalSlot("observeHome", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observeHome", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
                                 .capturedReturnHomeOrNullForRuntime();
@@ -1630,7 +1630,7 @@ final class ProtosI115BDeferredCallerTest {
         withCore(module -> {
             List<ProtosReturnHome> observed = new ArrayList<>();
             var expectedTask = new java.util.concurrent.atomic.AtomicReference<ProtosTask>();
-            module.context().createLocalSlot("observeSharedHome", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observeSharedHome", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         ProtosReturnHome home = ((ProtosClosureValue) supplied.get(0))
                                 .capturedReturnHomeOrNullForRuntime();
@@ -2584,7 +2584,7 @@ final class ProtosI115BDeferredCallerTest {
 
             // CAPTURED
             List<ProtosReturnHome> captured = new ArrayList<>();
-            module.context().createLocalSlot("viaCapturedRoute", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("viaCapturedRoute", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         ProtosClosureValue callee = (ProtosClosureValue) supplied.get(0);
                         RootCallTarget target = directTarget(callee);
@@ -2689,8 +2689,9 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /**
-     * Distinct native Closures share their language's GENERAL wrapper target at one function
-     * site and one method site, without exhausting target-keyed caches.
+     * Distinct external callbacks share their language's wrapper
+     * implementation target at one function site and one method site, without exhausting
+     * target-keyed caches.
      * Every invocation keeps its exact result, its argument and its role:
      * only the method invocation observes the holder as its receiver.
      */
@@ -2705,7 +2706,7 @@ final class ProtosI115BDeferredCallerTest {
                 final long expectedArgument = index;
                 ProtosObjectValue result = new ProtosObjectValue(ProtosObjectValue.rootObject());
                 results.add(result);
-                module.context().createLocalSlot("native" + index, ProtosClosureValue.nativeClosure(
+                module.context().createLocalSlot("native" + index, ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             assertEquals(1, supplied.size());
                             assertInteger(expectedArgument, supplied.get(0));
@@ -2746,8 +2747,11 @@ final class ProtosI115BDeferredCallerTest {
                     }
                 }
             }
+            // Six instances of one implementation declaration: one implementation target.
+            ProtosClosureValue callback = (ProtosClosureValue)
+                    module.context().readLocalSlot("native0").orElseThrow();
             RootCallTarget expected = ProtosLanguageContext.current().languageForRuntime()
-                    .builtinCallTarget(ProtosBuiltinCallRootNode.Kind.GENERAL);
+                    .builtinCallTarget(callback.builtinDeclarationOrNullForRuntime());
             for (String function : List.of("callFunction", "callMethod")) {
                 String operation = function.equals("callFunction") ? "CallUnaryMethod" : "CallBinaryMethod";
                 ProtosBytecodeRootNode root = functionRoot(function, module);
@@ -2866,9 +2870,9 @@ final class ProtosI115BDeferredCallerTest {
             ProtosPrelude prelude = module.prelude().orElseThrow();
             List<ProtosTask> observed = new ArrayList<>();
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
-            module.context().createLocalSlot("currentWait", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("currentWait", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> currentWait.get()));
-            module.context().createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         observed.add(activation.taskForRuntime());
                         return ProtosNullValue.INSTANCE;
@@ -2925,14 +2929,14 @@ final class ProtosI115BDeferredCallerTest {
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
             List<ProtosActivation> marked = new ArrayList<>();
             List<ProtosActivation> recovered = new ArrayList<>();
-            module.context().createLocalSlot("currentWait", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("currentWait", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> currentWait.get()));
-            module.context().createLocalSlot("mark", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("mark", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         marked.add(innermostSourceActivation());
                         return ProtosNullValue.INSTANCE;
                     }));
-            module.context().createLocalSlot("recover", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("recover", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         recovered.add(recoverInnermostSemanticCaller());
                         return ProtosNullValue.INSTANCE;
@@ -3126,7 +3130,7 @@ final class ProtosI115BDeferredCallerTest {
             ProtosTask explicit = domain.createTask(null, current -> {});
             ProtosActivation owner = domainModule(module, domain);
             owner.attachTask(inherited);
-            module.context().createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> supplied.get(0)));
             ProtosClosureValue callerClosure = closure("() => 0", module);
             ProtosClosureValue free = closure("(value) => { value }\n", module);
@@ -3242,9 +3246,9 @@ final class ProtosI115BDeferredCallerTest {
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
             Object token = new ProtosObjectValue(ProtosObjectValue.rootObject());
             module.context().createLocalSlot("token", token);
-            module.context().createLocalSlot("currentWait", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("currentWait", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> currentWait.get()));
-            module.context().createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         observed.add(activation.taskForRuntime());
                         return ProtosNullValue.INSTANCE;
@@ -3438,9 +3442,9 @@ final class ProtosI115BDeferredCallerTest {
             var currentWait = new java.util.concurrent.atomic.AtomicReference<ProtosFutureValue>();
             Object token = new ProtosObjectValue(ProtosObjectValue.rootObject());
             module.context().createLocalSlot("token", token);
-            module.context().createLocalSlot("currentWait", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("currentWait", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> currentWait.get()));
-            module.context().createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+            module.context().createLocalSlot("observe", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         observed.add(activation.taskForRuntime());
                         return ProtosNullValue.INSTANCE;
@@ -3762,7 +3766,7 @@ final class ProtosI115BDeferredCallerTest {
         return siteTargets(root, "CallUnaryMethod");
     }
 
-    private static List<RootCallTarget> siteTargets(ProtosBytecodeRootNode root, String operation) throws Exception {
+    static List<RootCallTarget> siteTargets(ProtosBytecodeRootNode root, String operation) throws Exception {
         Node[] cachedNodes = (Node[]) field(root.getBytecodeNode(), "cachedNodes_");
         List<RootCallTarget> targets = new ArrayList<>();
         int sites = 0;
@@ -3789,7 +3793,7 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     /** Whether the selected invocation operation owns an indirect call. */
-    private static boolean hasIndirectEntry(
+    static boolean hasIndirectEntry(
             ProtosBytecodeRootNode root,
             String operationPrefix) throws Exception {
         Node[] cachedNodes = (Node[]) field(root.getBytecodeNode(), "cachedNodes_");

@@ -175,6 +175,7 @@ final class ProtosI091PrimitiveOrderingTest {
             assertNull(
                     ProtosStandardNumberOrderingProtocol.canonicalRelationForSelection(
                             ProtosClosureValue.nativeClosure(
+                                    selected.builtinDeclarationOrNullForRuntime(),
                                     selected.nativeBody().orElseThrow()),
                             prelude.numberPrototype(), selector, prelude));
             assertNull(

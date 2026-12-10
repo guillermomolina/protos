@@ -1147,7 +1147,7 @@ final class ProtosPlat070IoCPrimeTransferAccountingTest {
     }
 
     private static ProtosClosureValue nativeClosure(ProtosNativeClosureBody body) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static CanonicalSequence canonicalize(String characters) {

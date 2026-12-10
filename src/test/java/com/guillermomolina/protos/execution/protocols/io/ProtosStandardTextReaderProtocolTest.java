@@ -345,7 +345,7 @@ final class ProtosStandardTextReaderProtocolTest {
             constructionActivation = activation;
             source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (callActivation, supplied) -> {
                                 reads++;
                                 if (supplied.size() != 1) {
@@ -386,7 +386,7 @@ final class ProtosStandardTextReaderProtocolTest {
             if (closable) {
                 source.createLocalSlot(
                         "close",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (callActivation, supplied) -> {
                                     closes++;
                                     ProtosFutureValue future =

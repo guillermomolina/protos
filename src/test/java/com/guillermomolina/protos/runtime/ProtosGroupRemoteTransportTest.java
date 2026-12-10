@@ -225,7 +225,7 @@ final class ProtosGroupRemoteTransportTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "ping",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, arguments) -> {
                             calls.incrementAndGet();
                             return ProtosNullValue.INSTANCE;
@@ -237,7 +237,7 @@ final class ProtosGroupRemoteTransportTest {
         ProtosObjectValue behavior = new ProtosObjectValue(ProtosObjectValue.rootObject());
         behavior.createLocalSlot(
                 "echo",
-                ProtosClosureValue.nativeClosure((activation, arguments) -> arguments.get(0)));
+                ProtosClosureValue.externalClosure( (activation, arguments) -> arguments.get(0)));
         return behavior;
     }
 

@@ -267,7 +267,7 @@ final class ProtosActorPublicApiTest {
         ProtosObjectValue actorObject = actorObject(new ProtosModuleRuntime(resolver), executor);
         ProtosActor creator = new ProtosActor(actorRefPrototype());
         ProtosActivation activation = actorActivation(prelude, creator, null);
-        ProtosClosureValue closure = ProtosClosureValue.nativeClosure((ignored, arguments) -> ProtosNullValue.INSTANCE);
+        ProtosClosureValue closure = ProtosClosureValue.externalClosure( (ignored, arguments) -> ProtosNullValue.INSTANCE);
 
         ProtosSignalException failure =
                 assertThrows(

@@ -162,7 +162,7 @@ final class ProtosPerf006B3BTaskBytecodeCompositionTest {
                 ProtosActorExecutionDomain domain = module.executionDomain();
                 AtomicInteger nativeExecutions = new AtomicInteger();
                 ProtosClosureValue nativeClosure =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     nativeExecutions.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -203,7 +203,7 @@ final class ProtosPerf006B3BTaskBytecodeCompositionTest {
                 ProtosActivation module = moduleActivation();
                 AtomicInteger nativeExecutions = new AtomicInteger();
                 ProtosClosureValue nativeClosure =
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     nativeExecutions.incrementAndGet();
                                     assertTrue(activation.task().isEmpty());

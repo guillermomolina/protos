@@ -11,7 +11,7 @@
  * https://github.com/guillermomolina/protos
  *
  * Software distributed under the License is distributed on an "AS IS" basis,
- * WITHOUT WARRANTY OF ANY KIND, either express OR IMPLIED. See the License for
+ * WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
  * the specific language governing rights and limitations under the License.
  */
 package com.guillermomolina.protos.execution;
@@ -92,6 +92,7 @@ final class ProtosI091PrimitiveFloatSendTest {
             assertNull(
                     ProtosStandardFloatProtocol.canonicalOperationForSelection(
                             ProtosClosureValue.nativeClosure(
+                                    selected.builtinDeclarationOrNullForRuntime(),
                                     selected.nativeBody().orElseThrow()),
                             prelude.floatPrototype(), selector, prelude));
             assertNull(

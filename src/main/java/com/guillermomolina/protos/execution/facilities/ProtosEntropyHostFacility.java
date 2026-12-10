@@ -47,21 +47,21 @@ public final class ProtosEntropyHostFacility {
         ProtosObjectValue bridge =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
 
-        operation(bridge, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(bridge, "generate", 2, ProtosEntropyHostFacility::generate);
-        operation(bridge, "close", 1, ProtosEntropyHostFacility::close);
+        operation(bridge, "failed", ProtosBuiltinDeclaration.ENTROPY_HOST_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(bridge, "generate", ProtosBuiltinDeclaration.ENTROPY_HOST_FACILITY_GENERATE, 2, ProtosEntropyHostFacility::generate);
+        operation(bridge, "close", ProtosBuiltinDeclaration.ENTROPY_HOST_FACILITY_CLOSE, 1, ProtosEntropyHostFacility::close);
 
         return bridge.freeze();
     }
 
     private static void operation(
             ProtosObjectValue receiver,
-            String name,
+            String name, ProtosBuiltinDeclaration declaration,
             int arity,
             ProtosNativeClosureBody body) {
         receiver.createLocalSlot(
                 name,
-                ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                ProtosClosureValue.nativeClosure(declaration, (activation, supplied) -> {
                     if (activation.receiver() != receiver
                             || supplied.size() != arity) {
                         throw new ProtosSignalException(

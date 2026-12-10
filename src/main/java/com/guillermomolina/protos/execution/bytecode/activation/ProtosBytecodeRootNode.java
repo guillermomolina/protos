@@ -40,7 +40,11 @@ import com.guillermomolina.protos.execution.ProtosPreparedCalls.StructuredNative
 import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.PreparedBooleanCall;
 import com.guillermomolina.protos.execution.ProtosStructuredControlCalls.PreparedLoopCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIndexedEachCall;
-import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedLocalEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedArrayEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedBytesEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedEnvironmentEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedIdentityMapEachCall;
+import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedMapEachCall;
 import com.guillermomolina.protos.execution.ProtosStructuredEachCalls.PreparedValueEachCall;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.guillermomolina.protos.execution.ProtosStructuredMapUpdateCalls.PreparedMapInitialDefinition;
@@ -90,6 +94,7 @@ import com.oracle.truffle.api.bytecode.Variadic;
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.Cached.Shared;
+import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Fallback;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
@@ -5687,9 +5692,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Cached("closure") ProtosClosureValue cachedClosure,
                 @Cached("cachedClosure.preludeOrNullForRuntime()") ProtosPrelude cachedPrelude,
                 @Cached("factory") ProtosObjectValue cachedFactory,
-                @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
-            outcome.setObject(bytecode, frame,
-                    new ProtosArrayValue(cachedFactory, guestElements(values)));
+                @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            outcome.setObject(bytecode, frame, fromArray.execute(cachedFactory, values));
             return false;
         }
 
@@ -5712,9 +5717,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
                 @Cached("prelude") ProtosPrelude cachedPrelude,
                 @Cached("factory") ProtosObjectValue cachedFactory,
-                @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard) {
-            outcome.setObject(bytecode, frame,
-                    new ProtosArrayValue(cachedFactory, guestElements(values)));
+                @Cached("frozenStandardFactory(cachedFactory, cachedPrelude)") boolean standard,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            outcome.setObject(bytecode, frame, fromArray.execute(cachedFactory, values));
             return false;
         }
 
@@ -5739,8 +5744,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind BytecodeNode bytecode,
                 @Bind("admittedPrelude(frame)") ProtosPrelude prelude,
                 @Cached("factoryProof(factory, prelude)")
-                        MakeArray.SharedFactoryProof proof) {
-            outcome.setObject(bytecode, frame, new ProtosArrayValue(factory, guestElements(values)));
+                        MakeArray.SharedFactoryProof proof,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
+            outcome.setObject(bytecode, frame, fromArray.execute(factory, values));
             return false;
         }
 
@@ -5772,10 +5778,10 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 @Bind ProtosBytecodeRootNode root,
                 @Bind BytecodeNode bytecode,
                 @Bind("$bytecodeIndex") int bytecodeIndex,
-                @Cached ProtosFunctionCallDispatchers.CallNode call) {
+                @Cached ProtosFunctionCallDispatchers.CallNode call,
+                @Exclusive @Cached ProtosArrayValue.FromArrayNode fromArray) {
             if (selectsStandardFactory(factory, frame)) {
-                outcome.setObject(bytecode, frame,
-                        new ProtosArrayValue(factory, guestElements(values)));
+                outcome.setObject(bytecode, frame, fromArray.execute(factory, values));
                 return false;
             }
             return invokeFactory(
@@ -5809,14 +5815,6 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ProtosTailCallContinuation.completeCall(
                             terminal, result, bytecode, bytecodeIndex),
                     frame, bytecode);
-        }
-
-        private static List<Object> guestElements(Object[] values) {
-            Object[] elements = new Object[values.length];
-            for (int index = 0; index < values.length; index++) {
-                elements[index] = ProtosNumericValueSupport.guestValue(values[index]);
-            }
-            return java.util.Arrays.asList(elements);
         }
 
         /*
@@ -6750,11 +6748,23 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ? Boolean.TRUE : Boolean.FALSE;
         }
 
-        @Specialization
-        public static Object perform(boolean negated, Object left, Object right) {
+        @Specialization(guards = "isRichNumericPair(left, right)")
+        public static Object richNumeric(boolean negated, Object left, Object right) {
             return ProtosIdentity.identical(left, right) != negated
                     ? Boolean.TRUE
                     : Boolean.FALSE;
+        }
+
+        @Specialization(guards = "!isRichNumericPair(left, right)")
+        public static Object perform(boolean negated, Object left, Object right) {
+            return ProtosIdentity.identicalWithoutRichNumeric(left, right) != negated
+                    ? Boolean.TRUE
+                    : Boolean.FALSE;
+        }
+
+        static boolean isRichNumericPair(Object left, Object right) {
+            return ProtosNumericValueSupport.isRichNumericValue(left)
+                    && ProtosNumericValueSupport.isRichNumericValue(right);
         }
     }
 
@@ -7738,7 +7748,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                 return false;
             }
             Object equality = proof.equality.readFrom(equalityHome);
-            return StandardKeySelectionNode.standard("==", 0L, equality, equalityHome, prelude)
+            return StandardKeySelectionNode.standardLive("==", 0L, equality, equalityHome, prelude, null)
                     && liveCanonicalCall(proof.matchCall, match)
                     && liveCanonicalCall(proof.equalityCall, equality)
                     && liveCanonicalCall(proof.rootCall, root);
@@ -7991,7 +8001,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             Object caseOf = proof.caseOf.readFrom(caseOfHome);
             Object hash = proof.hash.readFrom(hashHome);
             if (!ProtosStandardObjectProtocol.isCanonicalStandardCaseOfSelection(caseOf, caseOfHome)
-                    || !StandardKeySelectionNode.standard("hash", 0L, hash, hashHome, prelude)
+                    || !StandardKeySelectionNode.standardLive("hash", 0L, hash, hashHome, prelude, null)
                     || !AdmitsStandardLongMatch.liveCanonicalCall(proof.hashCall, hash)
                     || !AdmitsStandardLongMatch.liveCanonicalCall(proof.caseOfCall, caseOf)) {
                 return false;
@@ -8011,8 +8021,8 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             ProtosObjectValue minusHome = proof.minus.liveHomeOrNull(smallInteger);
             return minusHome != null
-                    && ProtosNumericSelectionNode.standard(
-                            "-", 0L, proof.minus.readFrom(minusHome), minusHome, prelude);
+                    && ProtosNumericSelectionNode.standardLive(
+                            "-", 0L, proof.minus.readFrom(minusHome), minusHome, prelude, null);
         }
 
         private static boolean liveNegated(
@@ -9028,10 +9038,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
 
     /*
      * I113: structured-protocol phases shared across protocols. Every
-     * specialization is typed on one protocol's final state carrier (or the
-     * PreparedLocalEachCall interface of the five local each families), so a
-     * builder-emitted site stays monomorphic and delegates exactly to that
-     * protocol's method. No phase spans a guest call: each lowered guest
+     * specialization is typed on a protocol's concrete final state carrier,
+     * so each builder-emitted site can specialize on the actual iteration
+     * state and delegate directly to its protocol method. No phase spans a guest call: each lowered guest
      * child invocation still sits between two of these instructions.
      */
 
@@ -9054,9 +9063,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static boolean localEach(
+        public static boolean arrayEach(
                 ProtosStructuredPhase phase,
-                PreparedLocalEachCall prepared) {
+                PreparedArrayEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            return prepared.hasNext();
+        }
+
+        @Specialization
+        public static boolean mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
             return prepared.hasNext();
         }
 
@@ -9189,9 +9233,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static ProtosCallRequest localEach(
+        public static ProtosCallRequest arrayEach(
                 ProtosStructuredPhase phase,
-                PreparedLocalEachCall prepared) {
+                PreparedArrayEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization(guards = "!prepared.isString()")
+        public static ProtosCallRequest valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            return prepared.prepareCurrent();
+        }
+
+        @Specialization
+        public static ProtosCallRequest mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
             return prepared.prepareCurrent();
         }
 
@@ -9593,7 +9672,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         boolean frozenStandard) {
             return frozen
                     ? frozenStandard
-                    : standard(cachedSelector, receiver, selection, cachedPrelude);
+                    : standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude, null);
         }
 
         @Specialization(
@@ -9619,7 +9698,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         boolean frozenStandard) {
             return frozen
                     ? frozenStandard
-                    : standard(cachedSelector, receiver, selection, cachedPrelude);
+                    : standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude, null);
         }
 
         @Specialization(
@@ -9642,10 +9721,12 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection selection,
                 @Cached("allOwnersFrozen(selection)") boolean frozen,
                 @Cached("frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)")
-                        boolean frozenStandard) {
+                        boolean frozenStandard,
+                @Cached("rootEqualityCall(cachedSelector)")
+                        ProtosValueLookup.StructuralSelection equalityCall) {
             return frozen
                     ? frozenStandard
-                    : standard(cachedSelector, receiver, selection, cachedPrelude);
+                    : standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude, equalityCall);
         }
 
         /* A Boolean or null key delegates directly to the fixed root Object. */
@@ -9673,7 +9754,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         boolean frozenStandard) {
             return frozen
                     ? frozenStandard
-                    : standard(cachedSelector, receiver, selection, cachedPrelude);
+                    : standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude, null);
         }
 
         /*
@@ -9708,7 +9789,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         boolean frozenStandard) {
             return frozen
                     ? frozenStandard
-                    : standard(cachedSelector, receiver, selection, cachedPrelude);
+                    : standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude, null);
         }
 
         /*
@@ -9733,7 +9814,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection shared,
                 @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
                         ProtosObjectValue home) {
-            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+            return standardLive(cachedSelector, receiver, shared.readFrom(home), home, prelude, null);
         }
 
         @Specialization(
@@ -9751,7 +9832,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection shared,
                 @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
                         ProtosObjectValue home) {
-            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+            return standardLive(cachedSelector, receiver, shared.readFrom(home), home, prelude, null);
         }
 
         @Specialization(
@@ -9767,9 +9848,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection binding,
                 @Cached("withoutOwners(selectFromBinding(prelude, STRING_BINDING, cachedSelector))")
                         ProtosValueLookup.StructuralSelection shared,
+                @Cached("rootEqualityCall(cachedSelector)")
+                        ProtosValueLookup.StructuralSelection equalityCall,
                 @Bind("livePreludeHomeOrNull(prelude, binding, shared)")
                         ProtosObjectValue home) {
-            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+            return standardLive(cachedSelector, receiver, shared.readFrom(home), home, prelude, equalityCall);
         }
 
         @Specialization(
@@ -9785,7 +9868,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection shared,
                 @Bind("liveRootHomeOrNull(shared)")
                         ProtosObjectValue home) {
-            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+            return standardLive(cachedSelector, receiver, shared.readFrom(home), home, prelude, null);
         }
 
         @Specialization(
@@ -9807,7 +9890,7 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                         ProtosValueLookup.StructuralSelection shared,
                 @Bind("liveInheritedHomeOrNull(shared, receiver)")
                         ProtosObjectValue home) {
-            return standard(cachedSelector, receiver, shared.readFrom(home), home, prelude);
+            return standardLive(cachedSelector, receiver, shared.readFrom(home), home, prelude, null);
         }
 
         @Idempotent
@@ -9886,21 +9969,42 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             return standard(selector, receiver, selection.read(), selection.home(), prelude);
         }
 
+        /* Installation or uncached semantic lookup only. */
         static boolean standard(
                 String selector,
                 Object receiver,
                 Object behavior,
                 ProtosObjectValue home,
                 ProtosPrelude prelude) {
+            if (ProtosRichCompareEqNode.SELECTOR.equals(selector)
+                    && receiver instanceof ProtosStringValue) {
+                return ProtosNumericSelectionNode.standardStringEquality(receiver, behavior, home, prelude);
+            }
+            return standardLive(selector, receiver, behavior, home, prelude, null);
+        }
+
+        static boolean standardLive(
+                String selector,
+                Object receiver,
+                Object behavior,
+                ProtosObjectValue home,
+                ProtosPrelude prelude,
+                ProtosValueLookup.StructuralSelection equalityCall) {
             if (ProtosStandardHashSupport.SELECTOR.equals(selector)) {
                 return ProtosStandardHashSupport.isCanonicalStandardHashSelection(
                         receiver, behavior, home, prelude);
             }
             return ProtosRichCompareEqNode.SELECTOR.equals(selector)
-                    && (ProtosNumericSelectionNode.standardStringEquality(receiver, behavior, home, prelude)
+                    && ((receiver instanceof ProtosStringValue
+                            && ProtosNumericSelectionNode.standardLive(
+                                    selector, receiver, behavior, home, prelude, equalityCall))
                         || (ProtosNumericValueSupport.isCurrentNumber(receiver)
                             && ProtosStandardNumberEqualityProtocol.isCanonicalStandardEqualitySelection(
                                     behavior, home, prelude)));
+        }
+
+        static ProtosValueLookup.StructuralSelection rootEqualityCall(String selector) {
+            return ProtosNumericSelectionNode.rootEqualityCall(selector);
         }
 
         /*
@@ -10103,7 +10207,32 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         @Specialization
-        public static Object localEach(PreparedLocalEachCall prepared) {
+        public static Object arrayEach(PreparedArrayEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object valueEach(PreparedValueEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object bytesEach(PreparedBytesEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object environmentEach(PreparedEnvironmentEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object identityMapEach(PreparedIdentityMapEachCall prepared) {
+            return prepared.finish();
+        }
+
+        @Specialization
+        public static Object mapEach(PreparedMapEachCall prepared) {
             return prepared.finish();
         }
 
@@ -10164,7 +10293,44 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
     @ConstantOperand(type = ProtosStructuredPhase.class, name = "phase")
     public static final class StructuredAdvance {
         @Specialization
-        public static void localEach(ProtosStructuredPhase phase, PreparedLocalEachCall prepared) {
+        public static void arrayEach(
+                ProtosStructuredPhase phase,
+                PreparedArrayEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void valueEach(
+                ProtosStructuredPhase phase,
+                PreparedValueEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void bytesEach(
+                ProtosStructuredPhase phase,
+                PreparedBytesEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void environmentEach(
+                ProtosStructuredPhase phase,
+                PreparedEnvironmentEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void identityMapEach(
+                ProtosStructuredPhase phase,
+                PreparedIdentityMapEachCall prepared) {
+            prepared.advance();
+        }
+
+        @Specialization
+        public static void mapEach(
+                ProtosStructuredPhase phase,
+                PreparedMapEachCall prepared) {
             prepared.advance();
         }
 

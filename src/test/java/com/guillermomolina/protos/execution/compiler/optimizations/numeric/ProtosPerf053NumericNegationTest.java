@@ -320,7 +320,7 @@ final class ProtosPerf053NumericNegationTest {
         ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
 
         ProtosObjectValue integer = new ProtosObjectValue(core.smallIntegerPrototype());
-        integer.createLocalSlot("-", ProtosClosureValue.nativeClosure(
+        integer.createLocalSlot("-", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> 91L));
         integer.freeze();
         ProtosPrelude customInteger = prelude(core, "SmallInteger", integer, true);
@@ -333,7 +333,7 @@ final class ProtosPerf053NumericNegationTest {
 
         for (String selector : List.of("-", "*")) {
             ProtosObjectValue floating = new ProtosObjectValue(core.floatPrototype());
-            floating.createLocalSlot(selector, ProtosClosureValue.nativeClosure(
+            floating.createLocalSlot(selector, ProtosClosureValue.externalClosure(
                     (activation, supplied) -> 91.0d));
             floating.freeze();
             ProtosPrelude customFloat = prelude(core, "Float", floating, true);
@@ -401,7 +401,7 @@ final class ProtosPerf053NumericNegationTest {
         ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
         AtomicInteger calls = new AtomicInteger();
         ProtosObjectValue integer = new ProtosObjectValue(core.smallIntegerPrototype());
-        integer.createLocalSlot("negated", ProtosClosureValue.nativeClosure(
+        integer.createLocalSlot("negated", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> {
                     calls.incrementAndGet();
                     return 91L;

@@ -33,13 +33,13 @@ public final class ProtosStandardTcpListenerProtocol {
         if(acceptorPrototype.parent().orElse(null)!=ProtosObjectValue.rootObject()||!acceptorPrototype.localSlotsSnapshot().containsKey("accept")) throw new IllegalArgumentException("standard TcpAcceptor prototype must delegate directly to Object and carry its accept protocol");
         if(prototype.parent().orElse(null)!=ProtosObjectValue.rootObject()) throw new IllegalArgumentException("standard TcpListener protocol prototype must delegate directly to Object");
         if(!prototype.isOpen()||!prototype.localSlotsSnapshot().isEmpty()) throw new IllegalStateException("standard TcpListener protocol prototype must be fresh and open");
-        prototype.createLocalSlot("accept",ProtosClosureValue.nativeClosure((activation,supplied)->requireAcceptingListener(activation,supplied,prototype).acceptForRuntime(activation)));
-        prototype.createLocalSlot("acceptCapability",ProtosClosureValue.nativeClosure((activation,supplied)->requireAcceptingListener(activation,supplied,prototype).acceptCapabilityForRuntime(activation,acceptorPrototype)));
-        prototype.createLocalSlot("localPort",ProtosClosureValue.nativeClosure((activation,supplied)->{
+        prototype.createLocalSlot("accept",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_LISTENER_PROTOCOL_ACCEPT, (activation,supplied)->requireAcceptingListener(activation,supplied,prototype).acceptForRuntime(activation)));
+        prototype.createLocalSlot("acceptCapability",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_LISTENER_PROTOCOL_ACCEPT_CAPABILITY, (activation,supplied)->requireAcceptingListener(activation,supplied,prototype).acceptCapabilityForRuntime(activation,acceptorPrototype)));
+        prototype.createLocalSlot("localPort",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_LISTENER_PROTOCOL_LOCAL_PORT, (activation,supplied)->{
             ProtosTcpListenerValue listener=requireListener(activation,supplied,prototype);
             return ProtosNumericValueSupport.integer(listener.localPortForRuntime());
         }));
-        prototype.createLocalSlot("close",ProtosClosureValue.nativeClosure((activation,supplied)->requireListener(activation,supplied,prototype).closeForRuntime(activation)));
+        prototype.createLocalSlot("close",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_TCP_LISTENER_PROTOCOL_CLOSE, (activation,supplied)->requireListener(activation,supplied,prototype).closeForRuntime(activation)));
     }
 
     public static ProtosTcpConnectionValue materializeAcceptedConnection(

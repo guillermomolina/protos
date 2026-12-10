@@ -35,7 +35,7 @@ public final class ProtosStandardBytesProtocol {
     private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
             ProtosStandardBytesProtocol::each;
     private static final ProtosClosureValue STANDARD_EACH =
-            ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
 
     /*
      * I115: the standard indexed behaviors are shared constants, like
@@ -44,14 +44,14 @@ public final class ProtosStandardBytesProtocol {
      * the receiver is exactly this standard one.
      */
     private static final ProtosClosureValue STANDARD_SIZE =
-            ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::size);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_SIZE, ProtosStandardBytesProtocol::size);
     private static final ProtosClosureValue STANDARD_AT =
-            ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::at);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_AT, ProtosStandardBytesProtocol::at);
     private static final ProtosClosureValue STANDARD_AT_PUT =
-            ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::atPut);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_AT_PUT, ProtosStandardBytesProtocol::atPut);
 
     private static final ProtosClosureValue STANDARD_ADD =
-            ProtosClosureValue.nativeClosure(ProtosStandardBytesProtocol::add);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_STANDARD_ADD, ProtosStandardBytesProtocol::add);
 
     private ProtosStandardBytesProtocol() {}
 
@@ -154,6 +154,7 @@ public final class ProtosStandardBytesProtocol {
         bytesFactory.createLocalSlot(
                 "construct",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_CONSTRUCT,
                         (activation, supplied) -> {
                             Object receiver = activation.receiver();
                             if (!(receiver instanceof ProtosObjectValue prototype)
@@ -177,6 +178,7 @@ public final class ProtosStandardBytesProtocol {
         bytesFactory.createLocalSlot(
                 "removeAt",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_BYTES_PROTOCOL_REMOVE_AT,
                         (activation, supplied) -> {
                             ProtosBytesValue bytes = requireBytesReceiver(activation);
                             if (!bytes.isOpen()) {
@@ -240,20 +242,16 @@ public final class ProtosStandardBytesProtocol {
     static void requireInvokableForStructured(
             Object candidate,
             ProtosActivation activation) {
-        ProtosPrelude prelude =
-                activation.prelude()
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "standard Bytes.each requires an owning Core prelude"));
+        ProtosPrelude prelude = activation.prelude().orElse(null);
+        if (prelude == null) {
+            throw new IllegalStateException("standard Bytes.each requires an owning Core prelude");
+        }
         ProtosSlotLookupResult selected;
         try {
-            selected =
-                    ProtosValueLookup.lookup(candidate, "call", prelude)
-                            .orElseThrow(
-                                    () ->
-                                            new ProtosSignalException(
-                                                    ProtosCoreErrors.newError(activation)));
+            selected = ProtosValueLookup.lookup(candidate, "call", prelude).orElse(null);
+            if (selected == null) {
+                throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
+            }
         } catch (UnsupportedOperationException unsupportedRepresentation) {
             throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
         }

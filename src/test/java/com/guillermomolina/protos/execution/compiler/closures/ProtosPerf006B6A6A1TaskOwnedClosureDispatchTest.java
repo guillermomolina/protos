@@ -66,12 +66,12 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                     ProtosActivation module = prelude.newModuleActivation();
                     modules[index] = module;
                     module.context().createLocalSlot("captured", index == 0 ? 111L : 222L);
-                    module.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure(
+                    module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 probes[index].incrementAndGet();
                                 return ProtosNullValue.INSTANCE;
                             }));
-                    module.context().createLocalSlot("pause", ProtosClosureValue.suspensionCapableNativeClosure(
+                    module.context().createLocalSlot("pause", ProtosClosureValue.suspensionCapableExternalClosure(
                             (activation, supplied) -> {
                                 throw new AssertionError("Task pause must use suspension-capable entry");
                             },
@@ -160,7 +160,7 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
 
                 module.context().createLocalSlot(
                         "probe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     if (!supplied.isEmpty()) {
                                         throw new AssertionError("probe arity");
@@ -170,7 +170,7 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                                 }));
                 module.context().createLocalSlot(
                         "pause",
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) -> {
                                     throw new AssertionError(
                                             "projected C-prime pause used ordinary native body");
@@ -391,7 +391,7 @@ final class ProtosPerf006B6A6A1TaskOwnedClosureDispatchTest {
                 AtomicInteger executions = new AtomicInteger();
                 module.context().createLocalSlot(
                         "probe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     executions.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;

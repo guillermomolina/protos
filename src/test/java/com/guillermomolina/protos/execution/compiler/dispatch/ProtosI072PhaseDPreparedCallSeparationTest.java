@@ -135,7 +135,7 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
     @Test
     void ordinaryBuiltinHasNoStructuredState() {
         ProtosClosureValue builtin =
-                ProtosClosureValue.nativeClosure((activation, supplied) -> supplied.size());
+                ProtosClosureValue.externalClosure( (activation, supplied) -> supplied.size());
         assertEquals(
                 null,
                 ProtosPreparedCalls.StructuredNativeInvocation.forBodyOrNull(
@@ -182,7 +182,7 @@ class ProtosI072PhaseDPreparedCallSeparationTest {
     @Test
     void callRequestBuildsB5HeaderFromPreparedPositionalArrays() {
         ProtosActivation activation = moduleActivation();
-        ProtosClosureValue callee = ProtosClosureValue.nativeClosure((a, x) -> x.size());
+        ProtosClosureValue callee = ProtosClosureValue.externalClosure( (a, x) -> x.size());
         Object first = new Object();
         Object second = new Object();
         Object third = new Object();

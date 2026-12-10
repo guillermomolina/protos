@@ -301,7 +301,7 @@ final class ProtosPerf025C1cSemanticSourceTopologyTest {
                         new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
                 module.context().createLocalSlot(
                         "probe",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     stacks.add(currentStack());
                                     return ProtosNullValue.INSTANCE;
@@ -488,7 +488,7 @@ final class ProtosPerf025C1cSemanticSourceTopologyTest {
                 new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
         module.context().createLocalSlot(
                 "probe",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             stack.clear();
                             Truffle.getRuntime()

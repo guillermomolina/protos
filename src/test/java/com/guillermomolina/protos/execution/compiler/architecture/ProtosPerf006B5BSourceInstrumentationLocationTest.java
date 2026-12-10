@@ -432,7 +432,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
                 """;
         ProtosActivation module = core().newModuleActivation();
         AtomicInteger reached = new AtomicInteger();
-        module.context().createLocalSlot("discard", ProtosClosureValue.nativeClosure(
+        module.context().createLocalSlot("discard", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> {
                     ProtosClosureValue write = assertInstanceOf(ProtosClosureValue.class, supplied.get(0));
                     ProtosLexicalCell[] cells = write.capturedCellsForRuntime();
@@ -903,7 +903,7 @@ final class ProtosPerf006B5BSourceInstrumentationLocationTest {
 
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 prefixCalls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;

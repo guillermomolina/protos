@@ -451,7 +451,7 @@ final class ProtosStandardTextWriterProtocolTest {
             constructionActivation = activation;
             target.createLocalSlot(
                     "write",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (callActivation, supplied) -> {
                                 writes++;
                                 ProtosBytesValue bytes =
@@ -476,7 +476,7 @@ final class ProtosStandardTextWriterProtocolTest {
             if (flushable) {
                 target.createLocalSlot(
                         "flush",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (callActivation, supplied) -> {
                                     flushes++;
                                     ProtosFutureValue future = future(callActivation);
@@ -488,7 +488,7 @@ final class ProtosStandardTextWriterProtocolTest {
             if (closable) {
                 target.createLocalSlot(
                         "close",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (callActivation, supplied) -> {
                                     closes++;
                                     ProtosFutureValue future = future(callActivation);

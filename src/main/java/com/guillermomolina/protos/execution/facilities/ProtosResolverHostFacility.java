@@ -68,19 +68,20 @@ public final class ProtosResolverHostFacility {
 
     public static ProtosObjectValue createBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(bridge, "codePoint", 1, ProtosIdnaUnicodeFactsFacility::codePoint);
-        operation(bridge, "isNfc", 1, ProtosIdnaUnicodeFactsFacility::isNfc);
-        operation(bridge, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(bridge, "lookup", 2, ProtosResolverHostFacility::lookup);
-        operation(bridge, "close", 1, ProtosResolverHostFacility::close);
+        operation(bridge, "codePoint", ProtosBuiltinDeclaration.RESOLVER_HOST_FACILITY_CODE_POINT, 1, ProtosIdnaUnicodeFactsFacility::codePoint);
+        operation(bridge, "isNfc", ProtosBuiltinDeclaration.RESOLVER_HOST_FACILITY_IS_NFC, 1, ProtosIdnaUnicodeFactsFacility::isNfc);
+        operation(bridge, "failed", ProtosBuiltinDeclaration.RESOLVER_HOST_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(bridge, "lookup", ProtosBuiltinDeclaration.RESOLVER_HOST_FACILITY_LOOKUP, 2, ProtosResolverHostFacility::lookup);
+        operation(bridge, "close", ProtosBuiltinDeclaration.RESOLVER_HOST_FACILITY_CLOSE, 1, ProtosResolverHostFacility::close);
         return bridge.freeze();
     }
 
     private static void operation(
-            ProtosObjectValue receiver, String name, int arity, ProtosNativeClosureBody body) {
+            ProtosObjectValue receiver, String name, ProtosBuiltinDeclaration declaration, int arity, ProtosNativeClosureBody body) {
         receiver.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != receiver || supplied.size() != arity) {
                                 throw new ProtosSignalException(

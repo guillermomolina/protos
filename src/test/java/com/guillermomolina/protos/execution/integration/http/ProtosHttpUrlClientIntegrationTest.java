@@ -462,7 +462,7 @@ final class ProtosHttpUrlClientIntegrationTest {
     }
 
     private static ProtosClosureValue fn(ProtosNativeClosureBody body) {
-        return ProtosClosureValue.nativeClosure(body);
+        return ProtosClosureValue.externalClosure( body);
     }
 
     // ------------------------------------------------------------ real loopback HTTP

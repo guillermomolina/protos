@@ -41,7 +41,7 @@ public final class ProtosStandardIntegerProtocol {
         requireSourceBackedClosure(integerPrototype, "negated");
 
         installRecognizer(
-                integerPrototype, "Integer", ProtosNumericValueSupport::isCurrentInteger);
+                integerPrototype, "Integer", ProtosBuiltinDeclaration.INTEGER_RECOGNIZES, ProtosNumericValueSupport::isCurrentInteger);
 
         installCanonical(integerPrototype, CanonicalIntegerOperation.ADD);
         installCanonical(integerPrototype, CanonicalIntegerOperation.SUBTRACT);
@@ -70,6 +70,7 @@ public final class ProtosStandardIntegerProtocol {
         integerPrototype.createLocalSlot(
                 "bitNot",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_INTEGER_PROTOCOL_BIT_NOT,
                         (activation, supplied) -> {
                             Object receiver = requireIntegerReceiver(activation);
                             if (!supplied.isEmpty()) {
@@ -98,13 +99,13 @@ public final class ProtosStandardIntegerProtocol {
         installRecognizer(
                 smallIntegerPrototype,
                 "SmallInteger",
-                ProtosNumericValueSupport::isIntegerInLongRange);
+                ProtosBuiltinDeclaration.SMALL_INTEGER_RECOGNIZES, ProtosNumericValueSupport::isIntegerInLongRange);
         installRecognizer(
-                bigIntegerPrototype, "BigInteger", ProtosNumericValueSupport::isLargeInteger);
+                bigIntegerPrototype, "BigInteger", ProtosBuiltinDeclaration.BIG_INTEGER_RECOGNIZES, ProtosNumericValueSupport::isLargeInteger);
     }
 
     private static void installRecognizer(
-            ProtosObjectValue prototype, String familyName, Predicate<Object> member) {
+            ProtosObjectValue prototype, String familyName, ProtosBuiltinDeclaration declaration, Predicate<Object> member) {
         if (prototype.hasLocalSlot("recognizes")) {
             throw new IllegalStateException(
                     "Core " + familyName + " already defines a local recognizes slot");
@@ -112,6 +113,7 @@ public final class ProtosStandardIntegerProtocol {
         prototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != prototype
                                     || supplied.size() != 1) {
@@ -130,26 +132,28 @@ public final class ProtosStandardIntegerProtocol {
      * prototype home and the current Prelude.
      */
     enum CanonicalIntegerOperation {
-        ADD("+", false),
-        SUBTRACT("-", false),
-        MULTIPLY("*", false),
+        ADD("+", false, ProtosBuiltinDeclaration.INTEGER_ADD),
+        SUBTRACT("-", false, ProtosBuiltinDeclaration.INTEGER_SUBTRACT),
+        MULTIPLY("*", false, ProtosBuiltinDeclaration.INTEGER_MULTIPLY),
         /** D197-C: the canonical exact quotient, an Integer or a Fraction. */
-        EXACT_DIVIDE("/", true),
-        QUOTIENT("div", true),
-        REMAINDER("mod", true),
+        EXACT_DIVIDE("/", true, ProtosBuiltinDeclaration.INTEGER_EXACT_DIVIDE),
+        QUOTIENT("div", true, ProtosBuiltinDeclaration.INTEGER_QUOTIENT),
+        REMAINDER("mod", true, ProtosBuiltinDeclaration.INTEGER_REMAINDER),
         /** The unbounded two's-complement binary bitwise and shift messages. */
-        AND("bitAnd", false),
-        OR("bitOr", false),
-        XOR("bitXor", false),
-        SHIFT_LEFT("shiftLeft", false),
-        SHIFT_RIGHT("shiftRight", false);
+        AND("bitAnd", false, ProtosBuiltinDeclaration.INTEGER_AND),
+        OR("bitOr", false, ProtosBuiltinDeclaration.INTEGER_OR),
+        XOR("bitXor", false, ProtosBuiltinDeclaration.INTEGER_XOR),
+        SHIFT_LEFT("shiftLeft", false, ProtosBuiltinDeclaration.INTEGER_SHIFT_LEFT),
+        SHIFT_RIGHT("shiftRight", false, ProtosBuiltinDeclaration.INTEGER_SHIFT_RIGHT);
 
         private final String selector;
         private final boolean requiresNonZeroDivisor;
+        private final ProtosBuiltinDeclaration declaration;
 
-        CanonicalIntegerOperation(String selector, boolean requiresNonZeroDivisor) {
+        CanonicalIntegerOperation(String selector, boolean requiresNonZeroDivisor, ProtosBuiltinDeclaration declaration) {
             this.selector = selector;
             this.requiresNonZeroDivisor = requiresNonZeroDivisor;
+            this.declaration = declaration;
         }
 
         /** Whether this operation is one of the Integer-only bitwise or shift messages. */
@@ -471,7 +475,7 @@ public final class ProtosStandardIntegerProtocol {
                         integerPrototype,
                         operation);
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(body);
+                ProtosClosureValue.nativeClosure(operation.declaration, body);
         body.bindOwner(closure);
         integerPrototype.createLocalSlot(selector, closure);
     }

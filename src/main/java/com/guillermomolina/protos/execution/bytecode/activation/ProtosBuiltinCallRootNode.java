@@ -25,24 +25,27 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
+import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
 import com.oracle.truffle.api.nodes.RootNode;
-import com.oracle.truffle.api.strings.TruffleString;
-import com.oracle.truffle.api.strings.TruffleStringBuilder;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * The shared Truffle wrapper root of one executable kind of native Closure
- * body. Entered with the same B5 header as a source function: Closure,
- * receiver or function marker, methodHome, caller and ReturnHome, then the
- * supplied arguments. PLAT084-C: one CallTarget per {@link Kind} and language,
- * cached by {@link ProtosLanguage#builtinCallTarget}; the root retains no
- * native body, Context or guest object and executes the actual body of the
- * invocation's current Closure, with that body's own authority.
+ * The Truffle root of one statically declared builtin implementation, or of
+ * the external-callable wrapper. Entered with the same B5 header as a source
+ * function: Closure, receiver or function marker, methodHome, caller and
+ * ReturnHome, then the supplied arguments. Each language owns one root per
+ * declaration, indexed by the declaration
+ * ({@link ProtosLanguage#builtinCallTarget}); the root retains no native body,
+ * Context or guest object. A declaration with a kernel factory executes its
+ * concrete kernel node, adopted once; any other declaration executes the
+ * actual body of the invocation's current Closure, with that body's own
+ * authority.
  *
  * <p>Standard Integer arithmetic consumes the B5 operands directly. Other native
  * bodies materialize their activation only when their body requires one. A suspension-capable body running under a Task, a
@@ -58,95 +61,21 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     /** The host entry convention {@code (activation, closure)}; never a B5 header. */
     static final int PUBLISHED_ENTRY_LENGTH = 2;
 
-    /**
-     * The existing specialized kernel distinctions of native bodies. A wrapper of one kind only
-     * owns the adopted nodes its kernel needs; every other body runs the general native path.
-     */
-    enum Kind {
-        STRING_SIZE,
-        STRING_AT,
-        STRING_CONCATENATION,
-        STRING_AGGREGATE,
-        STRING_HASH,
-        ENCODING_ENCODE,
-        ENCODING_DECODE,
-        GENERAL
-    }
-
-    /** The wrapper kind of {@code body}, selected by the existing body predicates. */
-    static Kind kindOf(ProtosNativeClosureBody body) {
-        Objects.requireNonNull(body, "body");
-        if (ProtosStandardStringProtocol.isSizeBody(body)) {
-            return Kind.STRING_SIZE;
-        }
-        if (ProtosStandardStringProtocol.isAtBody(body)) {
-            return Kind.STRING_AT;
-        }
-        if (ProtosStandardStringProtocol.isConcatenationBody(body)) {
-            return Kind.STRING_CONCATENATION;
-        }
-        if (ProtosStandardStringProtocol.isAggregateBody(body)) {
-            return Kind.STRING_AGGREGATE;
-        }
-        if (ProtosStandardHashSupport.isStringHashBody(body)) {
-            return Kind.STRING_HASH;
-        }
-        if (ProtosStandardEncodingProtocol.isEncodeBody(body)) {
-            return Kind.ENCODING_ENCODE;
-        }
-        if (ProtosStandardEncodingProtocol.isDecodeBody(body)) {
-            return Kind.ENCODING_DECODE;
-        }
-        return Kind.GENERAL;
-    }
-
-    private final Kind kind;
-    @Child private TruffleString.CodePointLengthNode stringLength;
-    @Child private TruffleString.SubstringNode stringSubstring;
-    @Child private TruffleString.ConcatNode stringConcat;
-    @Child private TruffleStringBuilder.AppendStringNode stringAppend;
-    @Child private TruffleStringBuilder.ToStringNode stringFinish;
-    @Child private TruffleString.HashCodeNode stringHash;
-    @Child private TruffleString.FromByteArrayNode encodedFromBytes;
-    @Child private TruffleString.IsValidNode encodedIsValid;
-    @Child private TruffleString.SwitchEncodingNode encodingSwitch;
-    @Child private TruffleString.CopyToByteArrayNode encodedToBytes;
-    @Child private TruffleString.GetCodeRangeNode textCodeRange;
+    private final ProtosBuiltinDeclaration declaration;
+    @Child private ProtosBuiltinKernelNode kernel;
     @Child private IndirectCallNode structuredCall = IndirectCallNode.create();
 
-    ProtosBuiltinCallRootNode(ProtosLanguage language, Kind kind) {
+    ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosBuiltinDeclaration declaration) {
         super(language);
-        this.kind = Objects.requireNonNull(kind, "kind");
-        switch (kind) {
-            case STRING_SIZE -> stringLength = TruffleString.CodePointLengthNode.create();
-            case STRING_AT -> {
-                stringLength = TruffleString.CodePointLengthNode.create();
-                stringSubstring = TruffleString.SubstringNode.create();
-            }
-            case STRING_CONCATENATION -> stringConcat = TruffleString.ConcatNode.create();
-            case STRING_AGGREGATE -> {
-                stringAppend = TruffleStringBuilder.AppendStringNode.create();
-                stringFinish = TruffleStringBuilder.ToStringNode.create();
-            }
-            case STRING_HASH -> stringHash = TruffleString.HashCodeNode.create();
-            case ENCODING_ENCODE -> {
-                encodingSwitch = TruffleString.SwitchEncodingNode.create();
-                encodedToBytes = TruffleString.CopyToByteArrayNode.create();
-                textCodeRange = TruffleString.GetCodeRangeNode.create();
-            }
-            case ENCODING_DECODE -> {
-                encodedFromBytes = TruffleString.FromByteArrayNode.create();
-                encodedIsValid = TruffleString.IsValidNode.create();
-                encodingSwitch = TruffleString.SwitchEncodingNode.create();
-            }
-            case GENERAL -> {
-                // The general native boundary needs no adopted kernel nodes.
-            }
-        }
+        this.declaration = Objects.requireNonNull(declaration, "declaration");
     }
 
-    Kind kindForTesting() {
-        return kind;
+    ProtosBuiltinDeclaration declarationForTesting() {
+        return declaration;
+    }
+
+    ProtosBuiltinKernelNode kernelForTesting() {
+        return kernel;
     }
 
     @Override
@@ -251,41 +180,12 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                         structured);
 
         }
-        // String kernels consume positional storage, never shared host collection views.
-        if (kind == Kind.STRING_SIZE) {
-            return ProtosStandardStringProtocol.size(
-                    activation, activation.suppliedArgumentCountForRuntime(), stringLength);
-        }
-        if (kind == Kind.STRING_AT) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return ProtosStandardStringProtocol.at(activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
-                    stringLength, stringSubstring);
-        }
-        if (kind == Kind.STRING_CONCATENATION) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return ProtosStandardStringProtocol.concatenate(activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null, stringConcat);
-        }
-        if (kind == Kind.STRING_AGGREGATE) {
-            return ProtosStandardStringProtocol.concatenateAll(activation, activation.suppliedArgumentArrayForRuntime(), stringAppend, stringFinish);
-        }
-        if (kind == Kind.STRING_HASH) {
-            return ProtosStandardHashSupport.executeStringHash(
-                    activation, activation.suppliedArgumentCountForRuntime(), stringHash);
-        }
-        // Portable Encoding conversion runs on owned codec nodes, outside the generic native boundary.
-        if (kind == Kind.ENCODING_ENCODE) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return ProtosStandardEncodingProtocol.encode(body, activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
-                    encodingSwitch, encodedToBytes, textCodeRange);
-        }
-        if (kind == Kind.ENCODING_DECODE) {
-            int count = activation.suppliedArgumentCountForRuntime();
-            return ProtosStandardEncodingProtocol.decode(activation, count,
-                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
-                    encodedFromBytes, encodedIsValid, encodingSwitch);
+        if (declaration.kernelFactoryOrNull() != null) {
+            if (kernel == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                kernel = insert(initializeKernel());
+            }
+            return kernel.execute(body, activation);
         }
         List<?> supplied = activation.suppliedArgumentsForRuntime();
         if (body instanceof ProtosSuspensionCapableNativeClosureBody suspensionCapable
@@ -296,9 +196,9 @@ final class ProtosBuiltinCallRootNode extends RootNode {
     }
 
     /*
-     * A native body is ordinary host code, not a node tree: partial evaluation
-     * stops at its entry. Guest Errors and non-local transfers raised by the
-     * body propagate through the boundary without invalidating the caller.
+     * Opaque Java bodies retain their existing boundary. Concrete guest kernels execute
+     * through the adopted node above; remaining Java bodies are not specialized by this wrapper.
+     * Guest Errors and non-local transfers propagate without invalidating the caller.
      */
     @TruffleBoundary(transferToInterpreterOnException = false)
     private static Object executeNative(
@@ -333,9 +233,36 @@ final class ProtosBuiltinCallRootNode extends RootNode {
         }
     }
 
+    /* The concrete kernel of this declaration, created by its NodeFactory. */
+    @InliningCutoff
+    private ProtosBuiltinKernelNode initializeKernel() {
+        return declaration.kernelFactoryOrNull().createNode();
+    }
+
     @Override
     public String getName() {
-        return "builtin";
+        return declaration.diagnosticName();
+    }
+
+    /*
+     * A clone is a new root of the same declaration: it keeps only the inert declaration and
+     * starts without adopted kernel or adaptive children. Truffle decides
+     * when to clone and owns the resulting targets; clones are never published in the
+     * language cache.
+     */
+    @Override
+    public boolean isCloningAllowed() {
+        return true;
+    }
+
+    @Override
+    protected boolean isCloneUninitializedSupported() {
+        return true;
+    }
+
+    @Override
+    protected RootNode cloneUninitialized() {
+        return new ProtosBuiltinCallRootNode(getLanguage(ProtosLanguage.class), declaration);
     }
 
     @Override

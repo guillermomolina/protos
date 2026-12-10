@@ -28,7 +28,6 @@ import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
-import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
@@ -73,7 +72,8 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  *       only, through {@link FunctionCachedCallNode}. Its local {@code call}
  *       selection is checked before direct execution.
  *   <li>{@code builtinFunctionCall} / {@code builtinMethodCall}: a native
- *       Closure through its Context-local {@link ProtosBuiltinCallRootNode}.
+ *       Closure through the language-owned {@link ProtosBuiltinCallRootNode}
+ *       of its implementation.
  *   <li>{@code boundMethodCall}: a {@link ProtosBoundMethod} selected by
  *       {@code GetMethod}; its receiver and methodHome are written and its
  *       callable is dispatched.
@@ -867,7 +867,7 @@ final class ProtosFunctionCallDispatchers {
 
     /**
      * {@code CallDispatchers.BuiltinFunctionCachedCallNode}: a native
-     * Closure called as a function, keyed by the identity of its body.
+     * Closure called as a function, keyed by the identity of its builtin root.
      */
     @GenerateInline
     @GenerateCached(false)
@@ -884,13 +884,14 @@ final class ProtosFunctionCallDispatchers {
                 ProtosLanguageContext enteredContext);
 
         /*
-         * Keyed by the shared wrapper kind, never by a native body or Context: the wrapper reads
-         * the actual body of the invocation's current Closure on every call.
+         * Closure identity is a valid key only in single-context mode; the Closure is cached
+         * weakly and its native body and declaration are immutable, so the cached target is the
+         * target of its declaration's root.
          */
         @Specialization(
                 guards = {
-                    "builtinKind(closure) == cachedKind",
-                    "enteredContext.languageForRuntime() == cachedLanguage"
+                    "isSingleContext()",
+                    "closure == cachedClosure"
                 },
                 limit = "3")
         static Object callBuiltinCached(
@@ -901,18 +902,47 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached("builtinKind(closure)") ProtosBuiltinCallRootNode.Kind cachedKind,
-                // The wrapper's owning language, never a Context: no foreign wrapper is entered.
-                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
-                @Cached("create(builtinCallTarget(cachedKind, enteredContext))")
+                @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
+                @Cached("create(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
-                @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget, callNode, null,
                     closure, arguments, callerReference);
         }
 
-        @Specialization(replaces = "callBuiltinCached")
+        /*
+         * Keyed by the identity of the effective builtin root (indexed by the Closure's static
+         * declaration in the owning language), never by a Closure, body, Context or guest object,
+         * so compatible Contexts reuse it.
+         */
+        @Specialization(
+                guards = {
+                    "enteredContext.languageForRuntime() == cachedLanguage",
+                    "builtinRoot(cachedLanguage, closure) == cachedRoot"
+                },
+                limit = "3",
+                replaces = "callBuiltinCached")
+        static Object callBuiltinCachedCt(
+                VirtualFrame frame,
+                Node inliningTarget,
+                boolean terminal,
+                ProtosClosureValue closure,
+                Object[] arguments,
+                Object callerReference,
+                ProtosLanguageContext enteredContext,
+                // The root's owning language, never a Context: no foreign root is entered.
+                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
+                @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
+                @Cached("create(cachedRoot.getCallTarget())")
+                        DirectCallNode callNode,
+                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+            return invoke.execute(
+                    frame, inliningTarget, callNode, null,
+                    closure, arguments, callerReference);
+        }
+
+        @Specialization(replaces = {"callBuiltinCached", "callBuiltinCachedCt"})
         @Megamorphic
         @InliningCutoff
         static Object callBuiltinMegamorphic(
@@ -923,36 +953,32 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached FunctionIndirectInvokeNode invoke) {
+                @Exclusive @Cached FunctionIndirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget,
-                    builtinCallTarget(nativeBody(closure), enteredContext), null,
+                    builtinCallTarget(closure, enteredContext), null,
                     closure, arguments, callerReference);
         }
 
-        static ProtosNativeClosureBody nativeBody(ProtosClosureValue closure) {
-            return ProtosFunctionCallDispatchers.nativeBody(closure);
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
         }
 
-        static ProtosBuiltinCallRootNode.Kind builtinKind(ProtosClosureValue closure) {
-            return ProtosBuiltinCallRootNode.kindOf(nativeBody(closure));
-        }
-
-        static RootCallTarget builtinCallTarget(
-                ProtosNativeClosureBody body, ProtosLanguageContext enteredContext) {
-            return ProtosFunctionCallDispatchers.builtinCallTarget(body, enteredContext);
+        static RootNode builtinRoot(ProtosLanguage language, ProtosClosureValue closure) {
+            return ProtosFunctionCallDispatchers.builtinRoot(language, closure);
         }
 
         static RootCallTarget builtinCallTarget(
-                ProtosBuiltinCallRootNode.Kind kind, ProtosLanguageContext enteredContext) {
-            return enteredContext.languageForRuntime().builtinCallTarget(kind);
+                ProtosClosureValue closure, ProtosLanguageContext enteredContext) {
+            return ProtosFunctionCallDispatchers.builtinCallTarget(closure, enteredContext);
         }
     }
 
     /**
      * {@code CallDispatchers.BuiltinMethodCachedCallNode}: a native
      * Closure selected as a method; the receiver and methodHome are already
-     * in the arguments.
+     * in the arguments. Keyed by the identity of its builtin root.
      */
     @GenerateInline
     @GenerateCached(false)
@@ -969,13 +995,14 @@ final class ProtosFunctionCallDispatchers {
                 ProtosLanguageContext enteredContext);
 
         /*
-         * Keyed by the shared wrapper kind, never by a native body or Context: the wrapper reads
-         * the actual body of the invocation's current Closure on every call.
+         * Closure identity is a valid key only in single-context mode; the Closure is cached
+         * weakly and its native body and declaration are immutable, so the cached target is the
+         * target of its declaration's root.
          */
         @Specialization(
                 guards = {
-                    "builtinKind(closure) == cachedKind",
-                    "enteredContext.languageForRuntime() == cachedLanguage"
+                    "isSingleContext()",
+                    "closure == cachedClosure"
                 },
                 limit = "3")
         static Object callBuiltinMethodCached(
@@ -986,18 +1013,47 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached("builtinKind(closure)") ProtosBuiltinCallRootNode.Kind cachedKind,
-                // The wrapper's owning language, never a Context: no foreign wrapper is entered.
-                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
-                @Cached("create(builtinCallTarget(cachedKind, enteredContext))")
+                @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
+                @Cached("create(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
-                @Cached FunctionDirectInvokeNode invoke) {
+                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget, callNode, null,
                     closure, arguments, callerReference);
         }
 
-        @Specialization(replaces = "callBuiltinMethodCached")
+        /*
+         * Keyed by the identity of the effective builtin root (indexed by the Closure's static
+         * declaration in the owning language), never by a Closure, body, Context or guest object,
+         * so compatible Contexts reuse it.
+         */
+        @Specialization(
+                guards = {
+                    "enteredContext.languageForRuntime() == cachedLanguage",
+                    "builtinRoot(cachedLanguage, closure) == cachedRoot"
+                },
+                limit = "3",
+                replaces = "callBuiltinMethodCached")
+        static Object callBuiltinMethodCachedCt(
+                VirtualFrame frame,
+                Node inliningTarget,
+                boolean terminal,
+                ProtosClosureValue closure,
+                Object[] arguments,
+                Object callerReference,
+                ProtosLanguageContext enteredContext,
+                // The root's owning language, never a Context: no foreign root is entered.
+                @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
+                @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
+                @Cached("create(cachedRoot.getCallTarget())")
+                        DirectCallNode callNode,
+                @Exclusive @Cached FunctionDirectInvokeNode invoke) {
+            return invoke.execute(
+                    frame, inliningTarget, callNode, null,
+                    closure, arguments, callerReference);
+        }
+
+        @Specialization(replaces = {"callBuiltinMethodCached", "callBuiltinMethodCachedCt"})
         @Megamorphic
         @InliningCutoff
         static Object callBuiltinMethodMegamorphic(
@@ -1008,29 +1064,25 @@ final class ProtosFunctionCallDispatchers {
                 Object[] arguments,
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
-                @Cached FunctionIndirectInvokeNode invoke) {
+                @Exclusive @Cached FunctionIndirectInvokeNode invoke) {
             return invoke.execute(
                     frame, inliningTarget,
-                    builtinCallTarget(nativeBody(closure), enteredContext), null,
+                    builtinCallTarget(closure, enteredContext), null,
                     closure, arguments, callerReference);
         }
 
-        static ProtosNativeClosureBody nativeBody(ProtosClosureValue closure) {
-            return ProtosFunctionCallDispatchers.nativeBody(closure);
+        @Idempotent
+        static boolean isSingleContext() {
+            return ProtosFunctionCallDispatchers.isSingleContext();
         }
 
-        static ProtosBuiltinCallRootNode.Kind builtinKind(ProtosClosureValue closure) {
-            return ProtosBuiltinCallRootNode.kindOf(nativeBody(closure));
-        }
-
-        static RootCallTarget builtinCallTarget(
-                ProtosNativeClosureBody body, ProtosLanguageContext enteredContext) {
-            return ProtosFunctionCallDispatchers.builtinCallTarget(body, enteredContext);
+        static RootNode builtinRoot(ProtosLanguage language, ProtosClosureValue closure) {
+            return ProtosFunctionCallDispatchers.builtinRoot(language, closure);
         }
 
         static RootCallTarget builtinCallTarget(
-                ProtosBuiltinCallRootNode.Kind kind, ProtosLanguageContext enteredContext) {
-            return enteredContext.languageForRuntime().builtinCallTarget(kind);
+                ProtosClosureValue closure, ProtosLanguageContext enteredContext) {
+            return ProtosFunctionCallDispatchers.builtinCallTarget(closure, enteredContext);
         }
     }
 
@@ -1764,7 +1816,7 @@ final class ProtosFunctionCallDispatchers {
         }
 
         if (closure.nativeBody().isPresent()) {
-            return context.builtinCallTarget(nativeBody(closure)).call(activation, closure);
+            return context.builtinCallTarget(closure).call(activation, closure);
         }
         RootCallTarget target = functionCallTargetOrFail(closure, context);
         Object[] arguments = ProtosFrameArguments.publishedInvocation(activation, target);
@@ -1853,13 +1905,14 @@ final class ProtosFunctionCallDispatchers {
     }
 
 
-    static ProtosNativeClosureBody nativeBody(ProtosClosureValue closure) {
-        return closure.nativeBody().orElseThrow();
+    static RootCallTarget builtinCallTarget(
+            ProtosClosureValue closure, ProtosLanguageContext enteredContext) {
+        return enteredContext.builtinCallTarget(closure);
     }
 
-    static RootCallTarget builtinCallTarget(
-            ProtosNativeClosureBody body, ProtosLanguageContext enteredContext) {
-        return enteredContext.builtinCallTarget(body);
+    /** The builtin root of the declaration {@code closure} carries, by indexed read. */
+    static RootNode builtinRoot(ProtosLanguage language, ProtosClosureValue closure) {
+        return language.builtinRoot(closure.builtinDeclarationOrNullForRuntime());
     }
 
     @NonIdempotent

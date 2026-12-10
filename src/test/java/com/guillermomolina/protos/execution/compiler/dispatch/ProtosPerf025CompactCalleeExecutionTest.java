@@ -303,7 +303,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object shadow = newObject();
             Object assigned = newObject();
             owner.createLocalSlot("liveName", original);
-            owner.createLocalSlot("changeScope", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+            owner.createLocalSlot("changeScope", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                 nearer.createLocalSlot("liveName", shadow);
                 return assigned;
             }));
@@ -1799,10 +1799,10 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
 
             ProtosClosureValue first =
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> integer(41));
             ProtosClosureValue replacement =
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> integer(42));
 
             custom.createLocalSlot("+", first);
@@ -1873,7 +1873,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             ProtosObjectValue gate =
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
             Object[] received = new Object[1];
-            gate.createLocalSlot("+", ProtosClosureValue.nativeClosure(
+            gate.createLocalSlot("+", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         received[0] = supplied.get(0);
                         return integer(100);
@@ -1925,7 +1925,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
             Object[] arguments =
                     ProtosFrameArguments.compactDirectClosureCall(
                             run, module, null, new Object[] {gate});
-            gate.createLocalSlot("+", ProtosClosureValue.nativeClosure(
+            gate.createLocalSlot("+", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         atMiss.add(java.util.Map.of());
                         return integer(10);
@@ -3119,7 +3119,7 @@ final class ProtosPerf025CompactCalleeExecutionTest {
                 }
                 module.context().createLocalSlot(
                         "attach",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     if (session.get() == null) {
                                         // After the first DEFAULT call of run.

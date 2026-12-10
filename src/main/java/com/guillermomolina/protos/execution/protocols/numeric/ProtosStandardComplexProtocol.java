@@ -100,11 +100,11 @@ public final class ProtosStandardComplexProtocol {
             prototype.removeLocalSlot(alias.getKey());
             prototype.createLocalSlot(alias.getValue(), closure);
         }
-        installNative(prototype, "recognizes", 1, (supplied, prelude) ->
+        installNative(prototype, "recognizes", ProtosBuiltinDeclaration.COMPLEX_RECOGNIZES, 1, (supplied, prelude) ->
                 Boolean.valueOf(ProtosComplexNumericSupport.isComplex(supplied.get(0))));
         // D198: the arguments become the components exactly; only an exact Integer zero
         // imaginary part collapses to the real part. No conversion or callback occurs.
-        installNative(prototype, "construct", 2, (supplied, prelude) ->
+        installNative(prototype, "construct", ProtosBuiltinDeclaration.COMPLEX_CONSTRUCT, 2, (supplied, prelude) ->
                 ProtosNumericValueSupport.isCurrentRealNumber(supplied.get(0))
                                 && ProtosNumericValueSupport.isCurrentRealNumber(supplied.get(1))
                         ? ProtosComplexNumericSupport.normalize(
@@ -119,14 +119,19 @@ public final class ProtosStandardComplexProtocol {
         }
         // Component reads for the Number selectors: a real value is its own real part and has
         // the exact SmallInteger 0 as imaginary part.
-        installNative(kernel, "real", 1, (supplied, prelude) -> component(supplied.get(0), true));
+        installNative(kernel, "real", ProtosBuiltinDeclaration.COMPLEX_REAL, 1, (supplied, prelude) -> component(supplied.get(0), true));
         installNative(
-                kernel, "imaginary", 1, (supplied, prelude) -> component(supplied.get(0), false));
-        installNative(kernel, "negated", 1, (supplied, prelude) ->
+                kernel, "imaginary", ProtosBuiltinDeclaration.COMPLEX_IMAGINARY, 1, (supplied, prelude) -> component(supplied.get(0), false));
+        installNative(kernel, "negated", ProtosBuiltinDeclaration.COMPLEX_NEGATED, 1, (supplied, prelude) ->
                 ProtosComplexArithmetic.negated(supplied.get(0), prelude));
         for (Map.Entry<String, ProtosComplexArithmetic.Operation> operation
                 : KERNEL_OPERATIONS.entrySet()) {
-            installNative(kernel, operation.getKey(), 2, (supplied, prelude) ->
+            installNative(kernel, operation.getKey(), switch (operation.getValue()) {
+                        case ADD -> ProtosBuiltinDeclaration.COMPLEX_ADD;
+                        case SUBTRACT -> ProtosBuiltinDeclaration.COMPLEX_SUBTRACT;
+                        case MULTIPLY -> ProtosBuiltinDeclaration.COMPLEX_MULTIPLY;
+                        case DIVIDE -> ProtosBuiltinDeclaration.COMPLEX_DIVIDE;
+                    }, 2, (supplied, prelude) ->
                     ProtosComplexArithmetic.binary(
                             operation.getValue(), supplied.get(0), supplied.get(1), prelude));
         }
@@ -151,7 +156,7 @@ public final class ProtosStandardComplexProtocol {
      * signals the standard Error.
      */
     private static void installNative(
-            ProtosObjectValue owner, String selector, int arity, KernelPrimitive primitive) {
+            ProtosObjectValue owner, String selector, ProtosBuiltinDeclaration declaration, int arity, KernelPrimitive primitive) {
         ProtosNativeClosureBody body = (activation, supplied) -> {
             if (activation.receiver() != owner || supplied.size() != arity) {
                 throw invalid(activation);
@@ -169,7 +174,7 @@ public final class ProtosStandardComplexProtocol {
             }
             return result;
         };
-        owner.createLocalSlot(selector, ProtosClosureValue.nativeClosure(body));
+        owner.createLocalSlot(selector, ProtosClosureValue.nativeClosure(declaration, body));
     }
 
     private static void requireSourceBacked(

@@ -57,7 +57,7 @@ final class ProtosPerf006B6A4OrdinaryNativeFastPathTest {
             ProtosObjectValue token = new ProtosObjectValue(ProtosObjectValue.rootObject());
             module.context().createLocalSlot(
                     "nativeLeaf",
-                    ProtosClosureValue.nativeClosure((activation, supplied) -> token));
+                    ProtosClosureValue.externalClosure( (activation, supplied) -> token));
 
             ProtosTask task = executeTask(
                     domain,
@@ -82,7 +82,7 @@ final class ProtosPerf006B6A4OrdinaryNativeFastPathTest {
             AtomicReference<ProtosActivation> seen = new AtomicReference<>();
             receiver.createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 seen.set(activation);
                                 return token;
@@ -132,7 +132,7 @@ final class ProtosPerf006B6A4OrdinaryNativeFastPathTest {
             ProtosObjectValue error = ProtosCoreErrors.newError(module);
             module.context().createLocalSlot(
                     "boom",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 throw new ProtosSignalException(error);
                             }));
@@ -160,7 +160,7 @@ final class ProtosPerf006B6A4OrdinaryNativeFastPathTest {
             module.context().createLocalSlot("f", future);
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 return ProtosNullValue.INSTANCE;

@@ -19,6 +19,7 @@ package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -33,6 +34,7 @@ import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
+import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
 import com.oracle.truffle.api.bytecode.ContinuationResult;
 import com.oracle.truffle.api.source.Source;
@@ -46,12 +48,12 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
     private static final LanguageReference<ProtosLanguage> LANGUAGE_REF =
             LanguageReference.create(ProtosLanguage.class);
 
-    private static final class Dependency implements ProtosTask.WaitDependency {}
+    static final class Dependency implements ProtosTask.WaitDependency {}
 
     @Test
     void capabilityProvenanceSurvivesOrdinaryMethodBinding() {
         ProtosClosureValue closure =
-                ProtosClosureValue.suspensionCapableNativeClosure(
+                ProtosClosureValue.suspensionCapableExternalClosure(
                         (activation, supplied) -> ProtosNullValue.INSTANCE,
                         (activation, supplied) -> ProtosNullValue.INSTANCE);
         Object receiver =
@@ -102,7 +104,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                 AtomicInteger continuationCalls = new AtomicInteger();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) -> {
                                     ordinaryCalls.incrementAndGet();
                                     return ordinaryValue;
@@ -161,7 +163,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                         new AtomicReference<>();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) -> {
                                     ordinaryCalls.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -229,7 +231,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                         new AtomicReference<>();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) -> {
                                     ordinaryCalls.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -339,7 +341,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                         new AtomicReference<>();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) -> ProtosNullValue.INSTANCE,
                                 (activation, supplied) -> {
                                     capabilityCalls.incrementAndGet();
@@ -427,7 +429,153 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                 "PERF006_B3C_NESTED_CALLER_REPLAY=NO");
     }
 
-    private static ProtosTask attachTaskIdentity(
+    /*
+     * Two independent external suspension-capable callbacks with their own ordinary
+     * and continuation bodies, both carried by the shared suspension wrapper class.
+     */
+    static ProtosClosureValue measureLeaf(
+            ProtosObjectValue ordinary,
+            Dependency dependency,
+            ProtosObjectValue completed,
+            AtomicInteger capabilityCalls,
+            AtomicInteger resumerCalls) {
+        return ProtosClosureValue.suspensionCapableExternalClosure(
+                (activation, supplied) -> ordinary,
+                (activation, supplied) -> {
+                    capabilityCalls.incrementAndGet();
+                    return ProtosNativeSuspension.pending(
+                            dependency,
+                            () -> {
+                                resumerCalls.incrementAndGet();
+                                return completed;
+                            });
+                });
+    }
+
+    static ProtosClosureValue labelLeaf(
+            ProtosObjectValue ordinary,
+            Dependency dependency,
+            ProtosObjectValue completed,
+            AtomicInteger capabilityCalls,
+            AtomicInteger resumerCalls) {
+        return ProtosClosureValue.suspensionCapableExternalClosure(
+                (activation, supplied) -> {
+                    assertEquals(0, supplied.size());
+                    return ordinary;
+                },
+                (activation, supplied) -> {
+                    capabilityCalls.incrementAndGet();
+                    assertEquals(0, supplied.size());
+                    return ProtosNativeSuspension.pending(
+                            dependency,
+                            () -> {
+                                resumerCalls.incrementAndGet();
+                                return completed;
+                            });
+                });
+    }
+
+    @Test
+    void oneCallSiteSuspendsAndResumesEachExternalCallbackThroughTheSharedWrapper()
+            throws Exception {
+        try (Context context =
+                Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosLanguage language = LANGUAGE_REF.get(null);
+                ProtosBytecodeRootNode directSite = lowerRoot(
+                        language, "result: leaf()\nresult", "perf006-b3c-shared-direct.protos");
+                ProtosBytecodeRootNode nestedSite = lowerRoot(
+                        language, "result: entry()\nresult", "perf006-b3c-shared-nested.protos");
+                for (boolean nested : new boolean[] {false, true}) {
+                    ProtosObjectValue[] ordinary = new ProtosObjectValue[3];
+                    ProtosObjectValue[] completed = new ProtosObjectValue[3];
+                    Dependency[] dependencies = new Dependency[3];
+                    AtomicInteger[] capabilityCalls = new AtomicInteger[3];
+                    AtomicInteger[] resumerCalls = new AtomicInteger[3];
+                    for (int index = 0; index < 3; index++) {
+                        ordinary[index] = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        completed[index] = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        dependencies[index] = new Dependency();
+                        capabilityCalls[index] = new AtomicInteger();
+                        resumerCalls[index] = new AtomicInteger();
+                    }
+                    ProtosClosureValue[] leaves = {
+                        measureLeaf(ordinary[0], dependencies[0], completed[0],
+                                capabilityCalls[0], resumerCalls[0]),
+                        labelLeaf(ordinary[1], dependencies[1], completed[1],
+                                capabilityCalls[1], resumerCalls[1]),
+                        // A second installation of the measure declaration with its own state.
+                        measureLeaf(ordinary[2], dependencies[2], completed[2],
+                                capabilityCalls[2], resumerCalls[2])
+                    };
+                    assertNotSame(leaves[0].nativeBodyOrNullForRuntime(),
+                            leaves[1].nativeBodyOrNullForRuntime());
+                    assertNotSame(leaves[0].nativeBodyOrNullForRuntime(),
+                            leaves[2].nativeBodyOrNullForRuntime());
+                    for (ProtosClosureValue leaf : leaves) {
+                        assertSame(ProtosBuiltinDeclaration.EXTERNAL_SUSPENSION_CAPABLE_CALLABLE,
+                                leaf.builtinDeclarationOrNullForRuntime());
+                    }
+                    assertSame(
+                            leaves[0].nativeBodyOrNullForRuntime().getClass(),
+                            leaves[1].nativeBodyOrNullForRuntime().getClass());
+                    RootCallTarget measureTarget = language.builtinCallTarget(leaves[0].builtinDeclarationOrNullForRuntime());
+                    RootCallTarget labelTarget = language.builtinCallTarget(leaves[1].builtinDeclarationOrNullForRuntime());
+                    assertSame(measureTarget, labelTarget);
+                    assertSame(measureTarget, language.builtinCallTarget(leaves[2].builtinDeclarationOrNullForRuntime()));
+                    assertEquals(ProtosBuiltinDeclaration.EXTERNAL_SUSPENSION_CAPABLE_CALLABLE.diagnosticName(),
+                            measureTarget.getRootNode().getName());
+                    assertEquals(ProtosBuiltinDeclaration.EXTERNAL_SUSPENSION_CAPABLE_CALLABLE.diagnosticName(),
+                            labelTarget.getRootNode().getName());
+
+                    // Each activation owns its environment; callbacks remain guest values.
+                    for (int round = 0; round < 2; round++) {
+                        for (int index = 0; index < leaves.length; index++) {
+                            ProtosActivation plain = moduleActivation();
+                            plain.context().createLocalSlot("leaf", leaves[index]);
+                            assertSame(ordinary[index], directSite.getCallTarget().call(plain));
+                            assertEquals(0, capabilityCalls[index].get());
+                            assertEquals(0, resumerCalls[index].get());
+                        }
+                    }
+                    for (int index = 0; index < leaves.length; index++) {
+                        ProtosActivation tasked = moduleActivation();
+                        ProtosTask task = attachTaskIdentity(tasked);
+                        tasked.context().createLocalSlot("leaf", leaves[index]);
+                        ProtosBytecodeRootNode site = directSite;
+                        if (nested) {
+                            ProtosClosureValue middle = bytecodeClosure(
+                                    language, tasked, "() => { result: leaf()\nresult }",
+                                    "perf006-b3c-shared-middle.protos");
+                            tasked.context().createLocalSlot("entry", middle);
+                            site = nestedSite;
+                        }
+                        ContinuationResult top = assertInstanceOf(
+                                ContinuationResult.class, site.getCallTarget().call(tasked));
+                        ContinuationResult pending = nested
+                                ? assertInstanceOf(ContinuationResult.class, top.getResult()) : top;
+                        ProtosNativeSuspension yielded = assertInstanceOf(
+                                ProtosNativeSuspension.class, terminalContinuationResult(pending));
+                        assertSame(dependencies[index], yielded.dependency());
+                        assertEquals(1, capabilityCalls[index].get());
+                        assertEquals(0, resumerCalls[index].get());
+                        assertSame(task, tasked.task().orElseThrow());
+                        assertSame(completed[index], top.continueWith(ProtosNullValue.INSTANCE));
+                        assertEquals(1, capabilityCalls[index].get(),
+                                "resume must not re-enter the native capability body");
+                        assertEquals(1, resumerCalls[index].get());
+                        assertSame(task, tasked.task().orElseThrow());
+                    }
+                }
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    static ProtosTask attachTaskIdentity(
             ProtosActivation activation) {
         ProtosTask task =
                 activation.executionDomain()
@@ -440,7 +588,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
         return task;
     }
 
-    private static ProtosBytecodeRootNode lowerRoot(
+    static ProtosBytecodeRootNode lowerRoot(
             ProtosLanguage language,
             String characters,
             String sourceName)
@@ -507,7 +655,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
                                         .parseProgram());
     }
 
-    private static ProtosActivation moduleActivation() {
+    static ProtosActivation moduleActivation() {
         synchronized (ProtosObjectValue.rootObject()) {
             ProtosStandardObjectProtocol.install();
         }
@@ -541,7 +689,7 @@ final class ProtosPerf006B3CSuspensionCapableNativeLeafTest {
      * found through both without consuming either, so the no-replay
      * guarantees below still observe the original native suspension.
      */
-    private static Object terminalContinuationResult(ContinuationResult continuation) {
+    static Object terminalContinuationResult(ContinuationResult continuation) {
         Object result = continuation.getResult();
         int depth = 0;
         while (ProtosTailCallContinuation.isPending(result)) {

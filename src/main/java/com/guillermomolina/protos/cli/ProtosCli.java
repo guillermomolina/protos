@@ -16,6 +16,8 @@
  */
 package com.guillermomolina.protos.cli;
 
+import com.guillermomolina.protos.execution.ProtosBuiltinDeclaration;
+
 import com.guillermomolina.protos.analysis.ProtosDocumentSnapshot;
 import com.guillermomolina.protos.analysis.ProtosStaticMemberCompletionSite;
 import com.guillermomolina.protos.execution.*;
@@ -1261,6 +1263,7 @@ public final class ProtosCli {
         session.activation.context().createLocalSlot(
                 TEST_TOOL_INTERRUPTION_SLOT,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.CLI_INSTALL_TEST_TOOL_INTERRUPTION,
                         (caller, supplied) -> {
                             ProtosTask task = caller.taskForRuntime();
                             if (!supplied.isEmpty()
@@ -1407,6 +1410,7 @@ public final class ProtosCli {
         session.activation.context().createLocalSlot(
                 slotName,
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.CLI_TEST_TOOL_ACQUISITION,
                         (caller, supplied) -> {
                             if (!resources.beginAcquisition()) {
                                 throw new ProtosSignalException(ProtosCoreErrors.newError(caller));

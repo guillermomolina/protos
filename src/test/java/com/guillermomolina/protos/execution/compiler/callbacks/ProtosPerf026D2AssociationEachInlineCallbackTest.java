@@ -679,7 +679,7 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
                 ProtosActivation module = probe.module();
                 module.context().createLocalSlot(
                         "verifyShapes",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     assertEquals(2, supplied.size());
                                     ProtosMapValue plain = assertInstanceOf(
@@ -1065,7 +1065,7 @@ final class ProtosPerf026D2AssociationEachInlineCallbackTest {
                     new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 calls.incrementAndGet();
                                 arguments.add(List.copyOf(supplied));

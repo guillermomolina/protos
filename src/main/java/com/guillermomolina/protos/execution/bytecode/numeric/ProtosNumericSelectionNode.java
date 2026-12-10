@@ -24,6 +24,7 @@ import com.guillermomolina.protos.runtime.ProtosPrelude;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.oracle.truffle.api.Assumption;
+import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.bytecode.BytecodeNode;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
@@ -406,11 +407,14 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("selectNumeric(cachedPrototype, cachedSelector)")
                     ProtosValueLookup.StructuralSelection selection,
             @Cached(value = "allOwnersFrozen(selection)") boolean frozen,
-            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean frozenStandard) {
+            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean frozenStandard,
+            @Cached("rootEqualityCall(cachedSelector)")
+                    ProtosValueLookup.StructuralSelection equalityCall) {
         if (frozen) {
             return frozenStandard;
         }
-        return standard(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude);
+        return standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude,
+                equalityCall);
     }
 
     @Specialization(
@@ -437,11 +441,14 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("selectNumeric(cachedPrototype, cachedSelector)")
                     ProtosValueLookup.StructuralSelection selection,
             @Cached(value = "allOwnersFrozen(selection)") boolean frozen,
-            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean frozenStandard) {
+            @Cached(value = "frozenStandard(frozen, cachedSelector, receiver, selection, cachedPrelude)") boolean frozenStandard,
+            @Cached("rootEqualityCall(cachedSelector)")
+                    ProtosValueLookup.StructuralSelection equalityCall) {
         if (frozen) {
             return frozenStandard;
         }
-        return standard(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude);
+        return standardLive(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude,
+                equalityCall);
     }
 
     /* Immutable Prelude facts are safe for cached and uncached shared execution alike. */
@@ -498,7 +505,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("allShapesFrozen(selection, binding)") boolean chainFrozen,
             @Bind("livePreludeHomeOrNull(prelude, binding, selection)") ProtosObjectValue home,
             @Bind("sourceBackedAdmissible(cachedSelector, proof, prelude, home, selection)") boolean proofStructure) {
-        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof);
+        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof, null);
     }
 
     @Specialization(
@@ -525,7 +532,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("allShapesFrozen(selection, binding)") boolean chainFrozen,
             @Bind("livePreludeHomeOrNull(prelude, binding, selection)") ProtosObjectValue home,
             @Bind("sourceBackedAdmissible(cachedSelector, proof, prelude, home, selection)") boolean proofStructure) {
-        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof);
+        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof, null);
     }
 
     /*
@@ -558,9 +565,11 @@ public abstract class ProtosNumericSelectionNode extends Node {
             @Cached("representedProof(prelude, cachedSelector, cachedFamily)")
                     SourceBackedProof proof,
             @Cached("allShapesFrozen(selection)") boolean chainFrozen,
+            @Cached("rootEqualityCall(cachedSelector)")
+                    ProtosValueLookup.StructuralSelection equalityCall,
             @Bind("liveHomeOrNull(selection, prototype)") ProtosObjectValue home,
             @Bind("sourceBackedAdmissible(cachedSelector, proof, prelude, home, selection)") boolean proofStructure) {
-        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof);
+        return classifyLive(cachedSelector, receiver, prelude, home, selection, chainFrozen, proof, equalityCall);
     }
 
     static final int OTHER_FAMILY = 0;
@@ -759,7 +768,8 @@ public abstract class ProtosNumericSelectionNode extends Node {
             ProtosObjectValue home,
             ProtosValueLookup.StructuralSelection selection,
             boolean chainFrozen,
-            SourceBackedProof proof) {
+            SourceBackedProof proof,
+            ProtosValueLookup.StructuralSelection equalityCall) {
         Object behavior = selection.readFrom(home);
         if ("%".equals(selector)) {
             return receiver instanceof Long
@@ -780,7 +790,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
                     && prelude.isStandardFloatNegatedForRuntime(closure)
                     && liveSourceBacked(closure, home, prelude, chainFrozen, proof, 0.0d);
         }
-        return standard(selector, receiver, behavior, home, prelude);
+        return standardLive(selector, receiver, behavior, home, prelude, equalityCall);
     }
 
     /*
@@ -829,8 +839,8 @@ public abstract class ProtosNumericSelectionNode extends Node {
             ProtosObjectValue owner = operator.liveHomeOrNull(prototype);
             // Installation proved every observed Shape FROZEN, so a live match proves a frozen owner.
             if (owner == null
-                    || !standard(proof.operatorNames[index], sample,
-                            operator.readFrom(owner), owner, prelude)) {
+                    || !standardLive(proof.operatorNames[index], sample,
+                            operator.readFrom(owner), owner, prelude, null)) {
                 return false;
             }
         }
@@ -1211,15 +1221,25 @@ public abstract class ProtosNumericSelectionNode extends Node {
                 || frozenStandardLongOperators(captured, "+", "mod");
     }
 
-    /* Whether a selected behavior and its owner are the standard operator. */
+    /* Installation or uncached semantic lookup only. */
     static boolean standard(String selector, Object receiver, Object behavior,
             ProtosObjectValue home, ProtosPrelude prelude) {
+        if ("==".equals(selector)
+                && (receiver instanceof Boolean || receiver instanceof ProtosStringValue)) {
+            return standardRootEquality(behavior, home, prelude);
+        }
+        return standardLive(selector, receiver, behavior, home, prelude, null);
+    }
+
+    /* Classify the actual selected behavior using only installed structural observations. */
+    static boolean standardLive(String selector, Object receiver, Object behavior,
+            ProtosObjectValue home, ProtosPrelude prelude,
+            ProtosValueLookup.StructuralSelection equalityCall) {
         if ("==".equals(selector)) {
-            if (receiver instanceof Boolean) {
-                return standardRootEquality(behavior, home, prelude);
-            }
-            if (receiver instanceof ProtosStringValue) {
-                return standardStringEquality(receiver, behavior, home, prelude);
+            if (receiver instanceof Boolean || receiver instanceof ProtosStringValue) {
+                return rootEqualityCandidate(behavior, home, prelude)
+                        && ProtosBytecodeRootNode.AdmitsStandardLongMatch.liveCanonicalCall(
+                                equalityCall, behavior);
             }
             // Only a receiver of the standard Number domain selecting the
             // installed Number equality at the Prelude's Number prototype.
@@ -1251,7 +1271,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
                         closure, home, selector, prelude) != null;
     }
 
-    /** Shared Object equality proof; callers retain their structural validity protections. */
+    /** Installation-only String equality classification. */
     static boolean standardStringEquality(Object receiver, Object behavior,
             ProtosObjectValue home, ProtosPrelude prelude) {
         return receiver instanceof ProtosStringValue && standardRootEquality(behavior, home, prelude);
@@ -1259,10 +1279,27 @@ public abstract class ProtosNumericSelectionNode extends Node {
 
     private static boolean standardRootEquality(Object behavior,
             ProtosObjectValue home, ProtosPrelude prelude) {
+        CompilerAsserts.neverPartOfCompilation();
+        return rootEqualityCandidate(behavior, home, prelude)
+                && ProtosBytecodeRootNode.AdmitsStandardLongMatch.frozenCanonicalCall(behavior);
+    }
+
+    private static boolean rootEqualityCandidate(Object behavior,
+            ProtosObjectValue home, ProtosPrelude prelude) {
         return prelude != null
                 && home == ProtosObjectValue.rootObject()
-                && prelude.isStandardObjectEqualsForRuntime(behavior)
-                && ProtosBytecodeRootNode.AdmitsStandardLongMatch.frozenCanonicalCall(behavior);
+                && prelude.isStandardObjectEqualsForRuntime(behavior);
+    }
+
+    /* The published root graph is frozen. Retain only the structural call facts;
+     * the live classifier still checks the selected behavior and actual Prelude. */
+    static ProtosValueLookup.StructuralSelection rootEqualityCall(String selector) {
+        CompilerAsserts.neverPartOfCompilation();
+        if (!"==".equals(selector)) {
+            return null;
+        }
+        return ProtosBytecodeRootNode.AdmitsStandardLongMatch.sharedCanonicalCall(
+                ProtosObjectValue.rootObject().readLocalSlot(selector).orElse(null));
     }
 
     /*
@@ -1344,7 +1381,7 @@ public abstract class ProtosNumericSelectionNode extends Node {
         ProtosObjectValue prototype = liveBoundPrototypeOrNull(prelude, binding);
         ProtosObjectValue home =
                 prototype == null || operator == null ? null : operator.liveHomeOrNull(prototype);
-        return home != null && standard(selector, 0L, operator.readFrom(home), home, prelude);
+        return home != null && standardLive(selector, 0L, operator.readFrom(home), home, prelude, null);
     }
 
     /* The complete selection, observed without invoking anything. */

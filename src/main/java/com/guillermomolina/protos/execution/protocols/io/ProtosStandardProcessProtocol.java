@@ -39,19 +39,22 @@ import java.util.Optional;
  */
 public final class ProtosStandardProcessProtocol {
     private enum Accessor {
-        ARGS("args"),
-        ENVIRONMENT("environment"),
-        STDIN("stdin"),
-        STDIN_ENCODING("stdinEncoding"),
-        STDOUT("stdout"),
-        STDOUT_ENCODING("stdoutEncoding"),
-        STDERR("stderr"),
-        STDERR_ENCODING("stderrEncoding");
+        ARGS("args", ProtosBuiltinDeclaration.PROCESS_ARGS),
+        ENVIRONMENT("environment", ProtosBuiltinDeclaration.PROCESS_ENVIRONMENT),
+        STDIN("stdin", ProtosBuiltinDeclaration.PROCESS_STDIN),
+        STDIN_ENCODING("stdinEncoding", ProtosBuiltinDeclaration.PROCESS_STDIN_ENCODING),
+        STDOUT("stdout", ProtosBuiltinDeclaration.PROCESS_STDOUT),
+        STDOUT_ENCODING("stdoutEncoding", ProtosBuiltinDeclaration.PROCESS_STDOUT_ENCODING),
+        STDERR("stderr", ProtosBuiltinDeclaration.PROCESS_STDERR),
+        STDERR_ENCODING("stderrEncoding", ProtosBuiltinDeclaration.PROCESS_STDERR_ENCODING);
+
+        private final ProtosBuiltinDeclaration declaration;
 
         private final String selector;
 
-        Accessor(String selector) {
+        Accessor(String selector, ProtosBuiltinDeclaration declaration) {
             this.selector = selector;
+            this.declaration = declaration;
         }
     }
 
@@ -72,6 +75,7 @@ public final class ProtosStandardProcessProtocol {
 
     private static ProtosClosureValue accessorClosure(Accessor accessor) {
         return ProtosClosureValue.nativeClosure(
+                accessor.declaration,
                 (activation, supplied) -> {
                     if (!supplied.isEmpty()) {
                         throw error(activation);

@@ -53,11 +53,11 @@ public final class ProtosStandardBooleanProtocol {
             ProtosStandardBooleanProtocol::or;
 
     private static final ProtosClosureValue STANDARD_NOT =
-            standardNative(STANDARD_NOT_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_NOT, STANDARD_NOT_BODY);
     private static final ProtosClosureValue STANDARD_AND =
-            standardNative(STANDARD_AND_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_AND, STANDARD_AND_BODY);
     private static final ProtosClosureValue STANDARD_OR =
-            standardNative(STANDARD_OR_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_OR, STANDARD_OR_BODY);
 
     /*
      * The standard conditional behavior reached by ordinary dispatch: a
@@ -73,11 +73,11 @@ public final class ProtosStandardBooleanProtocol {
     private static final ProtosNativeClosureBody STANDARD_IF_TRUE_IF_FALSE_BODY =
             ProtosStandardBooleanProtocol::ifTrueIfFalse;
     private static final ProtosClosureValue STANDARD_IF_TRUE =
-            standardNative(STANDARD_IF_TRUE_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE, STANDARD_IF_TRUE_BODY);
     private static final ProtosClosureValue STANDARD_IF_FALSE =
-            standardNative(STANDARD_IF_FALSE_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_IF_FALSE, STANDARD_IF_FALSE_BODY);
     private static final ProtosClosureValue STANDARD_IF_TRUE_IF_FALSE =
-            standardNative(STANDARD_IF_TRUE_IF_FALSE_BODY);
+            standardNative(ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE_IF_FALSE, STANDARD_IF_TRUE_IF_FALSE_BODY);
 
     private ProtosStandardBooleanProtocol() {}
 
@@ -86,8 +86,8 @@ public final class ProtosStandardBooleanProtocol {
      * standard Boolean selector keeps a stable Closure/body identity, so the bootstrap
      * can verify that the frozen root publishes exactly this behavior.
      */
-    private static ProtosClosureValue standardNative(ProtosNativeClosureBody body) {
-        return ProtosClosureValue.nativeClosure(body);
+    private static ProtosClosureValue standardNative(ProtosBuiltinDeclaration declaration, ProtosNativeClosureBody body) {
+        return ProtosClosureValue.nativeClosure(declaration, body);
     }
 
     static StructuredCallbackKind structuredCallbackKindForImplementation(

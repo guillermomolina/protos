@@ -105,6 +105,7 @@ class ProtosStandardIntegerArithmeticTest {
 
             ProtosClosureValue copiedClosure =
                     ProtosClosureValue.nativeClosure(
+                            selected.builtinDeclarationOrNullForRuntime(),
                             selected.nativeBody().orElseThrow());
             assertNull(
                     ProtosStandardIntegerProtocol.canonicalOperationForSelection(

@@ -551,7 +551,7 @@ final class ProtosInspectFacilityTest {
     }
 
     private static ProtosClosureValue nativeClosure() {
-        return ProtosClosureValue.nativeClosure(
+        return ProtosClosureValue.externalClosure(
                 (activation, supplied) -> {
                     throw new AssertionError("inspection must not call a native Closure");
                 });

@@ -98,7 +98,7 @@ class ProtosPolyglotExecutionContextTest {
         Set<Thread> carriers = ConcurrentHashMap.newKeySet();
         Set<ProtosLanguageContext> languageContexts = ConcurrentHashMap.newKeySet();
         ProtosClosureValue gate =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             if (!supplied.isEmpty()) {
                                 throw new AssertionError("gate must receive no arguments");
@@ -153,7 +153,7 @@ class ProtosPolyglotExecutionContextTest {
         CountDownLatch closeStarted = new CountDownLatch(1);
         CountDownLatch closeReturned = new CountDownLatch(1);
         ProtosClosureValue gate =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             executionEntered.countDown();
                             await(releaseExecution);
@@ -235,7 +235,7 @@ class ProtosPolyglotExecutionContextTest {
     private static List<Object> captureCPrimePlansTwice() {
         AtomicReference<List<Object>> captured = new AtomicReference<>();
         ProtosClosureValue capture =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             ProtosLanguageContext context = ProtosLanguageContext.current();
                             ArrayList<Object> plans = new ArrayList<>();
@@ -268,7 +268,7 @@ class ProtosPolyglotExecutionContextTest {
     private static ProtosLanguageContext captureCurrentLanguageContext() {
         AtomicReference<ProtosLanguageContext> captured = new AtomicReference<>();
         ProtosClosureValue capture =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             captured.set(ProtosLanguageContext.current());
                             return ProtosNullValue.INSTANCE;

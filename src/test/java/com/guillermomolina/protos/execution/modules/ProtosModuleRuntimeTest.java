@@ -88,7 +88,7 @@ class ProtosModuleRuntimeTest {
                     if (!name.equals(selector)) invalid.createLocalSlot(name, value);
                 });
                 if (!missing) invalid.createLocalSlot(selector,
-                        ProtosClosureValue.nativeClosure((activation, supplied) -> true));
+                        ProtosClosureValue.externalClosure( (activation, supplied) -> true));
                 assertThrows(IllegalArgumentException.class,
                         () -> ProtosStandardImportProtocol.installImportFacility(invalid));
                 assertTrue(invalid.isOpen());

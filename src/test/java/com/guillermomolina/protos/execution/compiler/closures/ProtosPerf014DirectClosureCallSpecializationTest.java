@@ -416,7 +416,7 @@ final class ProtosPerf014DirectClosureCallSpecializationTest {
                 module.context().createLocalSlot("marker", marker);
                 module.context().createLocalSlot(
                         "echo",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     invocations.incrementAndGet();
                                     return marker;

@@ -1501,7 +1501,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         // cancelling its suspended child, without letting that child cross its resume boundary.
         control.createLocalSlot(
                 "completeAcquisition",
-                ProtosClosureValue.nativeClosure((ignoredActivation, arguments) -> {
+                ProtosClosureValue.externalClosure( (ignoredActivation, arguments) -> {
                     backend.completePendingOpen();
                     return ProtosNullValue.INSTANCE;
                 }));

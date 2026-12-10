@@ -176,15 +176,15 @@ public final class ProtosPasswordArgon2Facility {
         ProtosObjectValue facility =
                 new ProtosObjectValue(ProtosObjectValue.rootObject());
 
-        operation(facility, "validPassword", 1,
+        operation(facility, "validPassword", ProtosBuiltinDeclaration.PASSWORD_ARGON2_FACILITY_VALID_PASSWORD, 1,
                 ProtosPasswordArgon2Facility::validPassword);
-        operation(facility, "authenticEntropy", 1,
+        operation(facility, "authenticEntropy", ProtosBuiltinDeclaration.PASSWORD_ARGON2_FACILITY_AUTHENTIC_ENTROPY, 1,
                 ProtosPasswordArgon2Facility::authenticEntropy);
-        operation(facility, "failed", 1,
+        operation(facility, "failed", ProtosBuiltinDeclaration.PASSWORD_ARGON2_FACILITY_FAILED, 1,
                 ProtosPasswordArgon2Facility::failed);
-        operation(facility, "hashWithSalt", 3,
+        operation(facility, "hashWithSalt", ProtosBuiltinDeclaration.PASSWORD_ARGON2_FACILITY_HASH_WITH_SALT, 3,
                 ProtosPasswordArgon2Facility::hashWithSalt);
-        operation(facility, "verify", 4,
+        operation(facility, "verify", ProtosBuiltinDeclaration.PASSWORD_ARGON2_FACILITY_VERIFY, 4,
                 ProtosPasswordArgon2Facility::verifyPassword);
 
         return facility.freeze();
@@ -192,13 +192,14 @@ public final class ProtosPasswordArgon2Facility {
 
     private static void operation(
             ProtosObjectValue facility,
-            String name,
+            String name, ProtosBuiltinDeclaration declaration,
             int arity,
             ProtosNativeClosureBody body) {
 
         facility.createLocalSlot(
                 name,
                 ProtosClosureValue.nativeClosure(
+                        declaration,
                         (activation, supplied) -> {
                             if (activation.receiver() != facility
                                     || supplied.size() != arity) {

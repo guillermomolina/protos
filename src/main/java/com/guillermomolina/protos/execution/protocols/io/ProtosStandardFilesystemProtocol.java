@@ -238,9 +238,15 @@ public final class ProtosStandardFilesystemProtocol {
     public static final String OPEN_BRIDGE_SLOT = "_coreFilesystemOpenBridge";
 
     private enum Operation {
-        REPLACE,
-        REMOVE,
-        ENTRIES
+        REPLACE(ProtosBuiltinDeclaration.FILESYSTEM_REPLACE),
+        REMOVE(ProtosBuiltinDeclaration.FILESYSTEM_REMOVE),
+        ENTRIES(ProtosBuiltinDeclaration.FILESYSTEM_ENTRIES);
+
+        private final ProtosBuiltinDeclaration declaration;
+
+        Operation(ProtosBuiltinDeclaration declaration) {
+            this.declaration = declaration;
+        }
     }
 
     public static ProtosObjectValue createCapability(
@@ -393,6 +399,7 @@ public final class ProtosStandardFilesystemProtocol {
         bridge.createLocalSlot(
                 "open",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_FILESYSTEM_PROTOCOL_OPEN,
                         (activation, arguments) -> {
                             if (activation.receiver() != bridge
                                     || arguments.size() != 3
@@ -440,32 +447,35 @@ public final class ProtosStandardFilesystemProtocol {
 
     /** Operations of the private {@code std:io/files} library bridge. */
     private enum LibraryOperation {
-        SUPPORT(1),
-        IS_PATH(1),
-        METADATA(2),
-        ENTRIES(2),
-        OPEN_EXISTING(2),
-        CREATE_DIRECTORY(2),
-        OPEN_NEW(2),
-        REMOVE(2),
-        IS_ENTROPY(1),
-        IS_FILE_CAPABILITY(1),
-        SET_TIMES(5),
-        IS_WRITABLE_FILESYSTEM(1),
-        SUPPORTS_PUBLICATION(1),
-        PATH_PROFILE(2),
-        CREATE_PRIVATE_DIRECTORY(3),
-        OPEN_PRIVATE_FILE(6),
-        OPEN_WRITABLE_EXISTING(2),
-        FILE_PROFILE(1),
-        SET_STAGED_MODE(8),
-        COMMIT(9),
-        REMOVE_OWNED(5);
+        SUPPORT(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_SUPPORT),
+        IS_PATH(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_IS_PATH),
+        METADATA(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_METADATA),
+        ENTRIES(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_ENTRIES),
+        OPEN_EXISTING(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_OPEN_EXISTING),
+        CREATE_DIRECTORY(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_CREATE_DIRECTORY),
+        OPEN_NEW(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_OPEN_NEW),
+        REMOVE(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_REMOVE),
+        IS_ENTROPY(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_IS_ENTROPY),
+        IS_FILE_CAPABILITY(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_IS_FILE_CAPABILITY),
+        SET_TIMES(5, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_SET_TIMES),
+        IS_WRITABLE_FILESYSTEM(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_IS_WRITABLE_FILESYSTEM),
+        SUPPORTS_PUBLICATION(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_SUPPORTS_PUBLICATION),
+        PATH_PROFILE(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_PATH_PROFILE),
+        CREATE_PRIVATE_DIRECTORY(3, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_CREATE_PRIVATE_DIRECTORY),
+        OPEN_PRIVATE_FILE(6, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_OPEN_PRIVATE_FILE),
+        OPEN_WRITABLE_EXISTING(2, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_OPEN_WRITABLE_EXISTING),
+        FILE_PROFILE(1, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_FILE_PROFILE),
+        SET_STAGED_MODE(8, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_SET_STAGED_MODE),
+        COMMIT(9, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_COMMIT),
+        REMOVE_OWNED(5, ProtosBuiltinDeclaration.FILESYSTEM_LIBRARY_REMOVE_OWNED);
+
+        private final ProtosBuiltinDeclaration declaration;
 
         private final int arity;
 
-        LibraryOperation(int arity) {
+        LibraryOperation(int arity, ProtosBuiltinDeclaration declaration) {
             this.arity = arity;
+            this.declaration = declaration;
         }
     }
 
@@ -501,6 +511,7 @@ public final class ProtosStandardFilesystemProtocol {
             bridge.createLocalSlot(
                     librarySelector(operation),
                     ProtosClosureValue.nativeClosure(
+                            operation.declaration,
                             (activation, arguments) -> {
                                 if (activation.receiver() != bridge
                                         || arguments.size() != operation.arity) {
@@ -760,6 +771,7 @@ public final class ProtosStandardFilesystemProtocol {
             ProtosFilesystemTreeObservationFlow treeObservationFlow,
             Operation operation) {
         return ProtosClosureValue.nativeClosure(
+                operation.declaration,
                 (activation, arguments) -> {
                     if (activation.receiver() != filesystem) {
                         return invalid(activation);

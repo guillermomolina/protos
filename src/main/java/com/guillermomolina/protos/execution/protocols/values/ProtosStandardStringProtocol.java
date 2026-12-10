@@ -29,8 +29,64 @@ import java.util.List;
 import java.util.Objects;
 import com.oracle.truffle.api.strings.TruffleString;
 import com.oracle.truffle.api.strings.TruffleStringBuilder;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.GenerateNodeFactory;
+import com.oracle.truffle.api.dsl.Specialization;
 
 public final class ProtosStandardStringProtocol {
+    /* Concrete kernels of the standard String builtins; they consume positional arguments. */
+    @GenerateNodeFactory
+    abstract static class SizeNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doSize(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleString.CodePointLengthNode length) {
+            return size(activation, activation.suppliedArgumentCountForRuntime(), length);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class AtNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doAt(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleString.CodePointLengthNode length,
+                @Cached TruffleString.SubstringNode substring) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return at(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null,
+                    length, substring);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class ConcatenationNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doConcatenate(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleString.ConcatNode concat) {
+            int count = activation.suppliedArgumentCountForRuntime();
+            return concatenate(activation, count,
+                    count == 1 ? activation.suppliedArgumentForRuntime(0) : null, concat);
+        }
+    }
+
+    @GenerateNodeFactory
+    abstract static class AggregateNode extends ProtosBuiltinKernelNode {
+        @Specialization
+        static Object doConcatenateAll(
+                ProtosNativeClosureBody body,
+                ProtosActivation activation,
+                @Cached TruffleStringBuilder.AppendStringNode append,
+                @Cached TruffleStringBuilder.ToStringNode finish) {
+            return concatenateAll(
+                    activation, activation.suppliedArgumentArrayForRuntime(), append, finish);
+        }
+    }
+
     private static final ProtosNativeClosureBody STANDARD_SIZE_BODY =
             (activation, supplied) -> size(activation, supplied, TruffleString.CodePointLengthNode.getUncached());
     private static final ProtosNativeClosureBody STANDARD_AT_BODY =
@@ -42,13 +98,13 @@ public final class ProtosStandardStringProtocol {
             (activation, supplied) -> concatenateAll(activation, supplied,
                     TruffleStringBuilder.AppendStringNode.getUncached(),
                     TruffleStringBuilder.ToStringNode.getUncached());
-    private static final ProtosClosureValue STANDARD_SIZE = ProtosClosureValue.nativeClosure(STANDARD_SIZE_BODY);
-    private static final ProtosClosureValue STANDARD_AT = ProtosClosureValue.nativeClosure(STANDARD_AT_BODY);
-    private static final ProtosClosureValue STANDARD_AGGREGATE = ProtosClosureValue.nativeClosure(STANDARD_AGGREGATE_BODY);
+    private static final ProtosClosureValue STANDARD_SIZE = ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_SIZE, STANDARD_SIZE_BODY);
+    private static final ProtosClosureValue STANDARD_AT = ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_AT, STANDARD_AT_BODY);
+    private static final ProtosClosureValue STANDARD_AGGREGATE = ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_AGGREGATE, STANDARD_AGGREGATE_BODY);
     private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
             ProtosStandardStringProtocol::each;
     private static final ProtosClosureValue STANDARD_EACH =
-            ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
 
     static boolean isStandardEachImplementation(ProtosClosureValue closure) {
         return closure.nativeBody().orElse(null) == STANDARD_EACH_BODY;
@@ -63,7 +119,7 @@ public final class ProtosStandardStringProtocol {
     }
 
     private static final ProtosClosureValue STANDARD_CONCATENATION =
-            ProtosClosureValue.nativeClosure(STANDARD_CONCATENATION_BODY);
+            ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_STANDARD_CONCATENATION, STANDARD_CONCATENATION_BODY);
 
     private ProtosStandardStringProtocol() {}
 
@@ -78,10 +134,6 @@ public final class ProtosStandardStringProtocol {
 
     public static boolean isStandardSizeBehavior(Object behavior) { return behavior == STANDARD_SIZE; }
     public static boolean isStandardAtBehavior(Object behavior) { return behavior == STANDARD_AT; }
-    static boolean isSizeBody(ProtosNativeClosureBody body) { return body == STANDARD_SIZE_BODY; }
-    static boolean isAtBody(ProtosNativeClosureBody body) { return body == STANDARD_AT_BODY; }
-    static boolean isConcatenationBody(ProtosNativeClosureBody body) { return body == STANDARD_CONCATENATION_BODY; }
-    static boolean isAggregateBody(ProtosNativeClosureBody body) { return body == STANDARD_AGGREGATE_BODY; }
 
     static Object size(ProtosActivation activation, List<?> supplied, TruffleString.CodePointLengthNode length) {
         return size(activation, supplied.size(), length);
@@ -163,6 +215,7 @@ public final class ProtosStandardStringProtocol {
         stringPrototype.createLocalSlot(
                 "recognizes",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.STANDARD_STRING_PROTOCOL_RECOGNIZES,
                         (activation, supplied) -> {
                             if (activation.receiver() != stringPrototype) {
                                 throw new ProtosSignalException(

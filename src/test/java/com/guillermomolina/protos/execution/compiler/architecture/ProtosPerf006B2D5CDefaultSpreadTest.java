@@ -87,7 +87,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 .newArray(List.of(e)));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -136,14 +136,14 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> receiver));
                 module.context().createLocalSlot(
                         "items",
@@ -196,7 +196,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                 module.context().createLocalSlot("items", items);
                 module.context().createLocalSlot(
                         "mutate",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     items.indexedPut(
                                             0,
@@ -205,7 +205,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 }));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -253,14 +253,14 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 ProtosObjectValue.rootObject()));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
                                 }));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     targetCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;
@@ -315,7 +315,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
 
                 receiver.createLocalSlot(
                         "capture",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     methodCount.incrementAndGet();
                                     seen.set(List.copyOf(supplied));
@@ -323,7 +323,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 }));
                 module.context().createLocalSlot(
                         "entry",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     receiverCount.incrementAndGet();
                                     return receiver;
@@ -337,7 +337,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 "perf006-b2d5c-default-yielding-spread.protos"));
                 module.context().createLocalSlot(
                         "later",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     laterCount.incrementAndGet();
                                     return tail;
@@ -422,7 +422,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 "perf006-b2d5c-default-later-yield.protos"));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(List.copyOf(supplied));
                                     return marker;
@@ -481,7 +481,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
 
                 module.context().createLocalSlot(
                         "itemsProducer",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     producerCount.incrementAndGet();
                                     return module.prelude()
@@ -490,7 +490,7 @@ final class ProtosPerf006B2D5CDefaultSpreadTest {
                                 }));
                 module.context().createLocalSlot(
                         "target",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, arguments) -> {
                                     targetCount.incrementAndGet();
                                     return ProtosNullValue.INSTANCE;

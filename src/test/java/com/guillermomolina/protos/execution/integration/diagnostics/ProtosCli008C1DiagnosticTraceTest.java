@@ -352,7 +352,7 @@ final class ProtosCli008C1DiagnosticTraceTest {
                 .createLocalSlot(
                         "capture",
                         com.guillermomolina.protos.runtime.ProtosClosureValue
-                                .suspensionCapableNativeClosure(capture, capture));
+                                .suspensionCapableExternalClosure(capture, capture));
 
         ProtosExecutionOutcome outcome =
                 ProtosTestExecutionSupport.execute(

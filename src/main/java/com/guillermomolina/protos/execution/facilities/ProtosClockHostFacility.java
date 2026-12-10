@@ -37,7 +37,7 @@ public final class ProtosClockHostFacility {
 
     public static ProtosObjectValue createBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        bridge.createLocalSlot("read", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+        bridge.createLocalSlot("read", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.CLOCK_HOST_FACILITY_READ, (activation, supplied) -> {
             if (activation.receiver() != bridge || supplied.size() != 1) {
                 throw failure(activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
             }

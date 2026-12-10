@@ -199,7 +199,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                         new java.util.concurrent.atomic.AtomicInteger();
                 module.context().createLocalSlot(
                         "checkBinding",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     int check = checks.incrementAndGet();
                                     assertEquals(1, supplied.size());
@@ -975,14 +975,14 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
         void install(ProtosActivation module) {
             module.context().createLocalSlot(
                     "probe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 record(supplied);
                                 return ProtosNullValue.INSTANCE;
                             }));
             module.context().createLocalSlot(
                     "observe",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 Observation observation = record(supplied);
                                 ProtosObjectValue observedContext =
@@ -993,7 +993,7 @@ final class ProtosPerf025LazyInlineCallbackActivationTest {
                             }));
             module.context().createLocalSlot(
                     "forget",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 observed.get(observed.size() - 1).removeLocalSlot("copy");
                                 return ProtosNullValue.INSTANCE;

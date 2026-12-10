@@ -183,7 +183,7 @@ final class ProtosTestToolStalledCaseDiagnosticFacilityTest {
                         activation, SLOT, snapshots::add, LOGICAL_THRESHOLD, clock::get)) {
             activation.context().createLocalSlot(
                     "blocked",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (caller, supplied) -> {
                                 if (budget.compareAndSet(
                                         Long.MIN_VALUE,

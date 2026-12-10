@@ -71,7 +71,7 @@ final class ProtosTestToolLogicalCaseRunnerTest {
                 new LinkedHashMap<>();
 
         ProtosClosureValue executorAsync =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
 
@@ -259,7 +259,7 @@ final class ProtosTestToolLogicalCaseRunnerTest {
                 new ArrayList<>();
 
         ProtosClosureValue executorAsync =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
 
@@ -285,7 +285,7 @@ final class ProtosTestToolLogicalCaseRunnerTest {
                         });
 
         ProtosClosureValue lifecycleObserver =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
 
@@ -429,7 +429,7 @@ final class ProtosTestToolLogicalCaseRunnerTest {
                 new LinkedHashMap<>();
 
         ProtosClosureValue executorAsync =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
 
@@ -640,7 +640,7 @@ final class ProtosTestToolLogicalCaseRunnerTest {
         Map<String, ProtosFutureValue> pending = new LinkedHashMap<>();
 
         ProtosClosureValue executorAsync =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (caller, arguments) -> {
                             assertEquals(3, arguments.size());
                             ProtosArrayValue association =

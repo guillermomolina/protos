@@ -98,7 +98,7 @@ public final class ProtosParallelRuntime {
     public static void installObjectParallel(){
         ProtosObjectValue object=ProtosObjectValue.rootObject();
         if(object.hasLocalSlot("parallel"))return;
-        object.createLocalSlot("parallel",ProtosClosureValue.nativeClosure((a,args)->{
+        object.createLocalSlot("parallel",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.PARALLEL_RUNTIME_PARALLEL, (a,args)->{
             if(!(a.receiver() instanceof ProtosClosureValue closure))throw error(a);
             Snapshot snapshot;
             try {

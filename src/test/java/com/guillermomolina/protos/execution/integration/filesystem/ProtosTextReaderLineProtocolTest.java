@@ -518,7 +518,7 @@ final class ProtosTextReaderLineProtocolTest {
             constructionActivation = activation;
             source.createLocalSlot(
                     "read",
-                    ProtosClosureValue.nativeClosure(
+                    ProtosClosureValue.externalClosure(
                             (callActivation, supplied) -> {
                                 reads++;
                                 if (supplied.size() != 1) {

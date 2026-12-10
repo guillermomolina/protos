@@ -44,7 +44,7 @@ class ProtosDerivedInequalityBackendTest {
 
         receiver.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             equalityCalls.incrementAndGet();
                             return Boolean.FALSE;
@@ -52,7 +52,7 @@ class ProtosDerivedInequalityBackendTest {
 
         receiver.createLocalSlot(
                 "!=",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             inequalityCalls.incrementAndGet();
                             return Boolean.FALSE;
@@ -75,7 +75,7 @@ class ProtosDerivedInequalityBackendTest {
 
         receiver.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> Boolean.FALSE));
 
         ProtosActivation activation = prelude.newModuleActivation();
@@ -99,7 +99,7 @@ class ProtosDerivedInequalityBackendTest {
 
         receiver.createLocalSlot(
                 "==",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) ->
                                 Long.valueOf(1L)));
 

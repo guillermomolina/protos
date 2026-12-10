@@ -582,7 +582,7 @@ final class ProtosPerf025CallbackConsumerSpecializationTest {
         ProtosActivation module = new ProtosCoreBootstrap().bootstrap(CORE).newModuleActivation();
         module.context().createLocalSlot(
                 "bump",
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) ->
                                 Long.valueOf(
                                         Math.multiplyExact(

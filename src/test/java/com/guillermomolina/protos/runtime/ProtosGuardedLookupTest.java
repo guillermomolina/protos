@@ -220,7 +220,7 @@ final class ProtosGuardedLookupTest {
         var parent = object();
         var middle = new ProtosObjectValue(parent);
         var receiver = new ProtosObjectValue(middle);
-        var closure = ProtosClosureValue.nativeClosure(
+        var closure = ProtosClosureValue.externalClosure(
                 (activation, supplied) -> ProtosNullValue.INSTANCE);
         parent.createLocalSlot("pick", closure);
         var before = selected(receiver);
@@ -468,7 +468,7 @@ final class ProtosGuardedLookupTest {
     @Test
     void stableSlotLocationFollowsDataAndClosureValues() {
         var receiver = object();
-        var closure = ProtosClosureValue.nativeClosure(
+        var closure = ProtosClosureValue.externalClosure(
                 (activation, supplied) -> ProtosNullValue.INSTANCE);
         receiver.createLocalSlot("pick", ProtosNullValue.INSTANCE);
         var selection =
@@ -520,7 +520,7 @@ final class ProtosGuardedLookupTest {
         }
 
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> ProtosNullValue.INSTANCE);
 
         first.assignLocalSlot("pick", closure);
@@ -650,7 +650,7 @@ final class ProtosGuardedLookupTest {
         assertSame(replacement, read(second, selection));
 
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> ProtosNullValue.INSTANCE);
 
         parent.assignLocalSlot("pick", closure);
@@ -690,9 +690,9 @@ final class ProtosGuardedLookupTest {
     void selectedClosureIsReadFreshAndBoundToOriginalReceiver() {
         var parent = object();
         var receiver = new ProtosObjectValue(parent);
-        var first = ProtosClosureValue.nativeClosure(
+        var first = ProtosClosureValue.externalClosure(
                 (activation, supplied) -> ProtosNullValue.INSTANCE);
-        var replacement = ProtosClosureValue.nativeClosure(
+        var replacement = ProtosClosureValue.externalClosure(
                 (activation, supplied) -> Boolean.TRUE);
         parent.createLocalSlot("pick", first);
 

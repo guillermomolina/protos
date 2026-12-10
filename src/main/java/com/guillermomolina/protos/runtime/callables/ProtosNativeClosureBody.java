@@ -20,6 +20,11 @@ package com.guillermomolina.protos.runtime.callables;
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import java.util.List;
 
+/**
+ * The effective Java body of one Closure installation. It may retain installation state or
+ * host authority, so shared executable roots must obtain it from the invoked Closure.
+ * Code identity belongs to the Closure's inert builtin declaration, never this body's class.
+ */
 @FunctionalInterface
 public interface ProtosNativeClosureBody {
     Object execute(ProtosActivation activation, List<?> supplied);

@@ -142,7 +142,7 @@ class ProtosLexicalSelectionNodeTest {
         ProtosObjectValue receiver = new ProtosObjectValue(prototype);
         ProtosObjectValue current = new ProtosObjectValue(root);
         ProtosClosureValue method =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (ignoredActivation, ignoredSupplied) -> ProtosNullValue.INSTANCE);
         prototype.createLocalSlot("method", method);
 

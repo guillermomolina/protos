@@ -32,7 +32,7 @@ public final class ProtosStandardFutureProtocol {
         installObjectFuture();
         suspensionSlot(
                 futurePrototype,
-                "value",
+                "value", ProtosBuiltinDeclaration.FUTURE_VALUE,
                 (a,x)->{ arity(a,x,0); return future(a).observeValue(a); },
                 (a,x)->{
                     arity(a,x,0);
@@ -60,9 +60,9 @@ public final class ProtosStandardFutureProtocol {
                                             dependency,
                                             resumer));
                 });
-        slot(futurePrototype, "cancel", (a,x)->{ arity(a,x,0); ProtosFutureValue f=future(a); f.cancelRequest(); return f; });
-        slot(futurePrototype, "then", (a,x)->then(a,x,futurePrototype));
-        slot(futurePrototype, "all", (a,x)->all(a,x,futurePrototype));
+        slot(futurePrototype, "cancel", ProtosBuiltinDeclaration.FUTURE_CANCEL, (a,x)->{ arity(a,x,0); ProtosFutureValue f=future(a); f.cancelRequest(); return f; });
+        slot(futurePrototype, "then", ProtosBuiltinDeclaration.FUTURE_THEN, (a,x)->then(a,x,futurePrototype));
+        slot(futurePrototype, "all", ProtosBuiltinDeclaration.FUTURE_ALL, (a,x)->all(a,x,futurePrototype));
     }
 
     public static Object awaitTaskFutureThenForContinuationForRuntime(
@@ -101,7 +101,7 @@ public final class ProtosStandardFutureProtocol {
     static void installObjectFuture() {
         ProtosObjectValue object = ProtosObjectValue.rootObject();
         if (object.hasLocalSlot("future")) return;
-        object.createLocalSlot("future", ProtosClosureValue.nativeClosure((activation,supplied)->{
+        object.createLocalSlot("future", ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_FUTURE_PROTOCOL_FUTURE, (activation,supplied)->{
             arity(activation,supplied,0);
             if (!(activation.receiver() instanceof ProtosClosureValue closure)) throw error(activation);
             ProtosActorExecutionDomain domain=activation.executionDomain();
@@ -358,14 +358,16 @@ public final class ProtosStandardFutureProtocol {
     private static void suspensionSlot(
             ProtosObjectValue p,
             String name,
+            ProtosBuiltinDeclaration declaration,
             ProtosNativeClosureBody ordinaryBody,
             ProtosNativeClosureBody continuationBody) {
         if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);
         p.createLocalSlot(
                 name,
                 ProtosClosureValue.suspensionCapableNativeClosure(
+                        declaration,
                         ordinaryBody,
                         continuationBody));
     }
-    private static void slot(ProtosObjectValue p,String name,ProtosNativeClosureBody body){if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);p.createLocalSlot(name,ProtosClosureValue.nativeClosure(body));}
+    private static void slot(ProtosObjectValue p,String name,ProtosBuiltinDeclaration declaration,ProtosNativeClosureBody body){if(p.hasLocalSlot(name))throw new IllegalStateException("Core Future already defines "+name);p.createLocalSlot(name,ProtosClosureValue.nativeClosure(declaration, body));}
 }

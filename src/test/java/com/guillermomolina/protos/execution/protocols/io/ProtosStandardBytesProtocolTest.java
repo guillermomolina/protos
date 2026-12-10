@@ -212,7 +212,7 @@ class ProtosStandardBytesProtocolTest {
             fixture.add(bytes, octet);
         }
         java.util.ArrayList<Object> observed = new java.util.ArrayList<>();
-        Object result = fixture.send(bytes, "each", ProtosClosureValue.nativeClosure(
+        Object result = fixture.send(bytes, "each", ProtosClosureValue.externalClosure(
                 (activation, supplied) -> {
                     observed.add(supplied.get(0));
                     return supplied.get(0);
@@ -399,7 +399,7 @@ class ProtosStandardBytesProtocolTest {
                 fixture.send(
                         bytes,
                         "each",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     observed.add(supplied.get(0));
                                     if (observed.size() == 1) {

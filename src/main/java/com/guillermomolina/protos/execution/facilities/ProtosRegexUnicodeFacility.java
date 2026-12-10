@@ -81,14 +81,17 @@ public final class ProtosRegexUnicodeFacility {
         facility.createLocalSlot(
                 "propertyName",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_UNICODE_FACILITY_PROPERTY_NAME,
                         (activation, supplied) -> propertyName(activation, supplied)));
         facility.createLocalSlot(
                 "ranges",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_UNICODE_FACILITY_RANGES,
                         (activation, supplied) -> ranges(activation, supplied)));
         facility.createLocalSlot(
                 "caseClosure",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.REGEX_UNICODE_FACILITY_CASE_CLOSURE,
                         (activation, supplied) -> caseClosure(activation, supplied)));
         return facility.freeze();
     }

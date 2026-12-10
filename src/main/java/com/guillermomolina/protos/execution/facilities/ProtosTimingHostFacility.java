@@ -47,18 +47,18 @@ public final class ProtosTimingHostFacility {
 
     public static ProtosObjectValue createBridge() {
         ProtosObjectValue bridge = new ProtosObjectValue(ProtosObjectValue.rootObject());
-        operation(bridge, "failed", 1, ProtosHttpAsyncFacility::failed);
-        operation(bridge, "sample", 1, ProtosTimingHostFacility::sample);
-        operation(bridge, "at", 2, ProtosTimingHostFacility::at);
-        operation(bridge, "observe", 3, ProtosTimingHostFacility::observe);
+        operation(bridge, "failed", ProtosBuiltinDeclaration.TIMING_HOST_FACILITY_FAILED, 1, ProtosHttpAsyncFacility::failed);
+        operation(bridge, "sample", ProtosBuiltinDeclaration.TIMING_HOST_FACILITY_SAMPLE, 1, ProtosTimingHostFacility::sample);
+        operation(bridge, "at", ProtosBuiltinDeclaration.TIMING_HOST_FACILITY_AT, 2, ProtosTimingHostFacility::at);
+        operation(bridge, "observe", ProtosBuiltinDeclaration.TIMING_HOST_FACILITY_OBSERVE, 3, ProtosTimingHostFacility::observe);
         return bridge.freeze();
     }
 
     private static void operation(
-            ProtosObjectValue receiver, String name, int arity, ProtosNativeClosureBody body) {
+            ProtosObjectValue receiver, String name, ProtosBuiltinDeclaration declaration, int arity, ProtosNativeClosureBody body) {
         receiver.createLocalSlot(
                 name,
-                ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                ProtosClosureValue.nativeClosure(declaration, (activation, supplied) -> {
                     if (activation.receiver() != receiver || supplied.size() != arity) {
                         throw new ProtosSignalException(ProtosCoreErrors.newError(activation));
                     }

@@ -195,6 +195,51 @@ final class ProtosI109ASharedLocalEachLoweringTest {
     }
 
     @Test
+    void localEachPhasesSpecializeOnConcreteCarriers()
+            throws IOException {
+        String source = activation();
+
+        String[] carriers = {
+            "PreparedArrayEachCall",
+            "PreparedValueEachCall",
+            "PreparedBytesEachCall",
+            "PreparedEnvironmentEachCall",
+            "PreparedIdentityMapEachCall",
+            "PreparedMapEachCall"
+        };
+
+        for (String phase : OPERATIONS) {
+            String operation = operationClass(source, phase);
+
+            assertFalse(operation.contains("PreparedLocalEachCall"),
+                    phase + ": virtual interface dispatch");
+
+            for (String carrier : carriers) {
+                int expected =
+                        phase.equals("StructuredPrepareChildCall")
+                                && carrier.equals("PreparedValueEachCall")
+                        ? 2 : 1;
+
+                assertEquals(expected,
+                        occurrences(operation, carrier + " prepared"),
+                        phase + ": " + carrier);
+            }
+        }
+
+        String preparation =
+                operationClass(source, "StructuredPrepareChildCall");
+
+        assertTrue(preparation.contains(
+                "@Specialization(guards = \"prepared.isString()\")"));
+        assertTrue(preparation.contains(
+                "@Specialization(guards = \"!prepared.isString()\")"));
+        assertTrue(preparation.contains(
+                "@Cached TruffleString.SubstringNode substring"));
+        assertTrue(preparation.contains(
+                "prepared.prepareCurrent(substring)"));
+    }
+
+    @Test
     void preparationCallbackAdvanceAndFinishKeepTheirOrder()
             throws IOException {
         String region = sharedRegion(lowering());
@@ -306,76 +351,30 @@ final class ProtosI109ASharedLocalEachLoweringTest {
                         + "ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(), "
                         + "activation, structured); }"));
 
-        // Structured capabilities precede every specialized String body
-        // and both ordinary native execution paths.
-        String[] stringBodies = {
-            "if (kind == Kind.STRING_SIZE)",
-            "if (kind == Kind.STRING_AT)",
-            "if (kind == Kind.STRING_CONCATENATION)",
-            "if (kind == Kind.STRING_AGGREGATE)",
-            "if (kind == Kind.STRING_HASH)"
-        };
-
+        // Structured admission precedes lazy concrete-kernel execution, which precedes
+        // collection materialization and both generic native invocation conventions.
+        String kernelBranch = "if (declaration.kernelFactoryOrNull() != null)";
+        String kernelCall = "return kernel.execute(body, activation)";
         String suppliedArguments =
                 "List<?> supplied = activation.suppliedArgumentsForRuntime()";
         String continuationCall =
                 "executeForContinuation(suspensionCapable, activation, supplied)";
-
-        assertEquals(1, occurrences(body, suppliedArguments));
-        assertEquals(1, occurrences(body, continuationCall));
-
-        for (String stringBody : stringBodies) {
-            assertEquals(1, occurrences(body, stringBody), stringBody);
-            assertTrue(body.indexOf(dispatch) < body.indexOf(stringBody),
-                    stringBody);
-            assertTrue(body.indexOf(stringBody) < body.indexOf(suppliedArguments),
-                    stringBody);
+        for (String operation : new String[] {
+                kernelBranch, kernelCall, suppliedArguments, continuationCall}) {
+            assertEquals(1, occurrences(body, operation), operation);
         }
-
-        // Typed Encoding conversion follows the String kernels and precedes
-        // generic supplied-argument materialization and native execution.
-        String[] encodingBodies = {
-            "if (kind == Kind.ENCODING_ENCODE)",
-            "if (kind == Kind.ENCODING_DECODE)"
-        };
-        for (int i = 1; i < stringBodies.length; i++) {
-            assertTrue(body.indexOf(stringBodies[i - 1]) < body.indexOf(stringBodies[i]),
-                    stringBodies[i]);
-        }
-        for (String encodingBody : encodingBodies) {
-            assertEquals(1, occurrences(body, encodingBody), encodingBody);
-            assertTrue(body.indexOf(stringBodies[stringBodies.length - 1]) < body.indexOf(encodingBody),
-                    encodingBody);
-            assertTrue(body.indexOf(encodingBody) < body.indexOf(suppliedArguments),
-                    encodingBody);
-        }
-
+        assertTrue(body.indexOf(dispatch) < body.indexOf(kernelBranch));
+        assertTrue(body.indexOf(kernelBranch) < body.indexOf(kernelCall));
+        assertTrue(body.indexOf(kernelCall) < body.indexOf(suppliedArguments));
         assertTrue(body.indexOf(suppliedArguments) < body.indexOf(continuationCall));
         assertTrue(body.indexOf(continuationCall) < body.indexOf(nativeCall));
         assertTrue(body.endsWith("return " + nativeCall + ";"));
+        assertTrue(body.contains("kernel = insert(initializeKernel())"));
+        assertTrue(source.contains("return declaration.kernelFactoryOrNull().createNode()"));
+        assertFalse(source.contains("enum Kind"));
+        assertFalse(source.contains("kindOf("));
+        assertFalse(source.contains("@Child private TruffleString."));
 
-        // The kernel selector is computed once, separately from the
-        // constructor and the execution body; each predicate maps to its own Kind.
-        int kindStart = source.indexOf("static Kind kindOf(ProtosNativeClosureBody body) {");
-        assertTrue(kindStart >= 0, "Missing native body kind classification");
-        int kindEnd = source.indexOf("\n    }", kindStart);
-        assertTrue(kindEnd > kindStart, "Missing native body kind classification boundary");
-        String kindOf = source.substring(kindStart, kindEnd).replaceAll("\\s+", " ").strip();
-        String[][] mappings = {
-            {"ProtosStandardStringProtocol.isSizeBody(body)", "STRING_SIZE"},
-            {"ProtosStandardStringProtocol.isAtBody(body)", "STRING_AT"},
-            {"ProtosStandardStringProtocol.isConcatenationBody(body)", "STRING_CONCATENATION"},
-            {"ProtosStandardStringProtocol.isAggregateBody(body)", "STRING_AGGREGATE"},
-            {"ProtosStandardHashSupport.isStringHashBody(body)", "STRING_HASH"},
-            {"ProtosStandardEncodingProtocol.isEncodeBody(body)", "ENCODING_ENCODE"},
-            {"ProtosStandardEncodingProtocol.isDecodeBody(body)", "ENCODING_DECODE"}
-        };
-        for (String[] mapping : mappings) {
-            String branch = "if (" + mapping[0] + ") { return Kind." + mapping[1] + "; }";
-            assertEquals(1, occurrences(kindOf, branch), branch);
-            assertEquals(1, occurrences(source, mapping[0]), mapping[0]);
-        }
-        assertTrue(kindOf.endsWith("return Kind.GENERAL;"), "General case must return Kind.GENERAL");
     }
 
     @Test

@@ -255,7 +255,7 @@ final class ProtosPerf006B3DTopLevelTaskPublicationTest {
                 AtomicInteger resumerCalls = new AtomicInteger();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) ->
                                         ProtosNullValue.INSTANCE,
                                 (activation, supplied) -> {
@@ -323,7 +323,7 @@ final class ProtosPerf006B3DTopLevelTaskPublicationTest {
                 AtomicInteger secondResumerCalls = new AtomicInteger();
 
                 ProtosClosureValue leaf =
-                        ProtosClosureValue.suspensionCapableNativeClosure(
+                        ProtosClosureValue.suspensionCapableExternalClosure(
                                 (activation, supplied) ->
                                         ProtosNullValue.INSTANCE,
                                 (activation, supplied) -> {
@@ -464,7 +464,7 @@ final class ProtosPerf006B3DTopLevelTaskPublicationTest {
             AtomicInteger nativeCalls,
             AtomicInteger resumerCalls,
             AtomicReference<ProtosTask> nativeTask) {
-        return ProtosClosureValue.suspensionCapableNativeClosure(
+        return ProtosClosureValue.suspensionCapableExternalClosure(
                 (activation, supplied) ->
                         ProtosNullValue.INSTANCE,
                 (activation, supplied) -> {

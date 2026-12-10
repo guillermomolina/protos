@@ -208,7 +208,7 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
                                 "perf006-b2d3b-override-target.protos");
                 target.createLocalSlot(
                         "call",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) -> {
                                     seen.set(activation);
                                     return overrideMarker;
@@ -424,7 +424,7 @@ final class ProtosPerf006B2D3BSelectedStandardObjectCallIntrinsicTest {
                                 "perf006-b2d3b-default-target.protos");
                 target.createLocalSlot(
                         "call",
-                        ProtosClosureValue.nativeClosure(
+                        ProtosClosureValue.externalClosure(
                                 (activation, supplied) ->
                                         overrideMarker));
                 module.context().createLocalSlot("target", target);

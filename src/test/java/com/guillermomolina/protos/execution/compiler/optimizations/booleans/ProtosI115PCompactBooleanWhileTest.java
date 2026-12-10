@@ -523,7 +523,7 @@ final class ProtosI115PCompactBooleanWhileTest {
              * the body records every iteration through a native probe.
              */
             int[] iterations = new int[1];
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         iterations[0]++;
                         return Boolean.FALSE;
@@ -567,7 +567,7 @@ final class ProtosI115PCompactBooleanWhileTest {
             ProtosObjectValue gate =
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
             int[] comparisons = new int[1];
-            gate.createLocalSlot("<", ProtosClosureValue.nativeClosure(
+            gate.createLocalSlot("<", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         comparisons[0]++;
                         return notBoolean;
@@ -702,7 +702,7 @@ final class ProtosI115PCompactBooleanWhileTest {
     void arithmeticNonBooleanConditionSignalsStandardErrorWithoutBody() throws Exception {
         withCore(module -> {
             int[] iterations = new int[1];
-            ProtosClosureValue mark = ProtosClosureValue.nativeClosure(
+            ProtosClosureValue mark = ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         iterations[0]++;
                         return Boolean.FALSE;

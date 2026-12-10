@@ -125,7 +125,7 @@ final class ProtosStandardValueEachIterationTest {
             for (int family = 0; family < RECEIVERS.size(); family++) {
                 Module module = new Module(null);
                 Object receiver = module.run(IMPORTS + RECEIVERS.get(family));
-                ProtosClosureValue callback = ProtosClosureValue.nativeClosure((caller, supplied) -> {
+                ProtosClosureValue callback = ProtosClosureValue.externalClosure( (caller, supplied) -> {
                     assertEquals(1, supplied.size());
                     module.visits.add(supplied.get(0));
                     return ProtosNullValue.INSTANCE;
@@ -687,7 +687,7 @@ final class ProtosStandardValueEachIterationTest {
                     CORE, new ProtosStandardLibraryModuleResolver(Path.of("protos", "lib")));
             activation = prelude.newModuleActivation(
                     new ProtosActorModuleState(), null, prelude.newExecutionContext(), domain);
-            bind("hook", ProtosClosureValue.nativeClosure((caller, supplied) -> {
+            bind("hook", ProtosClosureValue.externalClosure( (caller, supplied) -> {
                 assertEquals(1, supplied.size());
                 Object element = supplied.get(0);
                 visits.add(element);

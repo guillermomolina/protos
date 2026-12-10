@@ -179,7 +179,7 @@ final class ProtosPerf006B4ATransferSubstrateTest {
         ControlFlowException foreign = new ControlFlowException();
 
         ProtosClosureValue foreignBody =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             throw foreign;
                         });
@@ -204,7 +204,7 @@ final class ProtosPerf006B4ATransferSubstrateTest {
                         home, ProtosNullValue.INSTANCE);
 
         ProtosClosureValue nonLocalBody =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> {
                             throw nonLocalReturn;
                         });
@@ -238,7 +238,7 @@ final class ProtosPerf006B4ATransferSubstrateTest {
                     count.incrementAndGet();
                     return ProtosNullValue.INSTANCE;
                 };
-        return ProtosClosureValue.suspensionCapableNativeClosure(body, body);
+        return ProtosClosureValue.suspensionCapableExternalClosure( body, body);
     }
 
     private static long integer(Object value) {

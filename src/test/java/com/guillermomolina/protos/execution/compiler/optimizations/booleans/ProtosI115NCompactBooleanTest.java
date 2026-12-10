@@ -344,7 +344,7 @@ final class ProtosI115NCompactBooleanTest {
             List<Object> callbacks = new ArrayList<>();
             ProtosObjectValue decision =
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
-            decision.createLocalSlot("ifTrue", ProtosClosureValue.nativeClosure(
+            decision.createLocalSlot("ifTrue", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         callbacks.addAll(supplied);
                         ProtosClosureValue callback = assertInstanceOf(
@@ -355,7 +355,7 @@ final class ProtosI115NCompactBooleanTest {
                     }));
             ProtosObjectValue gate =
                     new ProtosObjectValue(ProtosObjectValue.rootObject());
-            gate.createLocalSlot("<", ProtosClosureValue.nativeClosure(
+            gate.createLocalSlot("<", ProtosClosureValue.externalClosure(
                     (activation, supplied) -> {
                         comparedWith.addAll(supplied);
                         return decision;
@@ -381,7 +381,7 @@ final class ProtosI115NCompactBooleanTest {
                     "(gate) => { hits: 0\ngate.ifTrue() { hits = hits + 1 }\nhits }", module);
             List<Object> callbacks = new ArrayList<>();
             ProtosObjectValue gate = new ProtosObjectValue(ProtosObjectValue.rootObject());
-            gate.createLocalSlot("ifTrue", ProtosClosureValue.nativeClosure((activation, supplied) -> {
+            gate.createLocalSlot("ifTrue", ProtosClosureValue.externalClosure( (activation, supplied) -> {
                 callbacks.addAll(supplied);
                 ProtosClosureValue callback = assertInstanceOf(ProtosClosureValue.class, supplied.get(0));
                 ProtosClosureInvoker.invoke(callback, List.of(), activation);

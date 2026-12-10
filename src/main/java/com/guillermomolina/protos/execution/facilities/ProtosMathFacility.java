@@ -51,6 +51,7 @@ public final class ProtosMathFacility {
         facility.createLocalSlot(
                 "sqrt",
                 ProtosClosureValue.nativeClosure(
+                        ProtosBuiltinDeclaration.MATH_FACILITY_SQRT,
                         (activation, supplied) -> sqrt(facility, activation, supplied)));
         return facility.freeze();
     }

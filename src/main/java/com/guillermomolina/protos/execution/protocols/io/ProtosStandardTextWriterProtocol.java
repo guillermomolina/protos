@@ -55,6 +55,7 @@ public final class ProtosStandardTextWriterProtocol {
 
     private static ProtosClosureValue factoryClosure(boolean owning) {
         return ProtosClosureValue.nativeClosure(
+                owning ? ProtosBuiltinDeclaration.TEXT_WRITER_OWNING : ProtosBuiltinDeclaration.TEXT_WRITER_CONSTRUCT,
                 (activation, supplied) ->
                         construct(activation, supplied, owning));
     }
@@ -105,10 +106,16 @@ public final class ProtosStandardTextWriterProtocol {
     }
 
     private enum Operation {
-        WRITE_TEXT,
-        WRITE_LINE,
-        FLUSH,
-        CLOSE
+        WRITE_TEXT(ProtosBuiltinDeclaration.TEXT_WRITER_WRITE_TEXT),
+        WRITE_LINE(ProtosBuiltinDeclaration.TEXT_WRITER_WRITE_LINE),
+        FLUSH(ProtosBuiltinDeclaration.TEXT_WRITER_FLUSH),
+        CLOSE(ProtosBuiltinDeclaration.TEXT_WRITER_CLOSE);
+
+        private final ProtosBuiltinDeclaration declaration;
+
+        Operation(ProtosBuiltinDeclaration declaration) {
+            this.declaration = declaration;
+        }
     }
 
     private static ProtosClosureValue operationClosure(
@@ -125,7 +132,7 @@ public final class ProtosStandardTextWriterProtocol {
                                 supplied,
                                 false);
         if (operation == Operation.CLOSE) {
-            return ProtosClosureValue.nativeClosure(ordinary);
+            return ProtosClosureValue.nativeClosure(operation.declaration, ordinary);
         }
         ProtosNativeClosureBody cPrime =
                 (activation, supplied) ->
@@ -137,6 +144,7 @@ public final class ProtosStandardTextWriterProtocol {
                                 supplied,
                                 true);
         return ProtosClosureValue.suspensionCapableNativeClosure(
+                operation.declaration,
                 ordinary,
                 cPrime);
     }

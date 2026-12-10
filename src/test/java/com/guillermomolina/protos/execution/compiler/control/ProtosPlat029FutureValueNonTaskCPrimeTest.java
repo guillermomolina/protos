@@ -98,7 +98,7 @@ final class ProtosPlat029FutureValueNonTaskCPrimeTest {
             ProtosFutureValue source = new ProtosFutureValue(f.prelude.futurePrototype(), f.domain);
             AtomicInteger probe = new AtomicInteger();
             activation.context().createLocalSlot("source", source);
-            activation.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure((a,x)->{probe.incrementAndGet();return ProtosNullValue.INSTANCE;}));
+            activation.context().createLocalSlot("probe", ProtosClosureValue.externalClosure( (a,x)->{probe.incrementAndGet();return ProtosNullValue.INSTANCE;}));
 
             install(op, activation, lowerRoot(scope.language, "source.value()\nprobe()", "plat029-future-value-cancel.protos"));
             assertTrue(f.domain.dispatchOne());
@@ -221,7 +221,7 @@ final class ProtosPlat029FutureValueNonTaskCPrimeTest {
             ProtosActivation activation = op.deferredCPrimeActivationForRuntime();
             AtomicInteger idle = new AtomicInteger();
             AtomicInteger idleSeenInsideSegment = new AtomicInteger(-1);
-            activation.context().createLocalSlot("cancelSelf", ProtosClosureValue.nativeClosure((a,x)->{
+            activation.context().createLocalSlot("cancelSelf", ProtosClosureValue.externalClosure( (a,x)->{
                 assertTrue(op.future().cancelRequest());
                 idleSeenInsideSegment.set(idle.get());
                 return ProtosNullValue.INSTANCE;
@@ -444,7 +444,7 @@ final class ProtosPlat029FutureValueNonTaskCPrimeTest {
 
     private static AtomicInteger probe(ProtosActivation activation) {
         AtomicInteger probe = new AtomicInteger();
-        activation.context().createLocalSlot("probe", ProtosClosureValue.nativeClosure((a,x)->{probe.incrementAndGet();return ProtosNullValue.INSTANCE;}));
+        activation.context().createLocalSlot("probe", ProtosClosureValue.externalClosure( (a,x)->{probe.incrementAndGet();return ProtosNullValue.INSTANCE;}));
         return probe;
     }
 

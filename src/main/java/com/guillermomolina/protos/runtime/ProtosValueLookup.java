@@ -23,6 +23,7 @@ import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
+import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.nodes.ExplodeLoop;
 import com.oracle.truffle.api.object.PropertyGetter;
@@ -66,6 +67,9 @@ public final class ProtosValueLookup {
      * replaces {@link #isValid()}.
      */
     public static final class StructuralSelection {
+        /** Chains of at least this many examined objects are validated without full unrolling. */
+        static final int MAX_UNROLLED_CHAIN_LENGTH = 32;
+
         @CompilationFinal(dimensions = 1)
         private final ProtosObjectValue[] chain;
         @CompilationFinal(dimensions = 1)
@@ -113,22 +117,62 @@ public final class ProtosValueLookup {
          * differs, in which case the caller takes its ordinary semantic lookup.
          */
         @NonIdempotent
-        @ExplodeLoop
         public ProtosObjectValue liveHomeOrNull(Object origin) {
+            if (CompilerDirectives.isPartialEvaluationConstant(shapes)
+                    && CompilerDirectives.isPartialEvaluationConstant(shapes.length)
+                    && shapes.length < MAX_UNROLLED_CHAIN_LENGTH) {
+                return liveHomeOrNullUnrolled(origin);
+            }
+            return liveHomeOrNullLong(origin);
+        }
+
+        /*
+         * Short partial-evaluation-constant chains are traversed fully unrolled.
+         * Dynamic or longer chains take the same checks in an ordinary loop.
+         * The bound limits unrolling only, never the depth of delegation that
+         * is selected.
+         */
+        @ExplodeLoop
+        private ProtosObjectValue liveHomeOrNullUnrolled(Object origin) {
+            CompilerAsserts.partialEvaluationConstant(shapes);
+            int length = shapes.length;
+            CompilerAsserts.partialEvaluationConstant(length);
             Object current = origin;
-            for (int index = 0; index < shapes.length; index++) {
-                if (!(current instanceof ProtosObjectValue object)
-                        || !object.usesObjectStorageForRuntime()
-                        || ProtosNumericValueSupport.isCurrentNumber(object)
-                        || !shapes[index].check(object)) {
+            for (int index = 0; index < length; index++) {
+                if (!admitsShape(current, index)) {
                     return null;
                 }
+                ProtosObjectValue object = (ProtosObjectValue) current;
+                if (index == length - 1) {
+                    return object;
+                }
+                current = object.directParentForGuardedLookup();
+            }
+            return null;
+        }
+
+        @InliningCutoff
+        private ProtosObjectValue liveHomeOrNullLong(Object origin) {
+            Object current = origin;
+            for (int index = 0; index < shapes.length; index++) {
+                if (!admitsShape(current, index)) {
+                    return null;
+                }
+                ProtosObjectValue object = (ProtosObjectValue) current;
                 if (index == shapes.length - 1) {
                     return object;
                 }
                 current = object.directParentForGuardedLookup();
             }
             return null;
+        }
+
+        /** Whether {@code current} is an admitted own-storage object with the observed Shape. */
+        private boolean admitsShape(Object current, int index) {
+            return current instanceof ProtosObjectValue object
+                    && object.usesObjectStorageForRuntime()
+                    && !ProtosNumericValueSupport.isCurrentNumber(object)
+                    && shapes[index].check(object);
         }
 
         /*
@@ -186,9 +230,33 @@ public final class ProtosValueLookup {
          * so {@link #home()} is always the real owner.
          */
         @NonIdempotent
-        @ExplodeLoop
         public boolean isValid() {
             requireOwners();
+            if (CompilerDirectives.isPartialEvaluationConstant(chain)
+                    && CompilerDirectives.isPartialEvaluationConstant(shapes)
+                    && CompilerDirectives.isPartialEvaluationConstant(chain.length)
+                    && chain.length < MAX_UNROLLED_CHAIN_LENGTH) {
+                return isValidUnrolled();
+            }
+            return isValidLong();
+        }
+
+        @ExplodeLoop
+        private boolean isValidUnrolled() {
+            CompilerAsserts.partialEvaluationConstant(chain);
+            CompilerAsserts.partialEvaluationConstant(shapes);
+            int length = chain.length;
+            CompilerAsserts.partialEvaluationConstant(length);
+            for (int index = 0; index < length; index++) {
+                if (!shapes[index].check(chain[index])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @InliningCutoff
+        private boolean isValidLong() {
             for (int index = 0; index < chain.length; index++) {
                 if (!shapes[index].check(chain[index])) {
                     return false;
@@ -212,16 +280,44 @@ public final class ProtosValueLookup {
          * and still describe its object. A FROZEN Shape is final, so a chain
          * proven here keeps its selection for good. Specialization-time only.
          */
-        @ExplodeLoop
         public boolean allOwnersFrozen() {
             requireOwners();
-            for (int index = 0; index < chain.length; index++) {
-                if (!ProtosObjectValue.isFrozenShape(shapes[index])
-                        || !shapes[index].check(chain[index])) {
+            if (CompilerDirectives.isPartialEvaluationConstant(chain)
+                    && CompilerDirectives.isPartialEvaluationConstant(shapes)
+                    && CompilerDirectives.isPartialEvaluationConstant(chain.length)
+                    && chain.length < MAX_UNROLLED_CHAIN_LENGTH) {
+                return allOwnersFrozenUnrolled();
+            }
+            return allOwnersFrozenLong();
+        }
+
+        @ExplodeLoop
+        private boolean allOwnersFrozenUnrolled() {
+            CompilerAsserts.partialEvaluationConstant(chain);
+            CompilerAsserts.partialEvaluationConstant(shapes);
+            int length = chain.length;
+            CompilerAsserts.partialEvaluationConstant(length);
+            for (int index = 0; index < length; index++) {
+                if (!ownerFrozen(index)) {
                     return false;
                 }
             }
             return true;
+        }
+
+        @InliningCutoff
+        private boolean allOwnersFrozenLong() {
+            for (int index = 0; index < chain.length; index++) {
+                if (!ownerFrozen(index)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean ownerFrozen(int index) {
+            return ProtosObjectValue.isFrozenShape(shapes[index])
+                    && shapes[index].check(chain[index]);
         }
     }
 

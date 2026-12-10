@@ -149,9 +149,12 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             ProtosLanguage firstLanguage = language(first);
             ProtosLanguage secondLanguage = language(second);
             assertNotSame(firstLanguage, secondLanguage);
+            first.eval(ProtosLanguage.ID, "0");
+            second.eval(ProtosLanguage.ID, "0");
+            // Same implementation declaration, different Engines: independent executables.
             assertNotSame(
-                    firstLanguage.builtinCallTarget(ProtosBuiltinCallRootNode.Kind.GENERAL),
-                    secondLanguage.builtinCallTarget(ProtosBuiltinCallRootNode.Kind.GENERAL));
+                    builtinTarget(first, integerOperation(first, "+")),
+                    builtinTarget(second, integerOperation(second, "+")));
         }
     }
 
@@ -164,6 +167,16 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             assertNotSame(language(plain), language(inspecting));
             // The effective value decides, not whether the option was supplied explicitly.
             assertSame(language(plain), language(alsoPlain));
+            plain.eval(ProtosLanguage.ID, "0");
+            inspecting.eval(ProtosLanguage.ID, "0");
+            alsoPlain.eval(ProtosLanguage.ID, "0");
+            // Incompatible Contexts own independent builtin executables.
+            assertNotSame(
+                    builtinTarget(plain, integerOperation(plain, "+")),
+                    builtinTarget(inspecting, integerOperation(inspecting, "+")));
+            assertSame(
+                    builtinTarget(plain, integerOperation(plain, "+")),
+                    builtinTarget(alsoPlain, integerOperation(alsoPlain, "+")));
         }
     }
 
@@ -339,48 +352,464 @@ final class ProtosSharedEngineExecutableOwnershipTest {
     }
 
     @Test
-    void builtinWrappersAreSharedByKindAndRetainNoBody() {
+    void oneImplementationDeclarationSharesOneTargetAcrossCompatibleContexts() {
         try (Engine engine = Engine.create();
                 Context first = builder(engine).build();
                 Context second = builder(engine).build()) {
             first.eval(ProtosLanguage.ID, "0");
             second.eval(ProtosLanguage.ID, "0");
-            ProtosLanguageContext firstContext = languageContext(first);
-            ProtosLanguageContext secondContext = languageContext(second);
-            ProtosNativeClosureBody one = (activation, supplied) -> 1L;
-            ProtosNativeClosureBody two = (activation, supplied) -> 2L;
-            assertSame(firstContext.builtinCallTarget(one), secondContext.builtinCallTarget(two));
-            // A kind-keyed wrapper executes the actual body of each invocation's own Closure,
-            // each inside its own entered Context of the retained Engine.
-            first.enter();
-            try {
-                assertEquals(1L, ProtosClosureInvoker.invoke(
-                        ProtosClosureValue.nativeClosure(one), List.of(),
-                        firstContext.numericFactoryPreludeForRuntime().newModuleActivation()));
-            } finally {
-                first.leave();
+            ProtosClosureValue firstAdd = integerOperation(first, "+");
+            ProtosClosureValue secondAdd = integerOperation(second, "+");
+            assertSame(firstAdd.builtinDeclarationOrNullForRuntime(), secondAdd.builtinDeclarationOrNullForRuntime());
+            assertSame(builtinTarget(first, firstAdd), builtinTarget(second, secondAdd));
+            // The shared executable runs each invocation's own body in its own Context.
+            assertEquals(5L, first.eval(ProtosLanguage.ID, "2 + 3").asLong());
+            assertEquals(9L, second.eval(ProtosLanguage.ID, "4 + 5").asLong());
+        }
+    }
+
+    @Test
+    void differentImplementationsNeverShareATarget() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            // Implementations of the former general category.
+            ProtosClosureValue freeze = rootOperation("freeze");
+            ProtosClosureValue parent = rootOperation("parent");
+            assertNotSame(builtinTarget(context, freeze), builtinTarget(context, parent));
+            ProtosClosureValue mapSize = preludeOperation(context, ProtosPrelude::mapPrototype, "size");
+            ProtosClosureValue mapAt = preludeOperation(context, ProtosPrelude::mapPrototype, "at");
+            assertNotSame(builtinTarget(context, mapSize), builtinTarget(context, mapAt));
+            assertNotSame(builtinTarget(context, freeze), builtinTarget(context, mapSize));
+        }
+    }
+
+    @Test
+    void operationsSharingOneBodyClassOwnDistinctTargets() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            List<String> selectors = List.of(
+                    "+", "-", "*", "/", "div", "mod", "bitAnd", "bitOr", "bitXor", "shiftLeft",
+                    "shiftRight");
+            Class<?> bodyClass = integerOperation(context, "+").nativeBodyOrNullForRuntime().getClass();
+            java.util.Set<Object> targets = java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<>());
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (String selector : selectors) {
+                ProtosClosureValue operation = integerOperation(context, selector);
+                // One Java class implements every canonical Integer operation.
+                assertSame(bodyClass, operation.nativeBodyOrNullForRuntime().getClass(), selector);
+                com.oracle.truffle.api.RootCallTarget target = builtinTarget(context, operation);
+                assertTrue(targets.add(target), selector + " must own its own target");
+                String name = target.getRootNode().getName();
+                assertTrue(names.add(name), selector + " root name must name its operation");
+                assertEquals(operation.builtinDeclarationOrNullForRuntime().diagnosticName(), name);
             }
-            second.enter();
-            try {
-                assertEquals(2L, ProtosClosureInvoker.invoke(
-                        ProtosClosureValue.nativeClosure(two), List.of(),
-                        secondContext.numericFactoryPreludeForRuntime().newModuleActivation()));
-            } finally {
-                second.leave();
-            }
+            // The arithmetic of each operation still executes through its own executable.
+            assertEquals(5L, context.eval(ProtosLanguage.ID, "2 + 3").asLong());
+            assertEquals(-1L, context.eval(ProtosLanguage.ID, "2 - 3").asLong());
+            assertEquals(6L, context.eval(ProtosLanguage.ID, "2 * 3").asLong());
+        }
+    }
+
+    /*
+     * Two external suspension-capable callbacks, each with its own ordinary and
+     * continuation bodies; both are carried by the wrapper class that
+     * suspensionCapableExternalClosure creates. The measure scale is installation state.
+     */
+    private static ProtosClosureValue measureOperation(long scale) {
+        return ProtosClosureValue.suspensionCapableExternalClosure(
+                (activation, supplied) -> Long.valueOf(scale),
+                (activation, supplied) -> Long.valueOf(scale + 1));
+    }
+
+    private static ProtosClosureValue labelOperation() {
+        return ProtosClosureValue.suspensionCapableExternalClosure(
+                (activation, supplied) -> "label",
+                (activation, supplied) -> "label-continued");
+    }
+
+    private static Object invokeIn(Context context, ProtosClosureValue closure) {
+        ProtosLanguageContext languageContext = languageContext(context);
+        context.enter();
+        try {
+            return ProtosClosureInvoker.invoke(
+                    closure, List.of(),
+                    languageContext.numericFactoryPreludeForRuntime().newModuleActivation());
+        } finally {
+            context.leave();
+        }
+    }
+
+    @Test
+    void externalContinuationCallbacksShareWrapperCodeAndKeepTheirOwnBodies() {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            first.eval(ProtosLanguage.ID, "0");
+            second.eval(ProtosLanguage.ID, "0");
+            ProtosClosureValue measureInFirst = measureOperation(10);
+            ProtosClosureValue measureInSecond = measureOperation(20);
+            ProtosClosureValue label = labelOperation();
             assertSame(
-                    ProtosBuiltinCallRootNode.Kind.GENERAL,
-                    ((ProtosBuiltinCallRootNode)
-                                    ((com.oracle.truffle.api.RootCallTarget)
-                                                    firstContext.builtinCallTarget(one))
-                                            .getRootNode())
-                            .kindForTesting());
+                    measureInFirst.nativeBodyOrNullForRuntime().getClass(),
+                    label.nativeBodyOrNullForRuntime().getClass(),
+                    "both operations use the shared wrapper class");
+            assertSame(builtinTarget(first, measureInFirst), builtinTarget(first, label));
+            assertEquals(10L, invokeIn(first, measureInFirst));
+            assertEquals("label", invokeIn(first, label));
+            // The same declaration in compatible Contexts shares its target; each installation
+            // executes its own body.
+            assertSame(builtinTarget(first, measureInFirst), builtinTarget(second, measureInSecond));
+            assertEquals(20L, invokeIn(second, measureInSecond));
+            assertEquals(10L, invokeIn(first, measureInFirst));
+        }
+        try (Context first = builder(null).build();
+                Context second = builder(null).build()) {
+            first.eval(ProtosLanguage.ID, "0");
+            second.eval(ProtosLanguage.ID, "0");
+            ProtosClosureValue measure = measureOperation(3);
+            assertNotSame(builtinTarget(first, measure), builtinTarget(second, measure),
+                    "different Engines own different targets");
+            assertEquals(3L, invokeIn(first, measure));
+            assertEquals(3L, invokeIn(second, measure));
+        }
+    }
+
+    @Test
+    void concurrentAcquisitionOfOneImplementationPublishesOneTarget() throws Exception {
+        ExecutorService carriers = Executors.newFixedThreadPool(2);
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            first.eval(ProtosLanguage.ID, "0");
+            second.eval(ProtosLanguage.ID, "0");
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            List<Future<List<Object>>> runs = new java.util.ArrayList<>();
+            long[] scales = {100, 200};
+            Context[] contexts = {first, second};
+            for (int carrier = 0; carrier < 2; carrier++) {
+                Context context = contexts[carrier];
+                long scale = scales[carrier];
+                runs.add(carriers.submit(() -> {
+                    start.await();
+                    List<Object> observed = new java.util.ArrayList<>();
+                    for (int round = 0; round < 25; round++) {
+                        ProtosClosureValue measure = measureOperation(scale + round);
+                        observed.add(builtinTarget(context, measure));
+                        assertEquals(scale + round, invokeIn(context, measure));
+                    }
+                    return observed;
+                }));
+            }
+            start.countDown();
+            List<Object> targets = new java.util.ArrayList<>();
+            for (Future<List<Object>> run : runs) {
+                targets.addAll(run.get(8, TimeUnit.SECONDS));
+            }
+            Object published = targets.get(0);
+            assertTrue(targets.stream().allMatch(target -> target == published),
+                    "every concurrent acquisition observes the one published target");
+            assertSame(published, builtinTarget(first, measureOperation(1)));
+        } finally {
+            carriers.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentContextInitializationPublishesOneCompleteRootSet() throws Exception {
+        ExecutorService carriers = Executors.newFixedThreadPool(2);
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            List<Future<ProtosLanguage>> initialized = new java.util.ArrayList<>();
+            for (Context context : List.of(first, second)) {
+                initialized.add(carriers.submit(() -> {
+                    start.await();
+                    ProtosLanguage owner = language(context);
+                    for (ProtosBuiltinDeclaration declaration : ProtosBuiltinDeclaration.values()) {
+                        assertNotNull(owner.builtinRoot(declaration), declaration.name());
+                    }
+                    return owner;
+                }));
+            }
+            start.countDown();
+            ProtosLanguage owner = initialized.get(0).get(8, TimeUnit.SECONDS);
+            assertSame(owner, initialized.get(1).get(8, TimeUnit.SECONDS));
+            for (ProtosBuiltinDeclaration declaration : ProtosBuiltinDeclaration.values()) {
+                assertSame(owner.builtinRoot(declaration), language(second).builtinRoot(declaration));
+            }
+        } finally {
+            carriers.shutdownNow();
+        }
+    }
+
+    @Test
+    void concreteFactoriesCreateIndependentKernelsWithoutGuestState() {
+        int kernels = 0;
+        for (ProtosBuiltinDeclaration declaration : ProtosBuiltinDeclaration.values()) {
+            var factory = declaration.kernelFactoryOrNull();
+            if (factory == null) {
+                continue;
+            }
+            kernels++;
+            ProtosBuiltinKernelNode first = factory.createNode();
+            ProtosBuiltinKernelNode second = factory.createNode();
+            assertNotSame(first, second, declaration.name());
+            assertNull(first.getParent());
+            assertNull(second.getParent());
+            assertNoFieldOfType(
+                    first.getClass(),
+                    ProtosNativeClosureBody.class,
+                    ProtosClosureValue.class,
+                    ProtosObjectValue.class,
+                    ProtosPrelude.class,
+                    ProtosLanguageContext.class);
+        }
+        assertEquals(10, kernels, "String, Encoding and ordinary Array kernels");
+    }
+
+    @Test
+    void clonedBuiltinRootsKeepOnlyTheImplementationIdentity() throws Exception {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            ProtosBuiltinCallRootNode unopened = (ProtosBuiltinCallRootNode)
+                    language(context).builtinRoot(ProtosBuiltinDeclaration.STANDARD_ENCODING_PROTOCOL_ENCODE);
+            assertNull(unopened.kernelForTesting(), "Context initialization creates only inert roots");
+            context.eval(ProtosLanguage.ID, "0");
+            ProtosClosureValue encode = preludeOperation(context, ProtosPrelude::encodingPrototype, "encode");
+            com.oracle.truffle.api.RootCallTarget published = builtinTarget(context, encode);
+            ProtosBuiltinCallRootNode original = (ProtosBuiltinCallRootNode) published.getRootNode();
+            assertTrue(original.isCloningAllowed());
+
+            ProtosBuiltinCallRootNode clone =
+                    (ProtosBuiltinCallRootNode) original.cloneUninitialized();
+            assertNotSame(original, clone);
+            assertEquals(original.getName(), clone.getName());
+            assertSame(original.declarationForTesting(), clone.declarationForTesting());
+            assertSame(
+                    original.getLanguage(ProtosLanguage.class),
+                    clone.getLanguage(ProtosLanguage.class));
+            // Every adopted child is the clone's own.
+            int children = 0;
+            for (Field field : ProtosBuiltinCallRootNode.class.getDeclaredFields()) {
+                if (!Node.class.isAssignableFrom(field.getType())) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object own = field.get(original);
+                Object cloned = field.get(clone);
+                if (field.getName().equals("kernel")) {
+                    assertNull(cloned, "clone starts without an adopted kernel");
+                    continue;
+                }
+                assertEquals(own == null, cloned == null, field.getName());
+                if (own != null) {
+                    children++;
+                    assertNotSame(own, cloned, field.getName() + " must not be shared");
+                }
+            }
+            assertTrue(children > 0, "structured dispatch child belongs to each root");
+            // The clone's target never replaces the published one.
+            com.oracle.truffle.api.RootCallTarget cloneTarget = clone.getCallTarget();
+            assertNotSame(published, cloneTarget);
+            assertSame(published, builtinTarget(context, encode));
+            context.enter();
+            try {
+                ProtosPrelude prelude = ProtosLanguageContext.current().numericFactoryPreludeForRuntime();
+                Object utf8 = prelude.encodingPrototype().readLocalSlot("UTF8").orElseThrow();
+                var selected = com.guillermomolina.protos.runtime.ProtosValueLookup
+                        .lookup(utf8, "encode", prelude).orElseThrow();
+                assertSame(encode, selected.value());
+                ProtosClosureValue boundEncode = encode.bindMethod(utf8, selected.home());
+                assertSame(selected.home(), boundEncode.methodHome().orElseThrow());
+                assertSame(encode.builtinDeclarationOrNullForRuntime(),
+                        boundEncode.builtinDeclarationOrNullForRuntime());
+                List<?> supplied = List.of(new com.guillermomolina.protos.runtime.ProtosStringValue("a"));
+                assertNull(clone.kernelForTesting(), "clone kernel is still lazy before its first call");
+                for (com.oracle.truffle.api.RootCallTarget target : List.of(published, cloneTarget)) {
+                    var invocation = com.guillermomolina.protos.runtime.ProtosActivation
+                            .forClosureInvocation(boundEncode, supplied, prelude);
+                    var bytes = org.junit.jupiter.api.Assertions.assertInstanceOf(
+                            com.guillermomolina.protos.runtime.ProtosBytesValue.class,
+                            target.call(invocation, boundEncode));
+                    assertSame(prelude.bytesPrototypeForRuntime(), bytes.parent().orElseThrow());
+                    assertEquals(1, bytes.indexedSize());
+                    assertEquals(97L, bytes.indexedLongAt(0));
+                }
+                assertNotNull(original.kernelForTesting());
+                assertNotNull(clone.kernelForTesting(), "valid invocation adopts the clone kernel");
+                assertNotSame(original.kernelForTesting(), clone.kernelForTesting());
+                for (Node originalChild : original.kernelForTesting().getChildren()) {
+                    for (Node cloneChild : clone.kernelForTesting().getChildren()) {
+                        assertNotSame(originalChild, cloneChild, "codec children belong to their kernel");
+                    }
+                }
+                for (com.oracle.truffle.api.RootCallTarget target : List.of(published, cloneTarget)) {
+                    var invalidArity = com.guillermomolina.protos.runtime.ProtosActivation
+                            .forClosureInvocation(boundEncode, List.of(), prelude);
+                    assertThrows(com.guillermomolina.protos.runtime.ProtosSignalException.class,
+                            () -> target.call(invalidArity, boundEncode),
+                            "invalid arity must signal a guest Error from a valid invocation activation");
+                }
+                assertSame(published, builtinTarget(context, encode),
+                        "calling a clone must not replace the declaration's published target");
+            } finally {
+                context.leave();
+            }
+            // Both wrapper roots execute the invocation's own body.
+            ProtosClosureValue label = labelOperation();
+            ProtosBuiltinCallRootNode labelRoot =
+                    (ProtosBuiltinCallRootNode) builtinTarget(context, label).getRootNode();
+            com.oracle.truffle.api.RootCallTarget labelClone =
+                    ((ProtosBuiltinCallRootNode) labelRoot.cloneUninitialized()).getCallTarget();
+            ProtosLanguageContext languageContext = languageContext(context);
+            context.enter();
+            try {
+                assertEquals("label", labelRoot.getCallTarget().call(
+                        com.guillermomolina.protos.runtime.ProtosActivation.forClosureInvocation(
+                                label, List.of(), languageContext.numericFactoryPreludeForRuntime()), label));
+                assertEquals("label", labelClone.call(
+                        com.guillermomolina.protos.runtime.ProtosActivation.forClosureInvocation(
+                                label, List.of(), languageContext.numericFactoryPreludeForRuntime()), label));
+            } finally {
+                context.leave();
+            }
             assertNoFieldOfType(
                     ProtosBuiltinCallRootNode.class,
                     ProtosNativeClosureBody.class,
                     ProtosClosureValue.class,
-                    ProtosLanguageContext.class);
+                    ProtosObjectValue.class);
         }
+    }
+
+    @Test
+    void aliasingAndRebindingKeepTheImplementationIdentity() {
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            ProtosClosureValue add = integerOperation(context, "+");
+            ProtosObjectValue holder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            holder.createLocalSlot("alias", add);
+            ProtosClosureValue alias = (ProtosClosureValue) holder.readLocalSlot("alias").orElseThrow();
+            assertSame(add.builtinDeclarationOrNullForRuntime(), alias.builtinDeclarationOrNullForRuntime());
+            assertSame(builtinTarget(context, add), builtinTarget(context, alias));
+            ProtosClosureValue rebound = add.bindMethod(holder, holder);
+            assertNotSame(add, rebound);
+            assertSame(add.builtinDeclarationOrNullForRuntime(), rebound.builtinDeclarationOrNullForRuntime());
+            assertSame(add.nativeBodyOrNullForRuntime(), rebound.nativeBodyOrNullForRuntime());
+            assertSame(builtinTarget(context, add), builtinTarget(context, rebound));
+            assertEquals(7L, context.eval(ProtosLanguage.ID, "3 + 4").asLong());
+        }
+    }
+
+    @Test
+    void builtinRootsAndDeclarationsRetainNoInvocationOrGuestState() throws Exception {
+        assertNoFieldOfType(
+                ProtosBuiltinCallRootNode.class,
+                ProtosNativeClosureBody.class,
+                ProtosClosureValue.class,
+                ProtosLanguageContext.class,
+                ProtosObjectValue.class,
+                ProtosPrelude.class);
+        for (Class<?> nested : ProtosLanguage.class.getDeclaredClasses()) {
+            assertFalse(nested.getSimpleName().equals("BuiltinKey"), "no dynamic builtin key");
+        }
+        java.util.Set<Integer> indices = new java.util.HashSet<>();
+        for (ProtosBuiltinDeclaration declaration : ProtosBuiltinDeclaration.values()) {
+            assertTrue(indices.add(declaration.ordinal()), declaration.name());
+            assertNotNull(declaration.diagnosticName());
+        }
+        assertNoFieldOfType(
+                ProtosBuiltinDeclaration.class,
+                ProtosNativeClosureBody.class,
+                ProtosClosureValue.class,
+                ProtosLanguageContext.class,
+                ProtosObjectValue.class,
+                ProtosPrelude.class,
+                CallTarget.class,
+                Node.class,
+                Engine.class);
+        // A globally published native Closure never retains an Engine-owned executable.
+        assertNoFieldOfType(
+                ProtosClosureValue.class,
+                CallTarget.class,
+                ProtosLanguage.class,
+                Engine.class);
+        try (Engine engine = Engine.create();
+                Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            ProtosBuiltinCallRootNode root = (ProtosBuiltinCallRootNode)
+                    builtinTarget(context, integerOperation(context, "+")).getRootNode();
+            assertSame(
+                    integerOperation(context, "+").builtinDeclarationOrNullForRuntime(),
+                    root.declarationForTesting());
+            assertNull(root.kernelForTesting(), "Integer arithmetic retains its existing compact kernel");
+        }
+    }
+
+    private static ProtosClosureValue rootOperation(String selector) {
+        return (ProtosClosureValue) ProtosObjectValue.rootObject().readLocalSlot(selector).orElseThrow();
+    }
+
+    private static ProtosClosureValue integerOperation(Context context, String selector) {
+        return preludeOperation(context, ProtosPrelude::integerPrototype, selector);
+    }
+
+    private static ProtosClosureValue preludeOperation(
+            Context context,
+            java.util.function.Function<ProtosPrelude, ProtosObjectValue> owner,
+            String selector) {
+        ProtosLanguageContext languageContext = languageContext(context);
+        context.enter();
+        try {
+            return (ProtosClosureValue) owner.apply(languageContext.numericFactoryPreludeForRuntime())
+                    .readLocalSlot(selector)
+                    .orElseThrow();
+        } finally {
+            context.leave();
+        }
+    }
+
+    private static com.oracle.truffle.api.RootCallTarget builtinTarget(
+            Context context, ProtosClosureValue closure) {
+        ProtosLanguageContext languageContext = languageContext(context);
+        context.enter();
+        try {
+            return languageContext.builtinCallTarget(closure);
+        } finally {
+            context.leave();
+        }
+    }
+
+    @Test
+    void builtinDispatchUsesIndexedRootsAndEffectiveRootGuards() throws Exception {
+        Path execution = Path.of("src/main/java/com/guillermomolina/protos/execution");
+        String language = java.nio.file.Files.readString(
+                execution.resolve("host/embedding/ProtosLanguage.java"));
+        int lookup = language.indexOf("RootCallTarget builtinCallTarget(");
+        int nextOwner = language.indexOf("ProtosTaskCPrimeEntryExecution.Plan taskCPrimeEntryPlanForRuntime()", lookup);
+        assertTrue(lookup >= 0 && nextOwner > lookup, "builtin lookup source region must exist");
+        String builtins = language.substring(lookup, nextOwner);
+        assertTrue(builtins.contains("builtinRoots[declaration.ordinal()]"),
+                "builtin root lookup must index the Language array by declaration ordinal");
+        assertTrue(builtins.contains("return builtinRoot(declaration).getCallTarget();"),
+                "builtin target must come from the declaration-indexed root");
+        for (String forbidden : List.of("computeIfAbsent", "new BuiltinKey", "getClass()",
+                "@TruffleBoundary", "Map<")) {
+            assertFalse(builtins.contains(forbidden), "indexed builtin lookup must not contain " + forbidden);
+        }
+        String dispatcher = java.nio.file.Files.readString(
+                execution.resolve("bytecode/activation/ProtosFunctionCallDispatchers.java"));
+        assertTrue(dispatcher.contains("builtinRoot(cachedLanguage, closure) == cachedRoot"), "builtin PIC must guard the effective root identity");
+        assertTrue(dispatcher.contains("create(cachedRoot.getCallTarget())"), "builtin PIC must directly call the guarded root");
+        assertTrue(dispatcher.contains("language.builtinRoot(closure.builtinDeclarationOrNullForRuntime())"), "effective root must resolve through the closure declaration");
+        assertTrue(dispatcher.contains("@Megamorphic"), "builtin dispatch must retain its megamorphic specialization");
+        assertTrue(dispatcher.contains("FunctionIndirectInvokeNode"), "megamorphic dispatch must retain indirect invocation");
+        assertFalse(dispatcher.contains("implementationOf("), "dynamic body-class identity must be absent");
+        assertFalse(dispatcher.contains("nativeNameOrNullForRuntime"), "textual builtin identity must be absent");
     }
 
     @Test
@@ -480,6 +909,248 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         ProtosObjectValue shadowingParent = new ProtosObjectValue(ProtosObjectValue.rootObject());
         shadowingParent.createLocalSlot("other", value);
         assertNull(shared.liveInheritedHomeOrNull(new ProtosObjectValue(shadowingParent)));
+    }
+
+    private static final int[] CHAIN_LENGTHS = {1, 31, 32, 33, 200};
+
+    /* A delegation chain of {@code length} objects whose farthest object owns "member". */
+    private static ProtosObjectValue[] chain(int length, Object member) {
+        ProtosObjectValue[] chain = new ProtosObjectValue[length];
+        ProtosObjectValue parent = ProtosObjectValue.rootObject();
+        for (int index = length - 1; index >= 0; index--) {
+            chain[index] = new ProtosObjectValue(parent);
+            parent = chain[index];
+        }
+        chain[length - 1].createLocalSlot("member", member);
+        return chain;
+    }
+
+    @Test
+    void structuralUnrollingRequiresPartialEvaluationConstants()
+            throws Exception {
+        String source = java.nio.file.Files.readString(Path.of(
+                "src/main/java/com/guillermomolina/protos/"
+                        + "runtime/ProtosValueLookup.java"));
+
+        String[][] methods = {
+            {
+                "public ProtosObjectValue liveHomeOrNull(Object origin) {",
+                "private ProtosObjectValue liveHomeOrNullUnrolled(Object origin) {",
+                "shapes"
+            },
+            {
+                "public boolean isValid() {",
+                "private boolean isValidUnrolled() {",
+                "chain"
+            },
+            {
+                "public boolean allOwnersFrozen() {",
+                "private boolean allOwnersFrozenUnrolled() {",
+                "chain"
+            }
+        };
+
+        for (String[] method : methods) {
+            int start = source.indexOf(method[0]);
+            assertTrue(start >= 0, method[0]);
+
+            int end = source.indexOf("\n        }", start);
+            assertTrue(end > start, method[0]);
+
+            String admission = source.substring(start, end);
+
+            assertTrue(admission.contains(
+                    "CompilerDirectives.isPartialEvaluationConstant(shapes)"),
+                    method[0]);
+
+            assertTrue(admission.contains(
+                    "CompilerDirectives.isPartialEvaluationConstant("
+                            + method[2] + ".length)"),
+                    method[0]);
+
+            assertTrue(admission.contains(
+                    method[2] + ".length < MAX_UNROLLED_CHAIN_LENGTH"),
+                    method[0]);
+
+            if (method[2].equals("chain")) {
+                assertTrue(admission.contains(
+                        "CompilerDirectives.isPartialEvaluationConstant(chain)"),
+                        method[0]);
+            }
+
+            assertTrue(source.contains(
+                    "@ExplodeLoop\n        " + method[1]),
+                    method[1]);
+
+            int unrolledStart = source.indexOf(method[1]);
+            assertTrue(unrolledStart >= 0, method[1]);
+
+            int unrolledEnd =
+                    source.indexOf("\n        }", unrolledStart);
+            assertTrue(unrolledEnd > unrolledStart, method[1]);
+
+            String unrolled =
+                    source.substring(unrolledStart, unrolledEnd);
+
+            assertTrue(unrolled.contains(
+                    "CompilerAsserts.partialEvaluationConstant(shapes)"),
+                    method[1]);
+
+            assertTrue(unrolled.contains(
+                    "CompilerAsserts.partialEvaluationConstant(length)"),
+                    method[1]);
+
+            assertTrue(unrolled.contains("index < length"),
+                    method[1]);
+        }
+    }
+
+    @Test
+    void structuralSelectionRevalidatesAfterFreeze() {
+        for (int length : CHAIN_LENGTHS) {
+            ProtosObjectValue[] owners = chain(length, "member");
+
+            var before =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(owners[0], "member");
+
+            assertNotNull(before);
+            assertTrue(before.isValid());
+            assertFalse(before.allOwnersFrozen());
+
+            for (ProtosObjectValue owner : owners) {
+                owner.freeze();
+            }
+
+            assertFalse(before.isValid(),
+                    "freezing changes the captured Shapes");
+
+            assertFalse(before.allOwnersFrozen(),
+                    "obsolete mutable Shapes cannot prove frozen ownership");
+
+            var after =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(owners[0], "member");
+
+            assertNotNull(after);
+            assertTrue(after.isValid());
+            assertTrue(after.allOwnersFrozen());
+            assertSame(owners[length - 1], after.home());
+            assertEquals("member", after.read());
+
+            var shared = after.withoutOwners();
+
+            assertSame(owners[length - 1],
+                    shared.liveHomeOrNull(owners[0]));
+        }
+    }
+
+    @Test
+    void structuralSelectionHasNoDepthLimitAroundTheUnrollingBound() {
+        for (int length : CHAIN_LENGTHS) {
+            Object firstValue = "first-" + length;
+            Object secondValue = "second-" + length;
+            ProtosObjectValue[] first = chain(length, firstValue);
+            ProtosObjectValue[] second = chain(length, secondValue);
+            com.guillermomolina.protos.runtime.ProtosValueLookup.StructuralSelection selection =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(first[0], "member");
+            assertNotNull(selection, "length " + length);
+            assertSame(first[length - 1], selection.home(), "length " + length);
+            // Owner-bearing validation never rejects a valid chain because of its length.
+            assertTrue(selection.isValid(), "length " + length);
+            assertFalse(selection.allOwnersFrozen(), "mutable chain, length " + length);
+            ProtosObjectValue[] frozen = chain(length, "frozen-" + length);
+            for (ProtosObjectValue object : frozen) {
+                object.freeze();
+            }
+            com.guillermomolina.protos.runtime.ProtosValueLookup.StructuralSelection frozenSelection =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(frozen[0], "member");
+            assertTrue(frozenSelection.isValid(), "frozen, length " + length);
+            assertTrue(frozenSelection.allOwnersFrozen(), "frozen, length " + length);
+            assertSame(frozen[length - 1], frozenSelection.home());
+            assertEquals("frozen-" + length, frozenSelection.read());
+            com.guillermomolina.protos.runtime.ProtosValueLookup.StructuralSelection shared =
+                    selection.withoutOwners();
+            // Equal Shapes, different owners: each live chain answers its own owner and value.
+            assertSame(first[length - 1], shared.liveHomeOrNull(first[0]), "length " + length);
+            assertSame(second[length - 1], shared.liveHomeOrNull(second[0]), "length " + length);
+            assertSame(firstValue, shared.readFrom(shared.liveHomeOrNull(first[0])));
+            assertSame(secondValue, shared.readFrom(shared.liveHomeOrNull(second[0])));
+            // A rewritten value is read from the current owner.
+            first[length - 1].assignLocalSlot("member", "rewritten");
+            assertEquals("rewritten", shared.readFrom(shared.liveHomeOrNull(first[0])));
+            // A nearer slot changes an examined Shape anywhere in the chain.
+            if (length > 1) {
+                second[length / 2].createLocalSlot("unrelated", secondValue);
+                assertNull(shared.liveHomeOrNull(second[0]), "length " + length);
+            }
+            // Removal is observed; a recreated slot is selected again from the actual chain.
+            first[length - 1].removeLocalSlot("member");
+            assertNull(shared.liveHomeOrNull(first[0]), "length " + length);
+            assertFalse(selection.isValid(), "removal changes the owner Shape, length " + length);
+            first[length - 1].createLocalSlot("member", "recreated");
+            com.guillermomolina.protos.runtime.ProtosValueLookup.StructuralSelection recreated =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(first[0], "member").withoutOwners();
+            assertEquals("recreated", recreated.readFrom(recreated.liveHomeOrNull(first[0])));
+            com.guillermomolina.protos.runtime.ProtosValueLookup.StructuralSelection reselected =
+                    com.guillermomolina.protos.runtime.ProtosValueLookup
+                            .selectStructural(first[0], "member");
+            assertTrue(reselected.isValid(), "length " + length);
+            assertSame(first[length - 1], reselected.home());
+            assertEquals("recreated", reselected.read());
+            if (length > 1) {
+                // A Shape change of an intermediate object invalidates the owner-bearing form.
+                first[length / 2].createLocalSlot("unrelated", firstValue);
+                assertFalse(reselected.isValid(), "length " + length);
+            }
+            // A shorter or longer actual chain never matches the observed Shapes.
+            assertNull(shared.liveHomeOrNull(chain(length + 1, firstValue)[0]), "length " + length);
+        }
+    }
+
+    @Test
+    void sharedLongDelegationChainsSelectEachContextsOwnersAndValues() {
+        StringBuilder program = new StringBuilder(
+                "probe: (o) => { o.member }\nsetMember: (o, v) => { o.member = v }\n");
+        for (int length : CHAIN_LENGTHS) {
+            program.append("c").append(length).append("_0: { member: ").append(length).append(" }\n");
+            for (int index = 1; index < length; index++) {
+                program.append("c").append(length).append('_').append(index)
+                        .append(": c").append(length).append('_').append(index - 1)
+                        .append(" { pad: ").append(index).append(" }\n");
+            }
+        }
+        program.append("0\n");
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            first.eval(ProtosLanguage.ID, program.toString());
+            second.eval(ProtosLanguage.ID, program.toString());
+            for (int length : CHAIN_LENGTHS) {
+                String deepest = "c" + length + "_" + (length - 1);
+                setMember(second, "c" + length + "_0", length * 10L);
+                for (int round = 0; round < 12; round++) {
+                    assertEquals(length, probe(first, deepest), "first, length " + length);
+                    assertEquals(length * 10L, probe(second, deepest), "second, length " + length);
+                }
+                setMember(first, "c" + length + "_0", 7L);
+                assertEquals(7L, probe(first, deepest), "redefined, length " + length);
+                assertEquals(length * 10L, probe(second, deepest), "isolated, length " + length);
+            }
+        }
+    }
+
+    private static void setMember(Context context, String object, long value) {
+        org.graalvm.polyglot.Value bindings = context.getBindings(ProtosLanguage.ID);
+        bindings.getMember("setMember").execute(bindings.getMember(object), value);
+    }
+
+    private static long probe(Context context, String object) {
+        org.graalvm.polyglot.Value bindings = context.getBindings(ProtosLanguage.ID);
+        return bindings.getMember("probe").execute(bindings.getMember(object)).asLong();
     }
 
     /** Storage and lexical selection over the same physical roots with Context-local values. */
@@ -651,9 +1322,18 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     }
                 }
             }
+            ProtosClosureValue firstEncode =
+                    preludeOperation(first, ProtosPrelude::encodingPrototype, "encode");
+            ProtosClosureValue secondEncode =
+                    preludeOperation(second, ProtosPrelude::encodingPrototype, "encode");
+            ProtosClosureValue firstDecode =
+                    preludeOperation(first, ProtosPrelude::encodingPrototype, "decode");
+            com.oracle.truffle.api.RootCallTarget encodeTarget = builtinTarget(first, firstEncode);
+            assertSame(encodeTarget, builtinTarget(second, secondEncode));
+            assertNotSame(encodeTarget, builtinTarget(first, firstDecode));
             assertSame(
-                    language(first).builtinCallTarget(ProtosBuiltinCallRootNode.Kind.ENCODING_ENCODE),
-                    language(second).builtinCallTarget(ProtosBuiltinCallRootNode.Kind.ENCODING_ENCODE));
+                    ProtosBuiltinDeclaration.STANDARD_ENCODING_PROTOCOL_ENCODE,
+                    ((ProtosBuiltinCallRootNode) encodeTarget.getRootNode()).declarationForTesting());
             // Distinct installations: each result's parent is its own Context's Bytes prototype.
             assertNotSame(bytesPrototype(first), bytesPrototype(second));
             assertNoFieldOfType(
@@ -869,7 +1549,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     ProtosObjectValue child = new ProtosObjectValue(prototype);
                     prototypes[installation] = prototype;
                     children[installation] = child;
-                    prototype.createLocalSlot("observe", ProtosClosureValue.nativeClosure(
+                    prototype.createLocalSlot("observe", ProtosClosureValue.externalClosure(
                             (activation, supplied) -> {
                                 assertTrue(supplied.isEmpty());
                                 assertSame(child, activation.receiver());

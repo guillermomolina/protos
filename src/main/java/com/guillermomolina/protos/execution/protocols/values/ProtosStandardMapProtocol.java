@@ -29,27 +29,27 @@ public final class ProtosStandardMapProtocol {
  private static final ProtosNativeClosureBody STANDARD_AT_BODY =
          ProtosStandardMapProtocol::at;
  private static final ProtosClosureValue STANDARD_AT =
-         ProtosClosureValue.nativeClosure(STANDARD_AT_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT, STANDARD_AT_BODY);
  private static final ProtosNativeClosureBody STANDARD_AT_PUT_BODY =
          ProtosStandardMapProtocol::atPut;
  private static final ProtosClosureValue STANDARD_AT_PUT =
-         ProtosClosureValue.nativeClosure(STANDARD_AT_PUT_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_PUT, STANDARD_AT_PUT_BODY);
  private static final ProtosNativeClosureBody STANDARD_CONTAINS_KEY_BODY =
          ProtosStandardMapProtocol::containsKey;
  private static final ProtosClosureValue STANDARD_CONTAINS_KEY =
-         ProtosClosureValue.nativeClosure(STANDARD_CONTAINS_KEY_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_CONTAINS_KEY, STANDARD_CONTAINS_KEY_BODY);
  private static final ProtosNativeClosureBody STANDARD_AT_IF_ABSENT_BODY =
          ProtosStandardMapProtocol::atIfAbsent;
  private static final ProtosClosureValue STANDARD_AT_IF_ABSENT =
-         ProtosClosureValue.nativeClosure(STANDARD_AT_IF_ABSENT_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_AT_IF_ABSENT, STANDARD_AT_IF_ABSENT_BODY);
  private static final ProtosNativeClosureBody STANDARD_REMOVE_BODY =
          ProtosStandardMapProtocol::remove;
  private static final ProtosClosureValue STANDARD_REMOVE =
-         ProtosClosureValue.nativeClosure(STANDARD_REMOVE_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_REMOVE, STANDARD_REMOVE_BODY);
  private static final ProtosNativeClosureBody STANDARD_EACH_BODY =
          ProtosStandardMapProtocol::each;
  private static final ProtosClosureValue STANDARD_EACH =
-         ProtosClosureValue.nativeClosure(STANDARD_EACH_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_EACH, STANDARD_EACH_BODY);
  private static final class StandardMatchBody implements ProtosNativeClosureBody {
   @Override
   public Object execute(ProtosActivation activation, List<?> arguments) {
@@ -60,7 +60,7 @@ public final class ProtosStandardMapProtocol {
  private static final ProtosNativeClosureBody STANDARD_MATCH_BODY =
          new StandardMatchBody();
  private static final ProtosClosureValue STANDARD_MATCH =
-         ProtosClosureValue.nativeClosure(STANDARD_MATCH_BODY);
+         ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_STANDARD_MATCH, STANDARD_MATCH_BODY);
 
  private ProtosStandardMapProtocol(){}
 
@@ -221,13 +221,13 @@ public final class ProtosStandardMapProtocol {
  }
  public static void install(ProtosObjectValue p){
   for(String s:List.of("construct","at","atPut","containsKey","atIfAbsent","remove","size","each","match"))if(p.hasLocalSlot(s))throw new IllegalStateException("Core Map already defines "+s);
-  p.createLocalSlot("construct",ProtosClosureValue.nativeClosure(STANDARD_CONSTRUCT_BODY));
+  p.createLocalSlot("construct",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_CONSTRUCT, STANDARD_CONSTRUCT_BODY));
   p.createLocalSlot("at", STANDARD_AT);
   p.createLocalSlot("containsKey", STANDARD_CONTAINS_KEY);
   p.createLocalSlot("atIfAbsent", STANDARD_AT_IF_ABSENT);
   p.createLocalSlot("atPut", STANDARD_AT_PUT);
   p.createLocalSlot("remove", STANDARD_REMOVE);
-  p.createLocalSlot("size",ProtosClosureValue.nativeClosure((a,x)->{ProtosMapValue m=map(a);arity(a,x,0);return ProtosNumericValueSupport.integer(m.keyedSize());}));
+  p.createLocalSlot("size",ProtosClosureValue.nativeClosure(ProtosBuiltinDeclaration.STANDARD_MAP_PROTOCOL_SIZE, (a,x)->{ProtosMapValue m=map(a);arity(a,x,0);return ProtosNumericValueSupport.integer(m.keyedSize());}));
   p.createLocalSlot("each", STANDARD_EACH);
   p.createLocalSlot("match", STANDARD_MATCH);
  }
@@ -623,7 +623,10 @@ public final class ProtosStandardMapProtocol {
   ProtosPrelude p = a.prelude().orElseThrow();
   ProtosSlotLookupResult selected;
   try {
-   selected = ProtosValueLookup.lookup(c, "call", p).orElseThrow(() -> err(a));
+   selected = ProtosValueLookup.lookup(c, "call", p).orElse(null);
+   if (selected == null) {
+    throw err(a);
+   }
   } catch (UnsupportedOperationException unsupportedRepresentation) {
    throw err(a);
   }

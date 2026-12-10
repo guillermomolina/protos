@@ -101,7 +101,7 @@ final class ProtosDiagnosticInspectorTest {
     @Test
     void closuresUseAStableDiagnosticFamilyLabelWithoutHostDetails() {
         ProtosClosureValue closure =
-                ProtosClosureValue.nativeClosure(
+                ProtosClosureValue.externalClosure(
                         (activation, supplied) -> ProtosNullValue.INSTANCE);
 
         assertEquals("<closure>", inspector.render(closure));

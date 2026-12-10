@@ -22,6 +22,7 @@ import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
+import com.guillermomolina.protos.execution.ProtosBuiltinDeclaration;
 import com.guillermomolina.protos.semantic.ast.CanonicalClosure;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.Truffle;
@@ -40,6 +41,13 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     private volatile ProtosClosureExecutionPlan executionPlan;
     private final java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer;
     private final ProtosNativeClosureBody nativeBody;
+    /*
+     * Inert static declaration of the implementation a native Closure carries: a builtin
+     * declaration, or the wrapper declaration of an externally supplied host callable. It names
+     * code, never the slot the Closure was read from, and survives aliasing, extraction,
+     * projection and rebinding. Null for source Closures.
+     */
+    private final ProtosBuiltinDeclaration builtinDeclaration;
     /*
      * PLAT084-C: the inert definition information of a source Closure whose physical plan was
      * detached when it became globally published (the standard Object root graph). Such a
@@ -71,7 +79,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             CanonicalClosure definition,
             List<ProtosObjectValue> capturedLexicalContexts,
             Object capturedReceiver) {
-        this(definition, capturedLexicalContexts, capturedReceiver, null, null, null, null, null);
+        this(definition, capturedLexicalContexts, capturedReceiver, null, null, null, null, null, null);
     }
 
     public ProtosClosureValue(
@@ -85,6 +93,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 capturedReceiver,
                 null,
                 returnHome,
+                null,
                 null,
                 null,
                 null);
@@ -105,6 +114,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 returnHome,
                 prelude,
                 null,
+                null,
                 null);
     }
 
@@ -116,7 +126,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosReturnHome returnHome,
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan) {
-        this(definition, capturedLexicalContexts, capturedReceiver, methodHome, returnHome, prelude, executionPlan, null);
+        this(definition, capturedLexicalContexts, capturedReceiver, methodHome, returnHome, prelude, executionPlan, null, null);
     }
 
     private ProtosClosureValue(
@@ -127,7 +137,8 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosReturnHome returnHome,
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan,
-            ProtosNativeClosureBody nativeBody) {
+            ProtosNativeClosureBody nativeBody,
+            ProtosBuiltinDeclaration builtinDeclaration) {
         this(
                 definition,
                 capturedLexicalContexts,
@@ -137,6 +148,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 prelude,
                 executionPlan,
                 nativeBody,
+                builtinDeclaration,
                 null);
     }
 
@@ -149,9 +161,10 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan,
             ProtosNativeClosureBody nativeBody,
+            ProtosBuiltinDeclaration builtinDeclaration,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer) {
         this(definition, capturedLexicalContexts, capturedReceiver, methodHome, returnHome,
-                prelude, executionPlan, nativeBody, executionPlanRematerializer, null);
+                prelude, executionPlan, nativeBody, builtinDeclaration, executionPlanRematerializer, null);
     }
 
     private ProtosClosureValue(
@@ -163,6 +176,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan,
             ProtosNativeClosureBody nativeBody,
+            ProtosBuiltinDeclaration builtinDeclaration,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer,
             ProtosModuleKey definingModuleKey) {
         this(
@@ -174,6 +188,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 prelude,
                 executionPlan,
                 nativeBody,
+                builtinDeclaration,
                 executionPlanRematerializer,
                 definingModuleKey);
     }
@@ -192,7 +207,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan) {
         this(definition, capturedEnvironment, capturedReceiver, methodHome, returnHome,
-                prelude, executionPlan, null, null);
+                prelude, executionPlan, null, null, null);
     }
 
     /** D242: captures the lexical SOURCE/MODULE origin at closure creation. */
@@ -206,7 +221,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosClosureExecutionPlan executionPlan,
             ProtosModuleKey definingModuleKey) {
         this(definition, capturedEnvironment, capturedReceiver, methodHome, returnHome,
-                prelude, executionPlan, null, null, definingModuleKey);
+                prelude, executionPlan, null, null, null, definingModuleKey);
     }
 
     private ProtosClosureValue(
@@ -218,9 +233,10 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan,
             ProtosNativeClosureBody nativeBody,
+            ProtosBuiltinDeclaration builtinDeclaration,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer) {
         this(definition, capturedEnvironment, capturedReceiver, methodHome, returnHome,
-                prelude, executionPlan, nativeBody, executionPlanRematerializer, null);
+                prelude, executionPlan, nativeBody, builtinDeclaration, executionPlanRematerializer, null);
     }
 
     private ProtosClosureValue(
@@ -232,6 +248,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosPrelude prelude,
             ProtosClosureExecutionPlan executionPlan,
             ProtosNativeClosureBody nativeBody,
+            ProtosBuiltinDeclaration builtinDeclaration,
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer,
             ProtosModuleKey definingModuleKey) {
         // Storage invariant: every Closure is built with the ordinary object
@@ -251,6 +268,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         this.executionPlan = executionPlan;
         this.executionPlanRematerializer = executionPlanRematerializer;
         this.nativeBody = nativeBody;
+        this.builtinDeclaration = builtinDeclaration;
         this.definingModuleKey = definingModuleKey;
     }
 
@@ -286,56 +304,83 @@ public final class ProtosClosureValue extends ProtosObjectValue {
                 Objects.requireNonNull(executionPlan, "executionPlan"),
                 null,
                 null,
+                null,
                 definingModuleKey);
     }
 
-    public static ProtosClosureValue nativeClosure(ProtosNativeClosureBody body) {
-        return new ProtosClosureValue(null, List.of(), ProtosObjectValue.rootObject(), null, null, null, null, Objects.requireNonNull(body, "body"));
+    /**
+     * Creates one native Closure of the statically declared builtin {@code declaration}; the
+     * body carries the installation state of this installation.
+     */
+    public static ProtosClosureValue nativeClosure(
+            ProtosBuiltinDeclaration declaration, ProtosNativeClosureBody body) {
+        if (Objects.requireNonNull(declaration, "declaration").isExternalWrapper()) {
+            throw new IllegalArgumentException("builtin declaration required: " + declaration);
+        }
+        return newNative(declaration, body);
     }
 
     /**
-     * Creates one ordinary native Closure whose implementation also exposes the
-     * private PLAT019 Bytecode+Task suspension capability.
+     * Creates one native Closure for a callable supplied by host code (embedding, tooling,
+     * tests). Its executable is the external-callable wrapper; the callable itself is the
+     * invocation's body. Never used to install a standard guest builtin.
+     */
+    public static ProtosClosureValue externalClosure(ProtosNativeClosureBody body) {
+        return newNative(ProtosBuiltinDeclaration.EXTERNAL_CALLABLE, body);
+    }
+
+    /**
+     * Creates one suspension-capable native Closure of the builtin {@code declaration}.
      *
-     * <p>The ordinary body remains the established evaluator/non-Task entry.
-     * The continuation body is reachable only through the Bytecode composed
-     * invocation path when an Actor-local Task is present. Both entries are
-     * carried by one implementation object, so ordinary extraction, aliasing,
-     * parallel projection and method rebinding preserve exact capability
-     * provenance without selector-specific metadata.
+     * <p>The ordinary body remains the established evaluator/non-Task entry. The continuation
+     * body is reachable only through the Bytecode composed invocation path when an Actor-local
+     * Task is present. Both entries are carried by one implementation object, so ordinary
+     * extraction, aliasing, parallel projection and method rebinding preserve exact capability
+     * provenance.
      */
     public static ProtosClosureValue suspensionCapableNativeClosure(
+            ProtosBuiltinDeclaration declaration,
             ProtosNativeClosureBody ordinaryBody,
             ProtosNativeClosureBody continuationBody) {
-        ProtosNativeClosureBody ordinary =
-                Objects.requireNonNull(
-                        ordinaryBody,
-                        "ordinaryBody");
-        ProtosNativeClosureBody continuation =
-                Objects.requireNonNull(
-                        continuationBody,
-                        "continuationBody");
-        ProtosSuspensionCapableNativeClosureBody implementation =
-                new ProtosSuspensionCapableNativeClosureBody() {
-                    @Override
-                    public Object execute(
-                            ProtosActivation activation,
-                            List<?> supplied) {
-                        return ordinary.execute(
-                                activation,
-                                supplied);
-                    }
+        if (Objects.requireNonNull(declaration, "declaration").isExternalWrapper()) {
+            throw new IllegalArgumentException("builtin declaration required: " + declaration);
+        }
+        return newNative(declaration, suspensionCapable(ordinaryBody, continuationBody));
+    }
 
-                    @Override
-                    public Object executeForBytecodeContinuation(
-                            ProtosActivation activation,
-                            List<?> supplied) {
-                        return continuation.execute(
-                                activation,
-                                supplied);
-                    }
-                };
-        return nativeClosure(implementation);
+    /** As {@link #externalClosure}, for a host callable with a continuation entry. */
+    public static ProtosClosureValue suspensionCapableExternalClosure(
+            ProtosNativeClosureBody ordinaryBody,
+            ProtosNativeClosureBody continuationBody) {
+        return newNative(
+                ProtosBuiltinDeclaration.EXTERNAL_SUSPENSION_CAPABLE_CALLABLE,
+                suspensionCapable(ordinaryBody, continuationBody));
+    }
+
+    private static ProtosClosureValue newNative(
+            ProtosBuiltinDeclaration declaration, ProtosNativeClosureBody body) {
+        return new ProtosClosureValue(null, List.of(), ProtosObjectValue.rootObject(), null, null, null, null,
+                Objects.requireNonNull(body, "body"), declaration);
+    }
+
+    private static ProtosSuspensionCapableNativeClosureBody suspensionCapable(
+            ProtosNativeClosureBody ordinaryBody,
+            ProtosNativeClosureBody continuationBody) {
+        ProtosNativeClosureBody ordinary = Objects.requireNonNull(ordinaryBody, "ordinaryBody");
+        ProtosNativeClosureBody continuation =
+                Objects.requireNonNull(continuationBody, "continuationBody");
+        return new ProtosSuspensionCapableNativeClosureBody() {
+            @Override
+            public Object execute(ProtosActivation activation, List<?> supplied) {
+                return ordinary.execute(activation, supplied);
+            }
+
+            @Override
+            public Object executeForBytecodeContinuation(
+                    ProtosActivation activation, List<?> supplied) {
+                return continuation.execute(activation, supplied);
+            }
+        };
     }
 
     /** Lexical import origin, or null for native/host-supplied Closures. */
@@ -671,6 +716,11 @@ public final class ProtosClosureValue extends ProtosObjectValue {
         return nativeBody;
     }
 
+    /** Inert code declaration of a native Closure, or null for a source Closure. */
+    public ProtosBuiltinDeclaration builtinDeclarationOrNullForRuntime() {
+        return builtinDeclaration;
+    }
+
     /*
      * P projections retain the executable's captured-cell layout but never
      * share the source Actor's cells. The destination's absent cells cannot
@@ -690,7 +740,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
     }
 
     public ProtosClosureValue parallelProjection(java.util.List<ProtosObjectValue> roots,Object receiver,ProtosPrelude prelude,ProtosClosureExecutionPlan plan) {
-        ProtosClosureValue projection = new ProtosClosureValue(definition,roots,java.util.Objects.requireNonNull(receiver),null,null,java.util.Objects.requireNonNull(prelude),plan,nativeBody,null,definingModuleKey);
+        ProtosClosureValue projection = new ProtosClosureValue(definition,roots,java.util.Objects.requireNonNull(receiver),null,null,java.util.Objects.requireNonNull(prelude),plan,nativeBody,builtinDeclaration,null,definingModuleKey);
         projection.capturedCells = newParallelCapturedCellsForRuntime();
         return projection;
     }
@@ -702,7 +752,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             java.util.function.Supplier<ProtosClosureExecutionPlan> executionPlanRematerializer) {
         ProtosClosureValue projection = new ProtosClosureValue(
                 definition, roots, java.util.Objects.requireNonNull(receiver), null, null,
-                java.util.Objects.requireNonNull(prelude), null, nativeBody,
+                java.util.Objects.requireNonNull(prelude), null, nativeBody, builtinDeclaration,
                 executionPlanRematerializer, definingModuleKey);
         projection.capturedCells = newParallelCapturedCellsForRuntime();
         return projection;
@@ -713,7 +763,7 @@ public final class ProtosClosureValue extends ProtosObjectValue {
             ProtosObjectValue home) {
         ProtosClosureValue bound = new ProtosClosureValue(
                 definition, capturedEnvironment, Objects.requireNonNull(receiver, "receiver"),
-                Objects.requireNonNull(home, "home"), returnHome, prelude, executionPlan, nativeBody,
+                Objects.requireNonNull(home, "home"), returnHome, prelude, executionPlan, nativeBody, builtinDeclaration,
                 executionPlanRematerializer, definingModuleKey);
         bound.capturedCells = capturedCells;
         bound.publishedTemplate = publishedTemplate;
