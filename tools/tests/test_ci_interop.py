@@ -2146,6 +2146,22 @@ class IsolationTests(unittest.TestCase):
 
 
 class WorkflowProfileTests(unittest.TestCase):
+    def test_locked_manifest_identity_is_storage_independent(self):
+        workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(
+            encoding="utf-8")
+
+        self.assertIn("docker buildx imagetools inspect --raw", workflow)
+        self.assertIn('sha256sum "$RESULTS/image-manifest.json"', workflow)
+        self.assertIn('${IMAGE_REFERENCE##*@}', workflow)
+        self.assertIn('["config"]["digest"]', workflow)
+        self.assertIn('test "$IMAGE_ID" = "$EXPECTED_ID"', workflow)
+        self.assertIn("docker run --rm --pull=never", workflow)
+        self.assertIn(
+            '"$IMAGE_REFERENCE" python3 /checkout/tools/ci_interop/wayland.py',
+            workflow,
+        )
+        self.assertNotIn("docker image inspect --format", workflow)
+
     def test_profile_specific_artifact_names(self):
         workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(
             encoding="utf-8")

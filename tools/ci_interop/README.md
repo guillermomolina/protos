@@ -296,17 +296,19 @@ python3 tools/ci_interop/artifacts.py prepare \
   --producer-attempt "$PRODUCER_ATTEMPT" --output "$PREPARED"
 IMAGE_REFERENCE=$(python3 tools/ci_interop/artifacts.py image-reference)
 docker pull --platform linux/amd64 "$IMAGE_REFERENCE"
-IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE_REFERENCE")
+docker buildx imagetools inspect --raw "$IMAGE_REFERENCE" > "$RESULTS/image-manifest.json"
+test "sha256:$(sha256sum "$RESULTS/image-manifest.json" | cut -d ' ' -f1)" = "${IMAGE_REFERENCE##*@}"
+IMAGE_ID=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["config"]["digest"])' < "$RESULTS/image-manifest.json")
 test "$IMAGE_ID" = "$(python3 tools/ci_interop/artifacts.py image-id)"
 test "$(id -u)" -ne 0
-docker run --rm --platform linux/amd64 --network none --cap-drop ALL \
+docker run --rm --pull=never --platform linux/amd64 --network none --cap-drop ALL \
   --security-opt no-new-privileges:true --read-only --user "$(id -u):$(id -g)" \
   --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
   --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/checkout,readonly" \
   --mount "type=bind,src=$PREPARED,dst=/prepared,readonly" \
   --mount "type=bind,src=$RESULTS,dst=/results" --workdir /tmp \
   --env GITHUB_SHA --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
-  "$IMAGE_ID" python3 /checkout/tools/ci_interop/wayland.py \
+  "$IMAGE_REFERENCE" python3 /checkout/tools/ci_interop/wayland.py \
     --prepared /prepared --output /results \
     --profile "$PROFILE" --artifact-id "$PRODUCER_ARTIFACT_ID" \
     --manifest-sha256 "$MANIFEST_SHA256" \

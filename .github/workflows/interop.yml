@@ -100,17 +100,20 @@ jobs:
           IMAGE_REFERENCE=$(python3 tools/ci_interop/artifacts.py image-reference)
           EXPECTED_ID=$(python3 tools/ci_interop/artifacts.py image-id)
           docker pull --platform linux/amd64 "$IMAGE_REFERENCE" 2>&1 | tee "$RESULTS/image-pull.log"
-          IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE_REFERENCE")
+          docker buildx imagetools inspect --raw "$IMAGE_REFERENCE" > "$RESULTS/image-manifest.json"
+          test "sha256:$(sha256sum "$RESULTS/image-manifest.json" | cut -d ' ' -f1)" = "${IMAGE_REFERENCE##*@}"
+          IMAGE_ID=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["config"]["digest"])' < "$RESULTS/image-manifest.json")
           test "$IMAGE_ID" = "$EXPECTED_ID"
           printf '%s\n' "$IMAGE_ID" > "$RUNNER_TEMP/interop-image-id"
           printf '%s\n' "$IMAGE_REFERENCE" > "$RESULTS/image-reference.txt"
           cp "$RUNNER_TEMP/interop-image-id" "$RESULTS/image-id.txt"
       - name: Run real Clipboard interoperability
         run: |
+          IMAGE_REFERENCE=$(python3 tools/ci_interop/artifacts.py image-reference)
           IMAGE_ID=$(cat "$RUNNER_TEMP/interop-image-id")
           [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
           test "$(id -u)" -ne 0
-          docker run --rm \
+          docker run --rm --pull=never \
             --platform linux/amd64 --network none --cap-drop ALL \
             --security-opt no-new-privileges:true --read-only \
             --user "$(id -u):$(id -g)" \
@@ -120,7 +123,7 @@ jobs:
             --mount "type=bind,src=$RESULTS,dst=/results" \
             --workdir /tmp \
             --env GITHUB_SHA --env GITHUB_RUN_ID --env GITHUB_RUN_ATTEMPT \
-            "$IMAGE_ID" python3 /checkout/tools/ci_interop/wayland.py \
+            "$IMAGE_REFERENCE" python3 /checkout/tools/ci_interop/wayland.py \
               --prepared /prepared --output /results \
               --profile "$PROFILE" \
               --artifact-id "$PRODUCER_ARTIFACT_ID" \
