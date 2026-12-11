@@ -44,6 +44,7 @@ fixture: () => {
         targetKind: "regular"; targetMode: 420; targetUid: 1000
         targetGid: 1000; targetLinks: 1; selectedTargetInode: 10
         appearsAtCommit: false
+        initialDirectoryIdentity: true; parentInode: 1; createdDirectoryInode: 20
     }
     state: {
         events: Array(); writes: Array(); content: bytes(""); original: bytes("old")
@@ -162,7 +163,7 @@ fixture: () => {
                 operation("targetProfile", targetProfile)
             } else {
                 if(Paths.components(path).size() == 0) {
-                    operation("parentProfile", () => profile("directory", 1, 493, 0, 1000, 1000, 1))
+                    operation("parentProfile", () => profile("directory", config.parentInode, 493, 0, 1000, 1000, 1))
                 } else {
                     if(path == state.directory) {
                         operation("directoryProfile", directoryProfile)
@@ -175,19 +176,26 @@ fixture: () => {
                 }
             }
         }
-        createPrivateDirectory: (value, path) => {
+        createPrivateDirectory: (value, path, parentBinding) => {
             state.directoryAttempts = state.directoryAttempts + 1
             operation("directoryCreate", () => {
+                if(parentBinding.inode != 1) { primary.signal() }
                 if(config.collision) {
-                    false
+                    { created: false; profile: null }.freeze()
                 } else {
                     state.directory = path
                     state.directoryExists = true
-                    true
+                    initial: null
+                    if(config.initialDirectoryIdentity) {
+                        initial = profile(config.directoryKind, config.createdDirectoryInode,
+                            config.directoryMode, 0, config.directoryUid, 1000, 1)
+                    }
+                    { created: true; profile: initial }.freeze()
                 }
             })
         }
-        openPrivateFile: (value, directory, binding, path) => operation("stageOpen", () => {
+        openPrivateFile: (value, directory, binding, path, parent, parentBinding) => operation("stageOpen", () => {
+            check(parentBinding.inode == 1)
             check(directory == state.directory)
             check(binding.inode == 20)
             check(path == directory.child("content"))
@@ -210,7 +218,8 @@ fixture: () => {
                 })
             }
         }
-        setStagedMode: (value, directory, binding, file, selected, mode) => operation("mode", () => {
+        setStagedMode: (value, directory, binding, file, selected, mode, parent, parentBinding) => operation("mode", () => {
+            check(parentBinding.inode == 1)
             check(file === stageFile)
             check(!state.stageClosed)
             check(state.directoryExists)
@@ -220,7 +229,8 @@ fixture: () => {
             config.stageMode = mode
             null
         })
-        commit: (value, directory, binding, source, selected, destination, original) => {
+        commit: (value, directory, binding, source, selected, destination, original, parent, parentBinding) => {
+            check(parentBinding.inode == 1)
             state.commits = state.commits + 1
             check(state.commits == 1)
             state.receivedTargetProfile = original

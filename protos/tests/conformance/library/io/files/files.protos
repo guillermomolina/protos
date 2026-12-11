@@ -58,19 +58,19 @@ publicNames: Array(
     "createDirectory", "createDirectories", "metadata", "exists", "isFile",
     "isDirectory", "isLink", "writeNewBytes", "writeNewText", "copy",
     "copyTree", "removeTree", "walk", "glob", "createTemporaryFile",
-    "createTemporaryDirectory", "setTimes"
+    "createTemporaryDirectory", "setTimes", "publishBytes"
 )
 
 tests: [
-    Test("the module surface is exactly twenty-two operations", () => {
-        Assertions.require(Files.slotNames().size() == 22)
+    Test("the module surface is exactly twenty-three operations", () => {
+        Assertions.require(Files.slotNames().size() == 23)
         for(name in publicNames) {
             Assertions.require(Files.hasSlot(name))
         }
         null
     }),
     Test("the private bridge and helpers are not reachable", () => {
-        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "TemporaryNames", "Paths", "metadataOf", "copyFileOf", "createDirectoryOf", "temporaryFileOf", "timespecOf", "requireEntropy", "isEntropy", "isFileCapability", "failed", "invalid")) {
+        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "TemporaryNames", "Paths", "Publication", "publicationOperations", "publicationRead", "metadataOf", "copyFileOf", "createDirectoryOf", "temporaryFileOf", "timespecOf", "requireEntropy", "isEntropy", "isFileCapability", "failed", "invalid")) {
             Assertions.require(!Files.hasSlot(hidden))
         }
         null

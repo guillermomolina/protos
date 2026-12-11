@@ -140,18 +140,35 @@ public final class ProtosFilesystemOpenFlow {
                 OpenCompletion completion);
     }
 
+    @FunctionalInterface
+    public interface PrivateFileBackend {
+        Cancellation open(ProtosFilesystemNamespaceMutationFlow.StagingBinding binding,
+                ProtosPathComponents source, OpenCompletion completion);
+    }
+
     private final ProtosActorExecutionDomain domain;
     private final Backend backend;
+    private final PrivateFileBackend privateFileBackend;
     private final ProtosIoLifecycle operationLifecycle;
 
     public ProtosFilesystemOpenFlow(
             ProtosObjectValue filesystemCapability,
             ProtosActivation bootstrapActivation,
             Backend backend) {
+        this(filesystemCapability, bootstrapActivation, backend,
+                (binding, source, completion) -> { completion.failed(); return () -> {}; });
+    }
+
+    public ProtosFilesystemOpenFlow(
+            ProtosObjectValue filesystemCapability,
+            ProtosActivation bootstrapActivation,
+            Backend backend,
+            PrivateFileBackend privateFileBackend) {
         Objects.requireNonNull(filesystemCapability, "filesystemCapability");
         Objects.requireNonNull(bootstrapActivation, "bootstrapActivation");
         this.domain = bootstrapActivation.executionDomain();
         this.backend = Objects.requireNonNull(backend, "backend");
+        this.privateFileBackend = Objects.requireNonNull(privateFileBackend, "privateFileBackend");
 
         // Filesystem acquisition itself is not a Closable receiver. Reuse the established I/O
         // operation/Actor-termination commitment machinery without ever exposing this lifecycle's
@@ -162,6 +179,11 @@ public final class ProtosFilesystemOpenFlow {
                         bootstrapActivation.prelude().orElseThrow().futurePrototype(),
                         domain,
                         completion -> completion.succeeded());
+    }
+
+    /** Host-only ownership admission for this capability's private library operations. */
+    public boolean isOwnedBy(ProtosActivation activation) {
+        return activation.executionDomain() == domain;
     }
 
     /** One-argument standard open semantic core. No public message is installed by I016-A. */
@@ -188,6 +210,20 @@ public final class ProtosFilesystemOpenFlow {
             ProtosActivation activation,
             Object pathValue,
             ProtosFilesystemOpenOptions captured) {
+        return openCaptured(activation, pathValue, captured, null);
+    }
+
+    /** Bound private acquisition; callers cannot supply a backend operation. */
+    public ProtosFutureValue openPrivateFile(
+            ProtosActivation activation, ProtosPathValue source,
+            ProtosFilesystemNamespaceMutationFlow.StagingBinding binding,
+            ProtosFilesystemOpenOptions options) {
+        return openCaptured(activation, source, options, Objects.requireNonNull(binding));
+    }
+
+    private ProtosFutureValue openCaptured(
+            ProtosActivation activation, Object pathValue, ProtosFilesystemOpenOptions captured,
+            ProtosFilesystemNamespaceMutationFlow.StagingBinding binding) {
         Objects.requireNonNull(activation, "activation");
         requireDomain(activation);
         if (!(pathValue instanceof ProtosPathValue path)) {
@@ -289,7 +325,9 @@ public final class ProtosFilesystemOpenFlow {
 
         invocation.enterBackendCall();
         try {
-            invocation.install(backend.open(capturedPath, captured, completion));
+            invocation.install(binding == null
+                    ? backend.open(capturedPath, captured, completion)
+                    : privateFileBackend.open(binding, capturedPath, completion));
         } catch (RuntimeException backendFailure) {
             operation.fail(
                     ProtosCoreErrors.newOccurrence(

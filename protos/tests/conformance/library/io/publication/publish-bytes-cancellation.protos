@@ -21,6 +21,7 @@ f.config.pauseAt = pauseAt
 f.config.beforeEffect = beforeEffect
 f.config.failureAt = failureAt
 f.config.cleanupFailureAt = cleanupFailureAt
+f.config.initialDirectoryIdentity = !missingInitialIdentity
 wanted: null
 if(existing) { wanted = bytes("old") }
 receipt: f.publish(wanted, bytes("new"), 3)
@@ -157,15 +158,23 @@ if((pauseAt == "directoryCreate") && beforeEffect) {
     check(f.state.directoryRemovals == 0)
 }
 if((pauseAt == "directoryCreate") && !beforeEffect) {
-    check(f.state.directoryRemovals == 1)
+    if(missingInitialIdentity) {
+        check(f.state.directoryRemovals == 0)
+        check(f.state.sourceRemovals == 0)
+        check(f.state.directoryObservations == 0)
+        check(observed.stagingPath == f.state.directory)
+        check(observed.cleanupError !== null)
+    } else {
+        check(f.state.directoryRemovals == 1)
+    }
 }
 if(cleanupFailureAt != "") {
     check(observed.cleanupError === f.cleanupFailure)
     check(observed.stagingPath == f.state.directory)
-} else {
+} else { if(!missingInitialIdentity) {
     check(observed.cleanupError === null)
     check(observed.stagingPath === null)
-}
+} }
 // Keep the receipt available for host assertions of actual Future backing,
 // final cancellation, producer state and the absence of live child Tasks.
 true

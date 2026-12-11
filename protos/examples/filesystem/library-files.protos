@@ -24,6 +24,9 @@
 // answers a Future; `.value()` waits for it. Paths are lexical subtrees of
 // that one capability: links are never followed and nothing outside the
 // granted directory is reachable, whatever the Path text says.
+// Safe publishBytes additionally needs an explicitly host-assured supported
+// Filesystem and genuine Entropy. The CLI grant above does not assert that
+// access profile, so this runnable example does not attempt publication.
 
 Files: import("std:io/files")
 Paths: import("std:io/paths")

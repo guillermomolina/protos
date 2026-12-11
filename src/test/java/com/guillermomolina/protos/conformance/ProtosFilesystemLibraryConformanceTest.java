@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import com.guillermomolina.protos.execution.ProtosExecutionOutcome;
 import com.guillermomolina.protos.execution.ProtosNioReadOnlyTreeFilesystemBackend;
+import com.guillermomolina.protos.execution.ProtosLinuxConfinedReadWriteTreeFilesystemBackend;
 import com.guillermomolina.protos.execution.ProtosRootTaskExecution;
 import com.guillermomolina.protos.execution.ProtosSourceCompiler;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
@@ -100,6 +101,67 @@ final class ProtosFilesystemLibraryConformanceTest {
     @TempDir Path authorityRoot;
 
     @Test
+    void publicPublicationUsesExplicitlyAssuredConfinedFilesystem() throws Exception {
+        assumeTrue(System.getProperty("os.name", "").equalsIgnoreCase("linux"),
+                "the initial publication provider requires Linux");
+        Files.writeString(authorityRoot.resolve("original"), "old");
+        Files.createSymbolicLink(authorityRoot.resolve("linked"), Path.of("original"));
+        Files.createDirectory(authorityRoot.resolve("directory"));
+        Files.createLink(authorityRoot.resolve("hardlinked"), authorityRoot.resolve("original"));
+        Files.writeString(authorityRoot.resolve("special"), "old");
+        Files.setAttribute(authorityRoot.resolve("special"), "unix:mode", 04700);
+        Files.writeString(authorityRoot.resolve("mode"), "old");
+        Files.setAttribute(authorityRoot.resolve("mode"), "unix:mode", 0640);
+        // Distinct ownership can be provisioned only on a host that authorizes chown.
+        // The guest witnesses below use actual ownership, never fabricated provider results.
+        boolean ownerMismatchAvailable = false;
+        boolean groupMismatchAvailable = false;
+        Path foreignOwner = Files.writeString(authorityRoot.resolve("foreign-owner"), "old");
+        Path foreignGroup = Files.writeString(authorityRoot.resolve("foreign-group"), "old");
+        try {
+            int uid = ((Number) Files.getAttribute(foreignOwner, "unix:uid")).intValue();
+            Files.setAttribute(foreignOwner, "unix:uid", uid + 1);
+            ownerMismatchAvailable = true;
+        } catch (IOException | UnsupportedOperationException denied) {
+            // Host cannot construct this witness; the controlled guest policy still covers it.
+        }
+        try {
+            int gid = ((Number) Files.getAttribute(foreignGroup, "unix:gid")).intValue();
+            Files.setAttribute(foreignGroup, "unix:gid", gid + 1);
+            groupMismatchAvailable = true;
+        } catch (IOException | UnsupportedOperationException denied) {
+            // As above, do not simulate native success or claim the unavailable witness.
+        }
+        try (TemporaryFixture x = temporaryFixture("publication", TemporaryMode.NORMAL, List.of(ZERO_OCTETS));
+                var assured = com.guillermomolina.protos.execution.ProtosLinuxConfinedFilesystemTestSupport
+                        .provisionWithOrdinaryAccessProfile(authorityRoot);
+                var unassured = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(authorityRoot);
+                var readOnly = new ProtosNioReadOnlyTreeFilesystemBackend(authorityRoot)) {
+            ProtosActivation activation = x.process().activation();
+            activation.context().createLocalSlot("assured", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, assured));
+            activation.context().createLocalSlot("unassured", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, unassured));
+            activation.context().createLocalSlot("readOnly", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, readOnly));
+            activation.context().createLocalSlot("ownerMismatchAvailable", ownerMismatchAvailable);
+            activation.context().createLocalSlot("groupMismatchAvailable", groupMismatchAvailable);
+            ProtosObjectValue control = (ProtosObjectValue) activation.context().readLocalSlot("control").orElseThrow();
+            control.createLocalSlot("entropyRequests", ProtosClosureValue.nativeClosure((current, args) ->
+                    (long) x.entropy().requests.size()));
+            assertSame(Boolean.TRUE, execute("publication/publish-bytes-public.protos", activation));
+            assertEquals("done", Files.readString(authorityRoot.resolve("published")));
+            assertEquals(0600, ((Number) Files.getAttribute(authorityRoot.resolve("published"), "unix:mode")).intValue() & 07777);
+            assertEquals("old", Files.readString(authorityRoot.resolve("original")));
+            assertEquals("new", Files.readString(authorityRoot.resolve("mode")));
+            assertEquals(0640, ((Number) Files.getAttribute(authorityRoot.resolve("mode"), "unix:mode")).intValue() & 07777);
+            try (var entries = Files.list(authorityRoot)) {
+                assertFalse(entries.anyMatch(path -> path.getFileName().toString().startsWith(".protos-publish-")));
+            }
+        }
+    }
+
+    @Test
     void privatePublicationPolicyExercisesActualGuestComposition() throws Exception {
         ProtosActivation activation = publicationActivation();
         ExecutorService executor = daemonExecutor();
@@ -144,6 +206,8 @@ final class ProtosFilesystemLibraryConformanceTest {
         publicationCancellationCase("stageClose", false, false, false, "sync", "");
         publicationCancellationCase("write", false, false, false, "", "sourceRemove");
         publicationCancellationCase("sync", false, false, false, "", "directoryRemove");
+        publicationCancellationCase("directoryCreate", false, false, false, "", "", true);
+        publicationCancellationCase("directoryCreate", true, false, false, "", "", true);
     }
 
     private static ProtosActivation publicationActivation() {
@@ -179,6 +243,13 @@ final class ProtosFilesystemLibraryConformanceTest {
             boolean replacement,
             String failureAt,
             String cleanupFailureAt) throws Exception {
+        publicationCancellationCase(boundary, ready, beforeEffect, replacement,
+                failureAt, cleanupFailureAt, false);
+    }
+
+    private static void publicationCancellationCase(
+            String boundary, boolean ready, boolean beforeEffect, boolean replacement,
+            String failureAt, String cleanupFailureAt, boolean missingInitialIdentity) throws Exception {
         ProtosActivation activation = publicationActivation();
         ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosFutureValue gate =
@@ -238,6 +309,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         activation.context().createLocalSlot("pauseAt", new ProtosStringValue(boundary));
         activation.context().createLocalSlot("readyBeforeCancel", ready);
         activation.context().createLocalSlot("beforeEffect", beforeEffect);
+        activation.context().createLocalSlot("missingInitialIdentity", missingInitialIdentity);
         activation.context().createLocalSlot(
                 "existing",
                 replacement || List.of(
@@ -1486,6 +1558,10 @@ final class ProtosFilesystemLibraryConformanceTest {
     /** Controlled provider of exclusive creation; records every effect that reaches it. */
     private static final class TemporaryBackend
             implements ProtosStandardFilesystemProtocol.Backend {
+        @Override
+        public boolean writableAuthority() {
+            return true;
+        }
         private final TemporaryMode mode;
         private final ProtosFutureValue gate;
         private final ProtosActivation activation;

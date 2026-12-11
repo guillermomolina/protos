@@ -1910,6 +1910,17 @@ The helpers always close the File they open.
 
 ### Filesystem: explicit open, write, and close
 
+Safe byte publication through `std:io/files.publishBytes` additionally needs
+explicit Entropy and a host-assured supported Filesystem. The ordinary
+`--allow-filesystem=<dir>` grant does not assert an ordinary POSIX access profile
+and therefore does not enable publication. An embedder may explicitly use
+`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)` after establishing
+the access-metadata and protected-binding obligations described in the
+[I/O library guide](library/io.md#safe-byte-publication). No CLI publication
+assurance option is provided here. Observe both the receipt's completion and
+outcome, since cancellation can follow committed publication and cleanup can
+retain staging. There is no target rollback.
+
 The same effect through the File capability, with the open options spelled out
 as named arguments and the File closed by `ensure`:
 

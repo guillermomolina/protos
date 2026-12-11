@@ -38,6 +38,12 @@
 // The cookbook example protos/examples/filesystem/library-files.protos also
 // sets explicit timestamps on a temporary File with Files.setTimes. That
 // depends on the platform's timestamp precision, so this lesson leaves it out.
+//
+// Safe Files.publishBytes is a different contract: it needs genuine Entropy
+// and an explicitly host-assured supported Filesystem, creates private staging,
+// and reports publication and cleanup separately through a receipt. The CLI
+// grant used by this lesson does not assert that access profile. This lesson
+// therefore keeps its explicit temporary-resource ownership and cleanup.
 
 Files: import("std:io/files")
 Paths: import("std:io/paths")

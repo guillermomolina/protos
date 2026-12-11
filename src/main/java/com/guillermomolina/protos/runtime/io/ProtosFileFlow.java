@@ -18,6 +18,8 @@ package com.guillermomolina.protos.runtime;
 
 import java.util.ArrayDeque;
 import java.util.Objects;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding;
 
 /**
  * I016-C ordered positioned File capability core.
@@ -115,6 +117,27 @@ public final class ProtosFileFlow {
         Cancellation size(IntegerCompletion completion);
     }
 
+    public interface ProfileCompletion {
+        void succeeded(ProtosFilesystemTreeObservationFlow.Profile profile);
+
+        void failed();
+    }
+
+    public interface ProfileResource extends Resource {
+        Cancellation profile(ProfileCompletion completion);
+    }
+
+    public interface StagedModeResource extends Resource {
+        boolean acceptsStagedMode(Object authority, StagingBinding binding);
+
+        Cancellation setStagedMode(Object authority, StagingBinding binding,
+                ProtosFilesystemTreeObservationFlow.Profile selected, long mode,
+                ChangeCompletion completion);
+    }
+
+    record StagedMode(Object authority, StagingBinding binding,
+            ProtosFilesystemTreeObservationFlow.Profile selected, long mode) {}
+
     public interface TruncatableResource extends Resource {
         /**
          * {@code size} is non-negative. Truncation never extends, so the flow passes a size
@@ -179,7 +202,9 @@ public final class ProtosFileFlow {
         SIZE,
         TRUNCATE,
         SYNC,
-        SET_TIMES
+        SET_TIMES,
+        PROFILE,
+        SET_STAGED_MODE
     }
 
     private static final long NANOSECONDS_PER_SECOND = 1_000_000_000L;
@@ -398,6 +423,34 @@ public final class ProtosFileFlow {
         return nanoseconds >= 0 && nanoseconds < NANOSECONDS_PER_SECOND;
     }
 
+    /** Ordered descriptor observation; guest result allocation stays in the owning Actor. */
+    public ProtosFutureValue profile(ProtosActivation activation,
+            ProtosFilesystemTreeObservationFlow.ProfileMaterializer materializer) {
+        check(activation);
+        if (!(resource instanceof ProfileResource)) {
+            return ioFailedFuture(activation);
+        }
+        Request request = new Request(Kind.PROFILE, begin(activation), null, null);
+        request.profileMaterializer = Objects.requireNonNull(materializer);
+        return enqueue(request);
+    }
+
+    /** Private staged-descriptor permission mutation, never a public File selector. */
+    public ProtosFutureValue setStagedMode(ProtosActivation activation, Object authority,
+            StagingBinding binding, ProtosFilesystemTreeObservationFlow.Profile selected, long mode) {
+        check(activation);
+        if (mode < 0 || mode > 0777L) {
+            return invalidFuture(activation);
+        }
+        if (!capabilities.writable() || !(resource instanceof StagedModeResource staged)
+                || !staged.acceptsStagedMode(authority, binding)) {
+            return ioFailedFuture(activation);
+        }
+        Request request = new Request(Kind.SET_STAGED_MODE, begin(activation), null, null);
+        request.stagedMode = new StagedMode(authority, binding, selected, mode);
+        return enqueue(request);
+    }
+
     /** Standard committed-at-invocation Closable lifecycle. */
     public ProtosFutureValue close(ProtosActivation activation) {
         check(activation);
@@ -463,6 +516,8 @@ public final class ProtosFileFlow {
             case TRUNCATE -> resourceCalls.startTruncate(request);
             case SYNC -> resourceCalls.startSync(request);
             case SET_TIMES -> resourceCalls.startSetTimes(request);
+            case PROFILE -> resourceCalls.startProfile(request);
+            case SET_STAGED_MODE -> resourceCalls.startSetStagedMode(request);
         }
     }
 
@@ -607,7 +662,7 @@ public final class ProtosFileFlow {
     private static boolean requiresKnownPosition(Kind kind) {
         return switch (kind) {
             case READ, WRITE, POSITION, SEEK_BY -> true;
-            case SEEK, SEEK_END, SIZE, TRUNCATE, SYNC, SET_TIMES -> false;
+            case SEEK, SEEK_END, SIZE, TRUNCATE, SYNC, SET_TIMES, PROFILE, SET_STAGED_MODE -> false;
         };
     }
 
@@ -648,6 +703,11 @@ public final class ProtosFileFlow {
         synchronized (this) {
             retainedWriteBytes -= bytes;
         }
+    }
+
+    /** Host-only ownership admission for private library operations. */
+    public boolean isOwnedBy(ProtosActivation activation) {
+        return activation.executionDomain() == domain;
     }
 
     private void check(ProtosActivation activation) {
@@ -691,6 +751,8 @@ public final class ProtosFileFlow {
         final byte[] bytes;
         /* The explicit timespec pair of a timestamp mutation, otherwise null. */
         final Times times;
+        ProtosFilesystemTreeObservationFlow.ProfileMaterializer profileMaterializer;
+        StagedMode stagedMode;
         boolean started;
         boolean cancellationRequested;
         Cancellation cancellation;

@@ -21,6 +21,8 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding;
 import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
@@ -93,6 +95,7 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     }
 
     private final int rootFd;
+    private final boolean ordinaryAccessProfileAssured;
     private final ProtosLinuxConfinedFilesystemWorker worker;
     /* Guarded by this. */
     private final Set<ProtosLinuxConfinedReadWriteTreeFileResource> openResources = new HashSet<>();
@@ -108,9 +111,11 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     private volatile Runnable revocationObserverForTesting = () -> {};
 
     private ProtosLinuxConfinedReadWriteTreeFilesystemBackend(
-            int rootFd, ProtosLinuxConfinedFilesystemWorker worker) {
+            int rootFd, ProtosLinuxConfinedFilesystemWorker worker,
+            boolean ordinaryAccessProfileAssured) {
         this.rootFd = rootFd;
         this.worker = worker;
+        this.ordinaryAccessProfileAssured = ordinaryAccessProfileAssured;
     }
 
     /**
@@ -123,7 +128,13 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
      */
     public static ProtosLinuxConfinedReadWriteTreeFilesystemBackend provision(Path authorizedRoot)
             throws IOException {
-        return provision(authorizedRoot, () -> {});
+        return provision(authorizedRoot, false);
+    }
+
+    /** Pins the same confined grant, retaining only the host's explicit access-profile assertion. */
+    public static ProtosLinuxConfinedReadWriteTreeFilesystemBackend provision(
+            Path authorizedRoot, boolean ordinaryAccessProfileAssured) throws IOException {
+        return provision(authorizedRoot, ordinaryAccessProfileAssured, () -> {});
     }
 
     /**
@@ -132,6 +143,12 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
      */
     static ProtosLinuxConfinedReadWriteTreeFilesystemBackend provision(
             Path authorizedRoot, Runnable afterRootPinned) throws IOException {
+        return provision(authorizedRoot, false, afterRootPinned);
+    }
+
+    private static ProtosLinuxConfinedReadWriteTreeFilesystemBackend provision(
+            Path authorizedRoot, boolean ordinaryAccessProfileAssured, Runnable afterRootPinned)
+            throws IOException {
         Objects.requireNonNull(authorizedRoot, "authorizedRoot");
         Objects.requireNonNull(afterRootPinned, "afterRootPinned");
         if (!authorizedRoot.isAbsolute()) {
@@ -157,7 +174,8 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
                                 ProtosLinuxConfinedFilesystemNative.preloadForRestrictedThread();
                                 ProtosLinuxConfinedFilesystemLandlock.restrictCurrentThreadBeneath(root);
                             });
-            return new ProtosLinuxConfinedReadWriteTreeFilesystemBackend(root, worker);
+            return new ProtosLinuxConfinedReadWriteTreeFilesystemBackend(
+                    root, worker, ordinaryAccessProfileAssured);
         } catch (IOException | RuntimeException failure) {
             ProtosLinuxConfinedFilesystemNative.closeQuietly(root);
             throw failure;
@@ -177,6 +195,21 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     @Override
     public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
         return ProtosStandardFilesystemProtocol.LibrarySupport.MUTATIONS;
+    }
+
+    @Override
+    public boolean writableAuthority() {
+        return true;
+    }
+
+    /** Host-only fact of this exact grant, independent of implemented publication operations. */
+    public boolean ordinaryAccessProfileAssured() {
+        return ordinaryAccessProfileAssured;
+    }
+
+    @Override
+    public boolean supportsPublication() {
+        return ordinaryAccessProfileAssured;
     }
 
     // ----- operation admission -----
@@ -646,6 +679,368 @@ public final class ProtosLinuxConfinedReadWriteTreeFilesystemBackend
     }
 
     // ----- metadata -----
+
+    @Override
+    public ProtosFilesystemNamespaceMutationFlow.Cancellation createPrivateDirectory(
+            ProtosPathComponents path, Profile expectedParent,
+            ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryCompletion completion) {
+        List<String> components = entryComponents(path);
+        if (!ordinaryAccessProfileAssured || components == null || expectedParent == null) {
+            completion.failed();
+            return NO_MUTATION_CANCELLATION;
+        }
+        Runnable withdraw = submit(() -> {
+            int parent = -1;
+            try {
+                requireOpen();
+                parent = openParent(components);
+                int selectedParent = parent;
+                namespaceEffectBarrier.reached(NamespaceOperation.CREATE_DIRECTORY);
+                completion.commitDirectoryCreation(() -> {
+                    requireOpen();
+                    requireStable(profileSelected(selectedParent), expectedParent);
+                    requireDirectory(expectedParent);
+                    try {
+                        ProtosLinuxConfinedFilesystemNative.mkdirAt(
+                                selectedParent, lastName(components), 0700);
+                    } catch (ProtosLinuxConfinedFilesystemNative.NativeException failure) {
+                        if (failure.errno() == ProtosLinuxConfinedFilesystemNative.EEXIST) {
+                            return new ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryResult(false, null);
+                        }
+                        throw failure;
+                    }
+                    Profile initial = null;
+                    // The mkdir has committed. An observation failure cannot erase its effect.
+                    try {
+                        initial = profileChild(selectedParent, lastName(components));
+                        requirePrivateDirectory(initial);
+                    } catch (IOException | RuntimeException unavailableIdentity) {
+                        initial = null;
+                    }
+                    return new ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryResult(true, initial);
+                });
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+            } finally {
+                closeParent(parent);
+            }
+        }, completion::failed);
+        return withdraw::run;
+    }
+
+    private static Profile profileChild(int parent, String name) throws IOException {
+        int selected = ProtosLinuxConfinedFilesystemNative.openBeneath(
+                parent, name, ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+        try {
+            return profileSelected(selected);
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(selected);
+        }
+    }
+
+    private static void requireIdentity(Profile actual, Profile expected) throws IOException {
+        if (actual == null || expected == null || actual.kind() != expected.kind()
+                || actual.device() != expected.device() || actual.inode() != expected.inode()) {
+            throw new IOException("selected resource identity contradicts its binding");
+        }
+    }
+
+    /** Link count and size are mutable observations, never parent/cleanup identity. */
+    private static void requireStable(Profile actual, Profile expected) throws IOException {
+        requireIdentity(actual, expected);
+        if (actual.uid() != expected.uid() || actual.gid() != expected.gid()
+                || actual.mode() != expected.mode() || actual.effectiveUid() != expected.effectiveUid()) {
+            throw new IOException("selected resource access profile changed");
+        }
+    }
+
+    private static void requireDirectory(Profile profile) throws IOException {
+        if (profile.kind() != ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY) {
+            throw new IOException("selected parent is not a directory");
+        }
+    }
+
+    private static void requirePrivateDirectory(Profile profile) throws IOException {
+        requireDirectory(profile);
+        if (profile.uid() != profile.effectiveUid() || profile.mode() != 0700) {
+            throw new IOException("staging directory lacks its private effective profile");
+        }
+    }
+
+    private static void requireRegular(Profile profile) throws IOException {
+        if (profile.kind() != ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR
+                || profile.links() != 1 || profile.mode() > 0777) {
+            throw new IOException("publication requires an ordinary single-link regular file");
+        }
+    }
+
+    private static void requireChild(ProtosPathComponents child, ProtosPathComponents parent)
+            throws IOException {
+        List<String> parts = child.components();
+        if (parts.size() != parent.components().size() + 1
+                || !parts.subList(0, parts.size() - 1).equals(parent.components())
+                || directoryComponents(child) == null) {
+            throw new IOException("publication paths do not have the selected parent binding");
+        }
+    }
+
+    /** Re-observes descriptor-relative bindings under the host's protected-binding assertion. */
+    private int openStage(StagingBinding binding) throws IOException {
+        if (!ordinaryAccessProfileAssured) {
+            throw new IOException("publication requires explicit host assurance");
+        }
+        requireChild(binding.directory(), binding.parent());
+        List<String> parts = binding.directory().components();
+        int parent = openParent(parts);
+        try {
+            requireStable(profileSelected(parent), binding.parentProfile());
+            requireDirectory(binding.parentProfile());
+            int directory = ProtosLinuxConfinedFilesystemNative.openBeneath(
+                    parent, lastName(parts), ProtosLinuxConfinedFilesystemNative.O_RDONLY
+                            | ProtosLinuxConfinedFilesystemNative.O_DIRECTORY, 0);
+            try {
+                Profile actual = profileSelected(directory);
+                requireStable(actual, binding.directoryProfile());
+                requirePrivateDirectory(actual);
+                return directory;
+            } catch (IOException | RuntimeException failure) {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+                throw failure;
+            }
+        } finally {
+            closeParent(parent);
+        }
+    }
+
+    @Override
+    public ProtosFilesystemOpenFlow.Cancellation openPrivateFile(
+            StagingBinding binding, ProtosPathComponents source,
+            ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+        Runnable withdraw = submit(() -> {
+            int directory = -1;
+            int[] created = {-1};
+            try {
+                requireOpen();
+                requireChild(source, binding.directory());
+                if (!lastName(source.components()).equals("content")) {
+                    throw new IOException("staging source must be the exact content child");
+                }
+                directory = openStage(binding);
+                int parent = directory;
+                ProtosFilesystemOpenFlow.EffectOutcome outcome = completion.commitPortableEffect(() -> {
+                    try {
+                        requireOpen();
+                        // This is one exclusive attempt, with privacy at creation, never a retry.
+                        requireStable(profileSelected(parent), binding.directoryProfile());
+                        created[0] = ProtosLinuxConfinedFilesystemNative.openBeneath(
+                                parent, "content", ProtosLinuxConfinedFilesystemNative.O_WRONLY
+                                        | ProtosLinuxConfinedFilesystemNative.O_CREAT
+                                        | ProtosLinuxConfinedFilesystemNative.O_EXCL, 0600);
+                        return true;
+                    } catch (IOException refusal) {
+                        return false;
+                    }
+                });
+                if (outcome == ProtosFilesystemOpenFlow.EffectOutcome.CANCELLED) {
+                    return;
+                }
+                if (outcome != ProtosFilesystemOpenFlow.EffectOutcome.COMMITTED) {
+                    throw new IOException("exclusive staging acquisition refused");
+                }
+                Profile initial = profileSelected(created[0]);
+                requireRegular(initial);
+                if (initial.uid() != initial.effectiveUid() || initial.mode() != 0600
+                        || initial.size() != 0) {
+                    throw new IOException("staged file lacks its private effective profile");
+                }
+                ProtosLinuxConfinedReadWriteTreeFileResource resource =
+                        new ProtosLinuxConfinedReadWriteTreeFileResource(this, created[0], false, true,
+                                binding, initial);
+                created[0] = -1;
+                if (!register(resource)) {
+                    resource.closeOnWorker();
+                    completion.failed();
+                    return;
+                }
+                completion.succeeded(resource, resource.capabilities(), resource::release);
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+            } finally {
+                if (created[0] >= 0) {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(created[0]);
+                }
+                if (directory >= 0) {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+                }
+            }
+        }, completion::failed);
+        return withdraw::run;
+    }
+
+    /** Native verification for a bound staged descriptor immediately before its mutation. */
+    void verifyStagedDescriptor(int fd, StagingBinding supplied, StagingBinding acquired,
+            Profile selected, Profile initial) throws IOException {
+        requireOpen();
+        if (!ordinaryAccessProfileAssured || !supplied.equals(acquired)) {
+            throw new IOException("staged File does not belong to this verified binding");
+        }
+        int directory = openStage(acquired);
+        try {
+            Profile actual = profileSelected(fd);
+            requireStable(actual, selected);
+            requireIdentity(actual, initial);
+            requireRegular(actual);
+            requireIdentity(profileChild(directory, "content"), actual);
+            if (actual.uid() != actual.effectiveUid()) {
+                throw new IOException("staged descriptor ownership contradicts host assurance");
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Override
+    public ProtosFilesystemNamespaceMutationFlow.Cancellation commitPublication(
+            StagingBinding binding, ProtosPathComponents source, Profile selected,
+            ProtosPathComponents target, Profile original,
+            ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+        Runnable withdraw = submit(() -> {
+            int directory = -1;
+            int parent = -1;
+            try {
+                requireOpen();
+                requireChild(source, binding.directory());
+                requireChild(target, binding.parent());
+                if (!lastName(source.components()).equals("content")
+                        || target.equals(binding.directory())) {
+                    throw new IOException("invalid publication source or destination");
+                }
+                directory = openStage(binding);
+                parent = openParent(target.components());
+                int from = directory;
+                int to = parent;
+                namespaceEffectBarrier.reached(NamespaceOperation.REPLACE);
+                completion.commitPortableEffect(() -> {
+                    requireOpen();
+                    requireStable(profileSelected(to), binding.parentProfile());
+                    requireStable(profileSelected(from), binding.directoryProfile());
+                    requirePrivateDirectory(profileSelected(from));
+                    Profile actual = profileChild(from, "content");
+                    requireStable(actual, selected);
+                    requireRegular(actual);
+                    if (actual.size() != selected.size() || actual.uid() != actual.effectiveUid()) {
+                        throw new IOException("staged content profile changed");
+                    }
+                    if (original == null) {
+                        if (actual.mode() != 0600) {
+                            throw new IOException("new target must retain owner-only permissions");
+                        }
+                        ProtosLinuxConfinedFilesystemNative.linkAt(
+                                from, "content", to, lastName(target.components()));
+                    } else {
+                        Profile destination = profileChild(to, lastName(target.components()));
+                        requireStable(destination, original);
+                        requireRegular(destination);
+                        if (actual.uid() != destination.uid() || actual.gid() != destination.gid()
+                                || actual.mode() != destination.mode()) {
+                            throw new IOException("replacement access profile differs");
+                        }
+                        ProtosLinuxConfinedFilesystemNative.renameAt(
+                                from, "content", to, lastName(target.components()));
+                    }
+                });
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+            } finally {
+                closeParent(parent);
+                if (directory >= 0) {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+                }
+            }
+        }, completion::failed);
+        return withdraw::run;
+    }
+
+    @Override
+    public ProtosFilesystemNamespaceMutationFlow.Cancellation removeOwned(
+            ProtosPathComponents path, Profile selected, ProtosPathComponents expectedParent,
+            Profile parentProfile, ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+        Runnable withdraw = submit(() -> {
+            int parent = -1;
+            try {
+                requireOpen();
+                if (!ordinaryAccessProfileAssured) {
+                    throw new IOException("owned removal requires protected host custody");
+                }
+                requireChild(path, expectedParent);
+                parent = openParent(path.components());
+                int directory = parent;
+                namespaceEffectBarrier.reached(NamespaceOperation.REMOVE);
+                completion.commitPortableEffect(() -> {
+                    requireOpen();
+                    requireStable(profileSelected(directory), parentProfile);
+                    requireDirectory(parentProfile);
+                    Profile actual = profileChild(directory, lastName(path.components()));
+                    requireIdentity(actual, selected);
+                    if (actual.kind() == ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY) {
+                        requirePrivateDirectory(actual);
+                    } else if (actual.kind() != ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR
+                            || !lastName(path.components()).equals("content")) {
+                        throw new IOException("owned removal requires a selected staging entry");
+                    }
+                    ProtosLinuxConfinedFilesystemNative.unlinkAt(directory, lastName(path.components()),
+                            actual.kind() == ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY);
+                });
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+            } finally {
+                closeParent(parent);
+            }
+        }, completion::failed);
+        return withdraw::run;
+    }
+
+    @Override
+    public ProtosFilesystemTreeObservationFlow.Cancellation pathProfile(
+            ProtosPathComponents path,
+            ProtosFilesystemTreeObservationFlow.ProfileCompletion completion) {
+        List<String> components = directoryComponents(path);
+        if (!ordinaryAccessProfileAssured || components == null) {
+            completion.failed();
+            return NO_ENTRIES_CANCELLATION;
+        }
+        Runnable withdraw = submit(() -> {
+            ProtosFilesystemTreeObservationFlow.Profile observed;
+            try {
+                requireOpen();
+                int selected = ProtosLinuxConfinedFilesystemNative.openBeneath(
+                        rootFd, ProtosLinuxConfinedFilesystemNames.relativePath(components),
+                        ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+                try {
+                    observed = profileSelected(selected);
+                } finally {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(selected);
+                }
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+                return;
+            }
+            completion.succeeded(observed);
+        }, completion::failed);
+        return withdraw::run;
+    }
+
+    static ProtosFilesystemTreeObservationFlow.Profile profileSelected(int fd) throws IOException {
+        ProtosLinuxConfinedFilesystemNative.Stat stat = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+        ProtosFilesystemTreeObservationFlow.EntryKind kind = stat.regular()
+                ? ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR
+                : stat.directory() ? ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY
+                : stat.link() ? ProtosFilesystemTreeObservationFlow.EntryKind.LINK
+                : ProtosFilesystemTreeObservationFlow.EntryKind.OTHER;
+        return new ProtosFilesystemTreeObservationFlow.Profile(
+                kind, stat.device(), stat.inode(), stat.uid(), stat.gid(), stat.linkCount(),
+                stat.mode() & 07777L, stat.size(), ProtosLinuxConfinedFilesystemNative.geteuid());
+    }
 
     /**
      * Observes the exact entry selected by one confined {@code openat2(O_PATH | O_NOFOLLOW)}: a

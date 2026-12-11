@@ -62,18 +62,35 @@ public final class ProtosFilesystemValue extends ProtosObjectValue {
      * satisfy the stronger {@code std:io/files} contracts: confined no-follow metadata, strict
      * existing-file reads and entry observation ({@code strictReads}), and exclusive directory and
      * file creation and confined removal ({@code mutations}). These are internal backend facts, not
-     * guest permission flags.
+     * guest permission flags. Writable authority is independent of those support levels.
+     * Publication support additionally requires every bound private operation and explicit host
+     * assurance for this grant. The backend identity is host-only and authenticates a staged File
+     * against this exact capability's provider; it is never exposed in a guest slot.
      */
     public record LibraryBinding(
             ProtosFilesystemNamespaceMutationFlow namespaceFlow,
             ProtosFilesystemTreeObservationFlow observationFlow,
             boolean strictReads,
-            boolean mutations) {
+            boolean mutations,
+            boolean writableAuthority,
+            boolean supportsPublication,
+            Object backendIdentity) {
+        public LibraryBinding(
+                ProtosFilesystemNamespaceMutationFlow namespaceFlow,
+                ProtosFilesystemTreeObservationFlow observationFlow,
+                boolean strictReads,
+                boolean mutations) {
+            this(namespaceFlow, observationFlow, strictReads, mutations, false, false, null);
+        }
+
         public LibraryBinding {
             Objects.requireNonNull(namespaceFlow, "namespaceFlow");
             Objects.requireNonNull(observationFlow, "observationFlow");
             if (mutations && !strictReads) {
                 throw new IllegalArgumentException("library mutations require strict reads");
+            }
+            if (supportsPublication && !writableAuthority) {
+                throw new IllegalArgumentException("publication requires writable authority");
             }
         }
     }

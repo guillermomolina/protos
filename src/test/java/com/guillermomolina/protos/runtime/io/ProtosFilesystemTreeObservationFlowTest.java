@@ -496,6 +496,44 @@ final class ProtosFilesystemTreeObservationFlowTest {
                 flow);
     }
 
+    @Test
+    void profileRetainsWideIdentityAndMaterializesOnlyDuringOwnerDelivery() throws Exception {
+        Fixture x = fixture();
+        List<ProtosFilesystemTreeObservationFlow.ProfileCompletion> callbacks = new ArrayList<>();
+        AtomicInteger allocations = new AtomicInteger();
+        var profile = new ProtosFilesystemTreeObservationFlow.Profile(
+                ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR,
+                0x1_0000_0001L, Long.MIN_VALUE, 1000L, 1000L, 1L, 0600L, 0L, 1000L);
+        var flow = new ProtosFilesystemTreeObservationFlow(x.filesystem, x.activation,
+                (path, completion) -> { completion.failed(); return () -> {}; },
+                entries -> x.entriesResult,
+                (path, completion) -> { completion.failed(); return () -> {}; },
+                metadata -> x.entriesResult,
+                (path, completion) -> { callbacks.add(completion); return () -> {}; },
+                observed -> {
+                    assertEquals(profile, observed);
+                    allocations.incrementAndGet();
+                    return x.entriesResult;
+                });
+        ProtosFutureValue future = flow.profile(x.activation, path(x.prelude, "file"));
+        Thread host = new Thread(() -> callbacks.get(0).succeeded(profile));
+        host.start();
+        host.join(5000);
+        assertFalse(host.isAlive());
+        assertEquals(0, allocations.get());
+        assertEquals(ProtosFutureValue.State.PENDING, future.state());
+        dispatch(x);
+        assertEquals(1, allocations.get());
+        assertSame(x.entriesResult, future.resolvedValue().orElseThrow());
+        ProtosFutureValue cancelled = flow.profile(x.activation, path(x.prelude, "file"));
+        cancelled.cancelRequest();
+        callbacks.get(1).succeeded(profile);
+        dispatch(x);
+        assertEquals(1, allocations.get());
+        assertEquals(ProtosFutureValue.State.CANCELLED, cancelled.state());
+        assertIoError(x, x.flow.profile(x.activation, path(x.prelude, "file")));
+    }
+
     private static ProtosFilesystemTreeObservationFlow.Entry entry(
             String name, ProtosFilesystemTreeObservationFlow.EntryKind kind) {
         return new ProtosFilesystemTreeObservationFlow.Entry(name, kind);

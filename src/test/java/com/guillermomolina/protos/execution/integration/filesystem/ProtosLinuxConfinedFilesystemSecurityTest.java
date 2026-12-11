@@ -52,6 +52,22 @@ import org.junit.jupiter.api.io.TempDir;
 final class ProtosLinuxConfinedFilesystemSecurityTest {
     @TempDir Path temporary;
 
+    @Test
+    void explicitAccessProfileAssuranceDoesNotWeakenKernelConfinement() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = Files.createDirectory(temporary.resolve("assured"));
+        Path outside = Files.createDirectory(temporary.resolve("outside"));
+        Files.writeString(outside.resolve("content"), "unchanged");
+        createSymlinkOrSkip(root.resolve("escape"), outside);
+        try (var backend = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(root, true)) {
+            assertTrue(backend.supportsPublication());
+            Opened refused = open(backend, options(false, true, null, false), "escape", "content");
+            assertFalse(refused.succeeded());
+            assertEquals("unchanged", Files.readString(outside.resolve("content")));
+            assertTrue(backend.worker().isRestrictedForTesting());
+        }
+    }
+
     // ----- T01: root acquisition under ancestor substitution -----
 
     @Test

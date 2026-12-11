@@ -109,6 +109,38 @@ public final class ProtosFilesystemTreeObservationFlow {
         void failed();
     }
 
+    /**
+     * Inert selected-resource profile; identity fields retain their full native width. Mode
+     * contains permission and special-mode bits only, excluding file-kind bits. This is private
+     * publication data, independent of ordinary metadata and its syscall cost.
+     */
+    public record Profile(
+            EntryKind kind, long device, long inode, long uid, long gid, long links,
+            long mode, long size, long effectiveUid) {
+        public Profile {
+            Objects.requireNonNull(kind, "kind");
+            if (mode < 0 || mode > 07777L || links < 0 || size < 0) {
+                throw new IllegalArgumentException("invalid selected-resource profile");
+            }
+        }
+    }
+
+    public interface ProfileCompletion {
+        void succeeded(Profile profile);
+
+        void failed();
+    }
+
+    @FunctionalInterface
+    public interface ProfileBackend {
+        Cancellation profile(ProtosPathComponents path, ProfileCompletion completion);
+    }
+
+    @FunctionalInterface
+    public interface ProfileMaterializer {
+        ProtosObjectValue profile(Profile profile);
+    }
+
     @FunctionalInterface
     public interface MetadataBackend {
         Cancellation metadata(ProtosPathComponents path, MetadataCompletion completion);
@@ -148,6 +180,8 @@ public final class ProtosFilesystemTreeObservationFlow {
     private final ResultMaterializer materializer;
     private final MetadataBackend metadataBackend;
     private final MetadataMaterializer metadataMaterializer;
+    private final ProfileBackend profileBackend;
+    private final ProfileMaterializer profileMaterializer;
 
     public ProtosFilesystemTreeObservationFlow(
             ProtosObjectValue filesystemCapability,
@@ -176,6 +210,26 @@ public final class ProtosFilesystemTreeObservationFlow {
             ResultMaterializer materializer,
             MetadataBackend metadataBackend,
             MetadataMaterializer metadataMaterializer) {
+        this(filesystemCapability, bootstrapActivation, entriesBackend, materializer,
+                metadataBackend, metadataMaterializer,
+                (path, completion) -> {
+                    completion.failed();
+                    return () -> {};
+                },
+                profile -> { throw new IllegalStateException("no profile materializer installed"); });
+    }
+
+    public ProtosFilesystemTreeObservationFlow(
+            ProtosObjectValue filesystemCapability,
+            ProtosActivation bootstrapActivation,
+            EntriesBackend entriesBackend,
+            ResultMaterializer materializer,
+            MetadataBackend metadataBackend,
+            MetadataMaterializer metadataMaterializer,
+            ProfileBackend profileBackend,
+            ProfileMaterializer profileMaterializer) {
+        this.profileBackend = Objects.requireNonNull(profileBackend, "profileBackend");
+        this.profileMaterializer = Objects.requireNonNull(profileMaterializer, "profileMaterializer");
         this.metadataBackend = Objects.requireNonNull(metadataBackend, "metadataBackend");
         this.metadataMaterializer =
                 Objects.requireNonNull(metadataMaterializer, "metadataMaterializer");
@@ -310,6 +364,49 @@ public final class ProtosFilesystemTreeObservationFlow {
                     }
                     return invocation.succeed(value);
                 });
+    }
+
+    /** Private profile observation: unavailable observations never mean absence. */
+    public ProtosFutureValue profile(ProtosActivation activation, Object pathValue) {
+        Objects.requireNonNull(activation, "activation");
+        requireDomain(activation);
+        if (!(pathValue instanceof ProtosPathValue path)) {
+            return failedFuture(activation, ProtosCoreErrors.StandardError.INVALID_I_O_ARGUMENT);
+        }
+        ProtosPathComponents captured = new ProtosPathComponents(path.components());
+        Invocation invocation = begin(activation);
+        if (invocation.terminal()) {
+            return invocation.future();
+        }
+        invocation.enterBackendCall();
+        try {
+            invocation.install(profileBackend.profile(captured, new ProfileCompletion() {
+                @Override
+                public void succeeded(Profile profile) {
+                    invocation.deliver(() -> {
+                        if (invocation.terminal()) {
+                            return false;
+                        }
+                        try {
+                            return invocation.succeed(Objects.requireNonNull(
+                                    profileMaterializer.profile(Objects.requireNonNull(profile))));
+                        } catch (RuntimeException invalidResult) {
+                            return invocation.fail();
+                        }
+                    });
+                }
+
+                @Override
+                public void failed() {
+                    invocation.deliver(invocation::fail);
+                }
+            }));
+        } catch (RuntimeException backendFailure) {
+            invocation.fail();
+        } finally {
+            invocation.exitBackendCall();
+        }
+        return invocation.future();
     }
 
     /** Owning-domain construction of the guest entries Array, only while it can be accepted. */

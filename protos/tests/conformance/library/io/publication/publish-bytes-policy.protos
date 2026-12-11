@@ -311,4 +311,36 @@ receipt: f.publish(null, bytes("new"), 3)
 check(signals(IOError, () => { receipt.completion.value() }) === f.primary)
 check(receipt.outcome().cleanupError === f.cleanupFailure)
 check(receipt.outcome().stagingPath == f.state.directory)
+// Committed creation without initial identity remains owned only as a possible
+// path. Even a later convincing profile must never authorize removal.
+missingIdentity: fixture()
+missingIdentity.config.initialDirectoryIdentity = false
+missingReceipt: missingIdentity.publish(null, bytes("new"), 3)
+signals(IOError, () => { missingReceipt.completion.value() })
+check(!missingReceipt.outcome().published)
+check(missingReceipt.outcome().stagingPath == missingIdentity.state.directory)
+check(missingReceipt.outcome().cleanupError !== null)
+check(missingIdentity.state.directoryExists)
+check(missingIdentity.state.directoryObservations == 0)
+check(missingIdentity.state.sourceRemovals == 0)
+check(missingIdentity.state.directoryRemovals == 0)
+later: missingIdentity.operations.pathProfile(missingIdentity.fs, missingIdentity.state.directory).value()
+check(later.inode == 20)
+check(missingReceipt.outcome().stagingPath == missingIdentity.state.directory)
+check(missingIdentity.state.directoryRemovals == 0)
+
+contradictoryParent: fixture()
+contradictoryParent.config.parentInode = 99
+parentReceipt: contradictoryParent.publish(null, bytes("new"), 3)
+check(signals(IOError, () => { parentReceipt.completion.value() }) === contradictoryParent.primary)
+check(!contradictoryParent.state.directoryExists)
+check(contradictoryParent.state.directoryRemovals == 0)
+
+contradictoryDirectory: fixture()
+contradictoryDirectory.config.createdDirectoryInode = 99
+directoryReceipt: contradictoryDirectory.publish(null, bytes("new"), 3)
+signals(IOError, () => { directoryReceipt.completion.value() })
+check(directoryReceipt.outcome().stagingPath == contradictoryDirectory.state.directory)
+check(directoryReceipt.outcome().cleanupError !== null)
+check(contradictoryDirectory.state.directoryRemovals == 0)
 true

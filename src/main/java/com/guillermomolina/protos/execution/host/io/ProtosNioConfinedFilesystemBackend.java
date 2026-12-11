@@ -65,6 +65,11 @@ public final class ProtosNioConfinedFilesystemBackend
     private final SecureDirectoryStream<Path> secureRoot;
     private boolean closed;
 
+    @Override
+    public boolean writableAuthority() {
+        return !writableDirectChildren.isEmpty() || !mutableDirectChildren.isEmpty();
+    }
+
     public ProtosNioConfinedFilesystemBackend(
             Path authorityRoot,
             Set<String> readableDirectChildren,

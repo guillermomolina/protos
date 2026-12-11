@@ -22,7 +22,10 @@ unchanged: filesystem.slotNames().size() == 4
 for(name in Array("open", "replace", "remove", "entries")) {
     unchanged = unchanged && filesystem.hasSlot(name)
 }
-for(hidden in Array("readBoundedBytes", "metadata", "createDirectory", "glob", "walk", "createTemporaryFile", "createTemporaryDirectory", "setTimes", "isEntropy", "isFileCapability", "_filesystemLibraryBridge")) {
+for(hidden in Array("readBoundedBytes", "publishBytes", "metadata", "createDirectory", "glob", "walk", "createTemporaryFile", "createTemporaryDirectory", "setTimes", "isEntropy", "isFileCapability", "_filesystemLibraryBridge", "isWritableFilesystem", "supportsPublication", "pathProfile", "createPrivateDirectory", "openPrivateFile", "openWritableExisting", "fileProfile", "setStagedMode", "commit", "removeOwned")) {
     unchanged = unchanged && !filesystem.hasSlot(hidden)
 }
-unchanged && !Files.hasSlot("_filesystemLibraryBridge") && Files.hasSlot("setTimes") && Files.hasSlot("readBoundedBytes") && (Files.slotNames().size() == 22)
+for(hidden in Array("_filesystemLibraryBridge", "Publication", "publicationOperations", "publicationRead", "isWritableFilesystem", "supportsPublication", "pathProfile", "createPrivateDirectory", "openPrivateFile", "openWritableExisting", "fileProfile", "setStagedMode", "commit", "removeOwned")) {
+    unchanged = unchanged && !Files.hasSlot(hidden)
+}
+unchanged && Files.hasSlot("setTimes") && Files.hasSlot("readBoundedBytes") && Files.hasSlot("publishBytes") && (Files.slotNames().size() == 23)

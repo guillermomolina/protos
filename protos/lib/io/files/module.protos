@@ -36,6 +36,7 @@ Paths: import("std:io/paths")
 Traversal: import("./internal/Traversal.protos")
 Glob: import("./internal/Glob.protos")
 TemporaryNames: import("./internal/TemporaryNames.protos")
+Publication: import("./internal/Publication.protos")
 
 // The runtime-provisioned private library bridge is captured here and is not
 // module surface. It confers no authority: every operation still needs a
@@ -488,6 +489,41 @@ this.readBoundedBytes: (fs, path, maxBytes) => {
             release(openFuture, file)
         })
     }).future()
+}
+
+// Fixed lexical operations only. The metadata wrapper reuses the established
+// implementation; acquisitions and mutations return their exact bridge Futures.
+publicationOperations: {
+    isWritableFilesystem: (fs) => bridge.isWritableFilesystem(fs)
+    isPath: (path) => bridge.isPath(path)
+    isEntropy: (entropy) => bridge.isEntropy(entropy)
+    supportsPublication: (fs) => bridge.supportsPublication(fs)
+    metadata: (fs, path) => (() => metadataOf(fs, path)).future()
+    pathProfile: (fs, path) => bridge.pathProfile(fs, path)
+    createPrivateDirectory: (fs, path, parentProfile) =>
+        bridge.createPrivateDirectory(fs, path, parentProfile)
+    openPrivateFile: (fs, directory, profile, source, parent, parentProfile) =>
+        bridge.openPrivateFile(fs, directory, profile, source, parent, parentProfile)
+    openWritableExisting: (fs, path) => bridge.openWritableExisting(fs, path)
+    fileProfile: (file) => bridge.fileProfile(file)
+    setStagedMode: (fs, directory, profile, file, selected, mode, parent, parentProfile) =>
+        bridge.setStagedMode(fs, directory, profile, file, selected, mode, parent, parentProfile)
+    commit: (fs, directory, profile, source, selected, target, original, parent, parentProfile) =>
+        bridge.commit(fs, directory, profile, source, selected, target, original, parent, parentProfile)
+    removeOwned: (fs, path, profile, parent, parentProfile) =>
+        bridge.removeOwned(fs, path, profile, parent, parentProfile)
+}
+publicationOperations.freeze()
+publicationRead: this.readBoundedBytes
+
+/// Synchronously admits explicit writable Filesystem, nonempty Path, genuine
+/// Entropy, Bytes and nonnegative bound, and snapshots both byte values.
+/// Answers a fresh frozen receipt with completion and outcome(). Requires an
+/// explicitly assured supported provider. Observe completion and outcome for
+/// publication and possibly retained staging; cancellation never rolls back.
+this.publishBytes: (fs, path, entropy, expectedBytes, newBytes, maxBytes) => {
+    Publication.publish(publicationOperations, publicationRead,
+        fs, path, entropy, expectedBytes, newBytes, maxBytes)
 }
 
 /// Answers a Future that replaces the contents of the file at `path` in

@@ -17,8 +17,8 @@
 //! importing library; this SOURCE is neither a provider nor a public API.
 //! Provider support must authenticate the host's ordinary-access assurance.
 //! Profiles are observations, never authority to bypass native binding checks.
-//! A creation Boolean plus a later directory profile does not prove a shared
-//! protected binding; the provider must independently establish that custody.
+//! Ownership starts with the creation result, never with a later pathname
+//! observation; the provider independently verifies protected bindings.
 
 Paths: import("std:io/paths")
 TemporaryNames: import("./TemporaryNames.protos")
@@ -138,7 +138,10 @@ this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, n
                 directoryFuture.cancel()
                 Error.handle(() => {
                     created: directoryFuture.value()
-                    if(created) { stagingPath = candidate }
+                    if(created.created) {
+                        stagingPath = candidate
+                        directoryProfile = created.profile
+                    }
                     directorySettled = true
                 }, (ignored) => {
                     directorySettled = true
@@ -208,16 +211,16 @@ this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, n
                 })
             }
             if(stagingPath !== null) {
-                // Observe the retained directory profile even when cancellation
-                // won its resume boundary. A failed/missing profile is a
-                // cleanup refusal, never permission to delete by name.
-                if(directoryProfile === null) {
+                // Later observations can verify acquired identity, never
+                // establish ownership when the creation result lacked it.
+                if((directoryProfile !== null) && (directoryProfileFuture !== null)) {
                     Error.handle(() => {
-                        if(directoryProfileFuture === null) {
-                            directoryProfileFuture = operations.pathProfile(fs, stagingPath)
-                        }
-                        directoryProfile = directoryProfileFuture.value()
-                    }, diagnose)
+                        observed: directoryProfileFuture.value()
+                        require(sameAccess(directoryProfile, observed))
+                    }, (error) => {
+                        directoryProfile = null
+                        diagnose(error)
+                    })
                 }
                 if((stageFile !== null) && !(published && (expected !== null))) {
                     if((stageProfile === null) || (directoryProfile === null)) {
@@ -291,19 +294,26 @@ this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, n
 
                 parentProfile = operations.pathProfile(fs, parent).value()
                 candidate = TemporaryNames.child(parent, entropy, ".protos-publish-", "")
-                directoryFuture = operations.createPrivateDirectory(fs, candidate)
+                directoryFuture = operations.createPrivateDirectory(fs, candidate, parentProfile)
                 created: directoryFuture.value()
                 directorySettled = true
-                require(created)
-                stagingPath = candidate
+                if(created.created) {
+                    stagingPath = candidate
+                    directoryProfile = created.profile
+                }
+                require(created.created)
+                require(directoryProfile !== null)
                 directoryProfileFuture = operations.pathProfile(fs, stagingPath)
-                directoryProfile = directoryProfileFuture.value()
+                observedDirectory: directoryProfileFuture.value()
+                require(sameAccess(directoryProfile, observedDirectory))
                 require((directoryProfile.kind == "directory") &&
                     (directoryProfile.uid == directoryProfile.effectiveUid) &&
                     (directoryProfile.mode == 448))
 
                 stagePath = candidate.child("content")
-                stageFuture = operations.openPrivateFile(fs, candidate, directoryProfile, stagePath)
+                stageFuture = operations.openPrivateFile(
+                    fs, candidate, directoryProfile, stagePath, parent, parentProfile
+                )
                 stageFile = stageFuture.value()
                 stageSettled = true
                 stageProfileFuture = operations.fileProfile(stageFile)
@@ -335,7 +345,8 @@ this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, n
                 }
                 if(expected !== null) {
                     modeFuture = operations.setStagedMode(
-                        fs, candidate, directoryProfile, stageFile, stageProfile, finalMode
+                        fs, candidate, directoryProfile, stageFile, stageProfile, finalMode,
+                        parent, parentProfile
                     )
                     modeFuture.value()
                     modeSettled = true
@@ -367,7 +378,8 @@ this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, n
                     require(sameAccess(targetProfile, finalTarget))
                 }
                 publicationFuture = operations.commit(
-                    fs, candidate, directoryProfile, stagePath, finalStageProfile, path, targetProfile
+                    fs, candidate, directoryProfile, stagePath, finalStageProfile, path, targetProfile,
+                    parent, parentProfile
                 )
                 publicationFuture.value()
                 published = true

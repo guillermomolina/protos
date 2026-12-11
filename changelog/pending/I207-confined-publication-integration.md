@@ -1,0 +1,2 @@
+- Connect safe byte publication to explicit host-assured reinforced Linux Filesystem grants through the existing private library bridge, namespace/open lifecycles and ordered File operations. Preserve guest policy, initial staging identity, exact operation Futures, no-clobber creation, replacement modes and conservative owned cleanup.
+- Export `std:io/files.publishBytes` with synchronous independent byte snapshots and frozen completion/outcome receipts; document the host assurance boundary, cancellation and possible retained staging.

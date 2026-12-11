@@ -77,6 +77,11 @@ import java.util.Set;
  * synchronously on the invoking Actor thread: no worker, poller, or queue is ever created.
  */
 final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemProtocol.Backend {
+    @Override
+    public boolean writableAuthority() {
+        return true;
+    }
+
     private static final int MAX_READ_CHUNK = 64 * 1024;
     private static final int ZERO_FILL_CHUNK = 64 * 1024;
     /** Bound on open-or-create re-selection when concurrent creators and removers keep racing. */

@@ -497,6 +497,38 @@ class ProtosFilesystemOpenFlowTest {
                 prelude.pathPrototype(), List.of("file.bin"));
     }
 
+    @Test
+    void privateAcquisitionUsesTheExistingCommitmentAndReleaseBoundary() throws Exception {
+        Fixture x = fixture();
+        var completions = new ArrayList<ProtosFilesystemOpenFlow.OpenCompletion>();
+        var profile = new com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile(
+                com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY,
+                1L, 2L, 1000L, 1000L, 1L, 0700L, 0L, 1000L);
+        var binding = new com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding(
+                new ProtosPathComponents(List.of("stage")), profile,
+                new ProtosPathComponents(List.of()), profile);
+        var flow = new ProtosFilesystemOpenFlow(
+                new ProtosObjectValue(ProtosObjectValue.rootObject()), x.activation, x.backend,
+                (selected, source, completion) -> {
+                    assertSame(binding, selected);
+                    assertEquals(List.of("stage", "content"), source.components());
+                    completions.add(completion);
+                    return () -> {};
+                });
+        var source = new ProtosPathValue(x.prelude.pathPrototype(), List.of("stage", "content"));
+        var future = flow.openPrivateFile(x.activation, source, binding, ProtosFilesystemOpenOptions.defaults());
+        assertEquals(ProtosFilesystemOpenFlow.EffectOutcome.COMMITTED,
+                completions.get(0).commitPortableEffect(() -> true));
+        future.cancelRequest();
+        AtomicInteger releases = new AtomicInteger();
+        ProtosObjectValue file = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        completions.get(0).acquired(() -> file, releases::incrementAndGet);
+        dispatch(x);
+        assertSame(file, future.resolvedValue().orElseThrow());
+        assertEquals(0, releases.get());
+        assertTrue(x.backend.invocations.isEmpty());
+    }
+
     private static Fixture fixture() throws Exception {
         ProtosPrelude prelude =
                 new ProtosCoreBootstrap()

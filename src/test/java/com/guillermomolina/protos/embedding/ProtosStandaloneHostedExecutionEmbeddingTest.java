@@ -42,6 +42,19 @@ final class ProtosStandaloneHostedExecutionEmbeddingTest {
     @TempDir Path directory;
 
     @Test
+    void filesystemAccessProfileAssuranceRequiresExplicitHostSelection() {
+        var root = directory.toAbsolutePath();
+        assertEquals(false, ProtosStandaloneHostedExecution.FilesystemGrant.NONE.ordinaryAccessProfileAssured());
+        assertEquals(false, new ProtosStandaloneHostedExecution.FilesystemGrant(root).ordinaryAccessProfileAssured());
+        assertEquals(false, ProtosStandaloneHostedExecution.FilesystemGrant.directory(root).ordinaryAccessProfileAssured());
+        var assured = ProtosStandaloneHostedExecution.FilesystemGrant.directoryWithOrdinaryAccessProfile(root);
+        assertEquals(root, assured.authorizedRoot());
+        assertEquals(true, assured.ordinaryAccessProfileAssured());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ProtosStandaloneHostedExecution.FilesystemGrant(null, true));
+    }
+
+    @Test
     void terminalExpressionOfRecursiveFibonacciIsReturned() throws Exception {
         assertTerminalInteger(
                 """
