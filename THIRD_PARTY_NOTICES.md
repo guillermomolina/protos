@@ -12,6 +12,12 @@ transformation of that payload. It contains Unicode
 data only and is subject to the same notice below; the Protos Adaptive Public
 License notice does not apply to that generated data.
 
+`protos/lib/text/graphemes/internal/UnicodeData.protos` is generated solely
+from the six checked-in Unicode 17.0.0 property inputs under
+`src/test/resources/unicode/17.0.0/`. It records their sizes and SHA-256 hashes.
+Those inputs, `GraphemeBreakTest.txt` and the generated grapheme tables are
+Unicode data subject to this same notice, without a Protos APL notice.
+
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE

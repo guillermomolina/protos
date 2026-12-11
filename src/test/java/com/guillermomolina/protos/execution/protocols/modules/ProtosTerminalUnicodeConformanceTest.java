@@ -18,6 +18,7 @@
 package com.guillermomolina.protos.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
@@ -32,22 +33,8 @@ import java.util.Locale;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
-/**
- * Differential evidence that the private grapheme segmentation of std:terminal/screen agrees
- * with the Unicode 17.0.0 default extended grapheme-cluster boundaries of ICU4J.
- *
- * <p>The production {@code internal/Unicode.protos} source runs in the hosted execution
- * boundary with the exact private Unicode property facility registered for
- * {@code std:terminal/screen}; the expected boundaries come from
- * {@link BreakIterator#getCharacterInstance(Locale)} and are converted from UTF-16 offsets to
- * Unicode scalar indices. The corpus is a deterministic, generated representative corpus over
- * every rule the source implements; it is not the official GraphemeBreakTest corpus. Backend
- * cell representability is deliberately not examined here.
- */
+/** Official Unicode 17 corpus and supplemental ICU differential evidence for production graphemes. */
 final class ProtosTerminalUnicodeConformanceTest {
-    private static final Path UNICODE_SOURCE =
-            Path.of("protos", "lib", "terminal", "screen", "internal", "Unicode.protos");
-
     /** Representative scalars of every Grapheme_Cluster_Break, InCB and ExtPict class. */
     private static final int[] POOL = {
         'a', 'Z', '0', ' ', 0x0D, 0x0A, 0x01, 0x7F, 0x85, 0x2028, 0xAD, 0xFEFF,
@@ -112,30 +99,97 @@ final class ProtosTerminalUnicodeConformanceTest {
             }
         }
 
-        StringBuilder program = new StringBuilder();
-        program.append(Files.readString(UNICODE_SOURCE)).append('\n');
-        program.append("Mismatch: Error {}\n");
-        program.append("instance: create(facility)\n");
-        program.append("verify: (index, values, expected) => {\n");
-        program.append("    actual: instance.segment(values)\n");
-        program.append("    flat: Array()\n");
-        program.append("    for(bound in actual) { flat = Arrays.concat(flat, bound) }\n");
-        program.append("    same: flat.size() == expected.size()\n");
-        program.append("    position: 0\n");
-        program.append("    while(same && (position < flat.size())) {\n");
-        program.append("        same = flat[position] == expected[position]\n");
-        program.append("        position = position + 1\n");
-        program.append("    }\n");
-        program.append("    if(!same) { Mismatch { corpusIndex: index }.signal() }\n");
-        program.append("    null\n");
-        program.append("}\n");
+        StringBuilder program = verifier();
         for (int index = 0; index < corpus.size(); index++) {
             int[] sequence = corpus.get(index);
             program.append("verify(").append(index).append(", ")
-                    .append(array(sequence)).append(", ")
-                    .append(array(expected(sequence))).append(")\n");
+                    .append(string(sequence)).append(", ")
+                    .append(array(expected(sequence))).append(", ").append(description(index, sequence)).append(")\n");
         }
+        execute(program.toString());
+    }
 
+    @Test
+    void officialUnicode17GraphemeBreakCorpus() throws Exception {
+        StringBuilder program = verifier();
+        List<String> lines = Files.readAllLines(Path.of(
+                "src/test/resources/unicode/17.0.0/GraphemeBreakTest.txt"));
+        assertTrue(!lines.isEmpty() && lines.get(0).equals("# GraphemeBreakTest-17.0.0.txt"),
+                "Expected GraphemeBreakTest-17.0.0.txt version header on line 1");
+        int cases = 0;
+        for (int line = 0; line < lines.size(); line++) {
+            String content = lines.get(line).split("#", 2)[0].trim();
+            if (content.isEmpty()) {
+                continue;
+            }
+            String diagnostic = "Malformed GraphemeBreakTest record at line " + (line + 1);
+            String[] tokens = content.split("\\s+");
+            assertTrue(tokens.length >= 3 && tokens.length % 2 == 1, diagnostic);
+            assertEquals("÷", tokens[0], diagnostic + ": missing initial boundary");
+            assertEquals("÷", tokens[tokens.length - 1], diagnostic + ": missing final boundary");
+            List<Integer> scalars = new ArrayList<>();
+            List<Integer> bounds = new ArrayList<>();
+            for (int index = 0; index < tokens.length; index++) {
+                String token = tokens[index];
+                if (index % 2 == 0) {
+                    assertTrue(token.equals("÷") || token.equals("×"), diagnostic + ": invalid marker");
+                    if (token.equals("÷")) {
+                        bounds.add(scalars.size());
+                    }
+                } else {
+                    assertTrue(token.matches("[0-9A-Fa-f]{1,6}"), diagnostic + ": invalid scalar token");
+                    int scalar = Integer.parseInt(token, 16);
+                    assertTrue(scalar <= 0x10FFFF && (scalar < 0xD800 || scalar > 0xDFFF),
+                            diagnostic + ": not a Unicode scalar");
+                    scalars.add(scalar);
+                }
+            }
+            cases++;
+            int[] sequence = scalars.stream().mapToInt(Integer::intValue).toArray();
+            program.append("verify(").append(line + 1).append(", ")
+                    .append(string(sequence)).append(", ")
+                    .append(array(bounds.stream().mapToInt(Integer::intValue).toArray()))
+                    .append(", ").append(description(line + 1, sequence)).append(")\n");
+        }
+        assertEquals(766, cases, "Unicode 17 official data-case count");
+        execute(program.toString());
+    }
+
+    private static StringBuilder verifier() {
+        return new StringBuilder("""
+                Graphemes: import("std:text/graphemes")
+                Mismatch: Error {}
+                verify: (line, text, expected, description) => {
+                    actual: Graphemes.boundaries(text)
+                    same: actual.size() == expected.size()
+                    position: 0
+                    while(same && (position < actual.size())) {
+                        same = actual[position] == expected[position]
+                        position = position + 1
+                    }
+                    if(!same) { Mismatch { message: description; corpusLine: line; sequence: text }.signal() }
+                    null
+                }
+                """);
+    }
+
+    private static String description(int line, int[] sequence) {
+        StringBuilder text = new StringBuilder("\"line ").append(line).append(" scalars");
+        for (int scalar : sequence) {
+            text.append(" U+").append(Integer.toHexString(scalar));
+        }
+        return text.append('"').toString();
+    }
+
+    private static String string(int[] sequence) {
+        StringBuilder result = new StringBuilder("\"");
+        for (int scalar : sequence) {
+            result.append("\\u{").append(Integer.toHexString(scalar)).append('}');
+        }
+        return result.append('"').toString();
+    }
+
+    private static void execute(String program) throws Exception {
         try (var fixture = new ProtosExternalForeignProviderTest.Fixture(
                 ProtosPolyglotRuntimeHost.openWithForeignProviders(
                         ProtosForeignProviderConfiguration.trustedInProcess(List.of())), true)) {
@@ -143,22 +197,18 @@ final class ProtosTerminalUnicodeConformanceTest {
             ProtosActivation activation = fixture.prelude.newModuleActivation(
                     fixture.root.actorModuleState(), key, fixture.prelude.newExecutionContext(),
                     fixture.root.executionDomain());
-            activation.createCurrentLocalSlotForRuntime(
-                    "facility",
-                    ProtosStandardModuleMemberTestSupport.member(
-                            fixture.prelude, "std:terminal/screen", "_terminalUnicodeFacility"));
             ProtosExecutionOutcome outcome = fixture.context.executeModuleSource(
-                    ProtosModuleSource.fromCharacters(key, program.toString()), activation);
+                    ProtosModuleSource.fromCharacters(key, program), activation);
             assertEquals(
                     ProtosExecutionOutcome.State.COMPLETED,
                     outcome.state(),
-                    () -> "segmentation differs from ICU: " + outcome.error()
+                    () -> "segmentation mismatch (corpusLine and sequence identify the case): " + outcome.error()
                             + "\nGuest trace: " + outcome.failureDiagnosticTrace()
                                     .map(Object::toString).orElse("unavailable"));
         }
     }
 
-    /** ICU boundaries as flat [start, end) scalar-index pairs. */
+    /** ICU boundaries converted from UTF-16 to ascending scalar offsets. */
     private static int[] expected(int[] scalars) {
         String text = new String(scalars, 0, scalars.length);
         int[] scalarAt = new int[text.length() + 1];
@@ -170,11 +220,10 @@ final class ProtosTerminalUnicodeConformanceTest {
         BreakIterator iterator = BreakIterator.getCharacterInstance(Locale.ROOT);
         iterator.setText(text);
         List<Integer> bounds = new ArrayList<>();
-        int start = iterator.first();
+        bounds.add(0);
+        iterator.first();
         for (int end = iterator.next(); end != BreakIterator.DONE; end = iterator.next()) {
-            bounds.add(scalarAt[start]);
             bounds.add(scalarAt[end]);
-            start = end;
         }
         return bounds.stream().mapToInt(Integer::intValue).toArray();
     }

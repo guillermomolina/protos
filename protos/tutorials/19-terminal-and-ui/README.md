@@ -147,3 +147,16 @@ The application acquires Screen, clears and publishes frames, passes events to
 The regional presentation owns none of those duties. No-fit draws nothing;
 resize requires a successful new draw before interaction. Regional writes follow
 Screen's normal wide-glyph overwrite rules, including a glyph crossing a border.
+
+## Exact editor model and borrowed presentation
+
+[08-editor-model.protos](08-editor-model.protos) needs no grants. It separates
+exact document text from display, selects scalar grapheme boundaries and exercises
+one-unit undo/redo with monotonic revisions. CRLF and combining sequences stay whole.
+
+[09-editor-presentation.protos](09-editor-presentation.protos) uses the same
+ncursesw/libc grants as lesson 07. Screen opens with `keys: "editing"` for native
+editing keys. The caller owns focus, event dispatch, clear/present and `ensure`
+close. Editor and editorOn acquire no Screen and own no loop. Tab and unsupported
+text are projected without changing the model; Escape exits the example. There
+is no persistence, clipboard or application menu in these lessons.

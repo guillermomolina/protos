@@ -23,7 +23,6 @@
 Resources: import("./internal/Resources.protos")
 UnicodeSource: import("./internal/Unicode.protos")
 terminal: _terminalFutureFacility
-unicodeData: _terminalUnicodeFacility
 context.removeSlot("_terminalFutureFacility")
 context.removeSlot("_terminalUnicodeFacility")
 
@@ -38,16 +37,19 @@ ScreenError: this.ScreenError
 // close confirmed terminal restoration and native terminal retirement.
 active: null
 strandedMarker: { stranded: true }.freeze()
-// Unicode property ranges are loaded at most once per module instance.
+// The shared Protos classifier is created once per module instance.
 unicode: null
 
 /// Acquires the controlling terminal and answers a fresh Screen. Signals
 /// ScreenError "busy" while another Screen of this Process is active.
 /// mouse admits exactly "none" (default) or "buttons" for lifetime-scoped
 /// elementary reporting; unsupported explicit capture never silently downgrades.
-this.openControlling: (mouse: "none") => {
+/// keys admits "basic" (default) or "editing" for native Home/End/Delete/Page keys.
+this.openControlling: (mouse: "none", keys: "basic") => {
     String.recognizes(mouse).ifFalse(() => Error().signal())
     if((mouse != "none") && (mouse != "buttons")) { Error().signal() }
+    String.recognizes(keys).ifFalse(() => Error().signal())
+    if((keys != "basic") && (keys != "editing")) { Error().signal() }
     if(active !== null) {
         busy: ScreenError {
             operation: "openControlling"
@@ -58,7 +60,7 @@ this.openControlling: (mouse: "none") => {
     // Native admission (RootActor, host authorization) happens here, after
     // the exclusivity check and before any native operation is entered.
     ABI: import("./internal/Abi.protos")
-    if(unicode === null) { unicode = UnicodeSource.create(unicodeData) }
+    if(unicode === null) { unicode = UnicodeSource.create() }
     acquired: null
     ownership: {
         released: () => {
@@ -72,7 +74,7 @@ this.openControlling: (mouse: "none") => {
     }
     mouseAdapter: null
     if(mouse == "buttons") { mouseAdapter = import("./internal/MouseAbi.protos") }
-    acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership, mouseAdapter)
+    acquired = Resources.open(ABI, terminal, ScreenError, unicode, ownership, mouseAdapter, keys)
     active = acquired
     acquired
 }

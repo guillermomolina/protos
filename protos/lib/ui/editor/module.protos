@@ -1,0 +1,139 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Ordinary receiver-local exact text editing, scalar grapheme selection and
+//! bounded inverse history. Imports are inert and require no host authority.
+Document: import("./internal/Document.protos")
+Graphemes: import("std:text/graphemes")
+Arrays: import("std:collections/array")
+
+local: (receiver) => {
+    receiver.hasSlot("editorState").ifFalse(() => Error().signal())
+    receiver.slotValue("editorState")
+}
+
+selected: (state, selection) => Document.state(state.text, state.bounds, selection,
+    state.revision, state.undo, state.redo, state.bytes)
+
+travel: (receiver, forward) => {
+    state: local(receiver)
+    source: state.undo
+    target: state.redo
+    if(forward) { source = state.redo; target = state.undo }
+    changed: source.size() > 0
+    if(changed) {
+        entry: source[source.size() - 1]
+        removed: entry.inserted
+        inserted: entry.removed
+        selection: entry.before
+        if(forward) {
+            removed = entry.removed
+            inserted = entry.inserted
+            selection = entry.after
+        }
+        // These are exact scalar spans. They need not be boundaries in the
+        // current revision: inserting a combining mark can have joined clusters.
+        text: Document.replace(state.text, entry.offset,
+            entry.offset + removed.size(), inserted)
+        Document.admit(text)
+        bounds: Graphemes.boundaries(text)
+        Document.endpoint(bounds, selection.anchor)
+        Document.endpoint(bounds, selection.caret)
+        source = Arrays.slice(source, 0, source.size() - 1).freeze()
+        target = Arrays.append(target, entry).freeze()
+        undo: source
+        redo: target
+        if(forward) { undo = target; redo = source }
+        receiver.editorState = Document.state(text, bounds, selection,
+            state.revision + 1, undo, redo, state.bytes)
+    }
+    changed
+}
+
+/// Editor(text: ""): exact UTF-8 payload <= 1,048,576 octets; initial
+/// selection (0,0), revision zero and empty history. No normalization.
+this.Editor: {
+    init: (text: "") => {
+        initial: Document.create(text)
+        this.editorState: initial
+    }
+    /// Answers the exact current String.
+    text: () => local(this).text
+    /// Answers the monotonic content revision; selection alone does not change it.
+    revision: () => local(this).revision
+    /// Answers a fresh frozen ordinary {anchor, caret} of scalar offsets.
+    selection: () => {
+        value: local(this).selection
+        Document.selection(value.anchor, value.caret)
+    }
+    /// Validates both grapheme boundaries before changing either endpoint.
+    select: (anchor, caret) => {
+        state: local(this)
+        Document.endpoint(state.bounds, anchor)
+        Document.endpoint(state.bounds, caret)
+        this.editorState = selected(state, Document.selection(anchor, caret))
+        this
+    }
+    /// Replaces the selected half-open scalar interval as one undo unit.
+    /// Equal content collapses selection without changing revision or redo.
+    replaceSelection: (text) => {
+        state: local(this)
+        String.recognizes(text).ifFalse(() => Error().signal())
+        start: state.selection.anchor
+        end: state.selection.caret
+        if(start > end) { start = end; end = state.selection.anchor }
+        result: Document.replace(state.text, start, end, text)
+        Document.admit(result)
+        bounds: state.bounds
+        if(result != state.text) { bounds = Graphemes.boundaries(result) }
+        caret: bounds[Document.lower(bounds, start + text.size())]
+        selection: Document.selection(caret, caret)
+        next: selected(state, selection)
+        if(result != state.text) {
+            removed: Document.slice(state.text, start, end)
+            byteCost: Document.payload(removed) + Document.payload(text)
+            entry: {
+                offset: start
+                removed: removed
+                inserted: text
+                before: state.selection
+                after: selection
+                byteCost: byteCost
+            }.freeze()
+            // Cached costs measure logical retained payload, independent of which
+            // stack owns each entry. Old payloads are never encoded again.
+            bytes: state.bytes
+            for(old in state.redo) { bytes = bytes - old.byteCost }
+            bytes = bytes + entry.byteCost
+            undo: Arrays.append(state.undo, entry)
+            first: 0
+            while(((undo.size() - first) > 128) || (bytes > 4194304)) {
+                bytes = bytes - undo[first].byteCost
+                first = first + 1
+            }
+            undo = Arrays.slice(undo, first, undo.size()).freeze()
+            next = Document.state(result, bounds, selection, state.revision + 1,
+                undo, Array().freeze(), bytes)
+        }
+        // All prospective work is immutable. A frozen receiver fails this one
+        // ordinary assignment, without mutating hidden state through a closure.
+        this.editorState = next
+        this
+    }
+    /// Applies one exact inverse change, or answers false for empty undo.
+    undo: () => travel(this, false)
+    /// Reapplies one exact change, or answers false for empty redo.
+    redo: () => travel(this, true)
+}

@@ -242,5 +242,70 @@ waitForG: () => {
 stage("regional-closed")
 awaitRestored()
 
+// A genuine borrowed editor: complete narrow/wide projection, unsupported
+// marker, selection/caret, editing keys and redraw after physical resize.
+EditorModule: import("std:ui/editor")
+Editor: EditorModule.Editor
+editor: Editor("A界\u{378}\n")
+editor.select(0, 2)
+editorScreen: Screen.openControlling(keys: "editing")
+(() => {
+    view: Terminal.editorOn(editorScreen, editor)
+    stage("editor-before")
+    readyToDraw: false
+    attempts: 0
+    while(!readyToDraw && (attempts < 200)) {
+        event: editorScreen.nextEvent(100)
+        if(event !== null) { readyToDraw = (event.kind == "text") && (event.text == "g") }
+        attempts = attempts + 1
+    }
+    check("editor frame observation ready", readyToDraw)
+    editorScreen.clear()
+    check("real editor draw", view.draw(2, 1, 6, 30))
+    editorScreen.put(0, 0, "UI-EDITOR-DRAW-7X")
+    editorScreen.present(forceRedraw: true)
+    stage("editor-draw")
+    done: false
+    polls: 0
+    while(!done && (polls < 200)) {
+        event: editorScreen.nextEvent(100)
+        if(event !== null) {
+            if((event.kind == "key") && (event.key == "escape")) { done = true } else { view.handle(event) }
+        }
+        polls = polls + 1
+    }
+    check("editor events completed", done)
+    check("editor exact content", editor.text() == "A界\u{378}x\n")
+    stage("editor-resize")
+    resized: false
+    polls = 0
+    while(!resized && (polls < 200)) {
+        event: editorScreen.nextEvent(100)
+        if(event !== null) {
+            if(event.kind == "resize") {
+                check("resize invalidates editor", view.handle(event) === false)
+                resized = true
+            }
+        }
+        polls = polls + 1
+    }
+    check("editor physical resize", resized)
+    editorScreen.clear()
+    check("editor redraw", view.draw(2, 1, 6, 30))
+    editorScreen.put(0, 0, "UI-EDITOR-RESIZED-4Z")
+    editorScreen.present(forceRedraw: true)
+    stage("editor-redrawn")
+    ready: false
+    polls = 0
+    while(!ready && (polls < 200)) {
+        event: editorScreen.nextEvent(100)
+        if(event !== null) { ready = (event.kind == "text") && (event.text == "g") }
+        polls = polls + 1
+    }
+    check("editor redraw acknowledged", ready)
+}).ensure(() => editorScreen.close().value())
+stage("editor-closed")
+awaitRestored()
+
 acknowledgement.close().value()
 print("TERMINAL-UI-PASS")

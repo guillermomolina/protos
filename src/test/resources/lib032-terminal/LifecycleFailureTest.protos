@@ -52,7 +52,7 @@ failing: (configure, kind, expectedReleases, endwin) => {
     configure(double.state)
     owner: Support.ownership()
     error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
-        Support.TestScreenError, Unicode.create(Support.facility), owner))
+        Support.TestScreenError, Unicode.create(), owner))
     require(error.parent() === Support.TestScreenError)
     require((error.operation == "openControlling") && (error.kind == kind))
     require(Support.same(Support.released(double), expectedReleases))
@@ -146,7 +146,7 @@ tests: [
             if(strand) { invocation.state.statuses["endwin"] = -1 }
             owner: Support.ownership()
             error: Assertions.signals(Error, () => Resources.open(invocation, Support.terminal(true),
-                Support.TestScreenError, Unicode.create(Support.facility), owner))
+                Support.TestScreenError, Unicode.create(), owner))
             require(error === marker)
             require(Support.entries(invocation, "initPair").size() == 29)
             require(Support.same(Support.released(invocation), afterPad))
@@ -293,7 +293,7 @@ tests: [
     Test("a close refused before the cutover leaves the Screen open", () => {
         double: Support.abi()
         screen: Resources.open(double, Support.terminal(false), Support.TestScreenError,
-            Unicode.create(Support.facility), Support.ownership())
+            Unicode.create(), Support.ownership())
         observed: screen.close()
         require(observed.state == "failed")
         require(observed.error.parent() === IOLifecycleError)
@@ -308,7 +308,7 @@ tests: [
         double.state.signals["release winsize"] = secondary
         owner: Support.ownership()
         error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
-            Support.TestScreenError, Unicode.create(Support.facility), owner))
+            Support.TestScreenError, Unicode.create(), owner))
         require(error === primary)
         require(owner.counts.stranded == 0)
         require(Support.same(Support.released(double), closeOrder))
@@ -317,7 +317,7 @@ tests: [
         allocation.state.signals["newWinsize"] = primary
         allocationOwner: Support.ownership()
         require(Assertions.signals(Error, () => Resources.open(allocation, Support.terminal(true),
-            Support.TestScreenError, Unicode.create(Support.facility), allocationOwner)) === primary)
+            Support.TestScreenError, Unicode.create(), allocationOwner)) === primary)
         require(Support.same(Support.released(allocation),
             Array("output", "input", "poll", "clock", "locale")))
         require(allocationOwner.counts.stranded == 0)
@@ -517,5 +517,39 @@ tests: [
         require(screen.close().state == "resolved")
         require(counts.released == 1)
         once(double)
+    }),
+    Test("tolerant width propagates exact provider and foreign Errors", () => {
+        for(primary in Array(Error(), ForeignError())) {
+            (screen, double, counts): Support.open(Support.abi())
+            double.state.signals["width"] = primary
+            require(Assertions.signals(Error, () => screen.textWidth("Z", allowUnsupported: true)) === primary)
+            require(double.state.localeDepth == 0)
+            double.state.restoreFails = true
+            require(Assertions.signals(Error, () => screen.textWidth("Z", allowUnsupported: true)) === primary)
+            screen.close()
+        }
+    }),
+    Test("normal unsupported null cannot escape failed locale restoration", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        double.state.restoreFails = true
+        result: "not returned"
+        error: Assertions.signals(Error, () => {
+            result = screen.textWidth("\t", allowUnsupported: true)
+        })
+        require(result == "not returned")
+        require(error.parent() === Support.TestScreenError)
+        require((error.operation == "textWidth") && (error.kind == "restore"))
+        require(double.state.localeDepth == 1)
+        screen.close()
+    }),
+    Test("tolerant mode preserves installation and lifecycle precedence", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        double.state.installFails = true
+        error: Assertions.signals(Error, () => screen.textWidth("\t", allowUnsupported: true))
+        require((error.operation == "textWidth") && (error.kind == "render"))
+        double.state.installFails = false
+        screen.close()
+        Assertions.signals(IOLifecycleError, () => screen.textWidth(null, allowUnsupported: null))
+        Assertions.signals(IOLifecycleError, () => screen.textWidth("\t", allowUnsupported: true))
     })
 ]

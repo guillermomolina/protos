@@ -1,0 +1,113 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Editor-specific Screen double; strict widget doubles remain unchanged.
+Arrays: import("std:collections/array")
+Assertions: import("std:test/assertions")
+
+key: (name) => { { kind: "key"; key: name }.freeze() }
+text: (value) => { { kind: "text"; text: value }.freeze() }
+resize: (rows, columns) => { { kind: "resize"; rows: rows; columns: columns }.freeze() }
+
+// These small geometry Arrays need no private Standard Library source.
+filled: (count, value) => {
+    result: Array()
+    chunk: Array(value)
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = Arrays.concat(result, chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = Arrays.concat(chunk, chunk) }
+    }
+    result
+}
+
+screen: (rows: 12, columns: 40, counters: false) => {
+    fake: {
+        rows: rows; columns: columns; puts: Array(); measured: Array()
+        clears: 0; presents: 0; polls: 0; closes: 0
+        unsupported: Map(); failures: Map(); widths: Map(); lines: Array()
+        onMeasure: null
+        measurements: 0; contributions: 0
+        // Counter mode retains at most 64 recent measurements and 1024 puts,
+        // covering the relevant viewport without a per-document-scalar log.
+        counterMode: counters
+    }
+    fake.unsupported["\u{FEFF}"] = true
+    fake.unsupported["\u{1F468}\u{200D}\u{1F469}"] = true
+    fake.unsupported["\u{0}"] = true
+    fake.widths["界"] = 2
+    fresh: filled(rows, null)
+    row: 0
+    while(row < rows) {
+        fresh[row] = filled(columns, ".")
+        row = row + 1
+    }
+    fake.lines = fresh
+    fake.size: () => { { rows: fake.rows; columns: fake.columns }.freeze() }
+    fake.textWidth: (value, allowUnsupported: false) => {
+        fake.measurements = fake.measurements + 1
+        if(fake.counterMode && (fake.measured.size() == 64)) {
+            fake.measured = Arrays.slice(fake.measured, 1, 64)
+        }
+        fake.measured = Arrays.append(fake.measured,
+            { text: value; allowUnsupported: allowUnsupported }.freeze())
+        if(fake.onMeasure !== null) { action: fake.onMeasure; action() }
+        if(fake.failures.containsKey(value)) { fake.failures[value].signal() }
+        result: 1
+        if(value == "") { result = 0 }
+        if(fake.widths.containsKey(value)) { result = fake.widths[value] }
+        if(fake.unsupported.containsKey(value)) {
+            if(!allowUnsupported) { Error().signal() }
+            result = null
+        }
+        result
+    }
+    fake.put: (row, column, value, foreground: "default", background: "default", reverse: false) => {
+        Assertions.require((row >= 0) && (row < fake.rows))
+        Assertions.require((column >= 0) && (column < fake.columns))
+        Assertions.require((value != "\t") && (value != "\r") && (value != "\n"))
+        width: 1
+        if(fake.widths.containsKey(value)) { width = fake.widths[value] }
+        Assertions.require((column + width) <= fake.columns)
+        fake.contributions = fake.contributions + 1
+        if(fake.counterMode && (fake.puts.size() == 1024)) {
+            fake.puts = Arrays.slice(fake.puts, 1, 1024)
+        }
+        fake.puts = Arrays.append(fake.puts, { row: row; column: column; text: value;
+            foreground: foreground; background: background; reverse: reverse }.freeze())
+        fake.lines[row][column] = value
+        if(width == 2) { fake.lines[row][column + 1] = "" }
+        fake
+    }
+    fake.clear: () => { fake.clears = fake.clears + 1; fake }
+    fake.present: (forceRedraw: false) => { fake.presents = fake.presents + 1; fake }
+    fake.nextEvent: (timeout) => { fake.polls = fake.polls + 1; null }
+    fake.close: () => { fake.closes = fake.closes + 1; Error().signal() }
+    fake
+}
+
+untouched: (screen) => {
+    Assertions.require((screen.clears == 0) && (screen.presents == 0) &&
+        (screen.polls == 0) && (screen.closes == 0))
+}
+
+has: (screen, value, reverse: null) => {
+    found: false
+    for(put in screen.puts) {
+        if((put.text == value) && ((reverse === null) || (put.reverse === reverse))) { found = true }
+    }
+    found
+}

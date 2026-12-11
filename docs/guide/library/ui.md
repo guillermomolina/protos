@@ -266,3 +266,59 @@ Up retreats with wrap; Enter/Space activate Buttons or CheckBoxes. TextBox Space
 inserts, Left/Right move, Backspace erases. Enter on TextBox and Escape do nothing
 regionally. No targets is valid. Button Future results are ignored without waiting;
 Errors, cancellation and non-local returns propagate unchanged.
+
+## Ordinary Editor model
+
+`std:ui/editor` exports only `Editor`. It is independent of Screen and is not
+a registered widget. `Editor(text: "")` preserves exact text, including controls,
+BOM and mixed line terminators. Its methods are `text`, `revision`, `selection`,
+`select(anchor,caret)`, `replaceSelection(text)`, `undo` and `redo`.
+
+```protos
+Model: import("std:ui/editor")
+Editor: Model.Editor
+editor: Editor("ae\u{301}")
+editor.select(1, 3) // scalar offsets, both actual grapheme boundaries
+editor.replaceSelection("界")
+editor.text()       // "a界"
+editor.undo()       // true; restores exact text and the prior selection
+editor.redo()       // true
+editor.revision()   // 3; content revisions never go backwards
+```
+
+Selection snapshots are fresh frozen `{anchor,caret}` records. Reversed selections
+are preserved. Replacement is one undo unit, including a large insertion; when
+it joins graphemes, the caret advances to the first real boundary at or after
+the insertion end. Equal resulting text only collapses selection, retaining redo.
+Domain/limit errors leave all model state intact. Uninitialized descendants do
+not inherit another Editor's state; freezing follows ordinary object rules.
+
+Text is limited to 1,048,576 UTF-8 payload octets inclusive. Combined undo/redo
+retain at most 128 inverse changes and 4,194,304 octets of removed/inserted
+payload; oldest undo entries are evicted. History does not store document copies.
+A real U+FEFF is preserved and counts against these limits.
+
+## Borrowed editor presentation
+
+`Terminal.editorOn(screen,editor)` returns only
+`draw(row,column,height,width,focused:true)` and `handle(event,extend:false)`.
+It shares the existing presentation guard. Draw needs at least two rows and four
+columns; no-fit disables interaction without drawing. Caller owns focus, polling,
+global clear, present and close. A resize requires a new successful draw.
+
+The viewport scrolls without wrapping, renders whole graphemes, expands tabs to
+four-cell stops, shows position and reverse selection/caret, and projects unsupported
+clusters as `?` only when opt-in Screen measurement returns null. Model text stays
+exact. Canonical highlighting covers the whole document, cached per revision;
+LexerLimitError selects explicit plain mode, while other failures propagate.
+
+Open Screen with `keys: "editing"` for native Home/End/Delete/PageUp/PageDown.
+Arrows move by graphemes; vertical/page navigation keeps a visual column.
+Home/End use logical line edges, Backspace/Delete remove whole graphemes,
+Enter uses the first existing line terminator (otherwise LF), and Tab inserts HT.
+The caller can pass `extend:true` to keep anchor during navigation; the presentation
+infers no modifiers and introduces no application shortcuts.
+
+See the [minimal editor example](../../../protos/examples/terminal/editor.protos)
+and lessons [08](../../../protos/tutorials/19-terminal-and-ui/08-editor-model.protos)
+and [09](../../../protos/tutorials/19-terminal-and-ui/09-editor-presentation.protos).

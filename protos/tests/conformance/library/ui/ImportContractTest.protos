@@ -24,7 +24,7 @@ Support: import("./Support.protos")
 
 common: Array("Label", "Button", "TextBox", "CheckBox", "Row", "Column",
     "Dialog", "Panel", "ProgressBar")
-terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn")
+terminal: Array("confirm", "message", "showModal", "showOn", "presentationOn", "editorOn")
 
 exactly: (module, names) => {
     Assertions.require(module.slotNames().size() == names.size())
@@ -43,7 +43,7 @@ tests: [
         exactly(first, common)
         Assertions.require(first.Label === second.Label)
     }),
-    Test("terminal import is cached and exports exactly five functions", () => {
+    Test("terminal import is cached and exports exactly six functions", () => {
         first: import("std:ui/terminal")
         second: import("std:ui/terminal")
         Assertions.require(first === second)
@@ -119,6 +119,29 @@ tests: [
         Dialog: UI.Dialog
         Label: UI.Label
         Assertions.require(Terminal.showOn(fake, Dialog("T", Label("x"))) == false)
+    }),
+    Test("Screen rejects invalid editing modes before native acquisition", () => {
+        Screen: import("std:terminal/screen")
+        for(value in Array(null, 1, true, Array(), {}, "", "EDITING")) {
+            error: Assertions.signals(Error, () => Screen.openControlling(keys: value))
+            Assertions.require(error.parent() === Error)
+        }
+        null
+    }),
+    Test("editor graphemes terminal and Screen retain exact public module surfaces", () => {
+        Graphemes: import("std:text/graphemes")
+        Editor: import("std:ui/editor")
+        Terminal: import("std:ui/terminal")
+        Screen: import("std:terminal/screen")
+        exactly(Graphemes, Array("boundaries"))
+        exactly(Editor, Array("Editor"))
+        exactly(Terminal, terminal)
+        exactly(Screen, Array("ScreenError", "openControlling"))
+        for(name in Array("_terminalFutureFacility", "_terminalUnicodeFacility")) {
+            Assertions.require(Screen.hasSlot(name) === false)
+            Assertions.signals(Error, () => Screen.slotValue(name))
+        }
+        null
     })
 ]
 tests.freeze()

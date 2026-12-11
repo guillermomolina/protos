@@ -864,6 +864,8 @@ def plan_lib032(runner: Runner, install: Path, provider: Path, plan: list) -> No
                   lambda: terminal_screen_pty.run_unsupported(
                       launcher, CASES / "terminal/terminal-screen-unsupported.protos",
                       CASES / "terminal", runner.environment()))))
+    # The shared real-PTY program also covers borrowed Editor redraw/projection,
+    # editing input, resize and restoration; both distribution planes reuse it.
     plan.append(("I201_UI_PTY", lambda: screen_case("I201_UI_PTY",
                   lambda: terminal_screen_pty.run_ui(
                       launcher, CASES / "terminal/terminal-ui.protos", CASES / "terminal", runner.environment()))))

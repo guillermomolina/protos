@@ -145,7 +145,7 @@ EXPECTED_STAGES = (
     "keys", "deadline", "deadline-done", "escape-deadline", "escape-deadline-done",
     "resize", "before resized", "after resized", "physical-wait",
     "resize-unchanged", "resize-unchanged-done", "before physical-resized", "after physical-resized",
-    "return-wait", "before returned", "after returned", "closed",
+    "return-wait", "before returned", "after returned", "closed", "editing-keys", "editing-closed",
     "mouse-open", "mouse-events", "mouse-events-done",
     *(f"mouse-fragment-{budget}-{cut}{edge}" for budget in (100, 0)
       for cut in (0, 1, 2, 6) for edge in ("", "-done")),
@@ -253,7 +253,8 @@ def rendition_bytes(screen: bytes) -> tuple[bytes, list[tuple[int, int, bool]], 
 
 # Typed keys, in the order terminal-screen.protos expects them. xterm keypad
 # (application) mode spells F1 ESC O P (unrecognized, skipped) and up ESC O A.
-KEYS = (b"a", b"\x1bOP", b"\x1bOA", b"\r", b"\x1b", b"\t", b"\x7f", "é".encode("utf-8"))
+EDITING_KEYS = (b"\x1bOH", b"\x1bOF", b"\x1b[3~", b"\x1b[5~", b"\x1b[6~")
+KEYS = (*EDITING_KEYS, b"a", b"\x1bOP", b"\x1bOA", b"\r", b"\x1b", b"\t", b"\x7f", "é".encode("utf-8"))
 # An idle nextEvent(1000) and an Escape answered within nextEvent(1500).
 DEADLINE_BOUNDS = (0.6, 5.0)
 ESCAPE_BOUND = 3.0
@@ -624,6 +625,15 @@ class _Session:
         elif name.startswith("after "):
             self.observe(name[len("after "):])
             self.send(b"g")
+        elif name == "editing-keys":
+            for key in EDITING_KEYS:
+                self.send(key)
+                self.settle(0.2)
+        elif name == "editing-closed":
+            after = attributes(self.slave)
+            if not restored(self.before, after):
+                self.problem("terminal attributes not restored after editing keys")
+            self.acknowledge(b"restored\n")
         elif name == "keys":
             for key in KEYS:
                 self.send(key)
@@ -760,6 +770,12 @@ UI_SCRIPT = {
     "regional": (("wait", b"UI-REGION-DRAW-9P"), ("send", ENTER)),
     "regional-updated": (("wait", b"UI-REGION-DONE-8Q"), ("send", b"g")),
     "regional-closed": _restored_step(),
+    "editor-before": (("send", b"g"),),
+    "editor-draw": (("wait", b"UI-EDITOR-DRAW-7X"), ("send", b"\x1bOFx"),
+                    ("settle", 0.3), ("send", ESCAPE)),
+    "editor-resize": (("size", RESIZED),),
+    "editor-redrawn": (("wait", b"UI-EDITOR-RESIZED-4Z"), ("send", b"g")),
+    "editor-closed": _restored_step(),
 }
 UI_STAGES = tuple(UI_SCRIPT)
 # A lone Escape must resolve before any following byte arrives.
@@ -789,7 +805,40 @@ class _UiSession(_Session):
                 raise UiStepFailure(marker)
             self.pump(0.1)
 
+    def editor_projection(self) -> None:
+        """Observe complete narrow/wide selection and the unsupported caret glyph."""
+        start = self.editor_start
+        while True:
+            text, styles, offsets = rendition_bytes(self.result.screen)
+            missing = []
+            for glyph in (b"A", "界".encode("utf-8"), b"?"):
+                witnessed = False
+                position = 0
+                while True:
+                    position = text.find(glyph, position)
+                    if position < 0:
+                        break
+                    end = position + len(glyph)
+                    if offsets[position] >= start and all(style[2] for style in styles[position:end]):
+                        witnessed = True
+                        break
+                    position += 1
+                if not witnessed:
+                    missing.append(glyph)
+            if not missing:
+                break
+            if self.expired() or self.exited():
+                for glyph in missing:
+                    self.problem(f"editor projection missing reverse glyph {glyph!r}")
+                return
+            self.pump(0.1)
+        if "\u0378".encode("utf-8") in self.result.screen[start:]:
+            self.problem("editor emitted unsupported document scalar instead of projection")
+
     def stage(self, name: str) -> None:
+        if name == "editor-before":
+            self.pump(0)
+            self.editor_start = len(self.result.screen)
         steps = UI_SCRIPT.get(name)
         if steps is None:
             self.problem("unexpected stage " + name)
@@ -798,6 +847,8 @@ class _UiSession(_Session):
             kind = step[0]
             if kind == "wait":
                 self.wait_for(step[1])
+                if name == "editor-draw":
+                    self.editor_projection()
             elif kind == "send":
                 self.send(step[1])
                 self.settle(UI_ESCAPE_SETTLE if step[1] == ESCAPE else 0.05)

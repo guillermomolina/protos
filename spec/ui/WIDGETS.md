@@ -5,7 +5,7 @@ Status: Draft
 Last updated: 2026-12-08
 
 This document is the single normative owner of the ordinary Standard Library
-MODULEs `std:ui` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1). `std:ui` defines nine
+MODULEs `std:ui`, `std:ui/editor` and `std:ui/terminal` (D290-C1-R1, D293-C1-R1). `std:ui` defines nine
 minimal semantic widget prototypes. `std:ui/terminal` presents a widget
 composition as a keyboard-only modal dialog or a borrowed non-modal region on a terminal Screen
 (`../io/TERMINAL.md`).
@@ -47,9 +47,12 @@ message(text, title: "Message")  -> null
 showModal(dialog)                -> Boolean
 showOn(screen, dialog)           -> Boolean
 presentationOn(screen, content)  -> ordinary presentation object
+editorOn(screen, editor)          -> ordinary editor presentation object
 ```
 
-No other public member exists. Importing either MODULE is admitted in every
+`std:ui/editor` exports exactly `Editor`, whose contract is §11.
+
+No other public member exists. Importing any of these MODULEs is admitted in every
 Actor, is cached under the ordinary MODULE rules (`../semantics/MODULES.md`),
 loads no native library, acquires no terminal and grants no authority.
 `std:ui` does not depend on `std:ui/terminal` or on `std:terminal/screen`.
@@ -451,7 +454,7 @@ semantics. Callback Futures are never implicitly awaited.
 ### 8.1 Presentation guard
 
 One Actor-local guard is shared by all public functions and every regional
-presentation operation (§10). A call while another
+presentation operation (§§10, 12). A call while another
 presentation of the same Actor is active, including during explicit callback
 suspension, signals an ordinary `Error` before any acquisition or input. The
 guard covers backend-independent preflight, acquisition, backend-dependent
@@ -620,3 +623,117 @@ overlapping operation, including during explicitly suspended callbacks, signals
 an ordinary Error. An inactive regional presentation holds no guard. There is
 no lifecycle method, background service, implicit wait, Screen ownership or
 restoration operation. Callback failures are never captured or replaced.
+
+## 11. Ordinary editing model (D294-C1-R3)
+
+`std:ui/editor` exports only `Editor`. `Editor(text: "")` uses ordinary inherited
+call/construct/init, with the receiver-local initialization, reflection,
+delegation and freezing rules of §3. It is not a registered widget or Core
+family. An uninitialized descendant must not read or modify an ancestor's
+state. There are no callbacks, Screen, filesystem, clipboard, Timing, suspension
+or Actor creation in this model.
+
+The exact initial String is preserved without normalization. Initial revision
+is zero, selection is `(0,0)` and history is empty. Text is limited to 1,048,576
+UTF-8 payload octets inclusive, measured through existing Encoding UTF8; a real
+U+FEFF counts, a synthetic internal BOM does not. Domain and limit errors leave
+text, selection, revision and both history stacks unchanged.
+
+The public editing operations are exactly:
+
+```text
+text()                    -> exact String
+revision()                -> monotonic Integer
+selection()               -> fresh frozen ordinary { anchor, caret }
+select(anchor, caret)     -> receiver
+replaceSelection(text)    -> receiver
+undo()                    -> Boolean
+redo()                    -> Boolean
+```
+
+Selection endpoints are exact Integers at zero-based scalar offsets that are
+actual boundaries of the current text under `std:text/graphemes`, owned by
+`../semantics/VALUES_AND_COLLECTIONS.md`, **Standard Library grapheme boundaries**.
+Both endpoints are validated before mutation; reversed selections are retained.
+CRLF is indivisible. Selection alone changes neither revision nor history.
+
+Replacement admits only String and substitutes the exact half-open interval
+`[min(anchor,caret),max(anchor,caret))`. Compute and validate resulting text,
+payload, boundaries, selection and history before mutation. Collapse both
+endpoints to the first real resulting boundary at or after the insertion end
+(start plus inserted scalar size), including joins across an insertion or
+deletion. Equal resulting text still collapses selection but changes neither
+revision nor history and retains redo. Changed content increments revision
+exactly once, records one undo unit with exact removed/inserted payloads and
+before/after selection, and clears redo. A large insertion is still one unit;
+there is no timed grouping.
+
+Each history entry retains only original scalar offset, removed String,
+inserted String and before/after selections, never a full-document snapshot.
+Combined undo/redo retain at most 128 entries and 4,194,304 logical UTF-8 payload
+octets of removed plus inserted Strings. Evict oldest undo entries as needed.
+Moving entries between stacks does not duplicate payload. Undo/redo answer false
+for an empty respective stack, otherwise true after one exact inverse/reapplied
+scalar change and validated restored selection. Recorded scalar intervals need
+not be current grapheme boundaries after joins. Each content-changing undo/redo
+increments current revision once; it never restores an old revision number.
+
+## 12. Borrowed editor presentation (D294-C1-R3, R4)
+
+`editorOn(screen, editor)` returns a fresh ordinary object with exactly
+`draw(row,column,height,width,focused:true)` and `handle(event,extend:false)`.
+Construction and both operations use the same guard as §8.1 and §10; no second
+reentrancy policy exists. The Screen is borrowed: presentation never acquires,
+polls, clears, presents or closes it. Caller owns focus, dispatch, frame cleanup,
+publication and custody. No widget registry, application loop or focus manager
+is added; TextBox is unchanged.
+
+Draw invalidates prior interaction before preflight, validates canonical Boolean
+focused and the regional geometry of §10. A region below two rows or four
+columns answers false with no pending contribution or enabled interaction.
+A successful draw fills only its rectangle, reserves one status row, shows line
+and visual column, line numbers when space permits, reverse selection and a
+focused visual caret including EOF and empty lines. No wrap or native cursor API
+is added. Horizontal and vertical scrolling keep the caret visible. Complete
+wide cells are never split; the existing overwrite caveat across regional
+boundaries remains, so the caller clears the global image before composition.
+
+Projection uses only shared grapheme boundaries. LF, CRLF and CR separate
+logical lines; a final terminator creates a final empty editable line. HT advances
+to the next multiple of four visual columns. Other complete clusters are measured
+by `screen.textWidth(cluster,allowUnsupported:true)`. Only canonical null projects
+ASCII `?` of width one; no Error is caught for that decision. Exact model text
+never changes for display. Do not send tabs, controls, separators or cluster
+fragments to put, nor assume concatenating measured clusters preserves width.
+Project only visible lines and lines needed for caret/navigation, with no stale
+visual data from another revision.
+
+Highlight the whole document with canonical `std:source/highlight.runs(source)`
+and default limits, not separate lines or a new lexer. A cluster's first scalar
+selects its canonical role (plain, comment, string, escape, number,
+languageVariable, control, literal, operator, punctuation or invalid). Role/color
+mapping is private presentation policy; selection and caret are decorations.
+Only `std:source/lexer.LexerLimitError` selects explicit plain presentation;
+other Errors propagate unchanged. Reuse of highlighting must match exact model,
+revision and text; no incremental highlighter is introduced.
+
+Handle validates canonical Boolean extend and recognized event structures as
+§10. A text event must contain exactly one scalar admitted by Screen's text
+event contract. Malformed recognized records signal ordinary Error. No edit is
+allowed before compatible successful draw. Valid resize invalidates interaction
+and answers false; changed Screen size likewise invalidates and answers false.
+Re-evaluate current model/selection/boundaries and geometry before editing.
+Null, Escape, mouse, unknown events and unhandled keys answer false.
+
+Left/right move by one grapheme; without extend a nonempty selection collapses
+toward that direction without an extra step. Home/End move to logical line
+start/end, excluding the separator. Up/down/page maintain desired visual column
+and choose the greatest destination boundary no further right than that column,
+clamping to line end. Page distance is viewport height excluding status.
+Horizontal movement and content modification reset desired column. Extend keeps
+anchor while moving caret; application owns mark mode, with no modifier inference.
+Backspace/Delete remove a nonempty selection or adjacent whole grapheme; a
+boundary no-op is consumed. Enter inserts the first existing logical terminator,
+or LF if absent. Tab inserts literal HT. Text inserts its exact scalar through
+replaceSelection; recompute boundaries after content changes. Presentation keeps
+no independent document/history state and no history of viewport state.

@@ -67,6 +67,17 @@ final class ProtosTerminalPrivateSourcesTest {
                             INTERNAL.resolve(filename)));
         }
 
+        // Relative imports from overlay sources require exact authorized entries.
+        for (String filename : List.of(
+                "Segmentation.protos", "UnicodeData.protos")) {
+            String relative = "text/graphemes/internal/" + filename;
+            sources.put(
+                    "terminal-test:" + filename,
+                    new ProtosExactModuleOverlayResolver.ExactModule(
+                            ProtosModuleKey.source("std:" + relative),
+                            LIBRARY.resolve(relative)));
+        }
+
         return new ProtosCoreBootstrap().bootstrap(
                 CORE,
                 new ProtosExactModuleOverlayResolver(
@@ -121,12 +132,12 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void unicodeCells() throws Exception {
-        verify("UnicodeCellsTest.protos", 14L);
+        verify("UnicodeCellsTest.protos", 16L);
     }
 
     @Test
     void lifecycleFailure() throws Exception {
-        verify("LifecycleFailureTest.protos", 21L);
+        verify("LifecycleFailureTest.protos", 24L);
     }
 
     @Test
@@ -136,6 +147,6 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 25L);
+        verify("EventMappingTest.protos", 26L);
     }
 }

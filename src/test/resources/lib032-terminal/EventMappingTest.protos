@@ -431,5 +431,22 @@ tests: [
         emptyDouble.state.rows = 0
         error: Assertions.signals(Error, () => empty.nextEvent(0))
         require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
+    }),
+    Test("five editing native keys are opt-in and retain frozen key records", () => {
+        codes: Array(262, 360, 330, 339, 338)
+        names: Array("home", "end", "delete", "pageUp", "pageDown")
+        for(mode in Array("basic", "editing")) {
+            double: Support.abi()
+            (screen, ignored, counts): Support.open(double, keys: mode)
+            index: 0
+            while(index < codes.size()) {
+                double.state.inputs = Array(Array(KEY_CODE_YES, codes[index]))
+                double.state.inputIndex = 0
+                event: screen.nextEvent(0)
+                if(mode == "basic") { require(event === null) } else { key(event, names[index]) }
+                index = index + 1
+            }
+            screen.close()
+        }
     })
 ]

@@ -1,7 +1,8 @@
 # Text styling and encodings: `std:text`
 
-`std:text` groups two independent sets of modules:
+`std:text` groups independent text modules:
 
+- **graphemes** — Unicode 17 extended grapheme boundaries in scalar offsets;
 - **styling** — `Style`, `StyledText`, `ANSI`, and `ColorMode` describe
   colored text and render it, without ever inspecting a terminal;
 - **encoding helpers** — `UTF8`, `UTF16BE`, `UTF16LE`, and `Latin1` convert
@@ -125,3 +126,22 @@ separate protected-header/payload limits and authentication; see
 
 All `std:text` modules behave identically on both distributions. Neither
 distribution decides terminal color support for you.
+
+## Grapheme boundaries
+
+`std:text/graphemes` exports only `boundaries(text)`. It requires no authority
+and returns a fresh frozen Array of Unicode 17 extended grapheme boundaries.
+Offsets count scalars, with 0 and `text.size()` included; empty text gives `[0]`.
+It neither normalizes text nor changes Core String indexing.
+
+```protos
+Graphemes: import("std:text/graphemes")
+Graphemes.boundaries("e\u{301}界") // [0, 2, 3]
+Graphemes.boundaries("a\r\nb")   // [0, 1, 3, 4]; CRLF stays together
+Graphemes.boundaries("\u{1F600}") // [0, 1], regardless of UTF-8/UTF-16 extent
+```
+
+A non-String signals ordinary Error. The normative owner is
+[VALUES_AND_COLLECTIONS.md](../../../spec/semantics/VALUES_AND_COLLECTIONS.md#standard-library-grapheme-boundaries).
+[Editor](ui.md#ordinary-editor-model) uses these boundaries for selection;
+[Screen](terminal.md#measuring-text) additionally checks terminal representability.

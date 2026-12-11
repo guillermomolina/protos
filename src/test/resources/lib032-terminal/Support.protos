@@ -15,10 +15,9 @@
 
 // Deterministic doubles for the private std:terminal/screen sources. Every
 // algorithm under test is production code imported from protos/lib; these
-// doubles only stand in for the injected Unicode property facility, the
-// terminal-Future facility and the native ABI adapter. The property tables
-// are small exact excerpts of Unicode 17 data covering the scalars the Tests
-// use; real-data behavior is covered by the foreign-provider programs.
+// doubles stand in for terminal Futures and the native ABI adapter.
+// The production classifier and segmenter use the generated Unicode 17 data.
+// The small tables below define only this native width double.
 
 Arrays: import("std:collections/array")
 Unicode: import("terminal-test:Unicode.protos")
@@ -64,22 +63,6 @@ tables["General_Category=Nonspacing_Mark"] = table(768, 879, 2364, 2364, 2381, 2
 tables["General_Category=Enclosing_Mark"] = table(8413, 8416)
 tables["Variation_Selector=Yes"] = table(65024, 65039)
 tables.freeze()
-
-/// Number of range queries answered; proves lazy, once-only loading.
-queries: 0
-
-/// Stand-in for the injected Unicode 17 property-range facility.
-facility: {
-    ranges: (property, value) => {
-        queries = queries + 1
-        key: property + "=" + value
-        answer: null
-        if(tables.containsKey(key)) { answer = tables[key] }
-        answer
-    }
-}
-
-queryCount: () => queries
 
 /// Stand-in for the backend column width (wcwidth) of the fixture scalars.
 columnWidth: (scalar) => {
@@ -191,6 +174,11 @@ abi: () => {
         KEY_UP: 259
         KEY_LEFT: 260
         KEY_RIGHT: 261
+        KEY_HOME: 262
+        KEY_DC: 330
+        KEY_NPAGE: 338
+        KEY_PPAGE: 339
+        KEY_END: 360
         KEY_BACKSPACE: 263
         KEY_ENTER: 343
         KEY_RESIZE: 410
@@ -417,10 +405,10 @@ ownership: () => {
 }
 
 /// A Screen acquired over a fresh double; answers Array(screen, double, counts).
-open: (double, mouse: null) => {
+open: (double, mouse: null, keys: "basic") => {
     owner: ownership()
-    unicode: Unicode.create(facility)
-    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse)
+    unicode: Unicode.create()
+    screen: Resources.open(double, terminal(true), TestScreenError, unicode, owner, mouse, keys)
     Array(screen, double, owner.counts)
 }
 

@@ -1,0 +1,65 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Public authority-free Unicode 17 grapheme boundary contract.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Graphemes: import("std:text/graphemes")
+
+same: (text, expected) => {
+    actual: Graphemes.boundaries(text)
+    Assertions.require(actual.size() == expected.size())
+    index: 0
+    while(index < actual.size()) {
+        Assertions.require(actual[index] == expected[index])
+        index = index + 1
+    }
+}
+
+tests: [
+    Test("only boundaries is exported and import follows ordinary caching", () => {
+        Assertions.require(Graphemes === import("std:text/graphemes"))
+        Assertions.require(Graphemes.slotNames().size() == 1)
+        Assertions.require(Graphemes.hasSlot("boundaries"))
+    }),
+    Test("empty and nonempty results are fresh frozen Arrays", () => {
+        for(text in Array("", "abc")) {
+            one: Graphemes.boundaries(text)
+            two: Graphemes.boundaries(text)
+            Assertions.require(one !== two)
+            Assertions.require(Array.recognizes(one))
+            Assertions.signals(Error, () => { one[0] = 9 })
+        }
+        same("", Array(0))
+        same("abc", Array(0, 1, 2, 3))
+    }),
+    Test("Unicode boundaries count scalars and preserve exact text", () => {
+        same("\r\n", Array(0, 2))
+        same("e\u{301}\u{1F600}", Array(0, 2, 3))
+        same("\u{1100}\u{1161}\u{11A8}", Array(0, 3))
+        same("\u{915}\u{94D}\u{937}", Array(0, 3))
+        same("\u{1F1FA}\u{1F1F8}\u{1F1E9}", Array(0, 2, 3))
+        same("\u{1F468}\u{200D}\u{1F469}", Array(0, 3))
+        same("\u{600}a\u{903}", Array(0, 3))
+        same("\u{FEFF}\u{0}\u{20000}", Array(0, 1, 2, 3))
+    }),
+    Test("non-String arguments signal ordinary Error", () => {
+        for(value in Array(null, true, 1, 1.0, Array(), {})) {
+            error: Assertions.signals(Error, () => Graphemes.boundaries(value))
+            Assertions.require(error.parent() === Error)
+        }
+        null
+    })
+]

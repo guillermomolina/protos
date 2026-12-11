@@ -28,7 +28,7 @@ Screen: import("std:terminal/screen")
 The MODULE exports exactly:
 
 ```protos
-Screen.openControlling(mouse: "none")
+Screen.openControlling(mouse: "none", keys: "basic")
 Screen.ScreenError
 ```
 
@@ -36,7 +36,7 @@ A Screen answered by `openControlling()` supports exactly:
 
 ```protos
 screen.size()
-screen.textWidth(text)
+screen.textWidth(text, allowUnsupported: false)
 screen.clear()
 screen.put(row, column, text, foreground: "default",
     background: "default", reverse: false)
@@ -59,7 +59,7 @@ Actor.
 
 ### 2.2 Explicit controlling-terminal acquisition
 
-`openControlling(mouse: "none")` explicitly acquires the operating-system controlling
+`openControlling(mouse: "none", keys: "basic")` explicitly acquires the operating-system controlling
 terminal of the native operating-system process. Neither the Protos Process
 standard input nor its standard output establishes controlling-terminal
 availability, and neither is used as a substitute for it. There is no ANSI,
@@ -78,6 +78,11 @@ elementary mouse reporting for the acquired Screen's lifetime. If the backend
 cannot support that request, acquisition signals `ScreenError` with operation
 `"openControlling"` and kind `"unsupported"`; it never silently downgrades.
 Reporting is restored during close or failed-acquisition cleanup (§9).
+
+The optional named argument `keys` admits exactly the Strings `"basic"`
+(default) and `"editing"`. Other values signal ordinary Error before native
+resource acquisition. Editing extends only the recognized native key names
+listed in §7.2; mouse, exclusivity, availability and lifecycle remain unchanged.
 
 ### 2.3 Host authority
 
@@ -210,20 +215,32 @@ mechanism used to request complete publication is not part of this contract.
 
 ### 4.4 Text width
 
-`textWidth(text)` synchronously answers the exact nonnegative semantic Integer
+`textWidth(text, allowUnsupported: false)` synchronously answers the exact nonnegative semantic Integer
 sum of the logical column widths of all admitted grapheme clusters of the
 complete String, before clipping. Empty text answers zero. The result is
 ordinary transferable data; it is not a byte, scalar or grapheme count, pixel
-width, absolute cursor position or net count of changed cells. There is no
+width, absolute cursor position or net count of changed cells. In strict mode there is no
 sentinel, saturation, native-sized coercion or integer overflow.
 
 The operation uses exactly the same Unicode 17.0.0 segmentation, complete
 String admission, representability and backend width policy as `put` (§5).
-Non-Strings, controls and unsupported graphemes signal ordinary `Error`
+In default strict mode, non-Strings, controls and unsupported graphemes signal ordinary `Error`
 (immediate parent `Error`), including invalid suffixes beyond the Screen
 geometry. There is no implicit textual conversion, normalization, substitution,
 truncation or partial answer. Ambiguous widths follow the receiving Screen's
 existing policy, shared with drawing for that Screen's lifetime.
+
+`allowUnsupported` admits exactly canonical Boolean false (default) or true;
+validate the String and Boolean after availability and before measurement.
+With false, admission and ordinary Error behavior remain exactly as above.
+With true, admitted text answers the identical Integer (empty text zero), while
+an actual representability refusal by the same classifier answers canonical
+null for the complete String, never a partial width. No Error is caught or
+classified to obtain null: operational, provider, foreign and lifecycle failures
+propagate with their existing identity and precedence. Locale restoration is
+mandatory before null can reach the caller; failed restoration after a normal
+null signals the corresponding restore ScreenError. An already-primary Error
+retains precedence over restoration failure. `put` remains strictly unchanged.
 
 Width is independent of geometry, drawing position, foreground, pending image
 and resize. Measurement does not modify pending cells, present output, consume
@@ -245,16 +262,15 @@ failure does not itself establish a failed presentation.
 There is no guarantee of additive width across arbitrary scalar boundaries:
 admission and segmentation apply to the complete String. Identical physical
 rendering across terminal emulators is not promised. This adds no public
-grapheme-boundary representation, fitting, truncation, word wrapping, detached
-width policy or new Standard Library module; `put` clipping and overwrite
-rules remain unchanged.
+fitting, truncation, word wrapping or detached width policy; `put` clipping
+and overwrite rules remain unchanged.
 
 ## 5. Unicode text
 
 Text is segmented into graphemes by the Unicode 17.0.0 default extended
 grapheme-cluster boundary rules. Core `String.size` and `String.at` remain
-scalar-based (`../semantics/VALUES_AND_COLLECTIONS.md`); this contract adds no
-public grapheme API.
+scalar-based (`../semantics/VALUES_AND_COLLECTIONS.md`). The shared public
+boundary contract is owned there under **Standard Library grapheme boundaries**.
 
 A grapheme is admitted only when the backend can represent it in a terminal
 cell:
@@ -287,8 +303,8 @@ nonselected Hangul sequences and Indic conjuncts), except for the exact
 modern Hangul forms above; emoji modifier,
 variation-selector, regional-indicator and zero-width-joiner sequences; and
 every other grapheme the backend cannot safely represent as one cell
-occupant. Rejection signals an ordinary `Error` without partial logical
-mutation.
+occupant. Strict admission (`put` and default `textWidth`) signals an ordinary
+`Error` without partial logical mutation; opt-in measurement uses §4.4.
 
 Text is never normalized, truncated or replaced, and no grapheme is silently
 substituted. Identical visual rendering across terminal emulators is not
@@ -379,7 +395,7 @@ loss.
 
 ### 7.2 Keys
 
-Recognized key names are exactly:
+With `keys: "basic"`, recognized key names are exactly:
 
 ```text
 up
@@ -395,6 +411,12 @@ tab
 Carriage return and line feed answer `enter`, Escape answers `escape`,
 Backspace and DEL answer `backspace`, and horizontal tab answers `tab`. Other
 controls and unrecognized keys are skipped; no event is invented for them.
+
+With `keys: "editing"`, native Home, End, Delete, PageUp and PageDown additionally
+answer `home`, `end`, `delete`, `pageUp` and `pageDown`, respectively, in the
+same frozen key record format. Basic mode continues to skip these native codes.
+Only keys actually recognized by the backend are reported. This adds no raw
+mode, modifier inference, function keys, ANSI parser or control-key remapping.
 
 ### 7.3 Ordering
 

@@ -31,6 +31,7 @@ Screen: import("std:terminal/screen")
 Structure: import("./internal/Structure.protos")
 Modal: import("./internal/Modal.protos")
 Presentation: import("./internal/Presentation.protos")
+EditorPresentation: import("./internal/EditorPresentation.protos")
 
 // Actor-local presentation guard shared by every public function.
 presenting: false
@@ -93,4 +94,10 @@ this.message: (text, title: "Message") => guarded(() => {
 /// polling and publication.
 this.presentationOn: (screen, content) => guarded(() => {
     Presentation.create(screen, content, guarded)
+})
+
+/// Borrows Screen for an ordinary Editor. Answers only draw/handle; the caller
+/// retains polling, focus, global frame cleanup, publication and close.
+this.editorOn: (screen, editor) => guarded(() => {
+    EditorPresentation.create(screen, editor, guarded)
 })
