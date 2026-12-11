@@ -25,13 +25,18 @@ import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
 import com.guillermomolina.protos.runtime.callables.ProtosNativeClosureBody;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
 import com.guillermomolina.protos.runtime.control.ProtosReturnHome;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
+import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
+import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
+import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 import java.util.List;
 import java.util.Objects;
@@ -64,7 +69,7 @@ final class ProtosBuiltinCallRootNode extends RootNode {
 
     private final ProtosBuiltinDeclaration declaration;
     @Child private ProtosBuiltinKernelNode kernel;
-    @Child private IndirectCallNode structuredCall = IndirectCallNode.create();
+    @Child private StructuredCallNode structuredCall;
 
     ProtosBuiltinCallRootNode(ProtosLanguage language, ProtosBuiltinDeclaration declaration) {
         super(language);
@@ -174,12 +179,13 @@ final class ProtosBuiltinCallRootNode extends RootNode {
                         closure,
                         activation);
         if (structured != null) {
-
-                return structuredCall.call(
-                        ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()),
-                        activation,
-                        structured);
-
+            if (structuredCall == null) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                structuredCall = insert(ProtosBuiltinCallRootNodeFactory.StructuredCallNodeGen.create());
+            }
+            return structuredCall.execute(
+                    ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()),
+                    new Object[] {activation, structured});
         }
         if (declaration.kernelFactoryOrNull() != null) {
             if (kernel == null) {
@@ -194,6 +200,29 @@ final class ProtosBuiltinCallRootNode extends RootNode {
             return executeForContinuation(suspensionCapable, activation, supplied);
         }
         return executeNative(body, activation, supplied);
+    }
+
+    abstract static class StructuredCallNode extends Node {
+        static final int LIMIT = 3;
+
+        abstract Object execute(CallTarget callTarget, Object[] arguments);
+
+        @Specialization(guards = "callTarget == cachedCallTarget", limit = "LIMIT")
+        static Object directCall(
+                CallTarget callTarget,
+                Object[] arguments,
+                @Cached("callTarget") CallTarget cachedCallTarget,
+                @Cached("create(cachedCallTarget)") DirectCallNode directCallNode) {
+            return directCallNode.call(arguments);
+        }
+
+        @Specialization
+        static Object indirectCall(
+                CallTarget callTarget,
+                Object[] arguments,
+                @Cached IndirectCallNode indirectCallNode) {
+            return indirectCallNode.call(callTarget, arguments);
+        }
     }
 
     /*

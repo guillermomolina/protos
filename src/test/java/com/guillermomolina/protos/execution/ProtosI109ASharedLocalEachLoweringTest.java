@@ -365,9 +365,15 @@ final class ProtosI109ASharedLocalEachLoweringTest {
 
         // The structured branch returns before either ordinary native execution path.
         assertTrue(body.contains(
-                "if (structured != null) { return structuredCall.call( "
+                "if (structured != null) { if (structuredCall == null) { "
+                        + "CompilerDirectives.transferToInterpreterAndInvalidate(); "
+                        + "structuredCall = insert(ProtosBuiltinCallRootNodeFactory.StructuredCallNodeGen.create()); } "
+                        + "return structuredCall.execute( "
                         + "ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(structured.declaration()), "
-                        + "activation, structured); }"));
+                        + "new Object[] {activation, structured}); }"));
+        assertEquals(1, occurrences(body, "structuredCall = insert("));
+        assertEquals(1, occurrences(body, "structuredCall.execute("));
+        assertTrue(body.contains("StructuredNativeInvocation.forBodyOrNull( closure, activation)"));
 
         // Structured admission precedes lazy concrete-kernel execution, which precedes
         // collection materialization and both generic native invocation conventions.
@@ -392,7 +398,14 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertFalse(source.contains("enum Kind"));
         assertFalse(source.contains("kindOf("));
         assertFalse(source.contains("@Child private TruffleString."));
-
+        assertTrue(source.contains("@Child private StructuredCallNode structuredCall;"));
+        assertTrue(source.contains("static final int LIMIT = 3;"));
+        assertTrue(source.contains("@Specialization(guards = \"callTarget == cachedCallTarget\", limit = \"LIMIT\")"));
+        assertTrue(source.contains("@Cached(\"create(cachedCallTarget)\") DirectCallNode directCallNode"));
+        assertTrue(source.contains("return directCallNode.call(arguments);"));
+        assertTrue(source.contains("return indirectCallNode.call(callTarget, arguments);"));
+        assertFalse(source.contains("structuredCall.call("));
+        assertFalse(source.contains("@Child private IndirectCallNode structuredCall"));
     }
 
     @Test

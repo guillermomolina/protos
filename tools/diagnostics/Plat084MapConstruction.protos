@@ -1,0 +1,51 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+work: (i) => {
+    m: %{
+        "k00": i
+        "k01": i
+        "k02": i
+        "k03": i
+        "k04": i
+        "k05": i
+        "k06": i
+        "k07": i
+        "k08": i
+        "k09": i
+        "k10": i
+        "k11": i
+        "k12": i
+        "k13": i
+        "k14": i
+        "k15": i
+        "k16": i
+        "k17": i
+        "k18": i
+        "k19": i
+        "k20": i
+        "k21": i
+        "k22": i
+        "k23": i
+    }
+    m.size() + m["k00"]
+}
+total: 0
+n: 0
+(() => { n < 200 }).whileTrue(() => {
+    total = total + work(n)
+    n = n + 1
+})
+print(total)
