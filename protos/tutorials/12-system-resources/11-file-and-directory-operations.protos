@@ -65,7 +65,10 @@ Files.createDirectory(filesystem, root).value()
     Files.writeNewText(filesystem, today, "Buy apples", Encoding.UTF8).value()
     say("created " + Paths.format(today))
 
-    text: Files.readAllText(filesystem, today, Encoding.UTF8).value()
+    // The limit counts encoded octets, not String scalars; decode explicitly.
+    text: Encoding.UTF8.decode(
+        Files.readBoundedBytes(filesystem, today, 1024).value()
+    )
     Assertions.require(text == "Buy apples")
     say("read: " + text)
 

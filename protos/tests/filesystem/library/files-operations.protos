@@ -39,11 +39,11 @@ requireInvalid: (body) => {
 bytesOf: (text) => { Encoding.UTF8.encode(text) }
 textOf: (path) => { Files.readAllText(fs, path, Encoding.UTF8).value() }
 
-sizedBytes: (size) => {
+sizedBytes: (size, modulus: 251) => {
     result: Encoding.UTF8.encode("")
     index: 0
     while(index < size) {
-        result.add(index % 251)
+        result.add(index % modulus)
         index = index + 1
     }
     result
@@ -163,6 +163,69 @@ requireInvalid(() => { Files.copy(fs, p("new.bin"), fs, p("n.bin"), maxBytes: 1.
 Assertions.require(Files.exists(fs, p("n.bin")).value() === false)
 // Both Files were closed after the failures above: the copied targets can be removed.
 Files.removeTree(fs, p("over.bin")).value()
+
+// ----- bounded regular-file reads -----
+
+// Compare every octet, including NUL and non-UTF-8 binary content.
+requireBytes: (actual, expected) => {
+    Assertions.require(actual.size() == expected.size())
+    index: 0
+    for(octet in expected) {
+        Assertions.require(actual[index] == octet)
+        index = index + 1
+    }
+    null
+}
+
+requireBytes(Files.readBoundedBytes(fs, p("empty.bin"), 0).value(), bytesOf(""))
+requireBytes(Files.readBoundedBytes(fs, p("empty.bin"), 10).value(), bytesOf(""))
+requireBytes(Files.readBoundedBytes(fs, p("existing.txt"), 5).value(), bytesOf("kept"))
+requireBytes(Files.readBoundedBytes(fs: fs, path: p("existing.txt"), maxBytes: 4).value(), bytesOf("kept"))
+// The public bound remains an exact Integer, even beyond native signed 64 bits.
+requireBytes(Files.readBoundedBytes(fs, p("existing.txt"), 9223372036854775808).value(), bytesOf("kept"))
+
+for(size in Array(65535, 65536, 65537, 150001)) {
+    expected: sizedBytes(size)
+    boundedPath: p("bounded-extent.bin")
+    Files.writeAllBytes(fs, boundedPath, expected).value()
+    requireBytes(Files.readBoundedBytes(fs, boundedPath, size).value(), expected)
+    requireBytes(Files.readBoundedBytes(fs, boundedPath, size + 7).value(), expected)
+    requireIoError(() => { Files.readBoundedBytes(fs, boundedPath, size - 1).value() })
+}
+// All 256 octet values use the same patterned Bytes construction.
+binary: sizedBytes(256, modulus: 256)
+Files.writeNewBytes(fs, p("bounded-binary.bin"), binary).value()
+firstRead: Files.readBoundedBytes(fs, p("bounded-binary.bin"), 256)
+secondRead: Files.readBoundedBytes(fs, p("bounded-binary.bin"), 256)
+Assertions.require(firstRead !== secondRead)
+firstBytes: firstRead.value()
+secondBytes: secondRead.value()
+Assertions.require(firstBytes !== secondBytes)
+requireBytes(firstBytes, binary)
+requireBytes(secondBytes, binary)
+firstBytes.add(42)
+requireBytes(secondBytes, binary)
+requireBytes(Files.readBoundedBytes(fs, p("bounded-binary.bin"), 256).value(), binary)
+requireBytes(Files.readAllBytes(fs, p("bounded-binary.bin")).value(), binary)
+
+requireIoError(() => { Files.readBoundedBytes(fs, p("existing.txt"), 0).value() })
+requireIoError(() => { Files.readBoundedBytes(fs, p("existing.txt"), 3).value() })
+requireIoError(() => { Files.readBoundedBytes(fs, p("big.bin"), 65536).value() })
+requireIoError(() => { Files.readBoundedBytes(fs, p("big.bin"), 131072).value() })
+for(badPath in Array(null, "existing.txt", Path {})) {
+    requireInvalid(() => { Files.readBoundedBytes(fs, badPath, 4).value() })
+}
+for(badBound in Array(-1, null, true, false, 1.5, 4.0, "4")) {
+    requireInvalid(() => { Files.readBoundedBytes(fs, p("existing.txt"), badBound).value() })
+}
+for(badPath in Array(
+    p("absent-bounded"), p("absent-bounded/child"), p("made"),
+    Path.relative(), p("outside-link"), p("outside-link/secret.txt"),
+    p("existing.txt/child"), Path.relative().child("not/a/name")
+)) {
+    requireIoError(() => { Files.readBoundedBytes(fs, badPath, 4096).value() })
+}
+Assertions.require(textOf(p("existing.txt")) == "kept")
 
 // ----- copyTree -----
 

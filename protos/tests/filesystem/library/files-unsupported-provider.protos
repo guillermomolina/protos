@@ -28,6 +28,7 @@ refused: (future) => {
 }
 
 checks: Array(
+    refused(Files.readBoundedBytes(filesystem, p("existing.txt"), 4)),
     refused(Files.metadata(filesystem, p("existing.txt"))),
     refused(Files.exists(filesystem, p("existing.txt"))),
     refused(Files.isFile(filesystem, p("existing.txt"))),

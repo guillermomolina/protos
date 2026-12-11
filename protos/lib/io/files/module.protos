@@ -18,8 +18,8 @@
 //!
 //! Every operation names its Filesystem capability and genuine Path
 //! arguments explicitly; importing this module acquires no authority. The
-//! whole-file operations use only the Core Filesystem surface. The remaining
-//! operations require the stronger confinement of the capability's own
+//! four original whole-file operations use only the Core Filesystem surface.
+//! The remaining operations require the stronger confinement of the capability's own
 //! provider: no-follow metadata, strict existing-file reads, exclusive
 //! creation and confined removal. A genuine Filesystem whose provider cannot
 //! guarantee them fails with a fresh IOError before any effect; there is no
@@ -432,6 +432,60 @@ this.readAllBytes: (filesystem, path) => {
             (file === null).ifFalse(() => {
                 file.close().value()
             })
+        })
+    }).future()
+}
+
+/// Answers a Future of fresh Bytes containing the complete contents of one
+/// strictly selected existing regular file, up to maxBytes octets inclusive.
+/// The bound must be a nonnegative exact Integer. At most one additional
+/// octet is read to detect excess content. Absence, unsupported providers,
+/// non-regular entries and excess content fail the Future. The File is
+/// always closed; no partial Bytes result is returned.
+this.readBoundedBytes: (fs, path, maxBytes) => {
+    (() => {
+        requireFilesystem(fs)
+        requirePath(path)
+        requireCount(maxBytes)
+        requireProvider(fs, strictReads)
+
+        openFuture: null
+        file: null
+
+        (() => {
+            openFuture = bridge.openExisting(fs, path)
+            file = openFuture.value()
+
+            bytes: Encoding.UTF8.encode("")
+            remaining: maxBytes
+            done: false
+
+            while(!done) {
+                request: chunkLimit
+                if(remaining < chunkLimit) {
+                    request = remaining + 1
+                }
+
+                chunk: file.read(request).value()
+                if(chunk === null) {
+                    done = true
+                } else {
+                    size: chunk.size()
+                    if(size > remaining) {
+                        failed()
+                    }
+
+                    for(octet in chunk) {
+                        bytes.add(octet)
+                    }
+
+                    remaining = remaining - size
+                }
+            }
+
+            bytes
+        }).ensure(() => {
+            release(openFuture, file)
         })
     }).future()
 }

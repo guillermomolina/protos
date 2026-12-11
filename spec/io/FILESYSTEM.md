@@ -791,7 +791,8 @@ and importing it acquires no Filesystem, Process or other grant. Every
 operation receives each Filesystem capability and Path explicitly. Its module
 surface is exactly the four whole-file operations `readAllBytes`,
 `writeAllBytes`, `readAllText` and `writeAllText`, whose contracts are
-unchanged, and the seventeen operations of this section (21 operations total).
+unchanged, the seventeen previously selected operations of this section, and
+`readBoundedBytes` (22 operations total).
 
 **Argument admission.** A Filesystem argument must be a genuine
 host-provisioned Filesystem capability and a Path argument a genuine Path
@@ -811,8 +812,8 @@ selected by no-follow resolution within its authority, distinguishing proven
 absence from failure; strict regular-file reads that never follow or
 substitute a final link; exclusive creation of one directory or one regular
 file; and confined removal of one exact entry. Observation operations
-(`metadata`, the predicates, `walk`, `glob`, the source side of `copy` and
-`copyTree`) require the first two; mutating operations additionally require
+(`readBoundedBytes`, `metadata`, the predicates, `walk`, `glob`, the source side
+of `copy` and `copyTree`) require the first two; mutating operations additionally require
 the others. A provider supplies these guarantees only through operations it
 actually implements under its authority model: a provider that is confined
 under concurrent namespace changes supplies them unconditionally, and a
@@ -829,6 +830,39 @@ the observation guarantees, and a host-provisioned live read-only Filesystem
 over an ordinary controlled namespace may provide the observation guarantees.
 Other providers gain no additional guarantees. A live read-only Filesystem
 gains no mutation authority.
+
+**Bounded regular-file reading (D294-C1-R3).**
+`readBoundedBytes(fs, path, maxBytes)` answers a fresh task-backed Future
+resolving to fresh Bytes containing the complete contents of one strictly
+selected existing regular file. `fs` must be a genuine Filesystem capability,
+`path` a genuine Path, and `maxBytes` a nonnegative exact Integer, with no
+default and no native-integer range restriction. All argument admission
+precedes Filesystem observation or acquisition; inadmissible arguments fail
+the returned Future with a fresh `InvalidIOArgument`.
+
+The bound is inclusive: an empty file succeeds at zero and a file of exactly
+`maxBytes` octets succeeds. Reads are sequential bounded chunks, with at most
+one additional octet beyond the requested bound read to detect excess content.
+EOF must be observed before success, including after exactly exhausting the
+bound. Excess content fails with a fresh `IOError`; no partial successful
+Bytes result is returned and the detection octet is never returned.
+
+This operation requires strict-read provider guarantees, not mutation
+authority. It never follows final or intermediate symbolic links, acquires
+no authority and never falls back to ordinary unconstrained opening. Proven
+absence (including an absent ancestor), inaccessible files, directories,
+links, unsupported providers, confinement refusals and operational failures
+fail with a fresh `IOError`. A failed read never means absence; callers may
+use `metadata` separately to distinguish a potentially new file from an
+existing entry. These separate observations are not atomic.
+
+Every acquired File is closed. The exact acquisition Future is retained and
+observed during cleanup so that a late successful acquisition is also closed.
+Existing Task cancellation, Error precedence and File lifecycle rules apply:
+read or excess-content failure waits for cleanup, a close failure can fail an
+otherwise successful read, and cancellation cannot bypass File custody.
+No stable file-content snapshot under concurrent external modification is
+promised.
 
 **Metadata.** `metadata(fs, path)` answers `null` only when the entry is proven
 absent, including proven absence of a necessary ancestor. Otherwise it answers
