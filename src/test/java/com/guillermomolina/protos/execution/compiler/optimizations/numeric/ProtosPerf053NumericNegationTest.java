@@ -269,6 +269,10 @@ final class ProtosPerf053NumericNegationTest {
         var floatSelection = ProtosNumericSelectionNode.selectNumeric(
                 core.floatPrototype(), "negated");
 
+        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), false));
+        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), true));
         assertTrue(core.isStandardIntegerNegatedForRuntime(integerSelection.read()));
         assertTrue(core.isStandardFloatNegatedForRuntime(floatSelection.read()));
         assertTrue(ProtosNumericSelectionNode.frozenSourceBackedNegated(
@@ -285,6 +289,10 @@ final class ProtosPerf053NumericNegationTest {
 
         // A synthetic Prelude certifies no source-backed method.
         ProtosPrelude synthetic = new ProtosPrelude(core.bindings(), core.contextPrototype());
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(synthetic,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), false));
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(synthetic,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), true));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(
                 5L, integerSelection, synthetic));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(
@@ -297,6 +305,10 @@ final class ProtosPerf053NumericNegationTest {
         // A Prelude certifying only Integer negation keeps Float on the selected method.
         ProtosPrelude integerOnly = prelude(core, "SmallInteger",
                 core.smallIntegerPrototype(), false);
+        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(integerOnly,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), false));
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(integerOnly,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), true));
         assertTrue(ProtosNumericSelectionNode.frozenSourceBackedNegated(
                 5L, integerSelection, integerOnly));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(
@@ -312,6 +324,8 @@ final class ProtosPerf053NumericNegationTest {
                 (activation, supplied) -> 91L));
         integer.freeze();
         ProtosPrelude customInteger = prelude(core, "SmallInteger", integer, true);
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(customInteger,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), false));
         var integerSelection = ProtosNumericSelectionNode.selectNumeric(integer, "negated");
         assertTrue(customInteger.isStandardIntegerNegatedForRuntime(integerSelection.read()));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(
@@ -323,11 +337,62 @@ final class ProtosPerf053NumericNegationTest {
                     (activation, supplied) -> 91.0d));
             floating.freeze();
             ProtosPrelude customFloat = prelude(core, "Float", floating, true);
+            assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(customFloat,
+                    ProtosNumericSelectionNode.primitiveOperatorBit("negated"), true));
             var floatSelection = ProtosNumericSelectionNode.selectNumeric(floating, "negated");
             assertTrue(customFloat.isStandardFloatNegatedForRuntime(floatSelection.read()));
             assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(
                     2.5d, floatSelection, customFloat),
                     "the source-backed negation must not elide custom " + selector);
+        }
+    }
+
+    @Test
+    void reducedPreludesLeaveUnprovableFamiliesUncertified() throws Exception {
+        ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
+        for (String missing : List.of("Number", "Integer", "SmallInteger", "Float")) {
+            ProtosObjectValue bindings = new ProtosObjectValue(core.contextPrototype());
+            core.bindings().localSlotsSnapshot().forEach((name, value) -> {
+                if (!name.equals(missing)) {
+                    bindings.createLocalSlot(name, value);
+                }
+            });
+            bindings.freeze();
+            ProtosPrelude reduced = new ProtosPrelude(bindings, core.contextPrototype());
+            if (!missing.equals("Float")) {
+                assertEquals(0L, reduced.frozenSmallIntegerOperatorsForRuntime(), missing);
+            }
+            if (missing.equals("Number") || missing.equals("Float")) {
+                assertEquals(0L, reduced.frozenFloatOperatorsForRuntime(), missing);
+            }
+        }
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(null, 1L, false));
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, 0L, true));
+        assertEquals(0L, ProtosNumericSelectionNode.primitiveOperatorBit(null));
+        assertEquals(0L, ProtosNumericSelectionNode.primitiveOperatorBit("unknown"));
+    }
+
+    @Test
+    void frozenFloatFlagsFollowEverySelectedOperator() throws Exception {
+        ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
+        for (String selector : List.of("+", "-", "*", "/", "<", "<=", ">", ">=", "==", "negated")) {
+            long bit = ProtosNumericSelectionNode.primitiveOperatorBit(selector);
+            assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, bit, true), selector);
+            AtomicInteger calls = new AtomicInteger();
+            ProtosObjectValue floating = new ProtosObjectValue(core.floatPrototype());
+            boolean comparison = List.of("<", "<=", ">", ">=", "==").contains(selector);
+            Object expected = comparison ? (Object) true : (Object) 91.0d;
+            floating.createLocalSlot(selector, ProtosClosureValue.nativeClosure((activation, supplied) -> {
+                calls.incrementAndGet();
+                return expected;
+            }));
+            floating.freeze();
+            ProtosPrelude custom = prelude(core, "Float", floating, true);
+            assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(custom, bit, true), selector);
+            String expression = selector.equals("negated") ? "x.negated()" : "x " + selector + " 0.5";
+            assertEquals(expected, ProtosTestExecutionSupport.evaluate(
+                    "x: 2.5\n" + expression, custom.newModuleActivation()), selector);
+            assertEquals(1, calls.get(), selector);
         }
     }
 
@@ -343,6 +408,8 @@ final class ProtosPerf053NumericNegationTest {
                 }));
         integer.freeze();
         ProtosPrelude custom = prelude(core, "SmallInteger", integer, true);
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(custom,
+                ProtosNumericSelectionNode.primitiveOperatorBit("negated"), false));
         var selection = ProtosNumericSelectionNode.selectNumeric(integer, "negated");
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedNegated(5L, selection, custom));
 

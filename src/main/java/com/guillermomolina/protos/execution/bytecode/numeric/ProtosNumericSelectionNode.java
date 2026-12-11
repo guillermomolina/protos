@@ -44,7 +44,12 @@ import com.oracle.truffle.api.nodes.Node;
  * operator selector on an evaluated receiver, under the caller's Prelude, is
  * exactly the standard behavior. Nothing is invoked.
  *
- * <p>The cached entries (at most three) are keyed by the selector, the
+ * <p>Primitive entries in shared and uncached execution read immutable operator flags from the
+ * admitted caller's Prelude. Construction establishes these flags using the same frozen
+ * selection proofs as the single-context entries, without retaining owners in shared nodes.
+ * Uncertified selections continue through the structural and dynamic entries.
+ *
+ * <p>The single-context cached entries (at most three) are keyed by the selector, the
  * Prelude identity and the identity of the receiver's selection origin (its
  * delegation prototype, or the receiver itself when it is an object), and
  * guarded by the structural selection of the selector along that chain. A
@@ -83,7 +88,7 @@ import com.oracle.truffle.api.nodes.Node;
  */
 @GenerateUncached
 @GenerateInline(false)
-abstract class ProtosNumericSelectionNode extends Node {
+public abstract class ProtosNumericSelectionNode extends Node {
 
     abstract boolean execute(VirtualFrame frame, String selector, Object receiver);
 
@@ -439,9 +444,28 @@ abstract class ProtosNumericSelectionNode extends Node {
         return standard(cachedSelector, receiver, selection.read(), selection.home(), cachedPrelude);
     }
 
+    /* Immutable Prelude facts are safe for cached and uncached shared execution alike. */
+    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), false)")
+    static boolean doFrozenPrimitiveLong(
+            VirtualFrame frame,
+            String selector,
+            long receiver,
+            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+        return true;
+    }
+
+    @Specialization(guards = "hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), true)")
+    static boolean doFrozenPrimitiveDouble(
+            VirtualFrame frame,
+            String selector,
+            double receiver,
+            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
+        return true;
+    }
+
     /*
-     * PLAT084-C shared entries. The entries above retain Closures, Preludes, prototypes and
-     * frozen classifications, so they are confined to single-context mode. These entries cache
+     * PLAT084-C shared structural entries. The single-context entries retain Closures, Preludes,
+     * prototypes and frozen classifications. These shared entries cache
      * only the selector and owner-free structural facts (Shapes and property accesses) of the
      * Prelude bindings and operator chains. Every execution binds the actual live owner from the
      * actual current Prelude (or the receiver's actual prototype); a structural mismatch fails the
@@ -453,6 +477,7 @@ abstract class ProtosNumericSelectionNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "!hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), false)",
                 "selector == cachedSelector",
                 "home != null",
                 "proofStructure"
@@ -479,6 +504,7 @@ abstract class ProtosNumericSelectionNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "!hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), true)",
                 "selector == cachedSelector",
                 "home != null",
                 "proofStructure"
@@ -511,6 +537,7 @@ abstract class ProtosNumericSelectionNode extends Node {
     @Specialization(
             excludeForUncached = true,
             guards = {
+                "!hasFrozenPrimitiveReceiver(prelude, selector, receiver)",
                 "prototype != null",
                 "selector == cachedSelector",
                 "family(receiver) == cachedFamily",
@@ -824,18 +851,87 @@ abstract class ProtosNumericSelectionNode extends Node {
      * The generic selection, separate from the cached entries and replacing
      * none of them: a site that reaches it keeps its typed entries eligible.
      */
-    @Specialization
+    @Specialization(guards = "!hasFrozenPrimitiveReceiver(prelude, selector, receiver)")
     @InliningCutoff
     static boolean doUncached(
             VirtualFrame frame,
             String selector,
             Object receiver,
-            @Bind("$node") Node node) {
-        ProtosPrelude prelude = prelude(frame, node);
+            @Bind("prelude(frame, $node)") ProtosPrelude prelude) {
         if (prototype(receiver, prelude) == null) {
             return false;
         }
         return selectStandard(selector, receiver, prelude);
+    }
+
+    static long primitiveOperatorBit(String selector) {
+        if (selector == null) {
+            return 0L;
+        }
+        return switch (selector) {
+            case "+" -> 1L << 0;
+            case "-" -> 1L << 1;
+            case "*" -> 1L << 2;
+            case "/" -> 1L << 3;
+            case "div" -> 1L << 4;
+            case "mod" -> 1L << 5;
+            case "bitAnd" -> 1L << 6;
+            case "bitOr" -> 1L << 7;
+            case "bitXor" -> 1L << 8;
+            case "shiftLeft" -> 1L << 9;
+            case "shiftRight" -> 1L << 10;
+            case "<" -> 1L << 11;
+            case "<=" -> 1L << 12;
+            case ">" -> 1L << 13;
+            case ">=" -> 1L << 14;
+            case "==" -> 1L << 15;
+            case "%" -> 1L << 16;
+            case "negated" -> 1L << 17;
+            default -> 0L;
+        };
+    }
+
+    /** Certifies only immutable selections, without invoking or retaining guest behavior. */
+    @TruffleBoundary
+    public static long frozenPrimitiveOperatorFlags(ProtosPrelude prelude, boolean floating) {
+        String bindingName = floating ? FLOAT_BINDING : SMALL_INTEGER_BINDING;
+        ProtosObjectValue prototype = frozenBoundPrototype(selectBinding(prelude, bindingName));
+        if (prototype == null || !hasPrimitiveProofBindings(prelude, floating)) {
+            return 0L;
+        }
+        Object sample = floating ? (Object) 0.0d : (Object) 0L;
+        String[] selectors = floating
+                ? new String[] {"+", "-", "*", "/", "<", "<=", ">", ">=", "==", "negated"}
+                : new String[] {"+", "-", "*", "/", "div", "mod", "bitAnd", "bitOr", "bitXor",
+                        "shiftLeft", "shiftRight", "<", "<=", ">", ">=", "==", "%", "negated"};
+        long flags = 0L;
+        for (String selector : selectors) {
+            ProtosValueLookup.StructuralSelection selection = selectNumeric(prototype, selector);
+            if (selection != null && selection.isValid() && allOwnersFrozen(selection)
+                    && frozenStandard(true, selector, sample, selection, prelude)) {
+                flags |= primitiveOperatorBit(selector);
+            }
+        }
+        return flags;
+    }
+
+    /* Reduced Preludes need not supply the canonical owners used by the existing proofs. */
+    private static boolean hasPrimitiveProofBindings(ProtosPrelude prelude, boolean floating) {
+        return frozenBoundPrototype(selectBinding(prelude, "Number")) != null
+                && frozenBoundPrototype(selectBinding(prelude, floating ? FLOAT_BINDING : "Integer")) != null;
+    }
+
+    static boolean hasFrozenPrimitiveOperator(ProtosPrelude prelude, long bit, boolean floating) {
+        return prelude != null && bit != 0L
+                && ((floating ? prelude.frozenFloatOperatorsForRuntime()
+                        : prelude.frozenSmallIntegerOperatorsForRuntime()) & bit) != 0L;
+    }
+
+    static boolean hasFrozenPrimitiveReceiver(ProtosPrelude prelude, String selector, Object receiver) {
+        return (receiver instanceof Long
+                        && hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), false))
+                || (receiver instanceof Double
+                        && hasFrozenPrimitiveOperator(prelude, primitiveOperatorBit(selector), true));
     }
 
     @Idempotent
@@ -1191,7 +1287,7 @@ abstract class ProtosNumericSelectionNode extends Node {
     @TruffleBoundary
     static boolean frozenStandardOperators(
             ProtosPrelude prelude, String bindingName, String... selectors) {
-        if (prelude == null) {
+        if (!hasPrimitiveProofBindings(prelude, FLOAT_BINDING.equals(bindingName))) {
             return false;
         }
         Object sample = FLOAT_BINDING.equals(bindingName) ? (Object) 0.0d : (Object) 0L;

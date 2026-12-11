@@ -259,6 +259,22 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
+    void admittedPreludeReadsPublishedActivationWithoutCompactHeader() throws Exception {
+        withCore(module -> {
+            ProtosPrelude expected = module.prelude().orElseThrow();
+
+            Object[] arguments = {module};
+
+            assertTrue(ProtosFrameArguments.hasPublishedActivation(arguments));
+            assertSame(module, ProtosFrameArguments.publishedActivation(arguments));
+            assertSame(expected, ProtosFrameArguments.preludeOrNull(arguments));
+            assertSame(expected, ProtosFrameArguments.admittedPreludeOrNull(arguments));
+            assertSame(module, arguments[0]);
+            assertFalse(ProtosFrameArguments.inheritsUntransportedCallerPrelude(arguments));
+        });
+    }
+
+    @Test
     void preludeOnlyHeaderIsReadWithoutPublishingExactCaller() throws Exception {
         withCore(module -> {
             ProtosClosureValue callee = preludeFree(closure("(value) => { value }\n", module));
@@ -296,6 +312,26 @@ final class ProtosI115BDeferredCallerTest {
             assertSame(null, ProtosFrameArguments.admittedPreludeOrNull(absent));
             for (Object[] header : List.of(owning, inherited, absent)) {
                 assertUnpublished(header);
+            }
+        });
+    }
+
+    @Test
+    void admittedTaskReadsPublishedActivationWithoutCompactHeader() throws Exception {
+        withCore(module -> {
+            ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+            ProtosTask task = domain.createTask(null, current -> {});
+            ProtosActivation owner = domainModule(module, domain);
+            owner.attachTask(task);
+
+            for (Object[] arguments : List.of(
+                    new Object[] {owner},
+                    new Object[] {owner, null, null, null, null})) {
+                assertTrue(ProtosFrameArguments.hasPublishedActivation(arguments));
+                assertSame(owner, ProtosFrameArguments.publishedActivation(arguments));
+                assertSame(task, ProtosFrameArguments.compactTask(arguments));
+                assertSame(task, ProtosFrameArguments.admittedCompactTask(arguments));
+                assertSame(owner, arguments[0]);
             }
         });
     }

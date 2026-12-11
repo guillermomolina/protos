@@ -101,6 +101,9 @@ final class ProtosI115SharedEngineInternalExecutionTest {
     }
 
     private static final Source PROGRAM = Source.newBuilder(ProtosLanguage.ID, """
+            bits: (a, b) => {
+                ((a & b) | (a ~ b)) + ((a << 2) >> 1)
+            }
             numbers: () => {
                 a: 17
                 b: 5
@@ -211,6 +214,8 @@ final class ProtosI115SharedEngineInternalExecutionTest {
             integerZero: 0
             integerOne: 1
             floatZero: 0.0
+            floatHalf: 0.5
+            floatTwoAndHalf: 2.5
             trueText: "true"
             nothing: null
             plainObject: {}
@@ -389,6 +394,16 @@ final class ProtosI115SharedEngineInternalExecutionTest {
     @FunctionalInterface
     private interface TestBody {
         void run(Engine engine, Context first, Context second) throws Exception;
+    }
+
+    @Test
+    void sharedBitwiseOperatorsStayInternal() throws Exception {
+        withSharedContexts((engine, first, second) -> {
+            assertLowered(first, "bits", "IntegerBitwise");
+            assertLowered(second, "bits", "IntegerBitwise");
+            assertInternal(engine, first, second, "bits",
+                    value -> assertEquals(55L, value.asLong()), 17L, 5L);
+        });
     }
 
     @Test
@@ -633,10 +648,19 @@ final class ProtosI115SharedEngineInternalExecutionTest {
                     value -> assertEquals(-5L, value.asLong()), 5L);
             assertInternal(engine, first, second, "matchThree",
                     value -> assertTrue(value.asBoolean()), 3L);
+            assertInternal(engine, first, second, "negate",
+                    value -> assertEquals(-2.5d, value.asDouble()),
+                    context -> call(context, "negate",
+                            context.getBindings(ProtosLanguage.ID).getMember("floatTwoAndHalf")));
             Value odd = first.getBindings(ProtosLanguage.ID).getMember("odd");
             assertEquals(77L, call(first, "negate", odd).asLong());
             assertEquals(913L, call(first, "matchThree", odd).asLong(),
                     "the override at the shared match site differs from ordinary Boolean matching");
+            assertInternal(engine, first, second, "negate",
+                    value -> assertEquals(-0.5d, value.asDouble()),
+                    context -> call(context, "negate",
+                            context.getBindings(ProtosLanguage.ID).getMember("floatHalf")));
+            assertEquals(77L, call(first, "negate", odd).asLong());
             assertInternal(engine, first, second, "negate",
                     value -> assertEquals(-6L, value.asLong()), 6L);
             assertInternal(engine, first, second, "matchThree",

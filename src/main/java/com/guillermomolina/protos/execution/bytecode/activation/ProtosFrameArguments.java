@@ -1221,6 +1221,8 @@ final class ProtosFrameArguments {
                 }
                 return transported;
             }
+        } else if (hasPublishedActivation(arguments)) {
+            return publishedActivation(arguments).preludeOrNullForRuntime();
         }
         CompilerDirectives.transferToInterpreter();
         return preludeOrNull(arguments);
@@ -1667,6 +1669,8 @@ final class ProtosFrameArguments {
                 }
                 return null;
             }
+        } else if (hasPublishedActivation(arguments)) {
+            return publishedActivation(arguments).taskForRuntime();
         }
         CompilerDirectives.transferToInterpreter();
         return compactTask(arguments);
