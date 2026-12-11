@@ -28,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
+import com.guillermomolina.protos.runtime.ProtosPathValue;
+import com.guillermomolina.protos.runtime.ProtosFutureValue;
+import com.guillermomolina.protos.runtime.ProtosObjectValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +49,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,6 +66,166 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
         Path root = temporary.resolve("root");
         Files.createDirectories(root.resolve(relativeDirectories));
         return root;
+    }
+
+    @Test
+    void assuranceIsGrantLocalAndPublicationDoesNotClobberARacingDestination() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = rootWith(".");
+        try (var backend = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(root, true);
+                var ordinary = provision(root)) {
+            assertTrue(backend.writableAuthority());
+            assertTrue(ordinary.writableAuthority());
+            assertTrue(backend.supportsPublication());
+            assertFalse(ordinary.supportsPublication());
+            assertTrue(backend.worker().isRestrictedForTesting());
+            var parent = publicationProfile(backend, new ProtosPathComponents(List.of()));
+            var stage = new ProtosPathComponents(List.of("stage"));
+            var source = new ProtosPathComponents(List.of("stage", "content"));
+            AtomicReference<ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryResult> created = new AtomicReference<>();
+            CountDownLatch directoryDone = new CountDownLatch(1);
+            backend.createPrivateDirectory(stage, parent,
+                    new ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryCompletion() {
+                        @Override
+                        public boolean commitDirectoryCreation(
+                                ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryEffect effect) {
+                            try {
+                                created.set(effect.create());
+                                return true;
+                            } catch (Exception failure) {
+                                throw new AssertionError(failure);
+                            } finally {
+                                directoryDone.countDown();
+                            }
+                        }
+
+                        @Override
+                        public void failed() {
+                            directoryDone.countDown();
+                        }
+                    });
+            await(directoryDone);
+            assertTrue(created.get().created());
+            assertEquals(0700L, created.get().profile().mode());
+            var binding = new ProtosFilesystemNamespaceMutationFlow.StagingBinding(stage,
+                    created.get().profile(), new ProtosPathComponents(List.of()), parent);
+            Opened cancelled = new Opened(false);
+            backend.openPrivateFile(binding, source, cancelled);
+            cancelled.awaited();
+            assertTrue(cancelled.cancelled);
+            assertFalse(Files.exists(root.resolve("stage/content")));
+            Opened file = new Opened(true);
+            backend.openPrivateFile(binding, source, file);
+            file.awaited();
+            assertTrue(file.succeeded());
+            assertTrue(write(file, 0, "new").succeeded);
+            var selected = publicationProfile(backend, source);
+            assertEquals(0600L, selected.mode());
+            assertTrue(((com.guillermomolina.protos.runtime.ProtosFileFlow.StagedModeResource) file.resource)
+                    .acceptsStagedMode(backend, binding));
+            assertFalse(((com.guillermomolina.protos.runtime.ProtosFileFlow.StagedModeResource) file.resource)
+                    .acceptsStagedMode(ordinary, binding));
+            var contradiction = new ProtosFilesystemTreeObservationFlow.Profile(selected.kind(),
+                    selected.device(), selected.inode() + 1, selected.uid(), selected.gid(),
+                    selected.links(), selected.mode(), selected.size(), selected.effectiveUid());
+            Mutation refusedCleanup = new Mutation();
+            backend.removeOwned(source, contradiction, stage, binding.directoryProfile(), refusedCleanup);
+            assertFalse(refusedCleanup.awaited().succeededOutcome());
+            assertTrue(Files.exists(root.resolve("stage/content")));
+            close(file);
+            var prelude = new ProtosCoreBootstrap().bootstrap(Path.of("protos", "lib", "core"));
+            var activation = prelude.newModuleActivation();
+            var capability = new ProtosFilesystemValue();
+            var namespace = new ProtosFilesystemNamespaceMutationFlow(capability, activation,
+                    backend::replace, backend::remove, backend::createDirectory,
+                    backend::createPrivateDirectory,
+                    result -> new ProtosObjectValue(ProtosObjectValue.rootObject()).freeze(),
+                    backend::commitPublication, backend::removeOwned);
+            CountDownLatch atCommit = new CountDownLatch(1);
+            CountDownLatch releaseCommit = new CountDownLatch(1);
+            backend.setNamespaceEffectBarrierForTesting(operation -> {
+                atCommit.countDown();
+                await(releaseCommit);
+            });
+            ProtosFutureValue cancelledCommit = namespace.commit(activation, binding,
+                    new ProtosPathValue(prelude.pathPrototype(), source.components()), selected,
+                    new ProtosPathValue(prelude.pathPrototype(), List.of("cancelled")), null);
+            try {
+                await(atCommit);
+                assertTrue(cancelledCommit.cancelRequest());
+            } finally {
+                releaseCommit.countDown();
+            }
+            publicationProfile(backend, source); // Observe the worker after the refused effect.
+            assertEquals(ProtosFutureValue.State.CANCELLED, cancelledCommit.state());
+            assertFalse(Files.exists(root.resolve("cancelled")));
+            backend.setNamespaceEffectBarrierForTesting(operation -> {
+                if (operation == ProtosLinuxConfinedReadWriteTreeFilesystemBackend.NamespaceOperation.REPLACE) {
+                    try {
+                        Files.writeString(root.resolve("target"), "competitor");
+                    } catch (IOException failure) {
+                        throw new AssertionError(failure);
+                    }
+                }
+            });
+            var target = new ProtosPathComponents(List.of("target"));
+            Mutation refused = new Mutation();
+            backend.commitPublication(binding, source, selected, target, null, refused);
+            assertFalse(refused.awaited().succeededOutcome());
+            assertEquals("competitor", Files.readString(root.resolve("target")));
+            assertEquals("new", Files.readString(root.resolve("stage/content")));
+            backend.setNamespaceEffectBarrierForTesting(operation -> {});
+            var fresh = new ProtosPathComponents(List.of("fresh"));
+            ProtosFutureValue published = namespace.commit(activation, binding,
+                    new ProtosPathValue(prelude.pathPrototype(), source.components()), selected,
+                    new ProtosPathValue(prelude.pathPrototype(), fresh.components()), null);
+            publicationProfile(backend, source); // Publication committed before cancellation.
+            published.cancelRequest();
+            while (activation.executionDomain().dispatchOne()) {
+                // Deliver only the existing operation's owner-domain completions.
+            }
+            assertEquals(ProtosFutureValue.State.RESOLVED, published.state());
+            assertSame(capability, published.resolvedValue().orElseThrow());
+            assertEquals("new", Files.readString(root.resolve("fresh")));
+            assertEquals(2L, publicationProfile(backend, source).links());
+            // Link count changed because publication succeeded; identity still owns cleanup.
+            Mutation sourceRemoved = new Mutation();
+            backend.removeOwned(source, selected, stage, binding.directoryProfile(), sourceRemoved);
+            assertTrue(sourceRemoved.awaited().succeededOutcome());
+            Mutation directoryRemoved = new Mutation();
+            backend.removeOwned(stage, binding.directoryProfile(), binding.parent(), parent, directoryRemoved);
+            assertTrue(directoryRemoved.awaited().succeededOutcome());
+            assertFalse(Files.exists(root.resolve("stage")));
+            assertEquals("new", Files.readString(root.resolve("fresh")));
+            assertEquals(0, backend.openResourceCountForTesting());
+            backend.close();
+            Mutation revoked = new Mutation();
+            backend.commitPublication(binding, source, selected,
+                    new ProtosPathComponents(List.of("revoked")), null, revoked);
+            assertFalse(revoked.awaited().succeededOutcome());
+            assertFalse(Files.exists(root.resolve("revoked")));
+            assertFalse(backend.worker().threadForTesting().isAlive());
+        }
+    }
+
+    private static ProtosFilesystemTreeObservationFlow.Profile publicationProfile(
+            ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend, ProtosPathComponents path) {
+        AtomicReference<ProtosFilesystemTreeObservationFlow.Profile> result = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        backend.pathProfile(path, new ProtosFilesystemTreeObservationFlow.ProfileCompletion() {
+            @Override
+            public void succeeded(ProtosFilesystemTreeObservationFlow.Profile profile) {
+                result.set(profile);
+                done.countDown();
+            }
+
+            @Override
+            public void failed() {
+                done.countDown();
+            }
+        });
+        await(done);
+        return java.util.Objects.requireNonNull(result.get(), "profile operation failed");
     }
 
     // ----- provisioning -----
@@ -800,7 +966,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                                 Long.MIN_VALUE,
                                 1,
                                 Long.MAX_VALUE,
-                                999_999_999L));
+                                999_999_999L, 1L, 1000L, 1000L));
         assertEquals(Long.MIN_VALUE, described.accessedSeconds());
         assertEquals(1L, described.accessedNanoseconds());
         assertEquals(Long.MAX_VALUE, described.modifiedSeconds());
@@ -811,19 +977,19 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFREG,
-                                        7, 1, 2, 0, 1_000_000_000L, 0, 0)));
+                                        7, 1, 2, 0, 1_000_000_000L, 0, 0, 1L, 1000L, 1000L)));
         assertThrows(
                 IOException.class,
                 () ->
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFREG,
-                                        -1, 1, 2, 0, 0, 0, 0)));
+                                        -1, 1, 2, 0, 0, 0, 0, 1L, 1000L, 1000L)));
         assertNull(
                 ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFLNK,
-                                        12, 1, 2, -3, 0, -3, 0))
+                                        12, 1, 2, -3, 0, -3, 0, 1L, 1000L, 1000L))
                         .size());
     }
 

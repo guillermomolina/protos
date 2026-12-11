@@ -17,6 +17,9 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosFileFlow;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding;
+import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -48,7 +51,9 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
                 ProtosFileFlow.SizedResource,
                 ProtosFileFlow.TruncatableResource,
                 ProtosFileFlow.SyncableResource,
-                ProtosFileFlow.TimestampResource {
+                ProtosFileFlow.TimestampResource,
+                ProtosFileFlow.ProfileResource,
+                ProtosFileFlow.StagedModeResource {
     private static final int MAX_READ_CHUNK = 64 * 1024;
     private static final ProtosFileFlow.Cancellation NO_CANCELLATION = () -> {};
 
@@ -63,11 +68,19 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
     private final int fd;
     private final boolean readable;
     private final boolean writable;
+    private final StagingBinding stagingBinding;
+    private final Profile initialProfile;
     /* Worker-confined; volatile only so tests can observe it. */
     private volatile boolean closed;
 
     ProtosLinuxConfinedReadWriteTreeFileResource(
             Custody custody, int fd, boolean readable, boolean writable) {
+        this(custody, fd, readable, writable, null, null);
+    }
+
+    ProtosLinuxConfinedReadWriteTreeFileResource(
+            Custody custody, int fd, boolean readable, boolean writable,
+            StagingBinding stagingBinding, Profile initialProfile) {
         this.custody = Objects.requireNonNull(custody, "custody");
         if (fd < 0) {
             throw new IllegalArgumentException("invalid descriptor");
@@ -78,6 +91,8 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
         this.fd = fd;
         this.readable = readable;
         this.writable = writable;
+        this.stagingBinding = stagingBinding;
+        this.initialProfile = initialProfile;
     }
 
     /** The exact capability shape this resource can honor for the given access. */
@@ -365,6 +380,65 @@ final class ProtosLinuxConfinedReadWriteTreeFileResource
 
     private static boolean validNanoseconds(long nanoseconds) {
         return nanoseconds >= 0 && nanoseconds < 1_000_000_000L;
+    }
+
+    @Override
+    public ProtosFileFlow.Cancellation profile(ProtosFileFlow.ProfileCompletion completion) {
+        return submit(() -> {
+            Profile selected;
+            try {
+                if (closed) {
+                    throw new IOException("the File is closed");
+                }
+                selected = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.profileSelected(fd);
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+                return;
+            }
+            completion.succeeded(selected);
+        }, completion::failed);
+    }
+
+    @Override
+    public boolean acceptsStagedMode(Object authority, StagingBinding binding) {
+        return writable && custody == authority && stagingBinding != null
+                && stagingBinding.equals(binding)
+                && custody instanceof ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend
+                && backend.ordinaryAccessProfileAssured();
+    }
+
+    @Override
+    public ProtosFileFlow.Cancellation setStagedMode(Object authority, StagingBinding binding,
+            Profile selected, long mode, ProtosFileFlow.ChangeCompletion completion) {
+        if (!acceptsStagedMode(authority, binding) || mode < 0 || mode > 0777L) {
+            completion.failed();
+            return NO_CANCELLATION;
+        }
+        return submit(() -> {
+            try {
+                if (closed) {
+                    throw new IOException("the File is closed");
+                }
+                ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend =
+                        (ProtosLinuxConfinedReadWriteTreeFilesystemBackend) custody;
+                backend.verifyStagedDescriptor(fd, binding, stagingBinding, selected, initialProfile);
+                if (!completion.commitChange()) {
+                    return;
+                }
+                ProtosLinuxConfinedFilesystemNative.fchmod(fd, (int) mode);
+                Profile stored = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.profileSelected(fd);
+                if (stored.mode() != mode || stored.device() != initialProfile.device()
+                        || stored.inode() != initialProfile.inode()
+                        || stored.uid() != initialProfile.uid() || stored.gid() != initialProfile.gid()
+                        || stored.links() != 1) {
+                    throw new IOException("staged permission readback contradicts the selected resource");
+                }
+            } catch (IOException | RuntimeException failure) {
+                completion.failed();
+                return;
+            }
+            completion.succeeded();
+        }, completion::failed);
     }
 
     private void setTimesOnWorker(

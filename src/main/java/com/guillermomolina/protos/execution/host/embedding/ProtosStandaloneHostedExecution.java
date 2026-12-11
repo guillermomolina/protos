@@ -374,11 +374,20 @@ public final class ProtosStandaloneHostedExecution {
      * to guest code.
      *
      * @param authorizedRoot the absolute host directory, or {@code null} for {@link #NONE}
+     * @param ordinaryAccessProfileAssured explicit host assertion of the ordinary access profile
+     *     and protected bindings documented by {@link FilesystemGrant#directoryWithOrdinaryAccessProfile(Path)}
      */
-    public record FilesystemGrant(Path authorizedRoot) {
+    public record FilesystemGrant(Path authorizedRoot, boolean ordinaryAccessProfileAssured) {
         public static final FilesystemGrant NONE = new FilesystemGrant(null);
 
+        public FilesystemGrant(Path authorizedRoot) {
+            this(authorizedRoot, false);
+        }
+
         public FilesystemGrant {
+            if (authorizedRoot == null && ordinaryAccessProfileAssured) {
+                throw new IllegalArgumentException("ordinary access assurance requires a Filesystem root");
+            }
             if (authorizedRoot != null && !authorizedRoot.isAbsolute()) {
                 throw new IllegalArgumentException("authorized Filesystem root must be absolute");
             }
@@ -386,6 +395,17 @@ public final class ProtosStandaloneHostedExecution {
 
         public static FilesystemGrant directory(Path authorizedRoot) {
             return new FilesystemGrant(Objects.requireNonNull(authorizedRoot, "authorizedRoot"));
+        }
+
+        /**
+         * Asserts an ordinary POSIX access profile for this grant: no relevant ACL, default ACL
+         * or security metadata, stable access metadata, and protected staging and parent bindings
+         * throughout publication and cleanup. The host must establish these conditions; the
+         * runtime neither discovers nor proves them from the selected directory or its mode.
+         */
+        public static FilesystemGrant directoryWithOrdinaryAccessProfile(Path authorizedRoot) {
+            return new FilesystemGrant(
+                    Objects.requireNonNull(authorizedRoot, "authorizedRoot"), true);
         }
 
         public boolean granted() {
@@ -437,7 +457,7 @@ public final class ProtosStandaloneHostedExecution {
             try {
                 return new FilesystemProvisioning(
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(
-                                grant.authorizedRoot()),
+                                grant.authorizedRoot(), grant.ordinaryAccessProfileAssured()),
                         new ProtosFilesystemValue());
             } catch (IOException | RuntimeException failure) {
                 throw new FilesystemGrantProvisioningException(

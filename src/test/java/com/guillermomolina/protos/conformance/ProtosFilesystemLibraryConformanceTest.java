@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import com.guillermomolina.protos.execution.ProtosCoreBootstrap;
 import com.guillermomolina.protos.execution.ProtosExecutionOutcome;
 import com.guillermomolina.protos.execution.ProtosNioReadOnlyTreeFilesystemBackend;
+import com.guillermomolina.protos.execution.ProtosLinuxConfinedReadWriteTreeFilesystemBackend;
 import com.guillermomolina.protos.execution.ProtosRootTaskExecution;
 import com.guillermomolina.protos.execution.ProtosSourceCompiler;
 import com.guillermomolina.protos.execution.ProtosStandardFilesystemProtocol;
@@ -51,6 +52,7 @@ import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenFlow;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemOpenOptions;
 import com.guillermomolina.protos.runtime.io.ProtosFilesystemValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
+import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -97,6 +99,270 @@ final class ProtosFilesystemLibraryConformanceTest {
     }
 
     @TempDir Path authorityRoot;
+
+    @Test
+    void publicPublicationUsesExplicitlyAssuredConfinedFilesystem() throws Exception {
+        assumeTrue(System.getProperty("os.name", "").equalsIgnoreCase("linux"),
+                "the initial publication provider requires Linux");
+        Files.writeString(authorityRoot.resolve("original"), "old");
+        Files.createSymbolicLink(authorityRoot.resolve("linked"), Path.of("original"));
+        Files.createDirectory(authorityRoot.resolve("directory"));
+        Files.createLink(authorityRoot.resolve("hardlinked"), authorityRoot.resolve("original"));
+        Files.writeString(authorityRoot.resolve("special"), "old");
+        Files.setAttribute(authorityRoot.resolve("special"), "unix:mode", 04700);
+        Files.writeString(authorityRoot.resolve("mode"), "old");
+        Files.setAttribute(authorityRoot.resolve("mode"), "unix:mode", 0640);
+        // Distinct ownership can be provisioned only on a host that authorizes chown.
+        // The guest witnesses below use actual ownership, never fabricated provider results.
+        boolean ownerMismatchAvailable = false;
+        boolean groupMismatchAvailable = false;
+        Path foreignOwner = Files.writeString(authorityRoot.resolve("foreign-owner"), "old");
+        Path foreignGroup = Files.writeString(authorityRoot.resolve("foreign-group"), "old");
+        try {
+            int uid = ((Number) Files.getAttribute(foreignOwner, "unix:uid")).intValue();
+            Files.setAttribute(foreignOwner, "unix:uid", uid + 1);
+            ownerMismatchAvailable = true;
+        } catch (IOException | UnsupportedOperationException denied) {
+            // Host cannot construct this witness; the controlled guest policy still covers it.
+        }
+        try {
+            int gid = ((Number) Files.getAttribute(foreignGroup, "unix:gid")).intValue();
+            Files.setAttribute(foreignGroup, "unix:gid", gid + 1);
+            groupMismatchAvailable = true;
+        } catch (IOException | UnsupportedOperationException denied) {
+            // As above, do not simulate native success or claim the unavailable witness.
+        }
+        try (TemporaryFixture x = temporaryFixture("publication", TemporaryMode.NORMAL, List.of(ZERO_OCTETS));
+                var assured = com.guillermomolina.protos.execution.ProtosLinuxConfinedFilesystemTestSupport
+                        .provisionWithOrdinaryAccessProfile(authorityRoot);
+                var unassured = ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(authorityRoot);
+                var readOnly = new ProtosNioReadOnlyTreeFilesystemBackend(authorityRoot)) {
+            ProtosActivation activation = x.process().activation();
+            activation.context().createLocalSlot("assured", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, assured));
+            activation.context().createLocalSlot("unassured", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, unassured));
+            activation.context().createLocalSlot("readOnly", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, readOnly));
+            activation.context().createLocalSlot("ownerMismatchAvailable", ownerMismatchAvailable);
+            activation.context().createLocalSlot("groupMismatchAvailable", groupMismatchAvailable);
+            ProtosObjectValue control = (ProtosObjectValue) activation.context().readLocalSlot("control").orElseThrow();
+            control.createLocalSlot("entropyRequests", ProtosClosureValue.nativeClosure((current, args) ->
+                    (long) x.entropy().requests.size()));
+            assertSame(Boolean.TRUE, execute("publication/publish-bytes-public.protos", activation));
+            assertEquals("done", Files.readString(authorityRoot.resolve("published")));
+            assertEquals(0600, ((Number) Files.getAttribute(authorityRoot.resolve("published"), "unix:mode")).intValue() & 07777);
+            assertEquals("old", Files.readString(authorityRoot.resolve("original")));
+            assertEquals("new", Files.readString(authorityRoot.resolve("mode")));
+            assertEquals(0640, ((Number) Files.getAttribute(authorityRoot.resolve("mode"), "unix:mode")).intValue() & 07777);
+            try (var entries = Files.list(authorityRoot)) {
+                assertFalse(entries.anyMatch(path -> path.getFileName().toString().startsWith(".protos-publish-")));
+            }
+        }
+    }
+
+    @Test
+    void privatePublicationPolicyExercisesActualGuestComposition() throws Exception {
+        ProtosActivation activation = publicationActivation();
+        ExecutorService executor = daemonExecutor();
+        try {
+            CompletableFuture<Object> execution =
+                    CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return executePublication("publish-bytes-policy.protos", activation);
+                        } catch (IOException failure) {
+                            throw new CompletionException(failure);
+                        }
+                    }, executor);
+            assertSame(Boolean.TRUE, execution.get(30, TimeUnit.SECONDS));
+        } finally {
+            shutdown(executor);
+        }
+        assertEquals(0, activation.executionDomain().liveTaskCount());
+    }
+
+    @Test
+    void privatePublicationCancellationRetainsExactProducerAndCleanupCustody() throws Exception {
+        for (String boundary : List.of(
+                "beforeStart", "directoryCreate", "directoryProfile", "targetOpen",
+                "stageOpen", "stageDescriptor", "write", "sync", "stageClose",
+                "commit", "sourceRemove", "directoryRemove", "targetProfile",
+                "targetDescriptor", "targetClose", "parentProfile", "entropy",
+                "stagePathProfile", "mode", "read")) {
+            for (boolean ready : List.of(false, true)) {
+                publicationCancellationCase(boundary, ready, false, false, "", "");
+            }
+        }
+        publicationCancellationCase("directoryCreate", false, true, false, "", "");
+        publicationCancellationCase("commit", false, true, false, "", "");
+        publicationCancellationCase("targetOpen", false, true, false, "", "");
+        publicationCancellationCase("stageOpen", false, true, false, "", "");
+        publicationCancellationCase("mode", false, true, false, "", "");
+        publicationCancellationCase("commit", false, false, true, "", "");
+        publicationCancellationCase("commit", true, false, true, "", "");
+        publicationCancellationCase("directoryRemove", false, false, true, "", "");
+        // Cancellation interrupts normal cleanup of an already handled Error;
+        // the outer ensure must resume the same close rather than issue it again.
+        publicationCancellationCase("stageClose", false, false, false, "sync", "");
+        publicationCancellationCase("write", false, false, false, "", "sourceRemove");
+        publicationCancellationCase("sync", false, false, false, "", "directoryRemove");
+        publicationCancellationCase("directoryCreate", false, false, false, "", "", true);
+        publicationCancellationCase("directoryCreate", true, false, false, "", "", true);
+    }
+
+    private static ProtosActivation publicationActivation() {
+        ProtosActivation owner = prelude.newModuleActivation();
+        return prelude.newModuleActivation(
+                owner.actorModuleState(),
+                ProtosModuleKey.source("std:io/files/PublicationHarness.protos"),
+                owner.context(),
+                owner.executionDomain());
+    }
+
+    private static Object executePublication(String file, ProtosActivation activation)
+            throws IOException {
+        Path directory = CASE_ROOT.resolve("publication");
+        String source =
+                Files.readString(directory.resolve("fixtures.protos"), StandardCharsets.UTF_8)
+                        + "\n"
+                        + Files.readString(directory.resolve(file), StandardCharsets.UTF_8);
+        ProtosExecutionOutcome outcome =
+                com.guillermomolina.protos.execution.ProtosTestExecutionSupport.execute(
+                        directory.resolve(file).toString(), source, activation);
+        return switch (outcome.state()) {
+            case COMPLETED -> outcome.value();
+            case FAILED -> throw new ProtosSignalException(outcome.error());
+            case CANCELLED -> throw new AssertionError("publication harness root cancelled");
+        };
+    }
+
+    private static void publicationCancellationCase(
+            String boundary,
+            boolean ready,
+            boolean beforeEffect,
+            boolean replacement,
+            String failureAt,
+            String cleanupFailureAt) throws Exception {
+        publicationCancellationCase(boundary, ready, beforeEffect, replacement,
+                failureAt, cleanupFailureAt, false);
+    }
+
+    private static void publicationCancellationCase(
+            String boundary, boolean ready, boolean beforeEffect, boolean replacement,
+            String failureAt, String cleanupFailureAt, boolean missingInitialIdentity) throws Exception {
+        ProtosActivation activation = publicationActivation();
+        ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosFutureValue gate =
+                new ProtosFutureValue(prelude.futurePrototype(), activation.executionDomain());
+        ProtosFutureValue custodyGate =
+                new ProtosFutureValue(prelude.futurePrototype(), activation.executionDomain());
+        boolean waitForCustody =
+                !ready && !beforeEffect
+                        && List.of("directoryCreate", "targetOpen", "stageOpen", "mode", "commit")
+                                .contains(boundary);
+        AtomicReference<ProtosFutureValue> pending = new AtomicReference<>();
+        AtomicReference<Object> result = new AtomicReference<>();
+        AtomicInteger starts = new AtomicInteger();
+        AtomicInteger producerCancellations = new AtomicInteger();
+        control.createLocalSlot(
+                "pending",
+                ProtosClosureValue.nativeClosure((current, arguments) -> {
+                    assertEquals(1, starts.incrementAndGet(), boundary);
+                    ProtosFutureValue operation =
+                            new ProtosFutureValue(
+                                    prelude.futurePrototype(), activation.executionDomain());
+                    operation.attachCancellationProducer(() -> {
+                        producerCancellations.incrementAndGet();
+                        if (beforeEffect) {
+                            operation.cancelTerminal();
+                        }
+                        custodyGate.resolve(ProtosNullValue.INSTANCE, activation);
+                    });
+                    pending.set(operation);
+                    result.set(arguments.get(0));
+                    gate.resolve(ProtosNullValue.INSTANCE, current);
+                    return operation;
+                }));
+        control.createLocalSlot(
+                "complete",
+                ProtosClosureValue.nativeClosure((current, arguments) -> {
+                    if (waitForCustody) {
+                        assertEquals(ProtosFutureValue.State.PENDING, pending.get().state(), boundary);
+                        assertEquals(1, pending.get().waiterCountForTesting(), boundary);
+                        ProtosObjectValue receipt =
+                                assertInstanceOf(
+                                        ProtosObjectValue.class,
+                                        control.readLocalSlot("receipt").orElseThrow());
+                        ProtosFutureValue completion =
+                                assertInstanceOf(
+                                        ProtosFutureValue.class,
+                                        receipt.readLocalSlot("completion").orElseThrow());
+                        assertEquals(ProtosFutureValue.State.PENDING, completion.state(), boundary);
+                    }
+                    assertTrue(pending.get().resolve(result.get(), current), boundary);
+                    return ProtosNullValue.INSTANCE;
+                }));
+        activation.context().createLocalSlot("control", control);
+        activation.context().createLocalSlot("gate", gate);
+        activation.context().createLocalSlot("custodyGate", custodyGate);
+        activation.context().createLocalSlot("waitForCustody", waitForCustody);
+        activation.context().createLocalSlot("pauseAt", new ProtosStringValue(boundary));
+        activation.context().createLocalSlot("readyBeforeCancel", ready);
+        activation.context().createLocalSlot("beforeEffect", beforeEffect);
+        activation.context().createLocalSlot("missingInitialIdentity", missingInitialIdentity);
+        activation.context().createLocalSlot(
+                "existing",
+                replacement || List.of(
+                                "targetOpen", "targetProfile", "targetDescriptor",
+                                "targetClose", "mode", "read")
+                        .contains(boundary));
+        activation.context().createLocalSlot("failureAt", new ProtosStringValue(failureAt));
+        activation.context().createLocalSlot("cleanupFailureAt", new ProtosStringValue(cleanupFailureAt));
+        ExecutorService executor = daemonExecutor();
+        try {
+            CompletableFuture<Object> execution =
+                    CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return executePublication("publish-bytes-cancellation.protos", activation);
+                        } catch (IOException failure) {
+                            throw new CompletionException(failure);
+                        }
+                    }, executor);
+            assertSame(Boolean.TRUE, execution.get(30, TimeUnit.SECONDS), boundary);
+        } finally {
+            ProtosFutureValue outstanding = pending.get();
+            if (outstanding != null && outstanding.isPending()) {
+                outstanding.resolve(result.get(), activation);
+            }
+            gate.resolve(ProtosNullValue.INSTANCE, activation);
+            custodyGate.resolve(ProtosNullValue.INSTANCE, activation);
+            shutdown(executor);
+        }
+        ProtosObjectValue receipt =
+                assertInstanceOf(
+                        ProtosObjectValue.class, control.readLocalSlot("receipt").orElseThrow());
+        ProtosFutureValue completion =
+                assertInstanceOf(
+                        ProtosFutureValue.class, receipt.readLocalSlot("completion").orElseThrow());
+        assertTrue(completion.producerTask().isPresent(), boundary);
+        assertEquals(ProtosFutureValue.State.CANCELLED, completion.state(), boundary);
+        if (boundary.equals("beforeStart")) {
+            assertEquals(0, starts.get());
+        } else {
+            assertEquals(1, starts.get());
+            assertTrue(pending.get().producerTask().isEmpty(), boundary);
+            assertEquals(
+                    beforeEffect ? ProtosFutureValue.State.CANCELLED : ProtosFutureValue.State.RESOLVED,
+                    pending.get().state(), boundary);
+            if (beforeEffect) {
+                assertEquals(1, producerCancellations.get(), boundary);
+            }
+            if (waitForCustody) {
+                assertEquals(1, producerCancellations.get(), boundary);
+            }
+        }
+        assertEquals(0, activation.executionDomain().liveTaskCount(), boundary);
+    }
 
     @Test
     void readAllBytesReturnsFreshFutureAndFreshOpenBytesForEmptyFile() throws Exception {
@@ -315,6 +581,264 @@ final class ProtosFilesystemLibraryConformanceTest {
     }
 
 
+
+    @Test
+    void boundedReadAdmissionCompletesBeforeAnyAcquisition() throws Exception {
+        ControlledFixture fixture = controlledFixture(
+                ReadMode.DATA, ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                new byte[0], 65536);
+        assertSame(Boolean.TRUE,
+                execute("bounded-reads/read-bounded-bytes-invalid-before-io.protos", fixture.activation()));
+        assertEquals(0, fixture.backend().openCount());
+        assertEquals(0, fixture.resource().readStarts());
+        assertEquals(0, fixture.resource().closeStarts());
+    }
+
+    @Test
+    void boundedReadsRequestOnlyTheRemainingBudgetAndOneDetectionOctet() throws Exception {
+        runBoundedReadCase(0, 0, 65536, false, List.of(1));
+        runBoundedReadCase(0, 1, 65536, false, List.of(1));
+        runBoundedReadCase(4, 4, 65536, false, List.of(5, 1));
+        runBoundedReadCase(4, 4, 2, false, List.of(5, 3, 1));
+        runBoundedReadCase(5, 4, 2, false, List.of(6, 4, 2));
+        runBoundedReadCase(4, 5, 2, false, List.of(5, 3, 1));
+        runBoundedReadCase(65535, 65536, 65536, false, List.of(65536));
+        runBoundedReadCase(65536, 65536, 65536, false, List.of(65536, 1));
+        runBoundedReadCase(65536, 65537, 65536, false, List.of(65536, 1));
+        runBoundedReadCase(131075, 131075, 65536, false, List.of(65536, 65536, 4, 1));
+        runBoundedReadCase(131075, 131076, 65536, false, List.of(65536, 65536, 4));
+    }
+
+    @Test
+    void boundedReadSuccessAndExcessBothWaitForCloseAndPropagateCloseFailure() throws Exception {
+        runBoundedReadCase(0, 0, 65536, true, List.of(1));
+        runBoundedReadCase(4, 4, 2, true, List.of(5, 3, 1));
+        // The over-limit IOError is established before asynchronous close fails.
+        runBoundedReadCase(4, 5, 2, true, List.of(5, 3, 1));
+    }
+
+    private void runBoundedReadCase(
+            int bound, int size, int deliveryLimit, boolean closeFails, List<Integer> requests)
+            throws Exception {
+        byte[] content = new byte[size];
+        for (int index = 0; index < size; index++) {
+            content[index] = (byte) ((index * 31L + 7L) & 0xffL);
+        }
+        ControlledFixture fixture = controlledFixture(
+                ReadMode.DATA, ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                content, deliveryLimit);
+        fixture.resource().boundedBudget = bound;
+        fixture.activation().context().createLocalSlot("bound", (long) bound);
+        fixture.activation().context().createLocalSlot("expectedSize", (long) size);
+        boolean fails = size > bound || closeFails;
+        ExecutorService executor = daemonExecutor();
+        CompletableFuture<Object> execution = executeAsync(
+                fails ? "bounded-reads/read-bounded-bytes-observe-io-error.protos"
+                        : "bounded-reads/read-bounded-bytes-content.protos",
+                fixture.activation(), executor);
+        try {
+            assertTrue(fixture.resource().awaitCloseStarted(), "File close did not start");
+            ProtosFutureValue future = helperFuture(fixture);
+            assertEquals(ProtosFutureValue.State.PENDING, future.state());
+            assertFalse(execution.isDone(), "the result escaped before close completion");
+            assertDefaultReadOpen(fixture.backend());
+            assertEquals(requests, fixture.resource().requests());
+            assertTrue(requests.stream().allMatch(request -> request > 0 && request <= 65536));
+            assertTrue(fixture.resource().delivered.get() <= (long) bound + 1);
+            assertEquals(size <= bound ? 1 : 0, fixture.resource().eofCompletions.get());
+            assertEquals(1, fixture.resource().closeStarts());
+            if (closeFails) {
+                fixture.resource().failClose();
+            } else {
+                fixture.resource().succeedClose();
+            }
+            Object result = execution.get(5, TimeUnit.SECONDS);
+            if (fails) {
+                assertObservedIoFailure(fixture, assertInstanceOf(ProtosObjectValue.class, result), future);
+            } else {
+                assertSame(Boolean.TRUE, result);
+                assertEquals(ProtosFutureValue.State.RESOLVED, future.state());
+            }
+            // Neither EOF, excess detection nor cleanup may issue another read.
+            assertEquals(requests, fixture.resource().requests());
+            assertEquals(0, fixture.resource().readCancellations());
+            assertEquals(0, fixture.backend().untransferredReleases());
+        } finally {
+            fixture.resource().succeedCloseIfPending();
+            shutdown(executor);
+        }
+    }
+
+    @Test
+    void boundedReadFailureWaitsForCleanupWithExistingErrorPrecedence() throws Exception {
+        for (boolean closeFails : List.of(false, true)) {
+            ControlledFixture fixture = controlledFixture(
+                    ReadMode.FAIL_FIRST_THEN_PENDING,
+                    ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                    new byte[0], 65536);
+            fixture.activation().context().createLocalSlot("bound", 4L);
+            ExecutorService executor = daemonExecutor();
+            CompletableFuture<Object> execution = executeAsync(
+                    "bounded-reads/read-bounded-bytes-observe-io-error.protos", fixture.activation(), executor);
+            try {
+                assertTrue(fixture.resource().awaitCloseStarted());
+                ProtosFutureValue future = helperFuture(fixture);
+                assertEquals(ProtosFutureValue.State.PENDING, future.state());
+                assertFalse(execution.isDone());
+                assertDefaultReadOpen(fixture.backend());
+                assertEquals(List.of(5), fixture.resource().requests());
+                if (closeFails) {
+                    fixture.resource().failClose();
+                } else {
+                    fixture.resource().succeedClose();
+                }
+                assertObservedIoFailure(fixture,
+                        assertInstanceOf(ProtosObjectValue.class, execution.get(5, TimeUnit.SECONDS)),
+                        future);
+                assertEquals(List.of(5), fixture.resource().requests());
+                assertEquals(1, fixture.resource().closeStarts());
+            } finally {
+                fixture.resource().succeedCloseIfPending();
+                shutdown(executor);
+            }
+        }
+    }
+
+    @Test
+    void boundedReadCancellationDuringReadClosesBeforeTerminalCancellation()
+            throws Exception {
+        ControlledFixture fixture = controlledFixture(
+                ReadMode.PENDING, ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                new byte[0], 65536);
+        fixture.activation().context().createLocalSlot("bound", 4L);
+        ExecutorService executor = daemonExecutor();
+        CompletableFuture<Object> execution =
+                executeAsync("bounded-reads/read-bounded-bytes-cancel-after-acquire.protos", fixture.activation(), executor);
+        try {
+            assertTrue(fixture.resource().awaitCloseStarted(), "File close did not start");
+            ProtosFutureValue helperFuture = helperFuture(fixture);
+
+            assertEquals(ProtosFutureValue.State.PENDING, helperFuture.state());
+            assertDefaultReadOpen(fixture.backend());
+            assertEquals(1, fixture.resource().readStarts());
+            assertEquals(1, fixture.resource().readCancellations());
+            assertEquals(1, fixture.resource().closeStarts());
+            assertEquals(0, fixture.backend().untransferredReleases());
+
+            fixture.resource().succeedClose();
+            ProtosObjectValue result =
+                    assertInstanceOf(ProtosObjectValue.class, execution.get(5, TimeUnit.SECONDS));
+
+            assertSame(Boolean.TRUE, result.readLocalSlot("sameCancelResult").orElseThrow());
+            assertSame(Boolean.TRUE, result.readLocalSlot("cancelled").orElseThrow());
+            assertSame(helperFuture, result.readLocalSlot("future").orElseThrow());
+            assertEquals(ProtosFutureValue.State.CANCELLED, helperFuture.state());
+            assertEquals(1, fixture.resource().readStarts());
+        } finally {
+            fixture.resource().succeedCloseIfPending();
+            shutdown(executor);
+        }
+    }
+
+    @Test
+    void boundedReadPrecommitCancellationReleasesLateUntransferredAcquisition()
+            throws Exception {
+        PendingOpenFixture fixture = pendingOpenFixture(true, false);
+        ExecutorService executor = daemonExecutor();
+        CompletableFuture<Object> execution =
+                executeAsync(
+                        "bounded-reads/read-bounded-bytes-cancel-pending-open.protos",
+                        fixture.activation(),
+                        executor);
+        try {
+            assertTrue(
+                    fixture.backend().awaitOpenCancellation(),
+                    "pending Filesystem.open cancellation was not requested");
+
+            ProtosObjectValue result =
+                    assertInstanceOf(
+                            ProtosObjectValue.class,
+                            execution.get(5, TimeUnit.SECONDS));
+            ProtosFutureValue helperFuture =
+                    assertInstanceOf(
+                            ProtosFutureValue.class,
+                            fixture.control().readLocalSlot("future").orElseThrow());
+
+            assertSame(
+                    Boolean.TRUE,
+                    result.readLocalSlot("sameCancelResult").orElseThrow());
+            assertSame(
+                    Boolean.TRUE,
+                    result.readLocalSlot("cancelled").orElseThrow());
+            assertSame(helperFuture, result.readLocalSlot("future").orElseThrow());
+            assertEquals(ProtosFutureValue.State.CANCELLED, helperFuture.state());
+            assertDefaultReadOpen(fixture.backend());
+            assertEquals(1, fixture.backend().openCancellations());
+            assertEquals(0, fixture.backend().untransferredReleases());
+            assertEquals(0, fixture.resource().readStarts());
+            assertEquals(0, fixture.resource().closeStarts());
+
+            // A backend result that arrives after pre-commit cancellation cannot
+            // transfer a File to the already-cancelled helper. The standard open
+            // flow owns that untransferred result and releases it exactly once.
+            fixture.backend().succeedLate();
+            assertEquals(1, fixture.backend().untransferredReleases());
+            assertEquals(0, fixture.resource().readStarts());
+            assertEquals(0, fixture.resource().closeStarts());
+            assertEquals(ProtosFutureValue.State.CANCELLED, helperFuture.state());
+        } finally {
+            fixture.backend().succeedLateIfPending();
+            shutdown(executor);
+        }
+    }
+
+
+
+    @Test
+    void boundedReadCommittedPendingAcquisitionIsClosedAfterCancellation() throws Exception {
+        PendingOpenFixture fixture = pendingOpenFixture(true, true);
+        ExecutorService executor = daemonExecutor();
+        CompletableFuture<Object> execution = executeAsync(
+                "bounded-reads/read-bounded-bytes-cancel-pending-open.protos", fixture.activation(), executor);
+        try {
+            assertTrue(fixture.backend().awaitOpenCancellation());
+            assertDefaultReadOpen(fixture.backend());
+            ProtosFutureValue future = assertInstanceOf(ProtosFutureValue.class,
+                    fixture.control().readLocalSlot("future").orElseThrow());
+            assertEquals(ProtosFutureValue.State.PENDING, future.state());
+            assertEquals(0, fixture.resource().readStarts());
+            assertEquals(0, fixture.resource().closeStarts());
+            fixture.backend().succeedLate();
+            assertBoundedAcquisitionCancelled(fixture, execution.get(5, TimeUnit.SECONDS));
+        } finally {
+            fixture.backend().succeedLateIfPending();
+            shutdown(executor);
+        }
+    }
+
+    @Test
+    void boundedReadCancellationAfterAcquisitionCompletionBeforeConsumerResumeClosesOnce()
+            throws Exception {
+        for (boolean committed : List.of(false, true)) {
+            PendingOpenFixture fixture = pendingOpenFixture(true, committed);
+            assertBoundedAcquisitionCancelled(fixture,
+                    execute("bounded-reads/read-bounded-bytes-cancel-ready-open.protos", fixture.activation()));
+            assertDefaultReadOpen(fixture.backend());
+        }
+    }
+
+    private static void assertBoundedAcquisitionCancelled(PendingOpenFixture fixture, Object value) {
+        ProtosObjectValue result = assertInstanceOf(ProtosObjectValue.class, value);
+        ProtosFutureValue future = assertInstanceOf(ProtosFutureValue.class,
+                fixture.control().readLocalSlot("future").orElseThrow());
+        assertSame(Boolean.TRUE, result.readLocalSlot("sameCancelResult").orElseThrow());
+        assertSame(Boolean.TRUE, result.readLocalSlot("cancelled").orElseThrow());
+        assertSame(future, result.readLocalSlot("future").orElseThrow());
+        assertEquals(ProtosFutureValue.State.CANCELLED, future.state());
+        assertEquals(0, fixture.resource().readStarts());
+        assertEquals(1, fixture.resource().closeStarts());
+        assertEquals(0, fixture.backend().untransferredReleases());
+    }
 
     @Test
     void writeAllBytesBehaviorIsDrivenByProtosCases() throws Exception {
@@ -549,13 +1073,22 @@ final class ProtosFilesystemLibraryConformanceTest {
 
 
     private ControlledFixture controlledFixture(ReadMode readMode) throws Exception {
+        return controlledFixture(readMode, ProtosStandardFilesystemProtocol.LibrarySupport.NONE,
+                new byte[0], Integer.MAX_VALUE);
+    }
+
+    private ControlledFixture controlledFixture(
+            ReadMode readMode,
+            ProtosStandardFilesystemProtocol.LibrarySupport support,
+            byte[] content,
+            int deliveryLimit) throws Exception {
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosFutureValue gate =
                 new ProtosFutureValue(prelude.futurePrototype(), activation.executionDomain());
         ControlledReadableResource resource =
-                new ControlledReadableResource(readMode, gate, activation);
-        ControlledBackend backend = new ControlledBackend(resource);
+                new ControlledReadableResource(readMode, gate, activation, content, deliveryLimit);
+        ControlledBackend backend = new ControlledBackend(resource, support);
         ProtosFilesystemValue filesystem =
                 assertInstanceOf(
                         ProtosFilesystemValue.class,
@@ -570,13 +1103,18 @@ final class ProtosFilesystemLibraryConformanceTest {
 
 
     private PendingOpenFixture pendingOpenFixture() throws Exception {
+        return pendingOpenFixture(false, false);
+    }
+
+    private PendingOpenFixture pendingOpenFixture(boolean strictReads, boolean committed)
+            throws Exception {
         ProtosActivation activation = prelude.newModuleActivation();
         ProtosObjectValue control = new ProtosObjectValue(ProtosObjectValue.rootObject());
         ProtosFutureValue gate =
                 new ProtosFutureValue(prelude.futurePrototype(), activation.executionDomain());
         LateReadableResource resource = new LateReadableResource();
         PendingOpenBackend backend =
-                new PendingOpenBackend(resource, gate, activation);
+                new PendingOpenBackend(resource, gate, activation, strictReads, committed);
         ProtosFilesystemValue filesystem =
                 assertInstanceOf(
                         ProtosFilesystemValue.class,
@@ -586,6 +1124,15 @@ final class ProtosFilesystemLibraryConformanceTest {
         activation.context().createLocalSlot("filesystem", filesystem);
         activation.context().createLocalSlot("control", control);
         activation.context().createLocalSlot("gate", gate);
+        if (strictReads) {
+            // Complete in the parent guest turn, before the child can resume value().
+            control.createLocalSlot(
+                    "completeAcquisition",
+                    ProtosClosureValue.nativeClosure((ignoredActivation, arguments) -> {
+                        backend.succeedLate();
+                        return ProtosNullValue.INSTANCE;
+                    }));
+        }
         return new PendingOpenFixture(activation, control, backend, resource);
     }
 
@@ -690,6 +1237,7 @@ final class ProtosFilesystemLibraryConformanceTest {
     }
 
     private static void assertDefaultReadOpen(ControlledBackend backend) {
+        assertEquals(0, backend.namespaceMutations.get());
         ProtosFilesystemOpenOptions options = backend.options().get();
         assertTrue(options.readAccess());
         assertFalse(options.writeAccess());
@@ -700,6 +1248,7 @@ final class ProtosFilesystemLibraryConformanceTest {
     }
 
     private static void assertDefaultReadOpen(PendingOpenBackend backend) {
+        assertEquals(0, backend.namespaceMutations.get());
         ProtosFilesystemOpenOptions options = backend.options().get();
         assertTrue(options.readAccess());
         assertFalse(options.writeAccess());
@@ -1009,6 +1558,10 @@ final class ProtosFilesystemLibraryConformanceTest {
     /** Controlled provider of exclusive creation; records every effect that reaches it. */
     private static final class TemporaryBackend
             implements ProtosStandardFilesystemProtocol.Backend {
+        @Override
+        public boolean writableAuthority() {
+            return true;
+        }
         private final TemporaryMode mode;
         private final ProtosFutureValue gate;
         private final ProtosActivation activation;
@@ -1151,7 +1704,8 @@ activation);
     private enum ReadMode {
         PENDING,
         FAIL_FIRST_THEN_PENDING,
-        EOF
+        EOF,
+        DATA
     }
 
     private record ControlledFixture(
@@ -1165,13 +1719,24 @@ activation);
             implements ProtosStandardFilesystemProtocol.Backend {
         private final ControlledReadableResource resource;
         private final AtomicInteger openCount = new AtomicInteger();
+        private final AtomicInteger namespaceMutations = new AtomicInteger();
         private final AtomicInteger openCancellations = new AtomicInteger();
         private final AtomicInteger untransferredReleases = new AtomicInteger();
         private final AtomicReference<ProtosFilesystemOpenOptions> options =
                 new AtomicReference<>();
 
-        private ControlledBackend(ControlledReadableResource resource) {
+        private final ProtosStandardFilesystemProtocol.LibrarySupport support;
+
+        private ControlledBackend(
+                ControlledReadableResource resource,
+                ProtosStandardFilesystemProtocol.LibrarySupport support) {
             this.resource = resource;
+            this.support = support;
+        }
+
+        @Override
+        public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+            return support;
         }
 
         @Override
@@ -1189,6 +1754,33 @@ activation);
                             true, false, false, false, false, false),
                     untransferredReleases::incrementAndGet);
             return openCancellations::incrementAndGet;
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation replace(
+                ProtosPathComponents source, ProtosPathComponents target,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation remove(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation createDirectory(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
         }
 
         private AtomicReference<ProtosFilesystemOpenOptions> options() {
@@ -1211,6 +1803,12 @@ activation);
     private static final class ControlledReadableResource
             implements ProtosFileFlow.ReadableResource {
         private final ReadMode readMode;
+        private final byte[] content;
+        private final int deliveryLimit;
+        private final List<Integer> requests = new ArrayList<>();
+        private final AtomicInteger eofCompletions = new AtomicInteger();
+        private final AtomicInteger delivered = new AtomicInteger();
+        private Integer boundedBudget;
         private final ProtosFutureValue gate;
         private final ProtosActivation activation;
         private final AtomicInteger readStarts = new AtomicInteger();
@@ -1222,10 +1820,13 @@ activation);
         private final CountDownLatch closeStarted = new CountDownLatch(1);
 
         private ControlledReadableResource(
-                ReadMode readMode, ProtosFutureValue gate, ProtosActivation activation) {
+                ReadMode readMode, ProtosFutureValue gate, ProtosActivation activation,
+                byte[] content, int deliveryLimit) {
             this.readMode = readMode;
             this.gate = gate;
             this.activation = activation;
+            this.content = content.clone();
+            this.deliveryLimit = deliveryLimit;
         }
 
         @Override
@@ -1233,12 +1834,33 @@ activation);
                 long position,
                 int maxBytes,
                 ProtosFileFlow.ReadCompletion completion) {
+            if (boundedBudget != null) {
+                assertTrue(maxBytes > 0 && maxBytes <= 65536);
+                assertTrue(position <= boundedBudget);
+                assertTrue(maxBytes <= (long) boundedBudget - position + 1);
+            }
+            synchronized (requests) {
+                requests.add(maxBytes);
+            }
             int invocation = readStarts.incrementAndGet();
             if (invocation == 1) {
                 gate.resolve(ProtosNullValue.INSTANCE, activation);
             }
 
+            if (readMode == ReadMode.DATA) {
+                if (position >= content.length) {
+                    eofCompletions.incrementAndGet();
+                    completion.eof();
+                } else {
+                    int start = Math.toIntExact(position);
+                    int size = Math.min(Math.min(maxBytes, deliveryLimit), content.length - start);
+                    delivered.addAndGet(size);
+                    completion.data(Arrays.copyOfRange(content, start, start + size));
+                }
+                return () -> {};
+            }
             if (readMode == ReadMode.EOF) {
+                eofCompletions.incrementAndGet();
                 completion.eof();
                 return () -> {};
             }
@@ -1256,6 +1878,12 @@ activation);
             }
             closeStarts.incrementAndGet();
             closeStarted.countDown();
+        }
+
+        private List<Integer> requests() {
+            synchronized (requests) {
+                return List.copyOf(requests);
+            }
         }
 
         private boolean awaitCloseStarted() throws InterruptedException {
@@ -1641,9 +2269,12 @@ activation);
     private static final class PendingOpenBackend
             implements ProtosStandardFilesystemProtocol.Backend {
         private final LateReadableResource resource;
+        private final boolean strictReads;
+        private final boolean committed;
         private final ProtosFutureValue gate;
         private final ProtosActivation activation;
         private final AtomicInteger openCount = new AtomicInteger();
+        private final AtomicInteger namespaceMutations = new AtomicInteger();
         private final AtomicInteger openCancellations = new AtomicInteger();
         private final AtomicInteger untransferredReleases = new AtomicInteger();
         private final AtomicReference<ProtosFilesystemOpenOptions> options =
@@ -1656,10 +2287,21 @@ activation);
         private PendingOpenBackend(
                 LateReadableResource resource,
                 ProtosFutureValue gate,
-                ProtosActivation activation) {
+                ProtosActivation activation,
+                boolean strictReads,
+                boolean committed) {
+            this.strictReads = strictReads;
+            this.committed = committed;
             this.resource = resource;
             this.gate = gate;
             this.activation = activation;
+        }
+
+        @Override
+        public ProtosStandardFilesystemProtocol.LibrarySupport librarySupport() {
+            return strictReads
+                    ? ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS
+                    : ProtosStandardFilesystemProtocol.LibrarySupport.NONE;
         }
 
         @Override
@@ -1671,6 +2313,9 @@ activation);
             if (!options.compareAndSet(null, capturedOptions)
                     || !completion.compareAndSet(null, openCompletion)) {
                 throw new IllegalStateException("LIB004-A3 expected exactly one pending open");
+            }
+            if (committed && !openCompletion.commitPortableEffect()) {
+                throw new AssertionError("controlled acquisition did not commit");
             }
             gate.resolve(ProtosNullValue.INSTANCE, activation);
             return () -> {
@@ -1707,6 +2352,33 @@ activation);
                                         true, false, false, false, false, false),
                                 untransferredReleases::incrementAndGet);
             }
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation replace(
+                ProtosPathComponents source, ProtosPathComponents target,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation remove(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
+        }
+
+        @Override
+        public ProtosFilesystemNamespaceMutationFlow.Cancellation createDirectory(
+                ProtosPathComponents path,
+                ProtosFilesystemNamespaceMutationFlow.DirectoryCreationCompletion completion) {
+            namespaceMutations.incrementAndGet();
+            completion.failed();
+            return () -> {};
         }
 
         private AtomicReference<ProtosFilesystemOpenOptions> options() {

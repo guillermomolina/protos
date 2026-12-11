@@ -28,6 +28,8 @@ import com.guillermomolina.protos.runtime.ProtosPathValue;
 import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile;
 
 /**
  * I021-A host-neutral asynchronous Filesystem namespace-mutation substrate.
@@ -115,6 +117,50 @@ public final class ProtosFilesystemNamespaceMutationFlow {
                 ProtosPathComponents path, DirectoryCreationCompletion completion);
     }
 
+    /** Initial acquisition identity; a committed mkdir may have no provable initial profile. */
+    public record PrivateDirectoryResult(boolean created, Profile profile) {}
+
+    @FunctionalInterface
+    public interface PrivateDirectoryEffect {
+        PrivateDirectoryResult create() throws Exception;
+    }
+
+    public interface PrivateDirectoryCompletion {
+        boolean commitDirectoryCreation(PrivateDirectoryEffect effect);
+
+        void failed();
+    }
+
+    @FunctionalInterface
+    public interface PrivateDirectoryBackend {
+        Cancellation create(ProtosPathComponents path, Profile parent,
+                PrivateDirectoryCompletion completion);
+    }
+
+    /** Inert exact bindings captured in the owner before any worker operation. */
+    public record StagingBinding(
+            ProtosPathComponents directory, Profile directoryProfile,
+            ProtosPathComponents parent, Profile parentProfile) {
+        public StagingBinding {
+            Objects.requireNonNull(directory, "directory");
+            Objects.requireNonNull(directoryProfile, "directoryProfile");
+            Objects.requireNonNull(parent, "parent");
+            Objects.requireNonNull(parentProfile, "parentProfile");
+        }
+    }
+
+    @FunctionalInterface
+    public interface CommitBackend {
+        Cancellation commit(StagingBinding binding, ProtosPathComponents source, Profile selected,
+                ProtosPathComponents target, Profile original, MutationCompletion completion);
+    }
+
+    @FunctionalInterface
+    public interface RemoveOwnedBackend {
+        Cancellation remove(ProtosPathComponents path, Profile selected,
+                ProtosPathComponents parent, Profile parentProfile, MutationCompletion completion);
+    }
+
     /** Produces the value a committed operation resolves with; it may throw before commitment. */
     @FunctionalInterface
     private interface CommittedResult {
@@ -132,6 +178,10 @@ public final class ProtosFilesystemNamespaceMutationFlow {
     private final ReplaceBackend replaceBackend;
     private final RemoveBackend removeBackend;
     private final CreateDirectoryBackend createDirectoryBackend;
+    private final PrivateDirectoryBackend privateDirectoryBackend;
+    private final Function<PrivateDirectoryResult, ProtosObjectValue> privateDirectoryMaterializer;
+    private final CommitBackend commitBackend;
+    private final RemoveOwnedBackend removeOwnedBackend;
 
     public ProtosFilesystemNamespaceMutationFlow(
             ProtosObjectValue filesystemCapability,
@@ -156,6 +206,32 @@ public final class ProtosFilesystemNamespaceMutationFlow {
             ReplaceBackend replaceBackend,
             RemoveBackend removeBackend,
             CreateDirectoryBackend createDirectoryBackend) {
+        this(filesystemCapability, bootstrapActivation, replaceBackend, removeBackend,
+                createDirectoryBackend,
+                (path, parent, completion) -> { completion.failed(); return () -> {}; },
+                result -> { throw new IllegalStateException("no private directory materializer"); },
+                (binding, source, selected, target, original, completion) -> {
+                    completion.failed(); return () -> {};
+                },
+                (path, selected, parent, profile, completion) -> {
+                    completion.failed(); return () -> {};
+                });
+    }
+
+    public ProtosFilesystemNamespaceMutationFlow(
+            ProtosObjectValue filesystemCapability,
+            ProtosActivation bootstrapActivation,
+            ReplaceBackend replaceBackend,
+            RemoveBackend removeBackend,
+            CreateDirectoryBackend createDirectoryBackend,
+            PrivateDirectoryBackend privateDirectoryBackend,
+            Function<PrivateDirectoryResult, ProtosObjectValue> privateDirectoryMaterializer,
+            CommitBackend commitBackend,
+            RemoveOwnedBackend removeOwnedBackend) {
+        this.privateDirectoryBackend = Objects.requireNonNull(privateDirectoryBackend);
+        this.privateDirectoryMaterializer = Objects.requireNonNull(privateDirectoryMaterializer);
+        this.commitBackend = Objects.requireNonNull(commitBackend);
+        this.removeOwnedBackend = Objects.requireNonNull(removeOwnedBackend);
         this.filesystemCapability =
                 Objects.requireNonNull(filesystemCapability, "filesystemCapability");
         Objects.requireNonNull(bootstrapActivation, "bootstrapActivation");
@@ -248,6 +324,34 @@ public final class ProtosFilesystemNamespaceMutationFlow {
         return operation.future();
     }
 
+    public ProtosFutureValue createPrivateDirectory(
+            ProtosActivation activation, ProtosPathValue path, Profile parent) {
+        requireDomain(activation);
+        ProtosPathComponents captured = new ProtosPathComponents(path.components());
+        return invoke(activation, publication -> privateDirectoryBackend.create(
+                captured, parent, publication.privateDirectory()));
+    }
+
+    public ProtosFutureValue commit(
+            ProtosActivation activation, StagingBinding binding, ProtosPathValue source,
+            Profile selected, ProtosPathValue target, Profile original) {
+        requireDomain(activation);
+        ProtosPathComponents from = new ProtosPathComponents(source.components());
+        ProtosPathComponents to = new ProtosPathComponents(target.components());
+        return invoke(activation, publication -> commitBackend.commit(
+                binding, from, selected, to, original, publication.mutation()));
+    }
+
+    public ProtosFutureValue removeOwned(
+            ProtosActivation activation, ProtosPathValue path, Profile selected,
+            ProtosPathValue parent, Profile parentProfile) {
+        requireDomain(activation);
+        ProtosPathComponents entry = new ProtosPathComponents(path.components());
+        ProtosPathComponents directory = new ProtosPathComponents(parent.components());
+        return invoke(activation, publication -> removeOwnedBackend.remove(
+                entry, selected, directory, parentProfile, publication.mutation()));
+    }
+
     /** The operation-private outcome publication shared by every namespace operation kind. */
     private final class Publication {
         private final ProtosActivation activation;
@@ -316,11 +420,30 @@ public final class ProtosFilesystemNamespaceMutationFlow {
             };
         }
 
+        PrivateDirectoryCompletion privateDirectory() {
+            return new PrivateDirectoryCompletion() {
+                @Override
+                public boolean commitDirectoryCreation(PrivateDirectoryEffect effect) {
+                    return commitEffect(effect::create,
+                            result -> privateDirectoryMaterializer.apply((PrivateDirectoryResult) result));
+                }
+
+                @Override
+                public void failed() {
+                    delivery.deliver(() -> failUncommitted(operation, activation));
+                }
+            };
+        }
+
         /**
          * Runs one effect and its commitment as one cancellation cutover, then publishes the
          * produced value (or an uncommitted {@code IOError} when the effect threw).
          */
         private boolean commitEffect(CommittedResult effect) {
+            return commitEffect(effect, Function.identity());
+        }
+
+        private boolean commitEffect(CommittedResult effect, Function<Object, Object> materialize) {
             boolean committed;
             Object result = null;
             /*
@@ -355,7 +478,7 @@ public final class ProtosFilesystemNamespaceMutationFlow {
                     // Direct publication stays under the commitment monitor, so a racing
                     // cancellation observes the terminal outcome.
                     if (committed) {
-                        if (!operation.resolve(result)) {
+                        if (!operation.resolve(materialize.apply(result))) {
                             throw new AssertionError(
                                     "committed namespace effect did not resolve its Future");
                         }
@@ -368,7 +491,7 @@ public final class ProtosFilesystemNamespaceMutationFlow {
             if (committed) {
                 // A committed operation can only resolve; late cancellation cannot win.
                 Object published = result;
-                delivery.deliver(() -> operation.resolve(published));
+                delivery.deliver(() -> operation.resolve(materialize.apply(published)));
             } else {
                 delivery.deliver(() -> failUncommitted(operation, activation));
             }

@@ -1,0 +1,346 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// JUnit evaluates fixtures.protos before this retained policy contract.
+x: fixture()
+admit: (fs, path, entropy, expected, content, bound) => {
+    receipt: null
+    error: signals(InvalidIOArgument, () => {
+        receipt = Publication.publish(x.operations, x.read, fs, path, entropy, expected, content, bound)
+    })
+    check(receipt === null)
+    check(x.state.events.size() == 0)
+    check(x.state.entropyRequests == 0)
+    error
+}
+admit({}, target, x.entropy, null, bytes(""), 0)
+admit(x.readOnly, target, x.entropy, null, bytes(""), 0)
+x.config.writable = false
+admit(x.fs, target, x.entropy, null, bytes(""), 0)
+x.config.writable = true
+for(path in Array(null, "destination", Path {}, Path.relative())) {
+    admit(x.fs, path, x.entropy, null, bytes(""), 0)
+}
+admit(x.fs, target, {}, null, bytes(""), 0)
+for(bound in Array(-1, 0.0, 4.0, 1.5, true, false, "4", null)) {
+    admit(x.fs, target, x.entropy, null, bytes(""), bound)
+}
+for(value in Array("bad", Array(0, 128, 255), {}, true)) {
+    admit(x.fs, target, x.entropy, value, bytes(""), 4)
+    admit(x.fs, target, x.entropy, null, value, 4)
+}
+admit(x.fs, target, x.entropy, null, null, 0)
+admit(x.fs, target, x.entropy, bytes("ab"), bytes(""), 1)
+admit(x.fs, target, x.entropy, null, bytes("ab"), 1)
+firstInvalid: admit({}, target, x.entropy, null, bytes(""), 0)
+secondInvalid: admit({}, target, x.entropy, null, bytes(""), 0)
+check(firstInvalid !== secondInvalid)
+
+// Support refusal is asynchronous and follows complete synchronous admission.
+unsupported: fixture()
+unsupported.config.supported = false
+refused: unsupported.publish(null, bytes(""), 0)
+check(refused.slotNames().size() == 2)
+check(refused.hasSlot("completion") && refused.hasSlot("outcome"))
+initial: refused.outcome()
+check(initial.slotNames().size() == 3)
+check(!initial.published && (initial.stagingPath === null) && (initial.cleanupError === null))
+check(initial !== refused.outcome())
+signals(Error, () => { refused.completion = null })
+signals(Error, () => { refused.extra: true })
+signals(Error, () => { initial.published = true })
+signals(Error, () => { initial.extra: true })
+signals(IOError, () => { refused.completion.value() })
+check(unsupported.state.events.size() == 0)
+check(!refused.outcome().published)
+another: unsupported.publish(null, bytes(""), 184467440737095516160000)
+check(another.completion !== refused.completion)
+signals(IOError, () => { another.completion.value() })
+
+binary: bytes("")
+binary.add(0)
+binary.add(128)
+binary.add(255)
+large: copyBytes(binary)
+while(large.size() < 65539) { large.add(large.size() % 256) }
+for(content in Array(bytes(""), binary, large)) {
+    fresh: fixture()
+    receipt: fresh.publish(null, content, content.size())
+    check(receipt.completion.value() === fresh.fs)
+    observed: receipt.outcome()
+    check(observed.published && (observed.stagingPath === null) && (observed.cleanupError === null))
+    check(fresh.state.entropyRequests == 1)
+    check(fresh.state.directoryAttempts == 1)
+    check(fresh.state.receivedTargetProfile === null)
+    check(fresh.state.publishedContent.size() == content.size())
+    index: 0
+    for(octet in content) {
+        check(fresh.state.publishedContent[index] == octet)
+        index = index + 1
+    }
+    check(eventIndex(fresh.state.events, "sync") < eventIndex(fresh.state.events, "stageClose"))
+    check(eventIndex(fresh.state.events, "stageClose") < eventIndex(fresh.state.events, "commit"))
+    check(eventIndex(fresh.state.events, "commit") < eventIndex(fresh.state.events, "sourceRemove"))
+    check(fresh.state.sourceRemovals == 1)
+    check(fresh.state.directoryRemovals == 1)
+    check(receipt.outcome().published)
+    if(content.size() > 65536) {
+        check(fresh.state.writes.size() == 2)
+        check(fresh.state.writes[0].size() == 65536)
+        check(fresh.state.writes[1].size() == 3)
+    }
+}
+
+emptyReplacement: fixture()
+emptyReplacement.config.occupied = true
+emptyReplacement.state.original = bytes("")
+emptyReceipt: emptyReplacement.publish(bytes(""), bytes(""), 0)
+check(emptyReceipt.completion.value() === emptyReplacement.fs)
+check(emptyReceipt.outcome().published)
+unboundedInteger: fixture()
+check(unboundedInteger.publish(null, bytes(""), 184467440737095516160000).completion.value() === unboundedInteger.fs)
+
+// Decoder admission must bypass caller-shadowed iteration and size. Neither
+// original Bytes value may be consulted after the private snapshots exist.
+replacement: fixture()
+replacement.config.occupied = true
+replacement.state.original = copyBytes(binary)
+expected: copyBytes(binary)
+content: copyBytes(binary)
+expected.size: () => { Error {}.signal() }
+content.size: () => { Error {}.signal() }
+content.each: (visit) => { Error {}.signal() }
+saved: replacement.publish(expected, content, 3)
+expected[0] = 77
+content[1] = 77
+check(saved.completion.value() === replacement.fs)
+check(replacement.state.publishedContent[0] == 0)
+check(replacement.state.publishedContent[1] == 128)
+check(replacement.state.publishedContent[2] == 255)
+check(replacement.state.targetCloses == 1)
+check(replacement.state.sourceConsumed)
+check(replacement.state.sourceRemovals == 0)
+check(replacement.state.receivedTargetProfile.mode == 420)
+check(replacement.config.stageMode == 420)
+check(eventIndex(replacement.state.events, "targetOpen") < eventIndex(replacement.state.events, "stageOpen"))
+check(eventIndex(replacement.state.events, "targetClose") < eventIndex(replacement.state.events, "directoryCreate"))
+check(eventIndex(replacement.state.events, "read") > eventIndex(replacement.state.events, "stageClose"))
+check(saved.outcome().published && (saved.outcome().cleanupError === null))
+
+// Every refusal exercises the real guest composition, never a parallel model.
+for(case in Array(
+    "occupied", "missing", "link", "directory", "other", "links", "special",
+    "uid", "gid", "selected", "directoryMode", "directoryOwner", "directoryIdentity",
+    "stageIdentity", "stageMode", "stageOwner", "stageLinks", "stageSize", "stageKind", "directoryKind",
+    "finalMode", "finalStage", "finalLinks", "targetChanged", "collision", "appears"
+)) {
+    f: fixture()
+    f.config.occupied = true
+    wanted: bytes("old")
+    if(case == "occupied") { wanted = null }
+    if(case == "missing") { f.config.occupied = false }
+    if(case == "link") { f.config.targetKind = "link" }
+    if(case == "directory") { f.config.targetKind = "directory" }
+    if(case == "other") { f.config.targetKind = "other" }
+    if(case == "links") { f.config.targetLinks = 2 }
+    if(case == "special") { f.config.targetMode = 2468 }
+    if(case == "uid") { f.config.targetUid = 1001 }
+    if(case == "gid") { f.config.targetGid = 1001 }
+    if(case == "selected") { f.config.selectedTargetInode = 11 }
+    if(case == "directoryMode") { f.config.directoryMode = 493 }
+    if(case == "directoryKind") { f.config.directoryKind = "regular" }
+    if(case == "directoryOwner") { f.config.directoryUid = 1001 }
+    if(case == "directoryIdentity") { f.config.finalDirectoryInode = 21 }
+    if(case == "stageIdentity") { f.config.stagePathInode = 31 }
+    if(case == "stageMode") { f.config.stageMode = 420 }
+    if(case == "stageOwner") { f.config.stageUid = 1001 }
+    if(case == "stageLinks") { f.config.stageLinks = 2 }
+    if(case == "stageSize") { f.config.stageInitialSize = 1 }
+    if(case == "stageKind") { f.config.stageKind = "directory" }
+    if(case == "finalMode") { f.config.finalStageMode = 384 }
+    if(case == "finalStage") { f.config.finalStageInode = 31 }
+    if(case == "finalLinks") { f.config.finalStageLinks = 2 }
+    if(case == "targetChanged") { f.config.finalTargetInode = 11 }
+    if(case == "collision") { f.config.collision = true }
+    if(case == "appears") {
+        f.config.occupied = false
+        f.config.appearsAtCommit = true
+        wanted = null
+    }
+    receipt: f.publish(wanted, bytes("new"), 3)
+    signals(IOError, () => { receipt.completion.value() })
+    check(!receipt.outcome().published)
+    check(f.state.publishedContent === null)
+    check(f.state.commits <= 1)
+    check(f.state.directoryAttempts <= 1)
+    check(f.state.sourceRemovals <= 1)
+    check(f.state.stageCloses <= 1)
+    if(case == "collision") {
+        check(receipt.outcome().stagingPath === null)
+        check(f.state.directoryRemovals == 0)
+    }
+    if(case == "stageIdentity") {
+        check(receipt.outcome().stagingPath == f.state.directory)
+        check(receipt.outcome().cleanupError === f.cleanupFailure)
+    }
+}
+
+for(actual in Array("Old", "oLd", "olD", "ol", "olds")) {
+    f: fixture()
+    f.config.occupied = true
+    f.state.original = bytes(actual)
+    receipt: f.publish(bytes("old"), bytes("new"), 3)
+    signals(IOError, () => { receipt.completion.value() })
+    check(f.state.commits == 0)
+    check(!receipt.outcome().published)
+}
+
+for(name in Array("metadata", "parentProfile", "targetProfile", "targetOpen",
+    "targetDescriptor", "targetClose", "entropy", "directoryCreate", "directoryProfile",
+    "stageOpen", "stageDescriptor", "stagePathProfile", "write", "mode", "sync",
+    "stageClose", "read", "commit")) {
+    f: fixture()
+    f.config.occupied = true
+    f.config.failureAt = name
+    receipt: f.publish(bytes("old"), bytes("new"), 3)
+    caught: signals(IOError, () => { receipt.completion.value() })
+    check(caught === f.primary)
+    check(!receipt.outcome().published)
+    check(f.state.publishedContent === null)
+    check(f.state.sourceRemovals <= 1)
+    check(f.state.directoryRemovals <= 1)
+    check(f.state.stageCloses <= 1)
+    check(f.state.targetCloses <= 1)
+    if(name == "stageOpen") {
+        check(f.state.stageCloses == 0)
+        check(f.state.sourceRemovals == 0)
+        check(f.state.directoryRemovals == 1)
+        check(!f.state.sourceExists && !f.state.directoryExists)
+        check(receipt.outcome().stagingPath === null)
+        check(receipt.outcome().cleanupError === null)
+    }
+    if(name == "targetOpen") {
+        check(f.state.targetCloses == 0)
+        check(f.state.directoryAttempts == 0)
+        check(f.state.sourceRemovals == 0)
+        check(receipt.outcome().cleanupError === null)
+    }
+    if(name == "mode") {
+        check(f.state.commits == 0)
+        check(f.state.stageCloses == 1)
+        check(f.state.sourceRemovals == 1)
+        check(f.state.directoryRemovals == 1)
+        check(!f.state.sourceExists && !f.state.directoryExists)
+        check(receipt.outcome().stagingPath === null)
+        check(receipt.outcome().cleanupError === null)
+        check(eventCount(f.state.events, "mode") == 1)
+    }
+    if(name == "directoryProfile") {
+        check(receipt.outcome().stagingPath == f.state.directory)
+        check(receipt.outcome().cleanupError === f.primary)
+    }
+    if(name == "metadata") {
+        check(f.state.entropyRequests == 0)
+        check(eventCount(f.state.events, "read") == 0)
+    }
+}
+
+// Failure to deliver a File never authorizes source deletion, even when
+// independent directory cleanup also fails.
+openFailure: fixture()
+openFailure.config.failureAt = "stageOpen"
+openFailure.config.cleanupFailureAt = "directoryRemove"
+openFailureReceipt: openFailure.publish(null, bytes("new"), 3)
+check(signals(IOError, () => { openFailureReceipt.completion.value() }) === openFailure.primary)
+check(openFailureReceipt.outcome().cleanupError === openFailure.cleanupFailure)
+check(openFailureReceipt.outcome().stagingPath == openFailure.state.directory)
+check(!openFailureReceipt.outcome().published)
+check(openFailure.state.stageCloses == 0)
+check(openFailure.state.sourceRemovals == 0)
+check(openFailure.state.directoryRemovals == 1)
+check(!openFailure.state.sourceExists && openFailure.state.directoryExists)
+
+for(name in Array("stageDescriptor", "stagePathProfile", "directoryProfile", "targetProfile")) {
+    f: fixture()
+    f.config.occupied = true
+    f.config.failureAt = name
+    f.config.failureOccurrence = 2
+    receipt: f.publish(bytes("old"), bytes("new"), 3)
+    check(signals(IOError, () => { receipt.completion.value() }) === f.primary)
+    check(!receipt.outcome().published)
+    check(f.state.commits == 0)
+}
+
+for(existing in Array(false, true)) {
+    f: fixture()
+    f.config.occupied = existing
+    wanted: null
+    if(existing) { wanted = bytes("old") }
+    if(existing) {
+        f.config.cleanupFailureAt = "directoryRemove"
+    } else {
+        f.config.cleanupFailureAt = "sourceRemove"
+    }
+    receipt: f.publish(wanted, bytes("new"), 3)
+    check(receipt.completion.value() === f.fs)
+    observed: receipt.outcome()
+    check(observed.published)
+    check(observed.cleanupError === f.cleanupFailure)
+    check(observed.stagingPath == f.state.directory)
+    check(receipt.outcome().published)
+    if(existing) { check(f.state.sourceRemovals == 0) }
+}
+
+// Primary failure and independent cleanup diagnostic preserve both identities.
+f: fixture()
+f.config.failureAt = "write"
+f.config.cleanupFailureAt = "sourceRemove"
+receipt: f.publish(null, bytes("new"), 3)
+check(signals(IOError, () => { receipt.completion.value() }) === f.primary)
+check(receipt.outcome().cleanupError === f.cleanupFailure)
+check(receipt.outcome().stagingPath == f.state.directory)
+// Committed creation without initial identity remains owned only as a possible
+// path. Even a later convincing profile must never authorize removal.
+missingIdentity: fixture()
+missingIdentity.config.initialDirectoryIdentity = false
+missingReceipt: missingIdentity.publish(null, bytes("new"), 3)
+signals(IOError, () => { missingReceipt.completion.value() })
+check(!missingReceipt.outcome().published)
+check(missingReceipt.outcome().stagingPath == missingIdentity.state.directory)
+check(missingReceipt.outcome().cleanupError !== null)
+check(missingIdentity.state.directoryExists)
+check(missingIdentity.state.directoryObservations == 0)
+check(missingIdentity.state.sourceRemovals == 0)
+check(missingIdentity.state.directoryRemovals == 0)
+later: missingIdentity.operations.pathProfile(missingIdentity.fs, missingIdentity.state.directory).value()
+check(later.inode == 20)
+check(missingReceipt.outcome().stagingPath == missingIdentity.state.directory)
+check(missingIdentity.state.directoryRemovals == 0)
+
+contradictoryParent: fixture()
+contradictoryParent.config.parentInode = 99
+parentReceipt: contradictoryParent.publish(null, bytes("new"), 3)
+check(signals(IOError, () => { parentReceipt.completion.value() }) === contradictoryParent.primary)
+check(!contradictoryParent.state.directoryExists)
+check(contradictoryParent.state.directoryRemovals == 0)
+
+contradictoryDirectory: fixture()
+contradictoryDirectory.config.createdDirectoryInode = 99
+directoryReceipt: contradictoryDirectory.publish(null, bytes("new"), 3)
+signals(IOError, () => { directoryReceipt.completion.value() })
+check(directoryReceipt.outcome().stagingPath == contradictoryDirectory.state.directory)
+check(directoryReceipt.outcome().cleanupError !== null)
+check(contradictoryDirectory.state.directoryRemovals == 0)
+true

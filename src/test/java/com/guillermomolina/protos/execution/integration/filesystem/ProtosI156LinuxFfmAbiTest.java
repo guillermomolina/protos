@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -33,7 +34,9 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -66,7 +69,10 @@ final class ProtosI156LinuxFfmAbiTest {
         assertEquals(
                 8, offset(ProtosLinuxConfinedFilesystemNative.LANDLOCK_PATH_BENEATH_ATTR, "parent_fd"));
         assertEquals(144, ProtosLinuxConfinedFilesystemNative.STAT_X86_64.byteSize());
+        assertEquals(16, offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_nlink"));
         assertEquals(24, offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_mode"));
+        assertEquals(28, offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_uid"));
+        assertEquals(32, offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_gid"));
         assertEquals(48, offset(ProtosLinuxConfinedFilesystemNative.STAT_X86_64, "st_size"));
         // long syscall(long, ...): one C long return, the number, six variadic longs.
         assertEquals(7, ProtosLinuxConfinedFilesystemNative.SYSCALL_DESCRIPTOR.argumentLayouts().size());
@@ -324,6 +330,343 @@ final class ProtosI156LinuxFfmAbiTest {
         assertEquals("a/b", ProtosLinuxConfinedFilesystemNames.relativePath(List.of("a", "b")));
     }
 
+    @Test
+    void nativeStatProjectsHostIdentityAndLinkCountWithoutChangingTimesOrSize() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        Path file = Files.writeString(root.resolve("file"), "native identity");
+        Files.getFileAttributeView(file, java.nio.file.attribute.BasicFileAttributeView.class)
+                .setTimes(
+                        FileTime.from(java.time.Instant.ofEpochSecond(1700000000L, 123456789)),
+                        FileTime.from(java.time.Instant.ofEpochSecond(1600000000L, 987654321)),
+                        null);
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            int fd = ProtosLinuxConfinedFilesystemNative.openBeneath(
+                    directory, "file", ProtosLinuxConfinedFilesystemNative.O_PATH, 0);
+            try {
+                var before = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                assertNativeMatchesHost(file, before);
+                assertTrue(before.regular());
+                assertEquals(1L, before.linkCount());
+                assertEquals(15L, before.size());
+                assertEquals(hostStatusValue("Uid", 2, 10),
+                        ProtosLinuxConfinedFilesystemNative.geteuid());
+                assertEquals(hostStatusValue("Gid", 2, 10),
+                        ProtosLinuxConfinedFilesystemNative.getegid());
+
+                Files.createLink(root.resolve("alias"), file);
+                var after = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                assertNativeMatchesHost(file, after);
+                assertNativeMatchesHost(root.resolve("alias"), after);
+                assertEquals(2L, after.linkCount());
+                assertEquals(before.device(), after.device());
+                assertEquals(before.inode(), after.inode());
+                assertEquals(before.mode(), after.mode());
+                assertEquals(before.uid(), after.uid());
+                assertEquals(before.gid(), after.gid());
+                assertEquals(before.size(), after.size());
+                assertEquals(before.accessSeconds(), after.accessSeconds());
+                assertEquals(before.accessNanoseconds(), after.accessNanoseconds());
+                assertEquals(before.modifiedSeconds(), after.modifiedSeconds());
+                assertEquals(before.modifiedNanoseconds(), after.modifiedNanoseconds());
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void explicitPrivateDirectoryAndFileModesAreExclusive() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+            int stage = openDirectory(directory, "private");
+            try {
+                var privateStat = ProtosLinuxConfinedFilesystemNative.fstat(stage);
+                assertCreationMode(root.resolve("private"), privateStat, 0700);
+                assertErrno(ProtosLinuxConfinedFilesystemNative.EEXIST, () -> {
+                    ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+                    return 0;
+                });
+                assertEquals(privateStat, ProtosLinuxConfinedFilesystemNative.fstat(stage));
+                assertNativeMatchesHost(root.resolve("private"), privateStat);
+                int fd = openExclusive(stage, "file");
+                try {
+                    writeNative(fd, "private bytes");
+                    var original = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertCreationMode(root.resolve("private/file"), original, 0600);
+                    assertErrno(ProtosLinuxConfinedFilesystemNative.EEXIST, () -> {
+                        int occupied = openExclusive(stage, "file");
+                        ProtosLinuxConfinedFilesystemNative.close(occupied);
+                        return occupied;
+                    });
+                    assertEquals(original, ProtosLinuxConfinedFilesystemNative.fstat(fd));
+                    assertNativeMatchesHost(root.resolve("private/file"), original);
+                    assertEquals("private bytes", Files.readString(root.resolve("private/file")));
+                } finally {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+                }
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(stage);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void defaultDirectoryCreationRetainsItsUmaskFilteredMode() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "default");
+            int fd = openDirectory(directory, "default");
+            try {
+                var stat = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                assertNativeMatchesHost(root.resolve("default"), stat);
+                assertEquals(0777 & ~hostStatusValue("Umask", 1, 8), stat.mode() & 0777);
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void descriptorPermissionsChangeOnlyTheStagedModeAndPropagateBadDescriptor() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+            int stage = openDirectory(directory, "private");
+            try {
+                assertCreationMode(root.resolve("private"),
+                        ProtosLinuxConfinedFilesystemNative.fstat(stage), 0700);
+                int fd = openExclusive(stage, "file");
+                try {
+                    Path file = root.resolve("private/file");
+                    assertCreationMode(file, ProtosLinuxConfinedFilesystemNative.fstat(fd), 0600);
+                    writeNative(fd, "unchanged bytes");
+                    var before = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    ProtosLinuxConfinedFilesystemNative.fchmod(fd, 0640);
+                    var after = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertNativeMatchesHost(file, after);
+                    assertEquals(0640, after.mode() & 07777);
+                    assertEquals(before.device(), after.device());
+                    assertEquals(before.inode(), after.inode());
+                    assertEquals(before.linkCount(), after.linkCount());
+                    assertEquals(before.uid(), after.uid());
+                    assertEquals(before.gid(), after.gid());
+                    assertEquals(before.size(), after.size());
+                    assertEquals("unchanged bytes", Files.readString(file));
+                    ProtosLinuxConfinedFilesystemNative.fchmod(fd, 0600);
+                    var restored = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertNativeMatchesHost(file, restored);
+                    assertEquals(0600, restored.mode() & 07777);
+                } finally {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+                }
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(stage);
+            }
+            assertErrno(ProtosLinuxConfinedFilesystemNative.EBADF, () -> {
+                ProtosLinuxConfinedFilesystemNative.fchmod(-1, 0640);
+                return 0;
+            });
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void linkCreationPreservesSourceUntilSeparateUnlink() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+            int stage = openDirectory(directory, "private");
+            try {
+                assertCreationMode(root.resolve("private"),
+                        ProtosLinuxConfinedFilesystemNative.fstat(stage), 0700);
+                int fd = openExclusive(stage, "source");
+                try {
+                    assertCreationMode(root.resolve("private/source"),
+                            ProtosLinuxConfinedFilesystemNative.fstat(fd), 0600);
+                    writeNative(fd, "published bytes");
+                    var before = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertEquals(1L, before.linkCount());
+                    ProtosLinuxConfinedFilesystemNative.linkAt(stage, "source", directory, "target");
+                    var linked = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertEquals(2L, linked.linkCount());
+                    assertEquals(before.device(), linked.device());
+                    assertEquals(before.inode(), linked.inode());
+                    assertNativeMatchesHost(root.resolve("private/source"), linked);
+                    assertNativeMatchesHost(root.resolve("target"), linked);
+                    assertEquals("published bytes", Files.readString(root.resolve("target")));
+                    assertEquals("published bytes", Files.readString(root.resolve("private/source")));
+                    ProtosLinuxConfinedFilesystemNative.unlinkAt(stage, "source", false);
+                    assertTrue(Files.notExists(root.resolve("private/source"), LinkOption.NOFOLLOW_LINKS));
+                    var remaining = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertEquals(1L, remaining.linkCount());
+                    assertNativeMatchesHost(root.resolve("target"), remaining);
+                    assertEquals(before.device(), remaining.device());
+                    assertEquals(before.inode(), remaining.inode());
+                    assertEquals("published bytes", Files.readString(root.resolve("target")));
+                } finally {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+                }
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(stage);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void linkCreationRefusesExistingRegularDestinationWithoutEffects() throws Exception {
+        assertOccupiedLinkDestination("regular");
+    }
+
+    @Test
+    void linkCreationRefusesExistingDirectoryDestinationWithoutEffects() throws Exception {
+        assertOccupiedLinkDestination("directory");
+    }
+
+    @Test
+    void linkCreationRefusesExistingSymlinkWithoutChangingItsReferent() throws Exception {
+        assertOccupiedLinkDestination("symlink");
+    }
+
+    @Test
+    void nativeNamespacePrimitivesPropagateMissingSourceAndBadDescriptors() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            assertErrno(ProtosLinuxConfinedFilesystemNative.ENOENT, () -> {
+                ProtosLinuxConfinedFilesystemNative.linkAt(directory, "absent", directory, "target");
+                return 0;
+            });
+            assertTrue(Files.notExists(root.resolve("target"), LinkOption.NOFOLLOW_LINKS));
+            assertTrue(Files.notExists(root.resolve("absent"), LinkOption.NOFOLLOW_LINKS));
+            Files.writeString(root.resolve("source"), "kept");
+            assertErrno(ProtosLinuxConfinedFilesystemNative.EBADF, () -> {
+                ProtosLinuxConfinedFilesystemNative.linkAt(-1, "source", directory, "target");
+                return 0;
+            });
+            assertErrno(ProtosLinuxConfinedFilesystemNative.EBADF, () -> {
+                ProtosLinuxConfinedFilesystemNative.linkAt(directory, "source", -1, "target");
+                return 0;
+            });
+            assertErrno(ProtosLinuxConfinedFilesystemNative.EBADF, () -> {
+                ProtosLinuxConfinedFilesystemNative.mkdirAt(-1, "private", 0700);
+                return 0;
+            });
+            assertEquals("kept", Files.readString(root.resolve("source")));
+            assertTrue(Files.notExists(root.resolve("target"), LinkOption.NOFOLLOW_LINKS));
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
+
+    @Test
+    void publicationPrimitivesRunOnTheExistingRestrictedWorkerWithoutLeaks() throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        long effectiveUid = hostStatusValue("Uid", 2, 10);
+        long effectiveGid = hostStatusValue("Gid", 2, 10);
+        long umask = hostStatusValue("Umask", 1, 8);
+        AtomicReference<ProtosLinuxConfinedFilesystemNative.Stat> staged = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        try (var backend = ProtosLinuxConfinedFilesystemTestSupport.provision(root)) {
+            assertTrue(backend.worker().submit(new ProtosLinuxConfinedFilesystemWorker.Task() {
+                @Override
+                public void run() {
+                    try {
+                        int directory = backend.rootDescriptorForTesting();
+                        ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+                        int stage = openDirectory(directory, "private");
+                        try {
+                            var directoryStat = ProtosLinuxConfinedFilesystemNative.fstat(stage);
+                            assertTrue(directoryStat.directory());
+                            assertPrivateMode(directoryStat, 0700, umask);
+                            int fd = openExclusive(stage, "source");
+                            try {
+                                var stat = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                                assertTrue(stat.regular());
+                                assertPrivateMode(stat, 0600, umask);
+                                assertEquals(1L, stat.linkCount());
+                                assertEquals(effectiveUid, stat.uid());
+                                assertEquals(effectiveGid, stat.gid());
+                                assertEquals(effectiveUid, ProtosLinuxConfinedFilesystemNative.geteuid());
+                                assertEquals(effectiveGid, ProtosLinuxConfinedFilesystemNative.getegid());
+                                writeNative(fd, "worker bytes");
+                                ProtosLinuxConfinedFilesystemNative.fchmod(fd, 0640);
+                                assertEquals(0640,
+                                        ProtosLinuxConfinedFilesystemNative.fstat(fd).mode() & 07777);
+                                ProtosLinuxConfinedFilesystemNative.fsync(fd);
+                                staged.set(ProtosLinuxConfinedFilesystemNative.fstat(fd));
+                            } finally {
+                                ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+                            }
+                            ProtosLinuxConfinedFilesystemNative.linkAt(stage, "source", directory, "target");
+                            ProtosLinuxConfinedFilesystemNative.unlinkAt(stage, "source", false);
+                        } finally {
+                            ProtosLinuxConfinedFilesystemNative.closeQuietly(stage);
+                        }
+                    } catch (Throwable cause) {
+                        failure.set(cause);
+                    } finally {
+                        done.countDown();
+                    }
+                }
+
+                @Override
+                public void rejected() {
+                    failure.set(new AssertionError("restricted worker rejected the task"));
+                    done.countDown();
+                }
+
+                @Override
+                public void failedUnexpectedly(Throwable cause) {
+                    failure.set(cause);
+                    done.countDown();
+                }
+            }));
+            await(done);
+            if (failure.get() instanceof org.opentest4j.TestAbortedException admission) {
+                throw admission;
+            }
+            if (failure.get() != null) {
+                throw new AssertionError("restricted native operation failed", failure.get());
+            }
+            assertNativeMatchesHost(root.resolve("target"), staged.get());
+            assertEquals("worker bytes", Files.readString(root.resolve("target")));
+            assertEquals(0640, ((Number) Files.getAttribute(root.resolve("target"), "unix:mode")).intValue() & 07777);
+            assertEquals(1L, ((Number) Files.getAttribute(root.resolve("target"), "unix:nlink")).longValue());
+            assertTrue(Files.notExists(root.resolve("private/source"), LinkOption.NOFOLLOW_LINKS));
+            try (Stream<Path> entries = Files.list(root.resolve("private"))) {
+                assertEquals(List.of(), entries.toList());
+            }
+            try (Stream<Path> entries = Files.list(root)) {
+                assertEquals(List.of(root.resolve("private"), root.resolve("target")),
+                        entries.sorted().toList());
+            }
+        }
+        assertTrue(openDescriptorsUnder(root).isEmpty(), "no staged descriptor outlives its grant");
+    }
+
     // ----- Landlock -----
 
     @Test
@@ -543,6 +886,150 @@ final class ProtosI156LinuxFfmAbiTest {
     }
 
     // ----- helpers -----
+
+    private Path createFixtureRoot() throws IOException {
+        Path root = Files.createDirectory(temporary.resolve("root"));
+        // Keep only the host fixture root usable under restrictive umasks. Staging modes are
+        // observed exactly as created and are never repaired to satisfy a test admission.
+        Files.setPosixFilePermissions(root,
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        return root;
+    }
+
+    private static long hostStatusValue(String key, int index, int radix) throws IOException {
+        for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+            if (line.startsWith(key + ":")) {
+                return Long.parseLong(line.trim().split("\\s+")[index], radix);
+            }
+        }
+        throw new AssertionError("Linux status lacks " + key);
+    }
+
+    private static void assertNativeMatchesHost(
+            Path file, ProtosLinuxConfinedFilesystemNative.Stat stat) throws IOException {
+        var host = Files.readAttributes(file,
+                "unix:uid,gid,mode,dev,ino,nlink,size,lastAccessTime,lastModifiedTime",
+                LinkOption.NOFOLLOW_LINKS);
+        assertEquals(Integer.toUnsignedLong(((Number) host.get("uid")).intValue()), stat.uid());
+        assertEquals(Integer.toUnsignedLong(((Number) host.get("gid")).intValue()), stat.gid());
+        assertEquals(((Number) host.get("mode")).intValue(), stat.mode());
+        assertEquals(((Number) host.get("dev")).longValue(), stat.device());
+        assertEquals(((Number) host.get("ino")).longValue(), stat.inode());
+        assertEquals(((Number) host.get("nlink")).longValue(), stat.linkCount());
+        assertEquals(((Number) host.get("size")).longValue(), stat.size());
+        var accessed = ((FileTime) host.get("lastAccessTime")).toInstant();
+        var modified = ((FileTime) host.get("lastModifiedTime")).toInstant();
+        assertEquals(accessed.getEpochSecond(), stat.accessSeconds());
+        assertEquals(accessed.getNano(), stat.accessNanoseconds());
+        assertEquals(modified.getEpochSecond(), stat.modifiedSeconds());
+        assertEquals(modified.getNano(), stat.modifiedNanoseconds());
+    }
+
+    private static int openDirectory(int parent, String name) throws IOException {
+        return ProtosLinuxConfinedFilesystemNative.openBeneath(parent, name,
+                ProtosLinuxConfinedFilesystemNative.O_PATH
+                        | ProtosLinuxConfinedFilesystemNative.O_DIRECTORY, 0);
+    }
+
+    private static int openExclusive(int parent, String name) throws IOException {
+        return ProtosLinuxConfinedFilesystemNative.openBeneath(parent, name,
+                ProtosLinuxConfinedFilesystemNative.O_RDWR
+                        | ProtosLinuxConfinedFilesystemNative.O_CREAT
+                        | ProtosLinuxConfinedFilesystemNative.O_EXCL, 0600);
+    }
+
+    private static void writeNative(int fd, String text) throws IOException {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment buffer = arena.allocate(bytes.length);
+            buffer.copyFrom(MemorySegment.ofArray(bytes));
+            assertEquals(bytes.length, ProtosLinuxConfinedFilesystemNative.pwrite(fd, buffer, 0));
+        }
+    }
+
+    private static void assertCreationMode(
+            Path path, ProtosLinuxConfinedFilesystemNative.Stat stat, int requested)
+            throws IOException {
+        assertNativeMatchesHost(path, stat);
+        assertPrivateMode(stat, requested, hostStatusValue("Umask", 1, 8));
+    }
+
+    private static void assertPrivateMode(
+            ProtosLinuxConfinedFilesystemNative.Stat stat, int requested, long umask) {
+        assertEquals(0, stat.mode() & 0077, "creation must never grant group or other permissions");
+        assertEquals(requested & ~umask, stat.mode() & 0777,
+                "stored permissions must exactly reflect the requested mode and host umask");
+        assumeTrue((stat.mode() & requested) == requested,
+                "host umask removes owner usability from the private creation mode");
+    }
+
+    private void assertOccupiedLinkDestination(String kind) throws Exception {
+        assumeConfinementPrimitives();
+        Path root = createFixtureRoot();
+        Path target = root.resolve("target");
+        int directory = ProtosLinuxConfinedFilesystemNative.openRootDirectory(root.toString());
+        try {
+            ProtosLinuxConfinedFilesystemNative.mkdirAt(directory, "private", 0700);
+            int stage = openDirectory(directory, "private");
+            try {
+                assertCreationMode(root.resolve("private"),
+                        ProtosLinuxConfinedFilesystemNative.fstat(stage), 0700);
+                int fd = openExclusive(stage, "source");
+                try {
+                    Path source = root.resolve("private/source");
+                    assertCreationMode(source, ProtosLinuxConfinedFilesystemNative.fstat(fd), 0600);
+                    Path referent = Files.writeString(root.resolve("referent"), "referent bytes");
+                    switch (kind) {
+                        case "regular" -> Files.writeString(target, "original bytes");
+                        case "directory" -> {
+                            Files.createDirectory(target);
+                            Files.writeString(target.resolve("child"), "child bytes");
+                        }
+                        case "symlink" -> Files.createSymbolicLink(target, referent);
+                        default -> throw new AssertionError("unknown destination fixture " + kind);
+                    }
+                    var targetBefore = Files.readAttributes(target,
+                            "unix:dev,ino,mode,nlink,size,uid,gid", LinkOption.NOFOLLOW_LINKS);
+                    var referentBefore = Files.readAttributes(referent,
+                            "unix:dev,ino,mode,nlink,size,uid,gid");
+                    writeNative(fd, "staged bytes");
+                    var sourceBefore = ProtosLinuxConfinedFilesystemNative.fstat(fd);
+                    assertErrno(ProtosLinuxConfinedFilesystemNative.EEXIST, () -> {
+                        ProtosLinuxConfinedFilesystemNative.linkAt(stage, "source", directory, "target");
+                        return 0;
+                    });
+                    assertEquals(sourceBefore, ProtosLinuxConfinedFilesystemNative.fstat(fd));
+                    assertNativeMatchesHost(source, sourceBefore);
+                    assertEquals(targetBefore, Files.readAttributes(target,
+                            "unix:dev,ino,mode,nlink,size,uid,gid", LinkOption.NOFOLLOW_LINKS));
+                    assertEquals(referentBefore, Files.readAttributes(referent,
+                            "unix:dev,ino,mode,nlink,size,uid,gid"));
+                    assertEquals("staged bytes", Files.readString(source));
+                    switch (kind) {
+                        case "regular" -> assertEquals("original bytes", Files.readString(target));
+                        case "directory" -> {
+                            assertEquals("child bytes", Files.readString(target.resolve("child")));
+                            try (Stream<Path> children = Files.list(target)) {
+                                assertEquals(List.of(target.resolve("child")), children.toList());
+                            }
+                        }
+                        case "symlink" -> {
+                            assertTrue(Files.isSymbolicLink(target));
+                            assertEquals(referent, Files.readSymbolicLink(target));
+                        }
+                        default -> throw new AssertionError("unknown destination fixture " + kind);
+                    }
+                    assertEquals("referent bytes", Files.readString(referent));
+                } finally {
+                    ProtosLinuxConfinedFilesystemNative.closeQuietly(fd);
+                }
+            } finally {
+                ProtosLinuxConfinedFilesystemNative.closeQuietly(stage);
+            }
+        } finally {
+            ProtosLinuxConfinedFilesystemNative.closeQuietly(directory);
+        }
+    }
 
     private static long offset(java.lang.foreign.StructLayout layout, String name) {
         return layout.byteOffset(MemoryLayout.PathElement.groupElement(name));

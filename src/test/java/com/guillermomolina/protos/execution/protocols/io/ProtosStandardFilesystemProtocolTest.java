@@ -328,7 +328,9 @@ class ProtosStandardFilesystemProtocolTest {
                         "remove",
                         "isEntropy",
                         "isFileCapability",
-                        "setTimes"),
+                        "setTimes", "isWritableFilesystem", "supportsPublication", "pathProfile",
+                        "createPrivateDirectory", "openPrivateFile", "openWritableExisting",
+                        "fileProfile", "setStagedMode", "commit", "removeOwned"),
                 bridge.localSlotsSnapshot().keySet());
         assertEquals(
                 Set.of("open", "replace", "remove", "entries"),
@@ -394,6 +396,32 @@ class ProtosStandardFilesystemProtocolTest {
         }
         assertEquals(0, reads.directories.get());
         assertTrue(reads.opens.isEmpty());
+    }
+
+    @Test
+    void writableAuthorityIsIndependentOfLibraryMutationsAndPublicationSupport() throws Exception {
+        Fixture x = fixture();
+        var bridge = ProtosStandardFilesystemProtocol.createLibraryBridge();
+        ProtosStandardFilesystemProtocol.Backend writable = new ProtosStandardFilesystemProtocol.Backend() {
+            @Override
+            public boolean writableAuthority() {
+                return true;
+            }
+
+            @Override
+            public ProtosFilesystemOpenFlow.Cancellation open(ProtosPathComponents path,
+                    ProtosFilesystemOpenOptions options, ProtosStandardFilesystemProtocol.OpenCompletion completion) {
+                throw new AssertionError("support recognition must not acquire a File");
+            }
+        };
+        var filesystem = ProtosStandardFilesystemProtocol.createCapability(
+                x.prelude.bytesPrototypeForRuntime(), x.activation, writable);
+        assertEquals(0L, invoke(x, bridge, "support", filesystem));
+        assertSame(Boolean.TRUE, invoke(x, bridge, "isWritableFilesystem", filesystem));
+        assertSame(Boolean.FALSE, invoke(x, bridge, "supportsPublication", filesystem));
+        assertIoError(x, (ProtosFutureValue) invoke(x, bridge, "pathProfile", filesystem, path(x.prelude, "a")));
+        assertSame(Boolean.FALSE, invoke(x, bridge, "isWritableFilesystem", x.filesystem));
+        assertSame(Boolean.FALSE, invoke(x, bridge, "isWritableFilesystem", new ProtosObjectValue(filesystem)));
     }
 
     @Test

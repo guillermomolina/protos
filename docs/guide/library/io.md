@@ -149,16 +149,46 @@ Files.readAllText(filesystem, path, Encoding.UTF8).value()   // "hello"
 See [`12-system-resources/02-filesystem-text-roundtrip.protos`](../../../protos/tutorials/12-system-resources/02-filesystem-text-roundtrip.protos)
 and [`examples/filesystem/cli-confined-data.protos`](../../../protos/examples/filesystem/cli-confined-data.protos).
 
+### Bounded loading
+
+Use `Files.readBoundedBytes(fs, path, maxBytes)` when loading must have an
+explicit maximum number of encoded octets. The bound is a required
+nonnegative exact Integer. Unlike reading the entire file and checking its
+size afterwards, this operation reads sequential bounded chunks and at most
+one extra octet to detect excess content. Empty content fits a zero bound;
+exactly the bound fits too, after EOF is observed. Excess content fails with
+`IOError` without returning partial Bytes. The helper always closes its File.
+
+```protos
+notes: Path.relative().child("notes.txt")
+bytes: Files.readBoundedBytes(filesystem, notes, 4096).value()
+text: Encoding.UTF8.decode(bytes)
+```
+
+This needs the capability provider's strict existing-regular-file read
+guarantees: final and intermediate links are refused, and unsupported
+providers fail closed without an ordinary-open fallback. It needs no mutation
+authority. Not every Filesystem provider supports bounded reads.
+
+Use `Files.metadata(filesystem, notes).value()` separately when you need to
+recognize a potentially new file: only proven absence returns `null`. A
+failed bounded read must never be treated as absence. Metadata and reading
+are separate observations, and bounded reading promises no stable content
+snapshot under concurrent external modification. Decoding remains explicit;
+the limit measures octets, not String scalar count.
+
 ### Confined file and tree operations
 
 These operations need more than the Core Filesystem surface: no-follow
 metadata, strict reads, exclusive creation and confined removal. The
 `--allow-filesystem` grant provides all of them; a host-provisioned captured
-Filesystem provides only the observations; other providers refuse with
+Filesystem provides observations and strict reads, as may a host-authorized
+live read-only provider. Providers without the required guarantee refuse with
 `IOError` before any effect instead of falling back to something weaker.
 
 | Operation | Future of |
 |---|---|
+| `Files.readBoundedBytes(fs, path, maxBytes)` | fresh Bytes containing the complete existing regular file within the explicit inclusive octet limit |
 | `Files.metadata(fs, path)` | frozen `{ kind, size, modifiedEpochNanoseconds, accessedEpochNanoseconds }`, or `null` when proven absent |
 | `Files.exists` / `isFile` / `isDirectory` / `isLink(fs, path)` | canonical Boolean from one metadata observation |
 | `Files.createDirectory(fs, path, existOk: false)` | `fs`; creates exactly one directory |
@@ -173,7 +203,7 @@ Filesystem provides only the observations; other providers refuse with
 | `Files.createTemporaryDirectory(fs, parent, entropy, prefix: "tmp-", suffix: "")` | generated Path |
 | `Files.setTimes(file, accessedEpochNanoseconds, modifiedEpochNanoseconds)` | exact supplied writable File |
 
-The complete `std:io/files` surface has 21 operations; `std:io/paths` has eight.
+The complete `std:io/files` surface has 23 operations; `std:io/paths` has eight.
 
 - **Links are entries, not detours.** `metadata` describes a link itself;
   traversal never follows one; a link to a directory is not a directory.
@@ -235,6 +265,44 @@ Linux verifies exact readback of both timestamps on that descriptor; clamping
 or coarser precision fails with `IOError`. A failure after commitment may leave
 changed timestamps: there is no restoration or retry. No public Core selector
 is added.
+
+### Safe byte publication
+
+`Files.publishBytes(fs, path, entropy, expectedBytes, newBytes, maxBytes)`
+requires a genuine writable Filesystem and explicit Entropy. It synchronously
+validates arguments and independently snapshots both Bytes values. It returns a
+fresh frozen receipt with `completion` and `outcome()`, rather than a Future.
+Invalid arguments signal `InvalidIOArgument` before returning a receipt.
+
+Ordinary Filesystem authority alone does not enable publication. The initial
+provider is the reinforced Linux backend with explicit host assurance for this
+exact grant. Embedders use
+`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)` only after establishing
+ordinary POSIX access conditions: no relevant ACL/default ACL/security metadata,
+stable access profile and protected stage and parent bindings throughout
+publication and cleanup. This is a host assertion, not runtime detection.
+The ordinary directory factory and current CLI filesystem option do not assert it.
+
+With an assured host-provisioned `fs` and genuine `entropy`:
+
+```protos
+receipt: Files.publishBytes(fs, path, entropy, expectedBytes, newBytes, 1048576)
+receipt.completion.value()
+observed: receipt.outcome()
+```
+
+Null expected Bytes means exclusive creation; non-null means exact byte conflict
+checking before atomic replacement. Existing targets must be writable regular
+single-link files with ordinary modes and matching owner/group. Unsupported
+profiles fail closed. Private staging is synced and closed before publication;
+replacement preserves the verified mode. There are no retries, rollback, CAS or
+crash-durable namespace promises.
+
+Always inspect the outcome after completion, including after an Error or
+cancellation: `published` may be true even when completion was cancelled.
+`stagingPath` reports possible retained staging and `cleanupError` the first
+cleanup failure. Cleanup never removes the destination; forced termination can
+prevent cleanup and outcome observation.
 
 ## Process text streams: `std:io/process_streams`
 

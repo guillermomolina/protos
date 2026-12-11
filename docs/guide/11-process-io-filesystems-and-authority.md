@@ -264,6 +264,23 @@ Files.copy(filesystem, Paths.parse("logs/2026/first.txt"), filesystem, Paths.par
 Files.glob(filesystem, Paths.parse("logs"), "**/*.txt").value()
 ```
 
+Bounded loading also uses explicit Filesystem authority:
+
+```protos
+bytes: Files.readBoundedBytes(filesystem, Paths.parse("logs/2026/first.txt"), 4096).value()
+text: Encoding.UTF8.decode(bytes)
+```
+
+`readBoundedBytes` requires the provider's strict no-follow existing regular-file
+read guarantees; a captured or suitably provisioned live read-only provider
+can supply these without mutation authority. Unsupported providers fail closed
+with `IOError`, with no weaker opening path. The required inclusive limit is
+in encoded octets. At most one extra octet is read to detect excess; a larger
+file fails without returning partial Bytes. No concurrent-content snapshot is
+promised. To distinguish a potentially new file, observe `Files.metadata`
+separately: only proven absence yields `null`; failed reading never means
+absence, and the two observations are not atomic.
+
 A Path below some `root` is only a **lexical subtree** of the capability: it
 names entries by components, nothing more. The **authority boundary** is the
 capability itself. Operating on `Paths.parse("logs")` does not create a
@@ -1892,6 +1909,17 @@ This is the executable tutorial
 The helpers always close the File they open.
 
 ### Filesystem: explicit open, write, and close
+
+Safe byte publication through `std:io/files.publishBytes` additionally needs
+explicit Entropy and a host-assured supported Filesystem. The ordinary
+`--allow-filesystem=<dir>` grant does not assert an ordinary POSIX access profile
+and therefore does not enable publication. An embedder may explicitly use
+`FilesystemGrant.directoryWithOrdinaryAccessProfile(root)` after establishing
+the access-metadata and protected-binding obligations described in the
+[I/O library guide](library/io.md#safe-byte-publication). No CLI publication
+assurance option is provided here. Observe both the receipt's completion and
+outcome, since cancellation can follow committed publication and cleanup can
+retain staging. There is no target rollback.
 
 The same effect through the File capability, with the open options spelled out
 as named arguments and the File closed by `ensure`:

@@ -24,6 +24,9 @@
 // answers a Future; `.value()` waits for it. Paths are lexical subtrees of
 // that one capability: links are never followed and nothing outside the
 // granted directory is reachable, whatever the Path text says.
+// Safe publishBytes additionally needs an explicitly host-assured supported
+// Filesystem and genuine Entropy. The CLI grant above does not assert that
+// access profile, so this runnable example does not attempt publication.
 
 Files: import("std:io/files")
 Paths: import("std:io/paths")
@@ -39,6 +42,11 @@ Files.createDirectories(filesystem, Paths.parse("site/pages")).value()
 // Exclusive writing never replaces an existing entry.
 index: Paths.parse("site/pages/index.html")
 Files.writeNewText(filesystem, index, "<h1>Home</h1>", Encoding.UTF8).value()
+// This small known file fits the explicit 4096-octet limit; decode separately.
+loaded: Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, index, 4096).value())
+if(loaded == "<h1>Home</h1>") {
+    say("index.html fits the 4096-octet read limit")
+}
 Files.writeNewText(filesystem, Paths.parse("site/pages/blog/first.html"), "<p>1</p>", Encoding.UTF8).value()
 again: Error.handle(
     () => { Files.writeNewText(filesystem, index, "replaced?", Encoding.UTF8).value() },

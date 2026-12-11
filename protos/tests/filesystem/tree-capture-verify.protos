@@ -35,6 +35,8 @@ readText: (fs, path) => {
     text
 }
 
+Files: import("std:io/files")
+
 rootPath: Path.relative()
 stablePath: rootPath.child("stable.txt")
 nestedPath: rootPath.child("nested")
@@ -79,6 +81,10 @@ first.each((entry) => {
 (readText(captured, stablePath) == "before").ifFalse(() => { ok = false })
 (readText(captured, stablePath) == "before").ifFalse(() => { ok = false })
 (readText(captured, childPath) == "nested-before").ifFalse(() => { ok = false })
+bounded: Files.readBoundedBytes(captured, stablePath, 6).value()
+(Encoding.UTF8.decode(bounded) == "before").ifFalse(() => { ok = false })
+ioFails(() => { Files.readBoundedBytes(captured, stablePath, 5).value() }).ifFalse(() => { ok = false })
+ioFails(() => { Files.readBoundedBytes(captured, linkPath, 6).value() }).ifFalse(() => { ok = false })
 
 ioFails(() => captured.open(linkPath).value()).ifFalse(() => { ok = false })
 writeFailed: ioFails(() => captured.open(stablePath, read: false, write: true).value())

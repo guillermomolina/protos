@@ -118,6 +118,54 @@ public final class ProtosStandardFilesystemProtocol {
 
     @FunctionalInterface
     public interface Backend {
+        /** Actual writable namespace/resource authority, independent of library support. */
+        default boolean writableAuthority() {
+            return false;
+        }
+
+        /** All private publication operations plus explicit host assurance for this exact grant. */
+        default boolean supportsPublication() {
+            return false;
+        }
+
+        default ProtosFilesystemTreeObservationFlow.Cancellation pathProfile(
+                ProtosPathComponents path,
+                ProtosFilesystemTreeObservationFlow.ProfileCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        default ProtosFilesystemNamespaceMutationFlow.Cancellation createPrivateDirectory(
+                ProtosPathComponents path, ProtosFilesystemTreeObservationFlow.Profile parent,
+                ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        default ProtosFilesystemNamespaceMutationFlow.Cancellation commitPublication(
+                ProtosFilesystemNamespaceMutationFlow.StagingBinding binding,
+                ProtosPathComponents source, ProtosFilesystemTreeObservationFlow.Profile selected,
+                ProtosPathComponents target, ProtosFilesystemTreeObservationFlow.Profile original,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        default ProtosFilesystemNamespaceMutationFlow.Cancellation removeOwned(
+                ProtosPathComponents path, ProtosFilesystemTreeObservationFlow.Profile selected,
+                ProtosPathComponents parent, ProtosFilesystemTreeObservationFlow.Profile parentProfile,
+                ProtosFilesystemNamespaceMutationFlow.MutationCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
+        default ProtosFilesystemOpenFlow.Cancellation openPrivateFile(
+                ProtosFilesystemNamespaceMutationFlow.StagingBinding binding,
+                ProtosPathComponents source, OpenCompletion completion) {
+            completion.failed();
+            return () -> {};
+        }
+
         ProtosFilesystemOpenFlow.Cancellation open(
                 ProtosPathComponents path,
                 ProtosFilesystemOpenOptions options,
@@ -229,40 +277,11 @@ public final class ProtosStandardFilesystemProtocol {
                                 backend.open(
                                         path,
                                         options,
-                                        new OpenCompletion() {
-                                            @Override
-                                            public boolean commitPortableEffect() {
-                                                return completion.commitPortableEffect();
-                                            }
-
-                                            @Override
-                                            public ProtosFilesystemOpenFlow.EffectOutcome
-                                                    commitPortableEffect(
-                                                            ProtosFilesystemOpenFlow.OpenEffect
-                                                                    effect) {
-                                                return completion.commitPortableEffect(effect);
-                                            }
-
-                                            @Override
-                                            public void succeeded(
-                                                    ProtosFileFlow.Resource resource,
-                                                    ProtosFileFlow.Capabilities capabilities,
-                                                    Runnable releaseIfUntransferred) {
-                                                materialize(
-                                                        bytesPrototype,
-                                                        constructionActivation,
-                                                        options,
-                                                        resource,
-                                                        capabilities,
-                                                        releaseIfUntransferred,
-                                                        completion);
-                                            }
-
-                                            @Override
-                                            public void failed() {
-                                                completion.failed();
-                                            }
-                                        }));
+                                        openCompletion(bytesPrototype, constructionActivation,
+                                                options, completion)),
+                        (binding, source, completion) -> backend.openPrivateFile(
+                                binding, source, openCompletion(bytesPrototype, constructionActivation,
+                                        ProtosFilesystemOpenOptions.capture(exclusiveWriteOptions()), completion)));
 
         ProtosFilesystemNamespaceMutationFlow namespaceMutationFlow =
                 new ProtosFilesystemNamespaceMutationFlow(
@@ -270,7 +289,18 @@ public final class ProtosStandardFilesystemProtocol {
                         constructionActivation,
                         backend::replace,
                         backend::remove,
-                        backend::createDirectory);
+                        backend::createDirectory,
+                        backend::createPrivateDirectory,
+                        result -> {
+                            ProtosObjectValue value = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                            value.createLocalSlot("created", result.created());
+                            value.createLocalSlot("profile", result.profile() == null
+                                    ? com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE
+                                    : materializeProfile(result.profile()));
+                            return value.freeze();
+                        },
+                        backend::commitPublication,
+                        backend::removeOwned);
 
         ProtosFilesystemTreeObservationFlow treeObservationFlow =
                 new ProtosFilesystemTreeObservationFlow(
@@ -279,7 +309,9 @@ public final class ProtosStandardFilesystemProtocol {
                         backend::entries,
                         entries -> materializeEntries(constructionActivation, entries),
                         backend::metadata,
-                        metadata -> materializeMetadata(constructionActivation, metadata));
+                        metadata -> materializeMetadata(constructionActivation, metadata),
+                        backend::pathProfile,
+                        ProtosStandardFilesystemProtocol::materializeProfile);
 
         // D241-B: the public open is the Prelude-retained source Closure bound to this one
         // capability; the private Core bridge reaches this capability's own flow only.
@@ -298,7 +330,10 @@ public final class ProtosStandardFilesystemProtocol {
                         namespaceMutationFlow,
                         treeObservationFlow,
                         support != LibrarySupport.NONE,
-                        support == LibrarySupport.MUTATIONS));
+                        support == LibrarySupport.MUTATIONS,
+                        backend.writableAuthority(),
+                        backend.supportsPublication(),
+                        backend));
 
         filesystem.createLocalSlot("open", openMethod.bindMethod(filesystem, filesystem));
         filesystem.createLocalSlot(
@@ -374,6 +409,36 @@ public final class ProtosStandardFilesystemProtocol {
     }
 
     /** Operations of the private {@code std:io/files} library bridge. */
+    private static OpenCompletion openCompletion(
+            ProtosObjectValue bytesPrototype, ProtosActivation constructionActivation,
+            ProtosFilesystemOpenOptions options, ProtosFilesystemOpenFlow.OpenCompletion completion) {
+        return new OpenCompletion() {
+            @Override
+            public boolean commitPortableEffect() {
+                return completion.commitPortableEffect();
+            }
+
+            @Override
+            public ProtosFilesystemOpenFlow.EffectOutcome commitPortableEffect(
+                    ProtosFilesystemOpenFlow.OpenEffect effect) {
+                return completion.commitPortableEffect(effect);
+            }
+
+            @Override
+            public void succeeded(ProtosFileFlow.Resource resource,
+                    ProtosFileFlow.Capabilities capabilities, Runnable releaseIfUntransferred) {
+                materialize(bytesPrototype, constructionActivation, options, resource,
+                        capabilities, releaseIfUntransferred, completion);
+            }
+
+            @Override
+            public void failed() {
+                completion.failed();
+            }
+        };
+    }
+
+    /** Operations of the private {@code std:io/files} library bridge. */
     private enum LibraryOperation {
         SUPPORT(1),
         IS_PATH(1),
@@ -385,7 +450,17 @@ public final class ProtosStandardFilesystemProtocol {
         REMOVE(2),
         IS_ENTROPY(1),
         IS_FILE_CAPABILITY(1),
-        SET_TIMES(5);
+        SET_TIMES(5),
+        IS_WRITABLE_FILESYSTEM(1),
+        SUPPORTS_PUBLICATION(1),
+        PATH_PROFILE(2),
+        CREATE_PRIVATE_DIRECTORY(3),
+        OPEN_PRIVATE_FILE(6),
+        OPEN_WRITABLE_EXISTING(2),
+        FILE_PROFILE(1),
+        SET_STAGED_MODE(8),
+        COMMIT(9),
+        REMOVE_OWNED(5);
 
         private final int arity;
 
@@ -450,6 +525,16 @@ public final class ProtosStandardFilesystemProtocol {
             case IS_ENTROPY -> "isEntropy";
             case IS_FILE_CAPABILITY -> "isFileCapability";
             case SET_TIMES -> "setTimes";
+            case IS_WRITABLE_FILESYSTEM -> "isWritableFilesystem";
+            case SUPPORTS_PUBLICATION -> "supportsPublication";
+            case PATH_PROFILE -> "pathProfile";
+            case CREATE_PRIVATE_DIRECTORY -> "createPrivateDirectory";
+            case OPEN_PRIVATE_FILE -> "openPrivateFile";
+            case OPEN_WRITABLE_EXISTING -> "openWritableExisting";
+            case FILE_PROFILE -> "fileProfile";
+            case SET_STAGED_MODE -> "setStagedMode";
+            case COMMIT -> "commit";
+            case REMOVE_OWNED -> "removeOwned";
         };
     }
 
@@ -470,6 +555,15 @@ public final class ProtosStandardFilesystemProtocol {
             case SET_TIMES -> {
                 return setTimes(activation, arguments);
             }
+            case FILE_PROFILE -> {
+                if (!(arguments.get(0) instanceof ProtosFileValue file)
+                        || file.flowForRuntime() == null
+                        || !file.flowForRuntime().isOwnedBy(activation)) {
+                    return invalid(activation);
+                }
+                return file.flowForRuntime().profile(activation,
+                        ProtosStandardFilesystemProtocol::materializeProfile);
+            }
             default -> {
                 // Filesystem operations follow.
             }
@@ -488,8 +582,33 @@ public final class ProtosStandardFilesystemProtocol {
             }
             return binding.mutations() ? 2L : binding.strictReads() ? 1L : 0L;
         }
+        if (operation == LibraryOperation.IS_WRITABLE_FILESYSTEM
+                || operation == LibraryOperation.SUPPORTS_PUBLICATION) {
+            return binding != null && openFlow != null && openFlow.isOwnedBy(activation)
+                    && (operation == LibraryOperation.IS_WRITABLE_FILESYSTEM
+                            ? binding.writableAuthority() : binding.supportsPublication());
+        }
         if (binding == null || openFlow == null) {
             return invalid(activation);
+        }
+        if (!openFlow.isOwnedBy(activation)) {
+            return invalid(activation);
+        }
+        if (operation == LibraryOperation.PATH_PROFILE
+                || operation == LibraryOperation.CREATE_PRIVATE_DIRECTORY
+                || operation == LibraryOperation.OPEN_PRIVATE_FILE
+                || operation == LibraryOperation.OPEN_WRITABLE_EXISTING
+                || operation == LibraryOperation.SET_STAGED_MODE
+                || operation == LibraryOperation.COMMIT
+                || operation == LibraryOperation.REMOVE_OWNED) {
+            if (!binding.supportsPublication()) {
+                return unsupported(activation);
+            }
+            try {
+                return publicationOperation(activation, operation, arguments, binding, openFlow);
+            } catch (IllegalArgumentException invalidProfile) {
+                return invalid(activation);
+            }
         }
         boolean mutation =
                 operation == LibraryOperation.CREATE_DIRECTORY
@@ -509,7 +628,95 @@ public final class ProtosStandardFilesystemProtocol {
             case REMOVE -> binding.namespaceFlow().remove(activation, path);
             case SUPPORT, IS_PATH, IS_ENTROPY, IS_FILE_CAPABILITY, SET_TIMES ->
                     throw new AssertionError(operation);
+            default -> throw new AssertionError(operation);
         };
+    }
+
+    private static Object publicationOperation(ProtosActivation activation, LibraryOperation operation,
+            List<?> arguments, ProtosFilesystemValue.LibraryBinding binding,
+            ProtosFilesystemOpenFlow openFlow) {
+        ProtosPathValue path = pathArgument(arguments.get(1));
+        return switch (operation) {
+            case PATH_PROFILE -> binding.observationFlow().profile(activation, path);
+            case CREATE_PRIVATE_DIRECTORY -> binding.namespaceFlow().createPrivateDirectory(
+                    activation, path, captureProfile(arguments.get(2)));
+            case OPEN_WRITABLE_EXISTING -> openFlow.open(activation, path, writableExistingOptions());
+            case OPEN_PRIVATE_FILE -> openFlow.openPrivateFile(activation,
+                    pathArgument(arguments.get(3)), stagingBinding(arguments, 1, 2, 4, 5),
+                    ProtosFilesystemOpenOptions.capture(exclusiveWriteOptions()));
+            case SET_STAGED_MODE -> {
+                if (!(arguments.get(3) instanceof ProtosFileValue file)
+                        || file.flowForRuntime() == null || !(arguments.get(5) instanceof Long mode)) {
+                    yield invalid(activation);
+                }
+                yield file.flowForRuntime().setStagedMode(activation, binding.backendIdentity(),
+                        stagingBinding(arguments, 1, 2, 6, 7), captureProfile(arguments.get(4)), mode);
+            }
+            case COMMIT -> binding.namespaceFlow().commit(activation,
+                    stagingBinding(arguments, 1, 2, 7, 8), pathArgument(arguments.get(3)),
+                    captureProfile(arguments.get(4)), pathArgument(arguments.get(5)),
+                    arguments.get(6) == com.guillermomolina.protos.runtime.ProtosNullValue.INSTANCE
+                            ? null : captureProfile(arguments.get(6)));
+            case REMOVE_OWNED -> binding.namespaceFlow().removeOwned(activation, path,
+                    captureProfile(arguments.get(2)), pathArgument(arguments.get(3)),
+                    captureProfile(arguments.get(4)));
+            default -> throw new AssertionError(operation);
+        };
+    }
+
+    private static ProtosFilesystemNamespaceMutationFlow.StagingBinding stagingBinding(
+            List<?> arguments, int directory, int profile, int parent, int parentProfile) {
+        return new ProtosFilesystemNamespaceMutationFlow.StagingBinding(
+                new ProtosPathComponents(pathArgument(arguments.get(directory)).components()),
+                captureProfile(arguments.get(profile)),
+                new ProtosPathComponents(pathArgument(arguments.get(parent)).components()),
+                captureProfile(arguments.get(parentProfile)));
+    }
+
+    private static ProtosPathValue pathArgument(Object value) {
+        if (!(value instanceof ProtosPathValue path)) {
+            throw new IllegalArgumentException("publication requires a genuine Path");
+        }
+        return path;
+    }
+
+    /** Snapshots only ordinary local data, without guest lookup or worker-side allocation. */
+    private static ProtosFilesystemTreeObservationFlow.Profile captureProfile(Object value) {
+        if (value == null || value.getClass() != ProtosObjectValue.class) {
+            throw new IllegalArgumentException("publication requires an ordinary profile");
+        }
+        java.util.Map<String, Object> slots = ((ProtosObjectValue) value).localSlotsSnapshot();
+        if (!(slots.get("kind") instanceof ProtosStringValue kind)) {
+            throw new IllegalArgumentException("invalid profile kind");
+        }
+        ProtosFilesystemTreeObservationFlow.EntryKind entryKind = switch (kind.value()) {
+            case "regular" -> ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR;
+            case "directory" -> ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY;
+            case "link" -> ProtosFilesystemTreeObservationFlow.EntryKind.LINK;
+            case "other" -> ProtosFilesystemTreeObservationFlow.EntryKind.OTHER;
+            default -> throw new IllegalArgumentException("invalid profile kind");
+        };
+        return new ProtosFilesystemTreeObservationFlow.Profile(entryKind,
+                profileLong(slots, "device"), profileLong(slots, "inode"), profileLong(slots, "uid"),
+                profileLong(slots, "gid"), profileLong(slots, "links"), profileLong(slots, "mode"),
+                profileLong(slots, "size"), profileLong(slots, "effectiveUid"));
+    }
+
+    private static long profileLong(java.util.Map<String, Object> slots, String name) {
+        if (!(slots.get(name) instanceof Long value)) {
+            throw new IllegalArgumentException("invalid profile field: " + name);
+        }
+        return value;
+    }
+
+    private static ProtosObjectValue writableExistingOptions() {
+        ProtosObjectValue options = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        options.createLocalSlot("read", Boolean.FALSE);
+        options.createLocalSlot("write", Boolean.TRUE);
+        options.createLocalSlot("create", Boolean.FALSE);
+        options.createLocalSlot("createNew", Boolean.FALSE);
+        options.createLocalSlot("truncate", Boolean.FALSE);
+        return options.freeze();
     }
 
     /*
@@ -621,6 +828,21 @@ public final class ProtosStandardFilesystemProtocol {
 
     private static Object orFalse(Long value) {
         return value == null ? Boolean.FALSE : value;
+    }
+
+    private static ProtosObjectValue materializeProfile(
+            ProtosFilesystemTreeObservationFlow.Profile profile) {
+        ProtosObjectValue result = new ProtosObjectValue(ProtosObjectValue.rootObject());
+        result.createLocalSlot("kind", new ProtosStringValue(semanticKind(profile.kind())));
+        result.createLocalSlot("device", profile.device());
+        result.createLocalSlot("inode", profile.inode());
+        result.createLocalSlot("uid", profile.uid());
+        result.createLocalSlot("gid", profile.gid());
+        result.createLocalSlot("links", profile.links());
+        result.createLocalSlot("mode", profile.mode());
+        result.createLocalSlot("size", profile.size());
+        result.createLocalSlot("effectiveUid", profile.effectiveUid());
+        return result.freeze();
     }
 
     private static String semanticKind(ProtosFilesystemTreeObservationFlow.EntryKind kind) {

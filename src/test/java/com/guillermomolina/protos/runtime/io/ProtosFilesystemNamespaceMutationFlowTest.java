@@ -386,6 +386,46 @@ final class ProtosFilesystemNamespaceMutationFlowTest {
         assertSame(x.filesystem, removed.resolvedValue().orElseThrow());
     }
 
+    @Test
+    void privateDirectoryCreationRetainsCommittedResultWithoutAnInitialProfile() throws Exception {
+        Fixture x = fixture();
+        var completions = new java.util.ArrayList<ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryCompletion>();
+        AtomicInteger materializations = new AtomicInteger();
+        var result = new com.guillermomolina.protos.runtime.ProtosObjectValue(
+                com.guillermomolina.protos.runtime.ProtosObjectValue.rootObject());
+        var flow = new ProtosFilesystemNamespaceMutationFlow(x.filesystem, x.activation,
+                x.backend::replace, x.backend::remove,
+                (path, completion) -> { completion.failed(); return () -> {}; },
+                (path, parent, completion) -> { completions.add(completion); return () -> {}; },
+                observed -> {
+                    assertTrue(observed.created());
+                    assertEquals(null, observed.profile());
+                    materializations.incrementAndGet();
+                    return result.freeze();
+                },
+                (binding, source, selected, target, original, completion) -> {
+                    completion.failed(); return () -> {};
+                },
+                (path, selected, parent, parentProfile, completion) -> {
+                    completion.failed(); return () -> {};
+                });
+        var parent = new ProtosFilesystemTreeObservationFlow.Profile(
+                ProtosFilesystemTreeObservationFlow.EntryKind.DIRECTORY,
+                1L, 2L, 1000L, 1000L, 1L, 0700L, 0L, 1000L);
+        var created = flow.createPrivateDirectory(x.activation, path(x.prelude, "stage"), parent);
+        assertTrue(completions.get(0).commitDirectoryCreation(() ->
+                new ProtosFilesystemNamespaceMutationFlow.PrivateDirectoryResult(true, null)));
+        assertSame(result, created.resolvedValue().orElseThrow());
+        assertFalse(created.cancelRequest());
+        assertEquals(1, materializations.get());
+        var cancelled = flow.createPrivateDirectory(x.activation, path(x.prelude, "other"), parent);
+        cancelled.cancelRequest();
+        assertFalse(completions.get(1).commitDirectoryCreation(() -> {
+            throw new AssertionError("cancelled creation must not execute");
+        }));
+        assertEquals(1, materializations.get());
+    }
+
     private static Fixture fixture() throws Exception {
         ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
         ProtosActivation activation = prelude.newModuleActivation();

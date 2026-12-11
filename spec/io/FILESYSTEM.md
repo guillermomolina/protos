@@ -791,15 +791,16 @@ and importing it acquires no Filesystem, Process or other grant. Every
 operation receives each Filesystem capability and Path explicitly. Its module
 surface is exactly the four whole-file operations `readAllBytes`,
 `writeAllBytes`, `readAllText` and `writeAllText`, whose contracts are
-unchanged, and the seventeen operations of this section (21 operations total).
+unchanged, the seventeen previously selected operations of this section, and
+`readBoundedBytes` and `publishBytes` (23 operations total).
 
 **Argument admission.** A Filesystem argument must be a genuine
 host-provisioned Filesystem capability and a Path argument a genuine Path
 (§20.2); an object that delegates to or imitates either is not admitted.
 Boolean options must be exactly `true` or `false`; `maxDepth`, `maxEntries`
 and a non-null `maxBytes` must be nonnegative exact Integers. Every operation
-answers a fresh Future; an inadmissible argument fails it with a fresh
-`InvalidIOArgument` before any Filesystem observation or effect. As for
+except `publishBytes` answers a fresh Future; an inadmissible argument fails it
+with a fresh `InvalidIOArgument` before any Filesystem observation or effect. As for
 `writeAllBytes` and `writeAllText`, the Bytes snapshot of `writeNewBytes` and
 the encoding of `writeNewText` happen synchronously, before the Future is
 created, so an `EncodingError` or invalid Bytes value signals before any
@@ -811,8 +812,8 @@ selected by no-follow resolution within its authority, distinguishing proven
 absence from failure; strict regular-file reads that never follow or
 substitute a final link; exclusive creation of one directory or one regular
 file; and confined removal of one exact entry. Observation operations
-(`metadata`, the predicates, `walk`, `glob`, the source side of `copy` and
-`copyTree`) require the first two; mutating operations additionally require
+(`readBoundedBytes`, `metadata`, the predicates, `walk`, `glob`, the source side
+of `copy` and `copyTree`) require the first two; mutating operations additionally require
 the others. A provider supplies these guarantees only through operations it
 actually implements under its authority model: a provider that is confined
 under concurrent namespace changes supplies them unconditionally, and a
@@ -829,6 +830,119 @@ the observation guarantees, and a host-provisioned live read-only Filesystem
 over an ordinary controlled namespace may provide the observation guarantees.
 Other providers gain no additional guarantees. A live read-only Filesystem
 gains no mutation authority.
+
+**Bounded regular-file reading (D294-C1-R3).**
+`readBoundedBytes(fs, path, maxBytes)` answers a fresh task-backed Future
+resolving to fresh Bytes containing the complete contents of one strictly
+selected existing regular file. `fs` must be a genuine Filesystem capability,
+`path` a genuine Path, and `maxBytes` a nonnegative exact Integer, with no
+default and no native-integer range restriction. All argument admission
+precedes Filesystem observation or acquisition; inadmissible arguments fail
+the returned Future with a fresh `InvalidIOArgument`.
+
+The bound is inclusive: an empty file succeeds at zero and a file of exactly
+`maxBytes` octets succeeds. Reads are sequential bounded chunks, with at most
+one additional octet beyond the requested bound read to detect excess content.
+EOF must be observed before success, including after exactly exhausting the
+bound. Excess content fails with a fresh `IOError`; no partial successful
+Bytes result is returned and the detection octet is never returned.
+
+This operation requires strict-read provider guarantees, not mutation
+authority. It never follows final or intermediate symbolic links, acquires
+no authority and never falls back to ordinary unconstrained opening. Proven
+absence (including an absent ancestor), inaccessible files, directories,
+links, unsupported providers, confinement refusals and operational failures
+fail with a fresh `IOError`. A failed read never means absence; callers may
+use `metadata` separately to distinguish a potentially new file from an
+existing entry. These separate observations are not atomic.
+
+Every acquired File is closed. The exact acquisition Future is retained and
+observed during cleanup so that a late successful acquisition is also closed.
+Existing Task cancellation, Error precedence and File lifecycle rules apply:
+read or excess-content failure waits for cleanup, a close failure can fail an
+otherwise successful read, and cancellation cannot bypass File custody.
+No stable file-content snapshot under concurrent external modification is
+promised.
+
+**Safe byte publication (D294-C1-R3).**
+`publishBytes(fs, path, entropy, expectedBytes, newBytes, maxBytes)` synchronously
+requires a genuine writable Filesystem, a genuine nonempty Path, a genuine
+explicit Entropy capability, `expectedBytes` either null or genuine Bytes,
+genuine replacement Bytes, and a nonnegative exact Integer bound. Both byte
+sequences must fit the inclusive bound. Inadmissible arguments signal a fresh
+`InvalidIOArgument` synchronously, before a receipt, entropy request or effect.
+Both Bytes values are independently snapshotted synchronously; subsequent
+mutation of either argument does not change the invocation.
+
+It returns a fresh frozen ordinary Actor-local receipt with exactly
+`completion`, a fresh task-backed Future, and `outcome`, a zero-argument local
+closure returning a fresh frozen ordinary record with exactly `published`,
+`stagingPath` and `cleanupError`. Initially these are false, null and null.
+The outcome describes observed operation results: false while completion is
+pending is not proof that publication has not committed. The receipt adds no
+Future state, lifecycle or detach operation.
+
+Writable authority alone does not establish support. The first supported
+provider is the reinforced kernel-confined Linux read-write provider, with an
+explicit immutable host ordinary-access-profile assurance bound to that exact
+grant. Existing grant construction does not assert it. The host must establish
+an ordinary POSIX access profile, absence of relevant ACL/default ACL/security
+metadata or unknown restrictions, stable access metadata, and protected staging
+and parent bindings throughout publication and cleanup. This assertion is not
+inferred from a path, mode, native filesystem type or guest argument; the runtime
+does not claim to discover or prove every host condition. An otherwise admitted
+writable provider lacking the operations or assurance fails completion with
+`IOError` before entropy consumption or effects, without a fallback.
+
+Null expected Bytes selects exclusive new-target publication; an existing entry
+of any kind refuses it. Non-null expected Bytes selects replacement of an
+existing regular single-link file with ordinary permission bits, no special
+mode bits, and owner/group equal to the staged file. The existing target must
+actually open writable without creation, truncation or link following. Its
+selected descriptor and pathname profiles must agree. Immediately before
+publication, a strict bounded read must match the expected bytes exactly and
+the target access profile is revalidated. A conflict fails before publication;
+this comparison and revalidation are not compare-and-swap and do not exclude
+arbitrary concurrent writers.
+
+Staging uses one randomly named sibling directory and its exact `content`
+child, each created exclusively in one attempt with initial directory mode
+0700 and file mode 0600, or stricter usable verified effective owner-only access.
+Creation never gains privacy after the fact. Initial directory identity is
+returned with the creation result. If creation committed but that identity is
+unavailable, the possible staging path remains reported and no later pathname
+observation may establish cleanup ownership retroactively. Actual confined
+descriptor-relative observations verify stage, parent and selected file
+bindings under the host's protected-binding assurance. Device and inode retain
+full identity precision; mutable link counts and sizes are not cleanup identity.
+These observations alone do not prove safety against arbitrary concurrent
+same-UID namespace manipulation.
+
+Bounded sequential writes, byte comparison and cleanup policy remain ordinary
+Protos composition. Replacement permissions are applied only to the selected
+staged descriptor within the verified private directory and read back; the
+destination is never chmodded. A new target retains verified owner-only access.
+The staged File must successfully sync and close before publication. Publication
+is one atomic no-clobber relative link for a new target, with source unlink a
+separate later cleanup effect, or the existing atomic relative replacement for
+an existing target. Every private operation retains existing I/O authority,
+commitment, cancellation, revocation and custody semantics. The exact namespace
+operation Future is retained, cancelled and observed on abnormal exit; it is
+not replaced by a wrapper Task Future.
+
+Observed successful commitment permanently sets `published` true before cleanup
+is reported. Normal completion resolves to `fs`. A cleanup failure after commit
+retains the first exact cleanup Error and possible stagingPath but still resolves
+to `fs` unless the Task is cancelled. Precommit operational failure remains the
+primary Error; independent cleanup diagnostics remain in the outcome. Ordinary
+Task cancellation may cancel completion even when published is true. Callers
+must observe terminal completion and outcome together. Cleanup removes only
+proven owned staging entries, never the destination, never recursively, and
+refuses missing or contradictory identity rather than guessing ownership.
+There is no rollback, retry, CAS or crash-durable namespace guarantee. Forced
+termination may prevent observation and cleanup; possibly retained staging must
+not be described as successfully removed. Earlier Filesystem, Future and Task
+semantics are unchanged.
 
 **Metadata.** `metadata(fs, path)` answers `null` only when the entry is proven
 absent, including proven absence of a necessary ancestor. Otherwise it answers

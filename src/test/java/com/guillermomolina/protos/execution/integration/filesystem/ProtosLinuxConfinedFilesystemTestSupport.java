@@ -80,6 +80,13 @@ public final class ProtosLinuxConfinedFilesystemTestSupport {
         return ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(root);
     }
 
+    /** Real assured grant for public-library fixtures, with the same native-host assumptions. */
+    public static ProtosLinuxConfinedReadWriteTreeFilesystemBackend provisionWithOrdinaryAccessProfile(
+            Path root) throws IOException {
+        assumeConfinementPrimitives();
+        return ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(root, true);
+    }
+
     static void await(CountDownLatch latch) {
         try {
             assertTrue(latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "completion not reached");

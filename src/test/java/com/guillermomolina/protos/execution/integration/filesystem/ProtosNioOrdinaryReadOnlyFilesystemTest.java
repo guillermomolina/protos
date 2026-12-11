@@ -247,6 +247,9 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                     ioError(() => { Files.metadata(fs, p("dangling-link/child")).value() })
                     ioError(() => { fs.entries(p("dir-link")).value() })
                     ioError(() => { Files.readAllText(fs, p("file-link"), Encoding.UTF8).value() })
+                    for(path in Array(p("file-link"), p("dir-link/secret.txt"), p("dangling-link"))) {
+                        ioError(() => { Files.readBoundedBytes(fs, path, 4096).value() })
+                    }
                     ioError(() => { Files.readAllBytes(fs, p("dangling-link")).value() })
                     links: 0
                     Files.walk(fs, Path.relative(), (path, kind) => {
@@ -341,6 +344,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
             try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
                 requireCompleted(
                         """
+                        ioError(() => { Files.readBoundedBytes(filesystem, p("locked/inside.txt"), 4096).value() })
                         ioError(() => { Files.metadata(filesystem, p("locked/inside.txt")).value() })
                         ioError(() => { Files.metadata(filesystem, p("locked/missing.txt")).value() })
                         ioError(() => { Files.readAllText(filesystem, p("locked/inside.txt"), Encoding.UTF8).value() })
@@ -361,6 +365,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
             assertSame(ProtosStandardFilesystemProtocol.LibrarySupport.NONE, secure.librarySupport());
             requireCompleted(
                     """
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("data.txt"), 4096).value() })
                     ioError(() => { Files.metadata(filesystem, p("data.txt")).value() })
                     ioError(() => { Files.walk(filesystem, Path.relative(), (path, kind) => { true }).value() })
                     """,
@@ -398,6 +403,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                     """
                     Assertions.require(Files.metadata(filesystem, p("fifo")).value().kind == "other")
                     Assertions.require(Files.isFile(filesystem, p("fifo")).value() === false)
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("fifo"), 4096).value() })
                     ioError(() => { Files.readAllText(filesystem, p("fifo"), Encoding.UTF8).value() })
                     ioError(() => { filesystem.open(p("fifo")).value() })
                     """,
@@ -445,6 +451,44 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                 List.of("created.txt", "created-new.txt", "moved.txt", "made", "new.txt", "copy.txt")) {
             assertFalse(Files.exists(root.resolve(absent), LinkOption.NOFOLLOW_LINKS), absent);
         }
+    }
+
+    @Test
+    void boundedReadsUseStrictReadOnlyAuthorityAndFailClosedAfterRevocation() throws Exception {
+        populate();
+        ProtosNioReadOnlyTreeFilesystemBackend backend = provision();
+        try {
+            assertSame(ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                    backend.librarySupport());
+            requireCompleted(
+                    """
+                    bytes: Files.readBoundedBytes(filesystem, p("data.txt"), 13).value()
+                    Assertions.require(Encoding.UTF8.decode(bytes) == "fixture-data\\n")
+                    Assertions.require(bytes.size() == 13)
+                    Assertions.require(filesystem.slotNames().size() == 4)
+                    Assertions.require(!filesystem.hasSlot("readBoundedBytes"))
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("data.txt"), 12).value() })
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("nested"), 4096).value() })
+                    ioError(() => { Files.readBoundedBytes(filesystem, Path.relative(), 4096).value() })
+                    Assertions.require(Files.metadata(filesystem, p("missing.txt")).value() === null)
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("missing.txt"), 13).value() })
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("data.txt/child"), 13).value() })
+                    ioError(() => { Files.writeNewBytes(filesystem, p("new.bin"), bytes).value() })
+                    ioError(() => { filesystem.remove(p("data.txt")).value() })
+                    """,
+                    backend);
+            backend.close();
+            requireCompleted(
+                    """
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("data.txt"), 13).value() })
+                    ioError(() => { Files.readBoundedBytes(filesystem, p("missing.txt"), 13).value() })
+                    """,
+                    backend);
+        } finally {
+            backend.close();
+        }
+        assertEquals("fixture-data\n", Files.readString(root.resolve("data.txt")));
+        assertFalse(Files.exists(root.resolve("new.bin")));
     }
 
     // 23: an ordinary fixture is a copy source; it is never a copy destination.

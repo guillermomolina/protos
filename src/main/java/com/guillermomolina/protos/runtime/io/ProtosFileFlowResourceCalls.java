@@ -391,6 +391,69 @@ final class ProtosFileFlowResourceCalls {
         flow.finish(request);
     }
 
+    void startProfile(ProtosFileFlow.Request request) {
+        try {
+            flow.setCancellation(request, ((ProtosFileFlow.ProfileResource) flow.resource).profile(
+                    new ProtosFileFlow.ProfileCompletion() {
+                        @Override
+                        public void succeeded(
+                                com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile profile) {
+                            settle(request, () -> {
+                                if (request.operation.terminal()) {
+                                    flow.finish(request);
+                                    return;
+                                }
+                                try {
+                                    ProtosObjectValue value = Objects.requireNonNull(
+                                            request.profileMaterializer.profile(Objects.requireNonNull(profile)));
+                                    if (request.operation.commit()) {
+                                        request.operation.resolve(value);
+                                    }
+                                } catch (RuntimeException invalidResult) {
+                                    flow.failIo(request);
+                                }
+                                flow.finish(request);
+                            });
+                        }
+
+                        @Override
+                        public void failed() {
+                            settleFailure(request);
+                        }
+                    }));
+        } catch (RuntimeException backendFailure) {
+            flow.failIo(request);
+            flow.finish(request);
+        }
+    }
+
+    void startSetStagedMode(ProtosFileFlow.Request request) {
+        ProtosFileFlow.StagedMode mode = request.stagedMode;
+        try {
+            flow.setCancellation(request, ((ProtosFileFlow.StagedModeResource) flow.resource).setStagedMode(
+                    mode.authority(), mode.binding(), mode.selected(), mode.mode(),
+                    new ProtosFileFlow.ChangeCompletion() {
+                        @Override
+                        public boolean commitChange() {
+                            return request.operation.commit();
+                        }
+
+                        @Override
+                        public void succeeded() {
+                            settle(request, () -> completeChange(request));
+                        }
+
+                        @Override
+                        public void failed() {
+                            settleFailure(request);
+                        }
+                    }));
+        } catch (RuntimeException backendFailure) {
+            flow.failIo(request);
+            flow.finish(request);
+        }
+    }
+
     private void settleFailure(ProtosFileFlow.Request request) {
         settle(
                 request,

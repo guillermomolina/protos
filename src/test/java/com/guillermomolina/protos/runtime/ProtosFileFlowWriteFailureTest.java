@@ -280,6 +280,41 @@ final class ProtosFileFlowWriteFailureTest {
                 future.failedError().orElseThrow().parent().orElseThrow());
     }
 
+    @Test
+    void privateProfileAndModeShareTheFileQueueAndCommittedModeDelaysClose() throws Exception {
+        Fixture x = Fixture.create();
+        var profile = new com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile(
+                com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.EntryKind.REGULAR,
+                1L, 2L, 1000L, 1000L, 1L, 0600L, 3L, 1000L);
+        x.resource.profile = profile;
+        var binding = new com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding(
+                new com.guillermomolina.protos.runtime.io.ProtosPathComponents(List.of("stage")), profile,
+                new com.guillermomolina.protos.runtime.io.ProtosPathComponents(List.of()), profile);
+        var write = x.write(1, 2, 3);
+        var pending = x.resource.writes.removeFirst();
+        assertTrue(pending.completion.commitFirstContribution());
+        var observed = x.flow.profile(x.activation, selected -> {
+            assertSame(profile, selected);
+            return x.receiver;
+        });
+        var mode = x.flow.setStagedMode(x.activation, x.resource, binding, profile, 0640L);
+        assertEquals(0, x.resource.profileCalls);
+        assertEquals(null, x.resource.modeCompletion);
+        pending.completion.succeeded();
+        assertEquals(ProtosFutureValue.State.RESOLVED, write.state());
+        assertEquals(ProtosFutureValue.State.RESOLVED, observed.state());
+        assertEquals(1, x.resource.profileCalls);
+        assertTrue(x.resource.modeCompletion.commitChange());
+        mode.cancelRequest();
+        var closing = x.flow.close(x.activation);
+        assertEquals(0, x.resource.closes);
+        assertEquals(ProtosFutureValue.State.PENDING, closing.state());
+        x.resource.modeCompletion.succeeded();
+        assertEquals(ProtosFutureValue.State.RESOLVED, mode.state());
+        assertEquals(ProtosFutureValue.State.RESOLVED, closing.state());
+        assertEquals(1, x.resource.closes);
+    }
+
     private record Pending(long position, ProtosFileFlow.WriteCompletion completion) {}
 
     /** A writable resource whose completions the test delivers itself. */
@@ -289,12 +324,40 @@ final class ProtosFileFlowWriteFailureTest {
                     ProtosFileFlow.SizedResource,
                     ProtosFileFlow.TruncatableResource,
                     ProtosFileFlow.SyncableResource,
-                    ProtosFileFlow.TimestampResource {
+                    ProtosFileFlow.TimestampResource,
+                    ProtosFileFlow.ProfileResource,
+                    ProtosFileFlow.StagedModeResource {
         final ArrayDeque<Pending> writes = new ArrayDeque<>();
         final List<Long> positions = new ArrayList<>();
         final List<Long> times = new ArrayList<>();
         volatile boolean failTimesAfterCommit;
         volatile boolean throwOnTimes;
+        com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile profile;
+        int profileCalls;
+        int closes;
+        ProtosFileFlow.ChangeCompletion modeCompletion;
+
+        @Override
+        public ProtosFileFlow.Cancellation profile(ProtosFileFlow.ProfileCompletion completion) {
+            profileCalls++;
+            completion.succeeded(profile);
+            return () -> {};
+        }
+
+        @Override
+        public boolean acceptsStagedMode(Object authority,
+                com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding binding) {
+            return authority == this;
+        }
+
+        @Override
+        public ProtosFileFlow.Cancellation setStagedMode(Object authority,
+                com.guillermomolina.protos.runtime.io.ProtosFilesystemNamespaceMutationFlow.StagingBinding binding,
+                com.guillermomolina.protos.runtime.io.ProtosFilesystemTreeObservationFlow.Profile selected,
+                long mode, ProtosFileFlow.ChangeCompletion completion) {
+            modeCompletion = completion;
+            return () -> {};
+        }
 
         @Override
         public ProtosFileFlow.Cancellation setTimes(
@@ -368,6 +431,7 @@ final class ProtosFileFlowWriteFailureTest {
 
         @Override
         public void close(ProtosFileFlow.CloseCompletion completion) {
+            closes++;
             completion.succeeded();
         }
     }

@@ -1,0 +1,101 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+Assertions: import("std:test/assertions")
+Files: import("std:io/files")
+check: Assertions.require
+signals: Assertions.signals
+bytes: (text) => Encoding.Latin1.encode(text)
+path: Path.relative().child("published")
+for(fs in Array({}, readOnly)) {
+    receipt: null
+    signals(InvalidIOArgument, () => {
+        receipt = Files.publishBytes(fs, path, entropy, null, bytes(""), 0)
+    })
+    check(receipt === null)
+}
+for(value in Array(null, {}, true)) {
+    signals(InvalidIOArgument, () => Files.publishBytes(assured, path, value, null, bytes(""), 0))
+}
+for(bound in Array(-1, 0.0, null, true)) {
+    signals(InvalidIOArgument, () => Files.publishBytes(assured, path, entropy, null, bytes(""), bound))
+}
+signals(InvalidIOArgument, () => Files.publishBytes(assured, Path.relative(), entropy, null, bytes(""), 0))
+signals(InvalidIOArgument, () => Files.publishBytes(assured, path, entropy, "", bytes(""), 0))
+signals(InvalidIOArgument, () => Files.publishBytes(assured, path, entropy, null, bytes("ab"), 1))
+for(fs in Array(filesystem, unassured)) {
+    refused: Files.publishBytes(fs, path, entropy, null, bytes(""), 0)
+    initial: refused.outcome()
+    check(!initial.published && (initial.stagingPath === null) && (initial.cleanupError === null))
+    signals(IOError, () => { refused.completion.value() })
+    check(!refused.outcome().published)
+}
+check(control.entropyRequests() == 0)
+
+empty: Files.publishBytes(assured, path, entropy, null, bytes(""), 0)
+check(empty.slotNames().size() == 2)
+check(empty.outcome().slotNames().size() == 3)
+check(empty.outcome() !== empty.outcome())
+signals(Error, () => { empty.extra: true })
+initial: empty.outcome()
+signals(Error, () => { initial.published = true })
+check(empty.completion.value() === assured)
+check(empty.outcome().published)
+check(empty.outcome().stagingPath === null)
+check(Files.readBoundedBytes(assured, path, 0).value().size() == 0)
+content: bytes("")
+while(content.size() < 65539) { content.add(content.size() % 256) }
+snapshot: bytes(Encoding.Latin1.decode(content))
+replacement: Files.publishBytes(assured, path, entropy, bytes(""), content, content.size())
+content.add(42)
+check(replacement !== empty)
+check(replacement.completion !== empty.completion)
+check(replacement.completion.value() === assured)
+loaded: Files.readBoundedBytes(assured, path, snapshot.size()).value()
+check(Encoding.Latin1.decode(loaded) == Encoding.Latin1.decode(snapshot))
+expected: bytes(Encoding.Latin1.decode(snapshot))
+next: Files.publishBytes(assured, path, entropy, expected, bytes("done"), expected.size())
+expected.add(99)
+check(next.completion.value() === assured)
+check(Encoding.Latin1.decode(Files.readBoundedBytes(assured, path, 4).value()) == "done")
+conflict: Files.publishBytes(assured, path, entropy, bytes("wrong"), bytes("bad"), 5)
+signals(IOError, () => { conflict.completion.value() })
+check(!conflict.outcome().published)
+check(conflict.outcome().stagingPath === null)
+occupied: Files.publishBytes(assured, path, entropy, null, bytes("bad"), 3)
+signals(IOError, () => { occupied.completion.value() })
+for(name in Array("linked", "directory", "hardlinked", "special")) {
+    refused: Files.publishBytes(assured, Path.relative().child(name), entropy, bytes("old"), bytes("bad"), 3)
+    signals(IOError, () => { refused.completion.value() })
+    check(!refused.outcome().published)
+}
+preserved: Files.publishBytes(assured, Path.relative().child("mode"), entropy, bytes("old"), bytes("new"), 3)
+check(preserved.completion.value() === assured)
+check(preserved.outcome().published && (preserved.outcome().cleanupError === null))
+if(ownerMismatchAvailable) {
+    refused: Files.publishBytes(assured, Path.relative().child("foreign-owner"), entropy, bytes("old"), bytes("new"), 3)
+    signals(IOError, () => { refused.completion.value() })
+    check(!refused.outcome().published)
+}
+if(groupMismatchAvailable) {
+    refused: Files.publishBytes(assured, Path.relative().child("foreign-group"), entropy, bytes("old"), bytes("new"), 3)
+    signals(IOError, () => { refused.completion.value() })
+    check(!refused.outcome().published)
+}
+for(hidden in Array("_filesystemLibraryBridge", "Publication", "publicationOperations", "publicationRead")) {
+    check(!Files.hasSlot(hidden))
+}
+check(Files.slotNames().size() == 23)
+true

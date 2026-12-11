@@ -54,23 +54,23 @@ requireInvalid: (future) => {
 }
 
 publicNames: Array(
-    "readAllBytes", "writeAllBytes", "readAllText", "writeAllText",
+    "readAllBytes", "readBoundedBytes", "writeAllBytes", "readAllText", "writeAllText",
     "createDirectory", "createDirectories", "metadata", "exists", "isFile",
     "isDirectory", "isLink", "writeNewBytes", "writeNewText", "copy",
     "copyTree", "removeTree", "walk", "glob", "createTemporaryFile",
-    "createTemporaryDirectory", "setTimes"
+    "createTemporaryDirectory", "setTimes", "publishBytes"
 )
 
 tests: [
-    Test("the module surface is exactly twenty-one operations", () => {
-        Assertions.require(Files.slotNames().size() == 21)
+    Test("the module surface is exactly twenty-three operations", () => {
+        Assertions.require(Files.slotNames().size() == 23)
         for(name in publicNames) {
             Assertions.require(Files.hasSlot(name))
         }
         null
     }),
     Test("the private bridge and helpers are not reachable", () => {
-        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "TemporaryNames", "Paths", "metadataOf", "copyFileOf", "createDirectoryOf", "temporaryFileOf", "timespecOf", "requireEntropy", "isEntropy", "isFileCapability", "failed", "invalid")) {
+        for(hidden in Array("_filesystemLibraryBridge", "bridge", "Traversal", "Glob", "TemporaryNames", "Paths", "Publication", "publicationOperations", "publicationRead", "metadataOf", "copyFileOf", "createDirectoryOf", "temporaryFileOf", "timespecOf", "requireEntropy", "isEntropy", "isFileCapability", "failed", "invalid")) {
             Assertions.require(!Files.hasSlot(hidden))
         }
         null
@@ -78,6 +78,7 @@ tests: [
     Test("non-Filesystem capabilities fail with InvalidIOArgument", () => {
         path: pathOf("a")
         for(candidate in Array(null, 1, "fs", fakeFilesystem, Path.relative())) {
+            requireInvalid(Files.readBoundedBytes(candidate, path, 4))
             requireInvalid(Files.metadata(candidate, path))
             requireInvalid(Files.exists(candidate, path))
             requireInvalid(Files.isFile(candidate, path))
@@ -93,6 +94,21 @@ tests: [
             requireInvalid(Files.walk(candidate, path, (p, k) => { true }))
             requireInvalid(Files.glob(candidate, path, "*"))
         }
+        null
+    }),
+    Test("bounded reads return fresh failed Futures after successful dispatch", () => {
+        first: Files.readBoundedBytes(fs: null, path: pathOf("a"), maxBytes: 4)
+        second: Files.readBoundedBytes(fs: null, path: pathOf("a"), maxBytes: 4)
+        Assertions.require(first !== second)
+        firstError: Assertions.signals(InvalidIOArgument, () => { first.value() })
+        secondError: Assertions.signals(InvalidIOArgument, () => { second.value() })
+        Assertions.require(firstError !== secondError)
+        requireInvalid(Files.readBoundedBytes(maxBytes: 0, path: pathOf("a"), fs: fakeFilesystem))
+        // An omitted ordinary parameter without a default binds null.
+        requireInvalid(Files.readBoundedBytes(fakeFilesystem, pathOf("a")))
+        Assertions.signals(Error, () => {
+            Files.readBoundedBytes(fakeFilesystem, pathOf("a"), 4, limit: 4)
+        })
         null
     }),
     Test("temporary operations admit only genuine Filesystems", () => {
