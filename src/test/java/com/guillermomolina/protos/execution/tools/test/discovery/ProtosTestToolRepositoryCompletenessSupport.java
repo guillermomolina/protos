@@ -229,6 +229,12 @@ public final class ProtosTestToolRepositoryCompletenessSupport {
                                     PROCESS_CONFORMANCE_OWNER),
                             false),
                     new JUnitBoundary(
+                            "conformance/library/io/bounded-reads/",
+                            List.of(
+                                    TEST_SOURCES.resolve(
+                                            "conformance/ProtosFilesystemLibraryConformanceTest.java")),
+                            false),
+                    new JUnitBoundary(
                             "conformance/maturity/process/", List.of(PROCESS_CONFORMANCE_OWNER)),
                     new JUnitBoundary(
                             "conformance/maturity/resource/",

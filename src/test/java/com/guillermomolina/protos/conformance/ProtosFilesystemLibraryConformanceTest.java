@@ -322,7 +322,7 @@ final class ProtosFilesystemLibraryConformanceTest {
                 ReadMode.DATA, ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
                 new byte[0], 65536);
         assertSame(Boolean.TRUE,
-                execute("read-bounded-bytes-invalid-before-io.protos", fixture.activation()));
+                execute("bounded-reads/read-bounded-bytes-invalid-before-io.protos", fixture.activation()));
         assertEquals(0, fixture.backend().openCount());
         assertEquals(0, fixture.resource().readStarts());
         assertEquals(0, fixture.resource().closeStarts());
@@ -367,8 +367,8 @@ final class ProtosFilesystemLibraryConformanceTest {
         boolean fails = size > bound || closeFails;
         ExecutorService executor = daemonExecutor();
         CompletableFuture<Object> execution = executeAsync(
-                fails ? "read-bounded-bytes-observe-io-error.protos"
-                        : "read-bounded-bytes-content.protos",
+                fails ? "bounded-reads/read-bounded-bytes-observe-io-error.protos"
+                        : "bounded-reads/read-bounded-bytes-content.protos",
                 fixture.activation(), executor);
         try {
             assertTrue(fixture.resource().awaitCloseStarted(), "File close did not start");
@@ -413,7 +413,7 @@ final class ProtosFilesystemLibraryConformanceTest {
             fixture.activation().context().createLocalSlot("bound", 4L);
             ExecutorService executor = daemonExecutor();
             CompletableFuture<Object> execution = executeAsync(
-                    "read-bounded-bytes-observe-io-error.protos", fixture.activation(), executor);
+                    "bounded-reads/read-bounded-bytes-observe-io-error.protos", fixture.activation(), executor);
             try {
                 assertTrue(fixture.resource().awaitCloseStarted());
                 ProtosFutureValue future = helperFuture(fixture);
@@ -447,7 +447,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         fixture.activation().context().createLocalSlot("bound", 4L);
         ExecutorService executor = daemonExecutor();
         CompletableFuture<Object> execution =
-                executeAsync("read-bounded-bytes-cancel-after-acquire.protos", fixture.activation(), executor);
+                executeAsync("bounded-reads/read-bounded-bytes-cancel-after-acquire.protos", fixture.activation(), executor);
         try {
             assertTrue(fixture.resource().awaitCloseStarted(), "File close did not start");
             ProtosFutureValue helperFuture = helperFuture(fixture);
@@ -481,7 +481,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         ExecutorService executor = daemonExecutor();
         CompletableFuture<Object> execution =
                 executeAsync(
-                        "read-bounded-bytes-cancel-pending-open.protos",
+                        "bounded-reads/read-bounded-bytes-cancel-pending-open.protos",
                         fixture.activation(),
                         executor);
         try {
@@ -533,7 +533,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         PendingOpenFixture fixture = pendingOpenFixture(true, true);
         ExecutorService executor = daemonExecutor();
         CompletableFuture<Object> execution = executeAsync(
-                "read-bounded-bytes-cancel-pending-open.protos", fixture.activation(), executor);
+                "bounded-reads/read-bounded-bytes-cancel-pending-open.protos", fixture.activation(), executor);
         try {
             assertTrue(fixture.backend().awaitOpenCancellation());
             assertDefaultReadOpen(fixture.backend());
@@ -556,7 +556,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         for (boolean committed : List.of(false, true)) {
             PendingOpenFixture fixture = pendingOpenFixture(true, committed);
             assertBoundedAcquisitionCancelled(fixture,
-                    execute("read-bounded-bytes-cancel-ready-open.protos", fixture.activation()));
+                    execute("bounded-reads/read-bounded-bytes-cancel-ready-open.protos", fixture.activation()));
             assertDefaultReadOpen(fixture.backend());
         }
     }

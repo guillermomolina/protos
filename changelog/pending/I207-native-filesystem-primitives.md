@@ -1,0 +1,1 @@
+- Extend the internal Linux confined-filesystem native bridge with link-count and unsigned owner/group metadata, explicit directory creation modes, no-clobber link creation, descriptor permission changes, and effective identity queries. Add native ABI and restricted-worker coverage; public filesystem APIs and safe publication availability are unchanged.

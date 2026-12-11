@@ -800,7 +800,7 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                                 Long.MIN_VALUE,
                                 1,
                                 Long.MAX_VALUE,
-                                999_999_999L));
+                                999_999_999L, 1L, 1000L, 1000L));
         assertEquals(Long.MIN_VALUE, described.accessedSeconds());
         assertEquals(1L, described.accessedNanoseconds());
         assertEquals(Long.MAX_VALUE, described.modifiedSeconds());
@@ -811,19 +811,19 @@ final class ProtosLinuxConfinedReadWriteTreeFilesystemBackendTest {
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFREG,
-                                        7, 1, 2, 0, 1_000_000_000L, 0, 0)));
+                                        7, 1, 2, 0, 1_000_000_000L, 0, 0, 1L, 1000L, 1000L)));
         assertThrows(
                 IOException.class,
                 () ->
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFREG,
-                                        -1, 1, 2, 0, 0, 0, 0)));
+                                        -1, 1, 2, 0, 0, 0, 0, 1L, 1000L, 1000L)));
         assertNull(
                 ProtosLinuxConfinedReadWriteTreeFilesystemBackend.describeForTesting(
                                 new ProtosLinuxConfinedFilesystemNative.Stat(
                                         ProtosLinuxConfinedFilesystemNative.S_IFLNK,
-                                        12, 1, 2, -3, 0, -3, 0))
+                                        12, 1, 2, -3, 0, -3, 0, 1L, 1000L, 1000L))
                         .size());
     }
 

@@ -16,6 +16,7 @@
  */
 package com.guillermomolina.protos.execution;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
@@ -231,7 +232,8 @@ final class ProtosLinuxConfinedFilesystemNative {
 
     /**
      * Result of one {@code fstat}: file type and size, device/inode identity and the exact native
-     * access/modification {@code timespec} components, never combined or converted here.
+     * access/modification {@code timespec} components, never combined or converted here, followed
+     * by link count and unsigned owner/group identities.
      */
     record Stat(
             int mode,
@@ -241,7 +243,10 @@ final class ProtosLinuxConfinedFilesystemNative {
             long accessSeconds,
             long accessNanoseconds,
             long modifiedSeconds,
-            long modifiedNanoseconds) {
+            long modifiedNanoseconds,
+            long linkCount,
+            long uid,
+            long gid) {
         boolean regular() {
             return (mode & S_IFMT) == S_IFREG;
         }
@@ -276,11 +281,15 @@ final class ProtosLinuxConfinedFilesystemNative {
             long landlockCreateRuleset,
             long landlockAddRule,
             long landlockRestrictSelf,
-            long utimensat) {
+            long utimensat,
+            long linkat,
+            long fchmod,
+            long geteuid,
+            long getegid) {
         static final SyscallTable X86_64 =
                 new SyscallTable(
                         257, 437, 3, 17, 18, 5, 77, 74, 217, 316, 263, 258, 157, 444, 445, 446,
-                        280);
+                        280, 265, 91, 107, 108);
 
         static SyscallTable forHost() throws NativeException {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -529,6 +538,7 @@ final class ProtosLinuxConfinedFilesystemNative {
         syscall("close", table().close(), fd, 0, 0, 0, 0, 0);
     }
 
+    @TruffleBoundary
     static Stat fstat(int fd) throws NativeException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment stat = arena.allocate(STAT_X86_64);
@@ -544,7 +554,12 @@ final class ProtosLinuxConfinedFilesystemNative {
                     stat.get(ValueLayout.JAVA_LONG, times + STAT_MODIFIED_SECONDS * Long.BYTES),
                     stat.get(
                             ValueLayout.JAVA_LONG,
-                            times + STAT_MODIFIED_NANOSECONDS * Long.BYTES));
+                            times + STAT_MODIFIED_NANOSECONDS * Long.BYTES),
+                    stat.get(ValueLayout.JAVA_LONG, field(STAT_X86_64, "st_nlink")),
+                    Integer.toUnsignedLong(
+                            stat.get(ValueLayout.JAVA_INT, field(STAT_X86_64, "st_uid"))),
+                    Integer.toUnsignedLong(
+                            stat.get(ValueLayout.JAVA_INT, field(STAT_X86_64, "st_gid"))));
         }
     }
 
@@ -577,6 +592,21 @@ final class ProtosLinuxConfinedFilesystemNative {
 
     static void fsync(int fd) throws NativeException {
         syscallRestartable("fsync", table().fsync(), fd, 0, 0, 0, 0, 0);
+    }
+
+    @TruffleBoundary
+    static void fchmod(int fd, int mode) throws NativeException {
+        syscall("fchmod", table().fchmod(), fd, mode, 0, 0, 0, 0);
+    }
+
+    @TruffleBoundary
+    static long geteuid() throws NativeException {
+        return syscall("geteuid", table().geteuid(), 0, 0, 0, 0, 0, 0);
+    }
+
+    @TruffleBoundary
+    static long getegid() throws NativeException {
+        return syscall("getegid", table().getegid(), 0, 0, 0, 0, 0, 0);
     }
 
     /**
@@ -690,6 +720,31 @@ final class ProtosLinuxConfinedFilesystemNative {
         }
     }
 
+    /** Creates one link without replacing an entry; source removal is a separate effect. */
+    @TruffleBoundary
+    static void linkAt(
+            int sourceDirectoryFd,
+            String sourceName,
+            int targetDirectoryFd,
+            String targetName)
+            throws NativeException {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment source =
+                    ProtosLinuxConfinedFilesystemNames.cString(arena, sourceName);
+            MemorySegment target =
+                    ProtosLinuxConfinedFilesystemNames.cString(arena, targetName);
+            syscall(
+                    "linkat",
+                    table().linkat(),
+                    sourceDirectoryFd,
+                    source.address(),
+                    targetDirectoryFd,
+                    target.address(),
+                    0,
+                    0);
+        }
+    }
+
     /**
      * One {@code unlinkat} of the exact entry name. {@code directory} selects {@code AT_REMOVEDIR},
      * which removes only an empty directory. The final entry is never followed.
@@ -714,6 +769,11 @@ final class ProtosLinuxConfinedFilesystemNative {
      * never retried: an interrupted or failed creation is reported to the caller unchanged.
      */
     static void mkdirAt(int directoryFd, String name) throws NativeException {
+        mkdirAt(directoryFd, name, DIRECTORY_CREATE_MODE);
+    }
+
+    @TruffleBoundary
+    static void mkdirAt(int directoryFd, String name, int mode) throws NativeException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment entry = ProtosLinuxConfinedFilesystemNames.cString(arena, name);
             syscall(
@@ -721,7 +781,7 @@ final class ProtosLinuxConfinedFilesystemNative {
                     table().mkdirat(),
                     directoryFd,
                     entry.address(),
-                    DIRECTORY_CREATE_MODE,
+                    mode,
                     0,
                     0,
                     0);
@@ -823,7 +883,7 @@ final class ProtosLinuxConfinedFilesystemNative {
      */
     static void preloadForRestrictedThread() throws NativeException {
         Bridge.require();
-        new Stat(0, 0, 0, 0, 0, 0, 0, 0).link();
+        new Stat(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).link();
         ProtosLinuxConfinedFilesystemNames.relativePath(List.of());
         new DirectoryEntry(".", DT_UNKNOWN).name();
         new NativeException("preload", 0).errno();
