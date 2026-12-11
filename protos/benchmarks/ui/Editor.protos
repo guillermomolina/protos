@@ -1,0 +1,125 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// External runner owns warm-up, repetitions and timing. Final value is true
+// only after every production-model/presentation workload passes its checks.
+Model: import("std:ui/editor")
+Editor: Model.Editor
+Terminal: import("std:ui/terminal")
+Assertions: import("std:test/assertions")
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+
+// A borrowed benchmark backend counts contributions, without rendering/retention.
+backend: () => {
+    screen: { contributions: 0; measurements: 0 }
+    screen.size: () => { { rows: 8; columns: 32 }.freeze() }
+    screen.textWidth: (text, allowUnsupported: false) => {
+        screen.measurements = screen.measurements + 1
+        1
+    }
+    screen.put: (row, column, text, foreground: "default", background: "default", reverse: false) => {
+        screen.contributions = screen.contributions + 1
+        screen
+    }
+    screen
+}
+
+for(size in Array(1024, 65536, 1048576)) {
+    for(unit in Array("a", "a\n")) {
+        source: repeat(unit, size.div(unit.size()))
+        // Construction: exact source admission and one initial segmentation.
+        editor: Editor(source)
+        Assertions.require(Encoding.UTF8.encode(editor.text()).size() == size)
+        screen: backend()
+        view: Terminal.editorOn(screen, editor)
+
+        // First draw: caret is at the start; only the small viewport is measured.
+        Assertions.require(view.draw(0, 0, 8, 32))
+        firstMeasurements: screen.measurements
+        Assertions.require(firstMeasurements <= (7 * 32))
+        if(unit == "a") { Assertions.require(firstMeasurements < size) }
+
+        // Redraw: same revision, viewport and caret reuse the established prefix.
+        round: 0
+        while(round < 20) {
+            Assertions.require(view.draw(0, 0, 8, 32))
+            round = round + 1
+        }
+        Assertions.require(screen.measurements == firstMeasurements)
+
+        // Navigation: no redraw or edit inside this phase.
+        round = 0
+        while(round < 20) {
+            if(unit == "a") {
+                Assertions.require(view.handle({kind: "key"; key: "right"}))
+                Assertions.require(view.handle({kind: "key"; key: "left"}))
+            } else {
+                Assertions.require(view.handle({kind: "key"; key: "down"}))
+            }
+            round = round + 1
+        }
+        Assertions.require(editor.revision() == 0)
+        Assertions.require(editor.text() == source)
+
+        // Long-line scrolling: establish a farther prefix once, then reuse it.
+        if(unit == "a") {
+            editor.select(size.div(2), size.div(2))
+            beforeScroll: screen.measurements
+            Assertions.require(view.draw(0, 0, 8, 32))
+            Assertions.require(screen.measurements > beforeScroll)
+            Assertions.require(screen.measurements < size)
+            afterScroll: screen.measurements
+            Assertions.require(view.draw(0, 0, 8, 32))
+            Assertions.require(screen.measurements == afterScroll)
+        }
+
+        // Editing: each replacement is one bounded inverse-history entry.
+        editor.select(0, 1)
+        round = 0
+        while(round < 140) {
+            editor.replaceSelection("b")
+            editor.select(0, 1)
+            editor.replaceSelection("a")
+            editor.select(0, 1)
+            round = round + 1
+        }
+        // Undo and redo: entry transfer, separate from replacement and drawing.
+        round = 0
+        while(round < 128) { Assertions.require(editor.undo()); round = round + 1 }
+        Assertions.require(editor.undo() === false)
+        round = 0
+        while(round < 128) { Assertions.require(editor.redo()); round = round + 1 }
+        Assertions.require(editor.text() == source)
+        Assertions.require(screen.contributions > 0)
+    }
+}
+combined: "a" + repeat("\u{301}", 32768)
+editor: Editor(combined)
+editor.select(0, combined.size())
+editor.replaceSelection("b")
+Assertions.require(editor.undo())
+Assertions.require(editor.text() == combined)
+true

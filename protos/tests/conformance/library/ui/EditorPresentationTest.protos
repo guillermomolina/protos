@@ -1,0 +1,393 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Borrowed regional editor drawing, failure boundaries and navigation.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+EditorModule: import("std:ui/editor")
+Editor: EditorModule.Editor
+Terminal: import("std:ui/terminal")
+S: import("./EditorScreenSupport.protos")
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+Marker: Error {}
+
+setup: (text: "abc") => {
+    screen: S.screen()
+    editor: Editor(text)
+    presentation: Terminal.editorOn(screen, editor)
+    require(presentation.draw(1, 2, 5, 16))
+    Array(screen, editor, presentation)
+}
+caret: (editor, value, anchor: null) => {
+    selection: editor.selection()
+    require(selection.caret == value)
+    if(anchor !== null) { require(selection.anchor == anchor) }
+}
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+
+tests: [
+    Test("construction calls no Screen and returns exactly draw and handle", () => {
+        editor: Editor()
+        presentation: Terminal.editorOn({}, editor)
+        require(presentation.slotNames().size() == 2)
+        require(presentation.hasSlot("draw") && presentation.hasSlot("handle"))
+        require(presentation.handle(null) === false)
+        require(presentation.handle(S.text("x")) === false)
+        require(editor.text() == "")
+    }),
+    Test("invalid domains and no-fit never contribute and disable interaction", () => {
+        (screen, editor, p): setup()
+        before: screen.puts.size()
+        rejects(() => p.draw(-1, 0, 3, 10))
+        require(p.handle(S.text("x")) === false)
+        require(p.draw(1, 2, 1, 10) === false)
+        require(p.draw(1, 2, 3, 3) === false)
+        rejects(() => p.draw(1, 2, 3, 10, focused: null))
+        rejects(() => p.handle(null, extend: null))
+        require(screen.puts.size() == before)
+        S.untouched(screen)
+    }),
+    Test("every contribution remains within the borrowed rectangle", () => {
+        (screen, editor, p): setup("界\tA\nB")
+        for(put in screen.puts) {
+            require((put.row >= 1) && (put.row < 6))
+            require((put.column >= 2) && (put.column < 18))
+        }
+        require(S.has(screen, "界"))
+        require(S.has(screen, "A"))
+        require(S.has(screen, "1"))
+        S.untouched(screen)
+    }),
+    Test("caret and selection are reverse including empty line and EOF", () => {
+        (screen, editor, p): setup("")
+        require(S.has(screen, " ", reverse: true))
+        editor.replaceSelection("abc\n")
+        editor.select(0, 2)
+        screen.puts = Array()
+        require(p.draw(1, 2, 5, 16))
+        require(S.has(screen, "a", reverse: true))
+        require(S.has(screen, "b", reverse: true))
+        editor.select(4, 4)
+        screen.puts = Array()
+        p.draw(1, 2, 5, 16)
+        require(S.has(screen, " ", reverse: true))
+    }),
+    Test("unsupported null alone projects question mark and preserves exact model", () => {
+        exact: "A\u{FEFF}\u{1F468}\u{200D}\u{1F469}\u{0}"
+        (screen, editor, p): setup(exact)
+        require(S.has(screen, "?"))
+        require(editor.text() == exact)
+        for(call in screen.measured) { require(call.allowUnsupported === true) }
+        null
+    }),
+    Test("ordinary lifecycle and foreign provider failures keep identity", () => {
+        for(error in Array(Error(), IOLifecycleError(), ForeignError())) {
+            screen: S.screen()
+            screen.failures["Z"] = error
+            editor: Editor("Z")
+            p: Terminal.editorOn(screen, editor)
+            require(rejects(() => p.draw(0, 0, 4, 12)) === error)
+            require(screen.puts.size() == 0)
+            require(p.handle(S.text("x")) === false)
+            require(editor.text() == "Z")
+        }
+        null
+    }),
+    Test("Screen callback reentry uses the shared module guard", () => {
+        (screen, editor, p): setup()
+        other: Editor("x")
+        screen.onMeasure = () => Terminal.editorOn(screen, other)
+        editor.replaceSelection("z")
+        rejects(() => p.draw(1, 2, 5, 16))
+        screen.onMeasure = null
+        require(p.draw(1, 2, 5, 16))
+        S.untouched(screen)
+    }),
+    Test("recognized invalid event records fail before model changes", () => {
+        (screen, editor, p): setup()
+        for(event in Array({}, {kind: 1}, {kind: "key"; key: null},
+                {kind: "text"; text: ""}, {kind: "text"; text: "ab"},
+                {kind: "text"; text: "\t"}, {kind: "text"; text: "\u{85}"},
+                {kind: "resize"; rows: 0; columns: 1})) { rejects(() => p.handle(event)) }
+        require(editor.text() == "abc")
+        require(editor.revision() == 0)
+    }),
+    Test("resize and silent geometry changes require a new successful draw", () => {
+        (screen, editor, p): setup()
+        require(p.handle(S.resize(10, 30)) === false)
+        require(p.handle(S.text("x")) === false)
+        p.draw(1, 2, 5, 16)
+        screen.columns = 39
+        require(p.handle(S.text("x")) === false)
+        require(editor.text() == "abc")
+        p.draw(1, 2, 5, 16)
+        require(p.handle(S.text("x")))
+        require(editor.text() == "xabc")
+    }),
+    Test("unknown Escape mouse and unhandled keys are not consumed", () => {
+        (screen, editor, p): setup()
+        for(event in Array(null, S.key("escape"), S.key("f1"),
+                {kind: "mouse"}, {kind: "unknown"})) { require(p.handle(event) === false) }
+        require(editor.text() == "abc")
+    }),
+    Test("horizontal navigation moves graphemes and collapses selections", () => {
+        (screen, editor, p): setup("ae\u{301}b")
+        require(p.handle(S.key("right"))); caret(editor, 1, 1)
+        require(p.handle(S.key("right"), extend: true)); caret(editor, 3, 1)
+        require(p.handle(S.key("left"))); caret(editor, 1, 1)
+        editor.select(3, 1)
+        p.handle(S.key("right")); caret(editor, 3, 3)
+        require(editor.revision() == 0)
+    }),
+    Test("Home End and vertical navigation preserve desired visual column", () => {
+        (screen, editor, p): setup("ab界z\nx\nabcdef")
+        editor.select(3, 3)
+        p.handle(S.key("down")); caret(editor, 6, 6)
+        p.handle(S.key("down")); caret(editor, 11, 11)
+        p.handle(S.key("home")); caret(editor, 7, 7)
+        p.handle(S.key("end"), extend: true); caret(editor, 13, 7)
+        p.handle(S.key("pageUp")); caret(editor, 4, 4)
+        p.handle(S.key("pageDown")); caret(editor, 13, 13)
+    }),
+    Test("Backspace Delete preserve whole CRLF and joined clusters", () => {
+        (screen, editor, p): setup("a\r\ne\u{301}")
+        editor.select(3, 3)
+        p.handle(S.key("backspace"))
+        require(editor.text() == "ae\u{301}")
+        p.handle(S.key("delete"))
+        require(editor.text() == "a")
+        require(editor.undo()); require(editor.text() == "ae\u{301}")
+        editor.select(0, 0)
+        before: editor.revision()
+        require(p.handle(S.key("backspace")))
+        require(editor.revision() == before)
+    }),
+    Test("Enter picks first exact terminator Tab is literal supplementary text is scalar", () => {
+        (screen, editor, p): setup("a\rb\r\nc\n")
+        editor.select(editor.text().size(), editor.text().size())
+        p.handle(S.key("enter"))
+        p.handle(S.key("tab"))
+        p.handle(S.text("\u{1F600}"))
+        require(editor.text() == "a\rb\r\nc\n\r\t\u{1F600}")
+        caret(editor, 10, 10)
+    }),
+    Test("redraw projects new revisions and canonical multiline roles", () => {
+        (screen, editor, p): setup("/* A\nB */\n123")
+        found: false
+        for(put in screen.puts) { if(put.text == "B") { require(put.foreground == "cyan"); found = true } }
+        require(found)
+        editor.select(0, editor.text().size())
+        editor.replaceSelection("\"x\"")
+        screen.puts = Array()
+        p.draw(1, 2, 5, 16)
+        found = false
+        for(put in screen.puts) { if(put.text == "x") { require(put.foreground == "green"); found = true } }
+        require(found)
+    }),
+    Test("tabs use four visual columns and wide glyphs are never split", () => {
+        (screen, editor, p): setup("a\t界b")
+        editor.select(4, 4)
+        screen.puts = Array()
+        p.draw(1, 2, 2, 4)
+        for(put in screen.puts) {
+            if(put.text == "界") { require((put.column + 2) <= 6) }
+        }
+        require(editor.text() == "a\t界b")
+        S.untouched(screen)
+    }),
+    Test("unchanged redraw and selection navigation reuse projection measurements", () => {
+        (screen, editor, p): setup("ab界\ncd")
+        measured: screen.measured.size()
+        p.draw(1, 2, 5, 16)
+        require(screen.measured.size() == measured)
+        editor.select(1, 1)
+        p.handle(S.key("right"))
+        p.draw(1, 2, 5, 16)
+        require(screen.measured.size() == measured)
+        editor.replaceSelection("x")
+        p.draw(1, 2, 5, 16)
+        require(screen.measured.size() > measured)
+    }),
+    Test("horizontal scrolling reveals EOF without wrapping a long logical line", () => {
+        (screen, editor, p): setup("0123456789ABCDEFGHIJ")
+        editor.select(20, 20)
+        screen.puts = Array()
+        require(p.draw(1, 2, 3, 8))
+        require(S.has(screen, "J"))
+        require(S.has(screen, " ", reverse: true))
+        for(put in screen.puts) {
+            if(put.text == "J") { require(put.row == 1) }
+        }
+        editor.select(0, 0)
+        screen.puts = Array()
+        p.draw(1, 2, 3, 8)
+        require(S.has(screen, "0", reverse: true))
+    }),
+    Test("vertical scrolling draws only a viewport and retains final empty line", () => {
+        (screen, editor, p): setup("a\nb\nc\nd\ne\nf\n")
+        editor.select(12, 12)
+        screen.puts = Array()
+        p.draw(1, 2, 3, 12)
+        require(!S.has(screen, "a"))
+        require(S.has(screen, "f"))
+        require(S.has(screen, " ", reverse: true))
+        p.handle(S.key("pageUp"))
+        caret(editor, 8, 8)
+    }),
+    Test("vertical target uses tab stops and whole wide grapheme boundaries", () => {
+        (screen, editor, p): setup("abcd\nx\t界z\nab")
+        editor.select(3, 3)
+        p.handle(S.key("down"))
+        caret(editor, 6, 6)
+        p.handle(S.key("down"))
+        caret(editor, 12, 12)
+        p.handle(S.key("up"), extend: true)
+        caret(editor, 6, 12)
+    }),
+    Test("first-scalar lexical role decorates a whole cluster", () => {
+        (screen, editor, p): setup(")\u{301}")
+        found: false
+        for(put in screen.puts) {
+            if(put.text == ")\u{301}") {
+                require(put.foreground == "default")
+                found = true
+            }
+        }
+        require(found)
+    }),
+    Test("only default LexerLimitError selects explicit plain mode", () => {
+        text: repeat("a", 262145)
+        screen: S.screen(counters: true)
+        editor: Editor(text)
+        p: Terminal.editorOn(screen, editor)
+        require(p.draw(1, 2, 5, 16))
+        require(editor.text() == text)
+        require(screen.measurements < 32)
+        require(screen.measured.size() <= 64)
+        measured: screen.measurements
+        p.draw(1, 2, 5, 16)
+        require(screen.measurements == measured)
+        for(put in screen.puts) {
+            if(put.text == "a") { require(put.foreground == "default") }
+        }
+        // Plain mode is explicitly labelled at the start of the status row.
+        require(screen.lines[5][2] == "p")
+        require(screen.lines[5][3] == "l")
+        require(screen.lines[5][4] == "a")
+        editor.select(0, text.size())
+        editor.replaceSelection("123")
+        screen.puts = Array()
+        p.draw(1, 2, 5, 16)
+        found: false
+        for(put in screen.puts) {
+            if(put.text == "1") { if(put.foreground == "magenta") { found = true } }
+        }
+        require(found)
+    }),
+    Test("long narrow viewport extends only needed prefixes and retries failed pieces", () => {
+        screen: S.screen(counters: true)
+        source: repeat("a", 100) + "\t界Z" + repeat("b", 1048000)
+        editor: Editor(source)
+        p: Terminal.editorOn(screen, editor)
+        require(p.draw(0, 0, 3, 8))
+        first: screen.measurements
+        require((first > 0) && (first <= 8))
+        require(first < source.size())
+        require(p.draw(0, 0, 3, 8))
+        require(screen.measurements == first)
+        editor.select(100, 100)
+        require(p.draw(0, 0, 3, 8))
+        require(screen.measurements > first)
+        require(screen.measurements == 100)
+        // Tab ends at visual 104, exactly at the viewport's right edge.
+        // The following wide cell has not yet been measured.
+        primary: Marker()
+        screen.failures["界"] = primary
+        editor.select(101, 101)
+        before: screen.measurements
+        contributions: screen.contributions
+        require(rejects(() => p.draw(0, 0, 3, 8)) === primary)
+        require(screen.measurements == (before + 1))
+        require(screen.contributions == contributions)
+        require(p.handle(S.text("x")) === false)
+        require(editor.text() == source)
+        require(rejects(() => p.draw(0, 0, 3, 8)) === primary)
+        require(screen.measurements == (before + 2))
+        require(screen.contributions == contributions)
+        screen.failures = Map()
+        require(p.draw(0, 0, 3, 8))
+        require(screen.measurements == (before + 3))
+        // Scrolling one more cell clips the tab on the left but retains the
+        // complete wide glyph. No fragment or literal tab reaches put.
+        editor.select(102, 102)
+        screen.puts = Array()
+        require(p.draw(0, 0, 3, 8))
+        wide: false
+        for(put in screen.puts) {
+            require(put.text != "\t")
+            if(put.text == "界") {
+                require((put.row == 0) && (put.column == 5))
+                wide = true
+            }
+        }
+        require(wide)
+        // Now the left edge cuts a wide cell: omit it completely.
+        editor.select(104, 104)
+        screen.puts = Array()
+        require(p.draw(0, 0, 3, 4))
+        require(!S.has(screen, "界"))
+        require(S.has(screen, "b", reverse: true))
+        measured: screen.measurements
+        require(p.draw(0, 0, 3, 4))
+        require(screen.measurements == measured)
+        require(screen.measurements < 200)
+        require(screen.measured.size() <= 64)
+        require(editor.revision() == 0)
+        S.untouched(screen)
+    }),
+    Test("vertical navigation projects only through the desired destination column", () => {
+        screen: S.screen(counters: true)
+        source: "abc\n" + repeat("x", 1048000) + "\nend"
+        editor: Editor(source)
+        p: Terminal.editorOn(screen, editor)
+        require(p.draw(0, 0, 2, 8))
+        editor.select(3, 3)
+        before: screen.measurements
+        require(p.handle(S.key("down")))
+        caret(editor, 7, 7)
+        require(screen.measurements == (before + 4))
+        require(p.draw(0, 0, 2, 8))
+        require(screen.measurements < 20)
+        require(p.handle(S.key("down")))
+        require(editor.selection().caret == source.size())
+        before = screen.measurements
+        require(p.handle(S.key("up")))
+        caret(editor, 7, 7)
+        require(screen.measurements == before)
+        require(editor.text() == source)
+    })
+]

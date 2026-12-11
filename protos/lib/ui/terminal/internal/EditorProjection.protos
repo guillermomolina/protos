@@ -1,0 +1,161 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Revision-local lazy projection of logical lines, with canonical highlighting.
+Document: import("../../editor/internal/Document.protos")
+Builder: import("../../../source/internal/ArrayBuilder.protos")
+Highlight: import("std:source/highlight")
+Lexer: import("std:source/lexer")
+
+colors: {
+    plain: "default"; comment: "cyan"; string: "green"; escape: "yellow"
+    number: "magenta"; languageVariable: "cyan"; control: "yellow"
+    literal: "magenta"; operator: "default"; punctuation: "default"; invalid: "red"
+}.freeze()
+
+create: (text, bounds, revision) => {
+    runs: Array()
+    plain: false
+    Lexer.LexerLimitError.handle(() => { runs = Highlight.runs(text).runs }, (error) => {
+        plain = true
+        null
+    })
+    {
+        text: text
+        bounds: bounds
+        revision: revision
+        lines: Document.lines(text, bounds)
+        projected: Map()
+        runs: runs
+        plain: plain
+    }
+}
+
+color: (data, offset) => {
+    role: "plain"
+    low: 0
+    high: data.runs.size()
+    while(low < high) {
+        middle: (low + high).div(2)
+        if(data.runs[middle].end <= offset) { low = middle + 1 } else { high = middle }
+    }
+    if(low < data.runs.size()) { role = data.runs[low].role }
+    colors.slotValue(role)
+}
+
+// One revision-local state per observed line. Builders retain only the
+// measured prefix, with one column for every established boundary.
+line: (data, number) => {
+    if(!data.projected.containsKey(number)) {
+        logical: data.lines[number]
+        columns: Builder.create()
+        columns.add(0)
+        data.projected[number] = {
+            next: logical.first
+            width: 0
+            pieces: Builder.create()
+            columns: columns
+            complete: logical.first == logical.last
+        }
+    }
+    data.projected[number]
+}
+
+// Extend only as far as a requested boundary index or visual column. Measuring
+// and assembling a piece precedes every mutation: a Screen Error leaves its
+// next boundary unconsumed and the successfully established prefix reusable.
+extend: (data, screen, number, boundary: null, column: null) => {
+    logical: data.lines[number]
+    projected: line(data, number)
+    while(!projected.complete &&
+            (((boundary !== null) && (projected.next < boundary)) ||
+             ((column !== null) && (projected.width < column)))) {
+        index: projected.next
+        start: data.bounds[index]
+        end: data.bounds[index + 1]
+        source: Document.slice(data.text, start, end)
+        rendered: source
+        tab: source == "\t"
+        width: 0
+        if(tab) {
+            width = 4 - (projected.width % 4)
+            rendered = " "
+        } else {
+            width = screen.textWidth(source, allowUnsupported: true)
+            // Only a normal classifier refusal becomes a visual substitute.
+            // Provider, lifecycle and locale Errors keep their identity.
+            if(width === null) { width = 1; rendered = "?" }
+        }
+        piece: { start: start; end: end; visual: projected.width; width: width;
+            text: rendered; tab: tab; color: color(data, start) }.freeze()
+        nextWidth: projected.width + width
+        projected.pieces.add(piece)
+        projected.columns.add(nextWidth)
+        projected.width = nextWidth
+        projected.next = index + 1
+        projected.complete = projected.next == logical.last
+    }
+    projected
+}
+
+// Lower/upper bound over the private column builder; never rematerialize it.
+lowerColumn: (columns, value) => {
+    low: 0
+    high: columns.size()
+    while(low < high) {
+        middle: (low + high).div(2)
+        if(columns.get(middle) < value) { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+upperColumn: (columns, value) => {
+    low: 0
+    high: columns.size()
+    while(low < high) {
+        middle: (low + high).div(2)
+        if(columns.get(middle) <= value) { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+// Half-open piece-index interval intersecting [left,right), including a piece
+// crossing the left edge, excluding one that begins exactly at the right edge.
+visibleInterval: (projected, left, right) => {
+    count: projected.pieces.size()
+    first: upperColumn(projected.columns, left) - 1
+    if(first < 0) { first = 0 }
+    if(first > count) { first = count }
+    stop: lowerColumn(projected.columns, right)
+    if(stop > count) { stop = count }
+    if((right <= left) || (stop < first)) { stop = first }
+    { start: first; end: stop }.freeze()
+}
+
+column: (data, screen, number, offset) => {
+    logical: data.lines[number]
+    index: Document.lower(data.bounds, offset)
+    projected: extend(data, screen, number, boundary: index)
+    projected.columns.get(index - logical.first)
+}
+
+// Greatest destination boundary whose visual column does not exceed desired.
+// One column beyond desired suffices; short lines stop at their actual end.
+offset: (data, screen, number, desired) => {
+    logical: data.lines[number]
+    projected: extend(data, screen, number, column: desired + 1)
+    index: upperColumn(projected.columns, desired) - 1
+    data.bounds[logical.first + index]
+}

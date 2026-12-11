@@ -59,7 +59,7 @@ mouseEvent: (event, action, button, row: 1, column: 2,
 }
 unsupported: (double, mouse, owner) => {
     error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
-        Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+        Support.TestScreenError, Unicode.create(), owner, mouse))
     require((error.parent() === Support.TestScreenError) && (error.kind == "unsupported"))
     require(error.operation == "openControlling")
     error
@@ -366,7 +366,7 @@ tests: [
             mouse.state.signals[operation] = marker
             owner: Support.ownership()
             error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
-                Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+                Support.TestScreenError, Unicode.create(), owner, mouse))
             require(error === marker)
             require(mouse.state.mask == 0)
             require(owner.counts.stranded == 0)
@@ -448,7 +448,7 @@ tests: [
         mouse.state.signals["restoreDefinition"] = Error()
         owner: Support.ownership()
         error: Assertions.signals(Error, () => Resources.open(double, Support.terminal(true),
-            Support.TestScreenError, Unicode.create(Support.facility), owner, mouse))
+            Support.TestScreenError, Unicode.create(), owner, mouse))
         require(error === marker)
         require(owner.counts.stranded == 1)
         require(mouse.state.mask == 0)

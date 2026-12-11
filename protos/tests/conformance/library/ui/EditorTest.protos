@@ -1,0 +1,352 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Exact pure editing, inverse history and ordinary receiver contracts.
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Module: import("std:ui/editor")
+Editor: Module.Editor
+Graphemes: import("std:text/graphemes")
+
+require: (value) => Assertions.require(value)
+rejects: (body) => Assertions.signals(Error, body)
+selection: (editor, anchor, caret) => {
+    current: editor.selection()
+    require((current.anchor == anchor) && (current.caret == caret))
+}
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+snapshot: (editor) => {
+    { text: editor.text(); revision: editor.revision(); selection: editor.selection() }
+}
+unchanged: (editor, before) => {
+    require(editor.text() == before.text)
+    require(editor.revision() == before.revision)
+    selection(editor, before.selection.anchor, before.selection.caret)
+}
+
+// White-box retained-payload accounting, checked independently with Encoding.
+// This does not add a public model accessor or another history representation.
+budget: (editor, expectedBytes, expectedEntries) => {
+    state: editor.slotValue("editorState")
+    require(state.bytes == expectedBytes)
+    require((state.undo.size() + state.redo.size()) == expectedEntries)
+    total: 0
+    for(stack in Array(state.undo, state.redo)) {
+        for(entry in stack) {
+            actual: Encoding.UTF8.encode(entry.removed).size() + Encoding.UTF8.encode(entry.inserted).size()
+            require(entry.byteCost == actual)
+            total = total + actual
+        }
+    }
+    require(total == expectedBytes)
+}
+
+tests: [
+    Test("module is cached and exports only the ordinary Editor prototype", () => {
+        require(Module === import("std:ui/editor"))
+        require(Module.slotNames().size() == 1)
+        require(Module.hasSlot("Editor"))
+        require(Editor.parent() === Object)
+        require(Editor.slotNames().size() == 8)
+        for(name in Array("init", "text", "revision", "selection", "select", "replaceSelection", "undo", "redo")) {
+            require(Editor.hasSlot(name))
+        }
+        null
+    }),
+    Test("default construction starts exact empty revision with no history", () => {
+        editor: Editor()
+        require(editor.text() == "")
+        require(editor.revision() == 0)
+        selection(editor, 0, 0)
+        require(editor.undo() === false)
+        require(editor.redo() === false)
+    }),
+    Test("initialization is receiver local and preserves ordinary delegation", () => {
+        editor: Editor("abc")
+        other: Editor("xyz")
+        descendant: editor {}
+        for(body in Array(() => Editor.text(), () => descendant.text(),
+                () => descendant.revision(), () => descendant.selection(),
+                () => descendant.select(0, 0), () => descendant.replaceSelection("x"),
+                () => descendant.undo(), () => descendant.redo())) { rejects(body) }
+        descendant.init("own")
+        descendant.replaceSelection("!")
+        require(descendant.text() == "!own")
+        require(editor.text() == "abc")
+        require(other.text() == "xyz")
+    }),
+    Test("selection snapshots are fresh frozen ordinary records", () => {
+        editor: Editor("abc")
+        one: editor.selection()
+        two: editor.selection()
+        require(one !== two)
+        require(one.parent() === Object)
+        require(one.slotNames().size() == 2)
+        rejects(() => { one.anchor = 1 })
+        rejects(() => { one.extra: 1 })
+        require(editor.select(3, 1) === editor)
+        selection(editor, 3, 1)
+        require(editor.revision() == 0)
+        selection({ selection: () => one }, 0, 0)
+    }),
+    Test("frozen receivers cannot mutate private state indirectly", () => {
+        editor: Editor("abc")
+        editor.replaceSelection("X")
+        before: snapshot(editor)
+        editor.freeze()
+        rejects(() => editor.select(1, 2))
+        rejects(() => editor.replaceSelection("Y"))
+        rejects(() => editor.undo())
+        unchanged(editor, before)
+        require(editor.text() == "Xabc")
+    }),
+    Test("both scalar grapheme endpoints are validated before mutation", () => {
+        editor: Editor("e\u{301}\r\n\u{1F600}")
+        editor.select(5, 2)
+        before: snapshot(editor)
+        for(value in Array(-1, 1, 3, 6, 1.0, null, "2", true)) {
+            rejects(() => editor.select(value, 0))
+            unchanged(editor, before)
+            rejects(() => editor.select(0, value))
+            unchanged(editor, before)
+        }
+        editor.select(4, 5)
+        editor.replaceSelection("Z")
+        require(editor.text() == "e\u{301}\r\nZ")
+    }),
+    Test("reversed selections replace the exact half-open scalar interval", () => {
+        editor: Editor("abc")
+        editor.select(3, 1)
+        require(editor.replaceSelection("Z") === editor)
+        require(editor.text() == "aZ")
+        selection(editor, 2, 2)
+        require(editor.undo())
+        require(editor.text() == "abc")
+        selection(editor, 3, 1)
+        require(editor.redo())
+        require(editor.text() == "aZ")
+        selection(editor, 2, 2)
+        require(editor.revision() == 3)
+    }),
+    Test("undo uses scalar inverses inside a newly joined grapheme", () => {
+        editor: Editor("ab")
+        editor.select(1, 1)
+        editor.replaceSelection("\u{301}")
+        require(editor.text() == "a\u{301}b")
+        selection(editor, 2, 2)
+        rejects(() => editor.select(1, 1))
+        require(editor.undo())
+        require(editor.text() == "ab")
+        selection(editor, 1, 1)
+        require(editor.redo())
+        require(editor.text() == "a\u{301}b")
+    }),
+    Test("deleting a control joins clusters and collapses past the join", () => {
+        editor: Editor("a\n\u{301}")
+        editor.select(1, 2)
+        editor.replaceSelection("")
+        require(editor.text() == "a\u{301}")
+        selection(editor, 2, 2)
+        require(editor.undo())
+        require(editor.text() == "a\n\u{301}")
+        selection(editor, 1, 2)
+    }),
+    Test("CRLF is indivisible and exact mixed terminators survive history", () => {
+        editor: Editor("a\r\nb\rc\n")
+        editor.select(1, 3)
+        editor.replaceSelection("\n")
+        require(editor.text() == "a\nb\rc\n")
+        require(editor.undo())
+        require(editor.text() == "a\r\nb\rc\n")
+        require(editor.redo())
+        require(editor.text() == "a\nb\rc\n")
+    }),
+    Test("unchanged replacement preserves redo and revision but collapses", () => {
+        editor: Editor("abc")
+        editor.replaceSelection("X")
+        editor.undo()
+        editor.select(2, 1)
+        editor.replaceSelection("b")
+        selection(editor, 2, 2)
+        require(editor.revision() == 2)
+        require(editor.redo())
+        require(editor.text() == "Xabc")
+        require(editor.revision() == 3)
+    }),
+    Test("new content after undo branches history and drops redo", () => {
+        editor: Editor()
+        editor.replaceSelection("a")
+        editor.replaceSelection("b")
+        editor.undo()
+        editor.replaceSelection("c")
+        require(editor.text() == "ac")
+        require(editor.redo() === false)
+        editor.undo()
+        editor.undo()
+        require(editor.text() == "")
+        require(editor.undo() === false)
+        require(editor.revision() == 6)
+    }),
+    Test("document preserves BOM tabs controls and supplementary scalars", () => {
+        exact: "\u{FEFF}\t\u{0}\u{85}\u{1F600}\r\n"
+        editor: Editor(exact)
+        require(editor.text() == exact)
+        editor.select(0, exact.size())
+        editor.replaceSelection("")
+        require(editor.text() == "")
+        editor.undo()
+        require(editor.text() == exact)
+    }),
+    Test("Indic emoji Prepend and long combining clusters remain indivisible", () => {
+        for(text in Array("\u{915}\u{94D}\u{937}", "\u{1F468}\u{200D}\u{1F469}",
+                "\u{600}a", "a" + repeat("\u{301}", 256))) {
+            editor: Editor(text)
+            index: 1
+            while(index < text.size()) {
+                rejects(() => editor.select(index, index))
+                index = index + 1
+            }
+            editor.select(0, text.size())
+            editor.replaceSelection("x")
+            editor.undo()
+            require(editor.text() == text)
+        }
+        null
+    }),
+    Test("128-entry history evicts the oldest exact changes", () => {
+        editor: Editor()
+        index: 0
+        while(index < 130) { editor.replaceSelection("x"); index = index + 1 }
+        index = 0
+        while(index < 128) { require(editor.undo()); index = index + 1 }
+        require(editor.text() == "xx")
+        budget(editor, 128, 128)
+        require(editor.undo() === false)
+        index = 0
+        while(index < 128) { require(editor.redo()); index = index + 1 }
+        require(editor.text().size() == 130)
+        require(editor.redo() === false)
+        require(editor.revision() == 386)
+        budget(editor, 128, 128)
+    }),
+    Test("exact UTF8 payload limit includes real BOM and multibyte content", () => {
+        full: repeat("a", 1048576)
+        require(Editor(full).text() == full)
+        rejects(() => Editor(full + "a"))
+        multibyte: repeat("\u{E9}", 524288)
+        editor: Editor(multibyte)
+        require(editor.text().size() == 524288)
+        before: snapshot(editor)
+        rejects(() => editor.replaceSelection("x"))
+        unchanged(editor, before)
+        rejects(() => Editor("\u{FEFF}" + full))
+        require(editor.undo() === false)
+    }),
+    Test("logical history payload budget evicts oldest undo without snapshots", () => {
+        a: repeat("a", 1048576)
+        b: repeat("b", 1048576)
+        editor: Editor(a)
+        editor.select(0, a.size()); editor.replaceSelection(b)
+        budget(editor, 2097152, 1)
+        editor.select(0, b.size()); editor.replaceSelection(a)
+        budget(editor, 4194304, 2)
+        editor.select(0, a.size()); editor.replaceSelection(b)
+        budget(editor, 4194304, 2)
+        require(editor.undo()); require(editor.text() == a)
+        budget(editor, 4194304, 2)
+        require(editor.undo()); require(editor.text() == b)
+        budget(editor, 4194304, 2)
+        require(editor.undo() === false)
+        require(editor.redo()); require(editor.text() == a)
+        require(editor.redo()); require(editor.text() == b)
+    }),
+    Test("invalid replacement preserves content selection revision and both stacks", () => {
+        editor: Editor("abc")
+        editor.replaceSelection("X")
+        editor.undo()
+        before: snapshot(editor)
+        for(value in Array(null, 1, true, Array(), {})) {
+            rejects(() => editor.replaceSelection(value))
+            unchanged(editor, before)
+            rejects(() => Editor(value))
+        }
+        require(editor.redo())
+        require(editor.text() == "Xabc")
+    }),
+    Test("no-change replacement reuses boundaries and exact retained budget after undo", () => {
+        editor: Editor()
+        editor.replaceSelection("é")
+        budget(editor, 2, 1)
+        editor.replaceSelection("界")
+        budget(editor, 5, 2)
+        editor.undo()
+        budget(editor, 5, 2)
+        before: editor.slotValue("editorState")
+        editor.select(0, 1)
+        editor.replaceSelection("é")
+        after: editor.slotValue("editorState")
+        require(after.bounds === before.bounds)
+        require(after.undo === before.undo)
+        require(after.redo === before.redo)
+        require(after.revision == before.revision)
+        selection(editor, 1, 1)
+        budget(editor, 5, 2)
+        editor.select(0, 1)
+        editor.replaceSelection("z")
+        budget(editor, 5, 2)
+        require(editor.redo() === false)
+        require(editor.undo()); require(editor.text() == "é")
+        budget(editor, 5, 2)
+        require(editor.undo()); require(editor.text() == "")
+        budget(editor, 5, 2)
+    }),
+    Test("discarding redo releases its large payload before branch admission", () => {
+        a: repeat("a", 1048576)
+        b: repeat("b", 1048576)
+        editor: Editor(a)
+        editor.select(0, a.size()); editor.replaceSelection(b)
+        editor.select(0, b.size()); editor.replaceSelection(a)
+        editor.undo()
+        budget(editor, 4194304, 2)
+        editor.select(0, b.size()); editor.replaceSelection("é")
+        budget(editor, 3145730, 2)
+        require(editor.redo() === false)
+        require(editor.undo()); require(editor.text() == b)
+        budget(editor, 3145730, 2)
+        require(editor.undo()); require(editor.text() == a)
+    }),
+    Test("block-built scalar slices preserve BOM controls and exact history", () => {
+        suffix: "\r\n\t\u{0}\u{1F600}"
+        source: "\u{FEFF}" + repeat("a", 700) + suffix
+        editor: Editor(source)
+        editor.select(257, 515)
+        editor.replaceSelection("x")
+        require(editor.text() == "\u{FEFF}" + repeat("a", 256) + "x" + repeat("a", 186) + suffix)
+        budget(editor, 259, 1)
+        require(editor.undo()); require(editor.text() == source)
+        require(editor.redo())
+        require(editor.text() == "\u{FEFF}" + repeat("a", 256) + "x" + repeat("a", 186) + suffix)
+    })
+]

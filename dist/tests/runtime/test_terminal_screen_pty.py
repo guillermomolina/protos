@@ -833,6 +833,26 @@ class TerminalUiHarnessTest(unittest.TestCase):
                     'stage("' + name + '")\nawaitRestored()',
                     text)
 
+    def test_editor_keys_and_borrowed_redraw_are_in_both_real_plans(self) -> None:
+        self.assertEqual(5, len(self.harness.EDITING_KEYS))
+        self.assertEqual(self.harness.EDITING_KEYS, self.harness.KEYS[:5])
+        self.assertIn("editing-keys", self.harness.EXPECTED_STAGES)
+        self.assertIn("editing-closed", self.harness.EXPECTED_STAGES)
+        self.assertIn("editor-draw", self.harness.UI_STAGES)
+        self.assertIn("editor-redrawn", self.harness.UI_STAGES)
+        self.assertEqual((("restored",),), self.harness.UI_SCRIPT["editor-closed"])
+
+    def test_editor_projection_requires_real_reverse_glyphs(self) -> None:
+        session = self.session()
+        session.editor_start = 0
+        session.result.screen = b"\x1b[7mA" + "界".encode("utf-8") + b"?\x1b[0m"
+        session.editor_projection()
+        self.assertEqual([], session.result.problems)
+        session.result.screen = b"A" + "界".encode("utf-8") + b"?"
+        session.deadline = 0
+        session.editor_projection()
+        self.assertEqual(3, len(session.result.problems))
+
     def test_markers_contain_no_repeated_adjacent_characters(self) -> None:
         for steps in self.harness.UI_SCRIPT.values():
             for step in steps:

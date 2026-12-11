@@ -109,3 +109,12 @@ nanoseconds and the validated digest. No throughput threshold is asserted.
 The 6932- and 1550857-byte sizes reproduce payload sizes reported during
 website acceptance; their contents are the deterministic pattern, not the
 website files.
+
+## Editor workloads
+
+`ui/Editor.protos` uses the real std:ui/editor and std:ui/terminal modules with a
+bounded counting Screen backend. External timing covers 1 KiB, 64 KiB and 1 MiB
+long-line/many-short-line documents, repeated typing/navigation, bounded inverse
+undo/redo, a small viewport over a large document, and an extensive combining
+cluster. The final value must be true. There are no timing thresholds; run only
+through the operator's selected benchmark runner with a pinned candidate.

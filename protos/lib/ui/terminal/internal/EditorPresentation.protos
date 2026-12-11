@@ -1,0 +1,259 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Borrowed regional editor. The caller owns focus, polling and publication.
+Domains: import("../../internal/Domains.protos")
+Document: import("../../editor/internal/Document.protos")
+Graphemes: import("std:text/graphemes")
+Layout: import("./Layout.protos")
+Presentation: import("./Presentation.protos")
+Projection: import("./EditorProjection.protos")
+JSON: import("std:json/json")
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+
+minimum: (a, b) => { result: a; if(b < a) { result = b }; result }
+maximum: (a, b) => { result: a; if(b > a) { result = b }; result }
+
+create: (screen, editor, guarded) => {
+    // Structural model preflight, without any Screen calls.
+    Document.admit(editor.text())
+    Domains.nonnegativeInteger(editor.revision())
+    editor.selection()
+    rectangle: null
+    top: 0
+    left: 0
+    desired: null
+    data: null
+
+    refresh: () => {
+        text: editor.text()
+        revision: editor.revision()
+        if((data === null) || (data.revision != revision) || (data.text != text)) {
+            data = Projection.create(text, Graphemes.boundaries(text), revision)
+            desired = null
+        }
+        selection: editor.selection()
+        Document.endpoint(data.bounds, selection.anchor)
+        Document.endpoint(data.bounds, selection.caret)
+        selection
+    }
+
+    {
+        /// Fills only this rectangle; no-fit disables interaction without drawing.
+        draw: (row, column, height, width, focused: true) => guarded(() => {
+            rectangle = null
+            Domains.boolean(focused)
+            area: Layout.region(screen, row, column, height, width)
+            fits: (height >= 2) && (width >= 4)
+            if(fits) {
+                selection: refresh()
+                caretLine: Document.lineAt(data.lines, selection.caret)
+                caretColumn: Projection.column(data, screen, caretLine, selection.caret)
+                useful: height - 1
+                gutter: 0
+                digits: decimal(data.lines.size()).size()
+                if(width >= (digits + 6)) { gutter = digits + 1 }
+                available: width - gutter
+                if(caretLine < top) { top = caretLine }
+                if(caretLine >= (top + useful)) { top = caretLine - useful + 1 }
+                top = minimum(top, maximum(0, data.lines.size() - useful))
+                // Reserve the entire caret occupant, including a wide cell.
+                needed: 1
+                caretBoundary: Document.lower(data.bounds, selection.caret)
+                caretIndex: caretBoundary - data.lines[caretLine].first
+                projectedCaret: Projection.extend(data, screen, caretLine, boundary:
+                    minimum(data.lines[caretLine].last, caretBoundary + 1))
+                if(caretIndex < projectedCaret.pieces.size()) {
+                    needed = minimum(available, projectedCaret.pieces.get(caretIndex).width)
+                }
+                if(caretColumn < left) { left = caretColumn }
+                if((caretColumn + needed) > (left + available)) {
+                    left = caretColumn + needed - available
+                }
+                // Complete preflight of all visible lines precedes contributions.
+                last: minimum(data.lines.size(), top + useful)
+                number: top
+                while(number < last) {
+                    Projection.extend(data, screen, number, column: left + available)
+                    number = number + 1
+                }
+                start: minimum(selection.anchor, selection.caret)
+                end: maximum(selection.anchor, selection.caret)
+                y: 0
+                while(y < height) {
+                    x: 0
+                    while(x < width) {
+                        screen.put(row + y, column + x, " ")
+                        x = x + 1
+                    }
+                    y = y + 1
+                }
+                number = top
+                while(number < last) {
+                    y = row + number - top
+                    if(gutter > 0) {
+                        label: decimal(number + 1)
+                        x: 0
+                        while(x < label.size()) {
+                            screen.put(y, column + gutter - label.size() - 1 + x,
+                                label[x], foreground: "cyan")
+                            x = x + 1
+                        }
+                    }
+                    projected: Projection.line(data, number)
+                    visible: Projection.visibleInterval(projected, left, left + available)
+                    pieceIndex: visible.start
+                    while(pieceIndex < visible.end) {
+                        piece: projected.pieces.get(pieceIndex)
+                        reverse: (piece.start < end) && (piece.end > start)
+                        if(focused && (selection.caret == piece.start)) { reverse = true }
+                        x: piece.visual - left
+                        if(piece.tab) {
+                            first: maximum(0, x)
+                            stop: minimum(available, x + piece.width)
+                            while(first < stop) {
+                                screen.put(y, column + gutter + first, " ", reverse: reverse)
+                                first = first + 1
+                            }
+                        } else {
+                            if((x >= 0) && ((x + piece.width) <= available)) {
+                                screen.put(y, column + gutter + x, piece.text,
+                                    foreground: piece.color, reverse: reverse)
+                            }
+                        }
+                        pieceIndex = pieceIndex + 1
+                    }
+                    logical: data.lines[number]
+                    endColumn: projected.width - left
+                    // The separator occupies no model column but may be selected.
+                    selectedEnd: (logical.end >= start) && (logical.end < end)
+                    caretEnd: focused && (selection.caret == logical.end)
+                    if(projected.complete && (selectedEnd || caretEnd) &&
+                            (endColumn >= 0) && (endColumn < available)) {
+                        screen.put(y, column + gutter + endColumn, " ", reverse: true)
+                    }
+                    number = number + 1
+                }
+                status: "Ln " + decimal(caretLine + 1) + " Col " +
+                    decimal(caretColumn + 1)
+                if(data.plain) { status = "plain " + status }
+                x: 0
+                while((x < status.size()) && (x < width)) {
+                    screen.put(row + height - 1, column + x, status[x], reverse: true)
+                    x = x + 1
+                }
+                rectangle = area
+            }
+            fits
+        })
+        /// Consumes editing/navigation events only after compatible drawing.
+        handle: (event, extend: false) => guarded(() => {
+            Domains.boolean(extend)
+            kind: null
+            if(event !== null) {
+                kind = Presentation.eventKind(event)
+                if(kind == "text") {
+                    // Screen text events contain one non-control scalar.
+                    octets: Encoding.UTF8.encode(event.text)
+                    if((octets[0] < 32) || (octets[0] == 127)) { Error().signal() }
+                    if((octets[0] == 194) && (octets[1] <= 159)) { Error().signal() }
+                }
+            }
+            consumed: false
+            if(kind == "resize") {
+                rectangle = null
+            } else {
+                if(rectangle !== null) {
+                    if(!Presentation.compatible(screen, rectangle)) { rectangle = null }
+                }
+                if(rectangle !== null) {
+                    selection: refresh()
+                    caret: selection.caret
+                    anchor: selection.anchor
+                    index: Document.lower(data.bounds, caret)
+                    line: Document.lineAt(data.lines, caret)
+                    target: caret
+                    move: false
+                    vertical: false
+                    if(kind == "text") {
+                        editor.replaceSelection(event.text)
+                        consumed = true
+                        desired = null
+                    }
+                    if(kind == "key") {
+                        key: event.key
+                        if((key == "left") || (key == "right")) {
+                            if(!extend && (anchor != caret)) {
+                                target = minimum(anchor, caret)
+                                if(key == "right") { target = maximum(anchor, caret) }
+                            } else {
+                                if(key == "left") { index = maximum(0, index - 1) }
+                                if(key == "right") { index = minimum(data.bounds.size() - 1, index + 1) }
+                                target = data.bounds[index]
+                            }
+                            move = true
+                        }
+                        if(key == "home") { target = data.lines[line].start; move = true }
+                        if(key == "end") { target = data.lines[line].end; move = true }
+                        if((key == "up") || (key == "down") || (key == "pageUp") || (key == "pageDown")) {
+                            if(desired === null) { desired = Projection.column(data, screen, line, caret) }
+                            step: 1
+                            if((key == "pageUp") || (key == "pageDown")) { step = rectangle.height - 1 }
+                            if((key == "up") || (key == "pageUp")) { step = 0 - step }
+                            destination: minimum(data.lines.size() - 1, maximum(0, line + step))
+                            target = Projection.offset(data, screen, destination, desired)
+                            move = true
+                            vertical = true
+                        }
+                        if(move) {
+                            if(!extend) { anchor = target }
+                            editor.select(anchor, target)
+                            if(!vertical) { desired = null }
+                            consumed = true
+                        }
+                        if((key == "backspace") || (key == "delete")) {
+                            if(anchor == caret) {
+                                other: index
+                                if(key == "backspace") { other = maximum(0, index - 1) }
+                                if(key == "delete") { other = minimum(data.bounds.size() - 1, index + 1) }
+                                editor.select(caret, data.bounds[other])
+                            }
+                            editor.replaceSelection("")
+                            desired = null
+                            consumed = true
+                        }
+                        if((key == "enter") || (key == "tab")) {
+                            inserted: "\t"
+                            if(key == "enter") {
+                                inserted = "\n"
+                                found: false
+                                for(logical in data.lines) {
+                                    if(!found && (logical.terminator != "")) {
+                                        inserted = logical.terminator
+                                        found = true
+                                    }
+                                }
+                            }
+                            editor.replaceSelection(inserted)
+                            desired = null
+                            consumed = true
+                        }
+                    }
+                }
+            }
+            consumed
+        })
+    }
+}
