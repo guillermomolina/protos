@@ -147,7 +147,7 @@ final class ProtosFilesystemLibraryConformanceTest {
             activation.context().createLocalSlot("ownerMismatchAvailable", ownerMismatchAvailable);
             activation.context().createLocalSlot("groupMismatchAvailable", groupMismatchAvailable);
             ProtosObjectValue control = (ProtosObjectValue) activation.context().readLocalSlot("control").orElseThrow();
-            control.createLocalSlot("entropyRequests", ProtosClosureValue.nativeClosure((current, args) ->
+            control.createLocalSlot("entropyRequests", ProtosClosureValue.externalClosure((current, args) ->
                     (long) x.entropy().requests.size()));
             assertSame(Boolean.TRUE, execute("publication/publish-bytes-public.protos", activation));
             assertEquals("done", Files.readString(authorityRoot.resolve("published")));
@@ -266,7 +266,7 @@ final class ProtosFilesystemLibraryConformanceTest {
         AtomicInteger producerCancellations = new AtomicInteger();
         control.createLocalSlot(
                 "pending",
-                ProtosClosureValue.nativeClosure((current, arguments) -> {
+                ProtosClosureValue.externalClosure((current, arguments) -> {
                     assertEquals(1, starts.incrementAndGet(), boundary);
                     ProtosFutureValue operation =
                             new ProtosFutureValue(
@@ -285,7 +285,7 @@ final class ProtosFilesystemLibraryConformanceTest {
                 }));
         control.createLocalSlot(
                 "complete",
-                ProtosClosureValue.nativeClosure((current, arguments) -> {
+                ProtosClosureValue.externalClosure((current, arguments) -> {
                     if (waitForCustody) {
                         assertEquals(ProtosFutureValue.State.PENDING, pending.get().state(), boundary);
                         assertEquals(1, pending.get().waiterCountForTesting(), boundary);
@@ -1128,7 +1128,7 @@ final class ProtosFilesystemLibraryConformanceTest {
             // Complete in the parent guest turn, before the child can resume value().
             control.createLocalSlot(
                     "completeAcquisition",
-                    ProtosClosureValue.nativeClosure((ignoredActivation, arguments) -> {
+                    ProtosClosureValue.externalClosure((ignoredActivation, arguments) -> {
                         backend.succeedLate();
                         return ProtosNullValue.INSTANCE;
                     }));

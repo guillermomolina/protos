@@ -41,9 +41,11 @@ import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosVectorValue;
 import com.guillermomolina.protos.semantic.Canonicalizer;
 import com.guillermomolina.protos.semantic.ast.CanonicalSequence;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.Truffle;
 import com.oracle.truffle.api.TruffleLanguage.LanguageReference;
+import com.oracle.truffle.api.nodes.DirectCallNode;
 import com.oracle.truffle.api.source.Source;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -734,13 +736,20 @@ final class ProtosStandardValueEachIterationTest {
                         ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(
                                 ProtosBuiltinDeclaration.STANDARD_OBJECT_PROTOCOL_STANDARD_ENSURE);
 
+                CallTarget[] preceding = {null};
                 Truffle.getRuntime().iterateFrames(frame -> {
-                    if (structuredTargets.contains(frame.getCallTarget())) {
+                    CallTarget observed = frame.getCallTarget();
+                    // The caller's call node describes the preceding (inner) callee.
+                    CallTarget original = frame.getCallNode() instanceof DirectCallNode direct
+                                    && direct.getCurrentCallTarget() == preceding[0]
+                            ? direct.getCallTarget() : null;
+                    if (structuredTargets.stream().anyMatch(target -> target == observed || target == original)) {
                         sawStructuredLoop = true;
                     }
-                    if (frame.getCallTarget() == ensureTarget) {
+                    if (observed == ensureTarget || original == ensureTarget) {
                         sawStructuredEnsure = true;
                     }
+                    preceding[0] = observed;
                     return null;
                 });
                 if (effect != null) {
