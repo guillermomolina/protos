@@ -1189,8 +1189,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         public static ProtosClosureValue perform(
                 ProtosClosureValue closure, @Variadic Object[] cells) {
             ProtosLexicalCell[] captured = new ProtosLexicalCell[cells.length];
-            for (int index = 0; index < cells.length; index++) {
-                captured[index] = (ProtosLexicalCell) cells[index];
+            try {
+                System.arraycopy(cells, 0, captured, 0, cells.length);
+            } catch (Throwable failure) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw failure;
             }
             return closure.installCapturedCellsForRuntime(captured);
         }

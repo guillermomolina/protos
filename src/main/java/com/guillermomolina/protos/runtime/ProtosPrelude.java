@@ -17,6 +17,7 @@
 
 package com.guillermomolina.protos.runtime;
 
+import com.guillermomolina.protos.execution.ProtosNumericSelectionNode;
 import com.guillermomolina.protos.runtime.modules.ProtosModuleKey;
 import com.oracle.truffle.api.CompilerDirectives;
 import java.util.Collections;
@@ -31,6 +32,8 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 public final class ProtosPrelude {
+    private final long frozenSmallIntegerOperators;
+    private final long frozenFloatOperators;
     private final ProtosObjectValue bindings;
     private final ProtosObjectValue contextPrototype;
     private final ProtosObjectValue errorPrototype;
@@ -667,6 +670,18 @@ public final class ProtosPrelude {
         this.errorPrototype = errorPrototype;
         // Frozen Prelude binding: resolve once, not during every Array creation.
         this.arrayPrototypeBinding = bindings.readLocalSlot("Array").orElse(null);
+        this.frozenSmallIntegerOperators =
+                ProtosNumericSelectionNode.frozenPrimitiveOperatorFlags(this, false);
+        this.frozenFloatOperators =
+                ProtosNumericSelectionNode.frozenPrimitiveOperatorFlags(this, true);
+    }
+
+    public long frozenSmallIntegerOperatorsForRuntime() {
+        return frozenSmallIntegerOperators;
+    }
+
+    public long frozenFloatOperatorsForRuntime() {
+        return frozenFloatOperators;
     }
 
     private static void requireFrozenDirectChildOfObject(

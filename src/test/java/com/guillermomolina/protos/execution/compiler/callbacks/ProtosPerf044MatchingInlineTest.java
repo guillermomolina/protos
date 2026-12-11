@@ -952,6 +952,8 @@ final class ProtosPerf044MatchingInlineTest {
         var selected = ProtosNumericSelectionNode.selectNumeric(
                 core.smallIntegerPrototype(), "%");
 
+        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core,
+                ProtosNumericSelectionNode.primitiveOperatorBit("%"), false));
         assertTrue(core.isStandardIntegerPercentForRuntime(selected.read()));
         assertTrue(ProtosNumericSelectionNode.frozenSourceBackedPercent(
                 selected, core));
@@ -959,6 +961,8 @@ final class ProtosPerf044MatchingInlineTest {
         ProtosPrelude synthetic = new ProtosPrelude(
                 core.bindings(), core.contextPrototype());
 
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(synthetic,
+                ProtosNumericSelectionNode.primitiveOperatorBit("%"), false));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedPercent(
                 selected, synthetic));
         assertEquals(1L, ProtosTestExecutionSupport.evaluate(
@@ -983,6 +987,8 @@ final class ProtosPerf044MatchingInlineTest {
         ProtosPrelude prelude = matchingPrelude(core, custom);
         var selected = ProtosNumericSelectionNode.selectNumeric(custom, "%");
 
+        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(prelude,
+                ProtosNumericSelectionNode.primitiveOperatorBit("%"), false));
         assertFalse(ProtosNumericSelectionNode.frozenSourceBackedPercent(
                 selected, prelude));
 
@@ -1012,6 +1018,8 @@ final class ProtosPerf044MatchingInlineTest {
             assertTrue(prelude.isStandardIntegerPercentForRuntime(
                     selected.read()));
 
+            assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(prelude,
+                    ProtosNumericSelectionNode.primitiveOperatorBit("%"), false));
             assertFalse(ProtosNumericSelectionNode.frozenSourceBackedPercent(
                     selected, prelude),
                     "The source-backed operation must not elide custom " + selector);
@@ -1049,9 +1057,12 @@ final class ProtosPerf044MatchingInlineTest {
                 context.enter();
                 try {
                     ProtosPrelude core = new ProtosCoreBootstrap().bootstrap(CORE);
-                    for (String selector : List.of("+", "-", "*", "<", "%", "negated")) {
+                    for (String selector : List.of("+", "-", "*", "/", "div", "mod", "bitAnd", "bitOr", "bitXor",
+                            "shiftLeft", "shiftRight", "<", "<=", ">", ">=", "==", "%", "negated")) {
                         NumericAdmissionRoot site = sites.computeIfAbsent(selector, ignored ->
                                 new NumericAdmissionRoot(ProtosLanguageContext.current().languageForTesting()));
+                        long bit = ProtosNumericSelectionNode.primitiveOperatorBit(selector);
+                        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, bit, false), selector);
                         ProtosActivation caller = core.newModuleActivation();
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
                         ProtosObjectValue custom = new ProtosObjectValue(core.smallIntegerPrototype());
@@ -1059,9 +1070,57 @@ final class ProtosPerf044MatchingInlineTest {
                                 ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
                         custom.freeze();
                         ProtosPrelude changed = matchingPrelude(core, custom);
+                        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(changed, bit, false), selector);
+                        String independent = selector.equals("==") ? "<" : "==";
+                        assertTrue(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(changed,
+                                ProtosNumericSelectionNode.primitiveOperatorBit(independent), false), independent);
                         assertEquals(Boolean.FALSE, site.getCallTarget().call(
                                 changed.newModuleActivation(), selector, 17L), selector);
                         assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
+
+                        NumericAdmissionRoot customFirst = sites.computeIfAbsent("custom-first:" + selector, ignored ->
+                                new NumericAdmissionRoot(ProtosLanguageContext.current().languageForTesting()));
+                        for (ProtosPrelude observed : List.of(changed, core, changed, core)) {
+                            assertEquals(observed == core, customFirst.getCallTarget().call(
+                                    observed.newModuleActivation(), selector, 17L), selector);
+                        }
+
+                        NumericAdmissionRoot uncached = sites.computeIfAbsent("uncached:" + selector, ignored ->
+                                new NumericAdmissionRoot(ProtosLanguageContext.current().languageForTesting(), true));
+                        assertEquals(Boolean.FALSE, uncached.getCallTarget().call(
+                                changed.newModuleActivation(), selector, 17L));
+                        assertEquals(Boolean.TRUE, uncached.getCallTarget().call(caller, selector, 17L));
+                        if (ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, bit, true)) {
+                            assertEquals(Boolean.TRUE, uncached.getCallTarget().call(caller, selector, 2.5d));
+                        }
+
+                        ProtosObjectValue mutable = new ProtosObjectValue(core.smallIntegerPrototype());
+                        ProtosPrelude live = matchingPrelude(core, mutable);
+                        Object canonical = ProtosNumericSelectionNode.selectNumeric(
+                                core.smallIntegerPrototype(), selector).read();
+                        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(live, bit, false));
+                        boolean liveCanonical = !selector.equals("%") && !selector.equals("negated");
+                        assertEquals(liveCanonical, site.getCallTarget().call(
+                                live.newModuleActivation(), selector, 17L));
+                        mutable.createLocalSlot(selector, canonical);
+                        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(live, bit, false));
+                        // Moving the canonical Closure to a different owner is not canonical selection.
+                        assertEquals(Boolean.FALSE, site.getCallTarget().call(
+                                live.newModuleActivation(), selector, 17L));
+                        mutable.assignLocalSlot(selector,
+                                ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
+                        assertEquals(Boolean.FALSE, site.getCallTarget().call(
+                                live.newModuleActivation(), selector, 17L));
+                        mutable.removeLocalSlot(selector);
+                        assertEquals(liveCanonical, site.getCallTarget().call(
+                                live.newModuleActivation(), selector, 17L));
+                        assertFalse(ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(live, bit, false));
+                        assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
+                        if (ProtosNumericSelectionNode.hasFrozenPrimitiveOperator(core, bit, true)) {
+                            assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 2.5d));
+                            assertEquals(Boolean.FALSE, site.getCallTarget().call(caller, selector, custom));
+                            assertEquals(Boolean.TRUE, site.getCallTarget().call(caller, selector, 17L));
+                        }
                     }
                 } finally {
                     context.leave();
@@ -1071,10 +1130,16 @@ final class ProtosPerf044MatchingInlineTest {
     }
 
     private static final class NumericAdmissionRoot extends com.oracle.truffle.api.nodes.RootNode {
-        @Child private ProtosNumericSelectionNode selection = ProtosNumericSelectionNodeGen.create();
+        @Child private ProtosNumericSelectionNode selection;
 
         NumericAdmissionRoot(ProtosLanguage language) {
+            this(language, false);
+        }
+
+        NumericAdmissionRoot(ProtosLanguage language, boolean uncached) {
             super(language);
+            selection = uncached ? ProtosNumericSelectionNodeGen.getUncached()
+                    : ProtosNumericSelectionNodeGen.create();
         }
 
         @Override
