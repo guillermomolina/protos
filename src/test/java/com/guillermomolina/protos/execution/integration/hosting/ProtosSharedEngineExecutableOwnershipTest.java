@@ -592,6 +592,7 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             com.oracle.truffle.api.RootCallTarget published = builtinTarget(context, encode);
             ProtosBuiltinCallRootNode original = (ProtosBuiltinCallRootNode) published.getRootNode();
             assertTrue(original.isCloningAllowed());
+            assertFalse(original.shouldAlwaysClone(), "ordinary encoding does not request splitting");
 
             ProtosBuiltinCallRootNode clone =
                     (ProtosBuiltinCallRootNode) original.cloneUninitialized();
@@ -786,6 +787,8 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     }
                     0
                     """);
+            ProtosI115SharedEngineInternalExecutionTest.functionRoot(context, "normal")
+                    .getBytecodeNode().setUncachedThreshold(0);
             ProtosBuiltinCallRootNode root = (ProtosBuiltinCallRootNode)
                     language(context).builtinRoot(ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE);
             var published = root.getCallTarget();
@@ -795,7 +798,9 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 ProtosClosureValue conditional = standardIfTrue(prelude);
                 for (int round = 0; round < 4; round++) {
                     assertEquals(17L, context.getBindings(ProtosLanguage.ID).getMember("normal").execute().asLong());
-                    assertNotNull(structuredChild(root), "spread sends execute the builtin root");
+                    var normalRoot = ProtosI115SharedEngineInternalExecutionTest.functionRoot(context, "normal");
+                    assertNotNull(structuredChild(effectiveBuiltinRoot(normalRoot, published)),
+                            "spread sends execute a specialized builtin root");
                     var invalid = ProtosActivation.forClosureInvocation(conditional, List.of(1L), prelude);
                     assertThrows(ProtosSignalException.class, () -> published.call(invalid, conditional));
                     assertEquals(31L, context.getBindings(ProtosLanguage.ID)
@@ -831,6 +836,8 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                             true.ifTrue(...[() => { probe()\n gate.value() }])
                         }).ensure(() => { cleanup() })
                         """, "structured-builtin-suspension.protos", "protos-test:/structured-builtin-suspension"));
+                ((ProtosBytecodeRootNode) ((com.oracle.truffle.api.RootCallTarget) target).getRootNode())
+                        .getBytecodeNode().setUncachedThreshold(0);
                 for (boolean cancel : new boolean[] {false, true, false}) {
                     ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
                     ProtosActivation module = prelude.newModuleActivation(
@@ -853,8 +860,11 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                     assertEquals(0, cleanups.get());
                     ProtosBuiltinCallRootNode root = (ProtosBuiltinCallRootNode)
                             state.languageForTesting().builtinRoot(ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE);
-                    assertNotNull(structuredChild(root));
-                    assertDirectStructuredTarget(structuredChild(root), ProtosTaskCPrimeEntryExecution
+                    ProtosBuiltinCallRootNode effective = effectiveBuiltinRoot(
+                            ((com.oracle.truffle.api.RootCallTarget) target).getRootNode(),
+                            root.getCallTarget());
+                    assertNotNull(structuredChild(effective));
+                    assertDirectStructuredTarget(structuredChild(effective), ProtosTaskCPrimeEntryExecution
                             .structuredDispatchTargetForEnteredContext(ProtosBuiltinDeclaration.BOOLEAN_IF_TRUE));
                     ProtosObjectValue result = new ProtosObjectValue(prelude.contextPrototype());
                     if (cancel) {
@@ -879,6 +889,131 @@ final class ProtosSharedEngineExecutableOwnershipTest {
                 context.leave();
             }
         }
+    }
+
+    @Test
+    void distinctEachCallSitesSplitBothLayersAndKeepPublishedDefinitions() throws Exception {
+        String program = """
+                normal: () => {
+                    [1].each(...[(n) => { n }])
+                    17
+                }
+                fail: () => {
+                    [1].each(...[(n) => { Error().signal() }])
+                    0
+                }
+                handledFail: () => {
+                    Error.handle(() => { fail() }, (error) => { 31 })
+                }
+                escape: () => {
+                    [1].each(...[(n) => { ^29 }])
+                    0
+                }
+                0
+                """;
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            for (Context context : List.of(first, second)) {
+                context.eval(ProtosLanguage.ID, program);
+                for (String name : List.of("normal", "fail", "escape")) {
+                    ProtosI115SharedEngineInternalExecutionTest.functionRoot(context, name)
+                            .getBytecodeNode().setUncachedThreshold(0);
+                }
+                for (int round = 0; round < 16; round++) {
+                    assertEquals(17L, context.getBindings(ProtosLanguage.ID).getMember("normal").execute().asLong());
+                    assertEquals(31L, context.getBindings(ProtosLanguage.ID).getMember("handledFail").execute().asLong());
+                    assertEquals(29L, context.getBindings(ProtosLanguage.ID).getMember("escape").execute().asLong());
+                }
+            }
+            var declaration = ProtosBuiltinDeclaration.STANDARD_ARRAY_PROTOCOL_STANDARD_EACH;
+            var published = language(first).builtinRoot(declaration).getCallTarget();
+            assertSame(published, language(second).builtinRoot(declaration).getCallTarget());
+            List<DirectCallNode> outerCalls = new java.util.ArrayList<>();
+            List<Node> structuredChildren = new java.util.ArrayList<>();
+            List<CallTarget> innerTargets = new java.util.ArrayList<>();
+            first.enter();
+            try {
+                var structuredTarget = ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(declaration);
+                for (String name : List.of("normal", "fail", "escape")) {
+                    var sourceRoot = ProtosI115SharedEngineInternalExecutionTest.functionRoot(first, name);
+                    assertSame(sourceRoot, ProtosI115SharedEngineInternalExecutionTest.functionRoot(second, name));
+                    List<DirectCallNode> calls = directCallsTo(sourceRoot, published);
+                    assertEquals(1, calls.size(), "one physical each call site");
+                    DirectCallNode call = calls.get(0);
+                    assertSame(published, call.getCallTarget(), "identity guards retain the published target");
+                    assertNotSame(published, call.getCurrentCallTarget());
+                    var effective = effectiveBuiltinRoot(sourceRoot, published);
+                    assertSame(declaration, effective.declarationForTesting());
+                    assertSame(language(first), effective.getLanguage(ProtosLanguage.class));
+                    assertTrue(effective.shouldAlwaysClone());
+                    assertNull(effective.kernelForTesting());
+                    Node child = structuredChild(effective);
+                    assertNotNull(child);
+                    assertDirectStructuredTarget(child, structuredTarget);
+                    assertNoInvocationState(child, null);
+                    assertNoFieldOfType(ProtosBuiltinCallRootNode.class, ProtosActivation.class,
+                            ProtosPrelude.class, ProtosLanguageContext.class, ProtosTask.class,
+                            ProtosClosureValue.class, com.guillermomolina.protos.runtime.control.ProtosReturnHome.class);
+                    var inner = directCallsTo(child, structuredTarget);
+                    assertEquals(1, inner.size());
+                    for (int index = 0; index < outerCalls.size(); index++) {
+                        assertNotSame(outerCalls.get(index), call);
+                        assertNotSame(outerCalls.get(index).getCurrentCallTarget(), call.getCurrentCallTarget());
+                        for (Node own : descendants(structuredChildren.get(index))) {
+                            for (Node other : descendants(child)) {
+                                assertNotSame(own, other, "call sites own independent adaptive children");
+                            }
+                        }
+                        assertNotSame(innerTargets.get(index), inner.get(0).getCurrentCallTarget());
+                    }
+                    outerCalls.add(call);
+                    structuredChildren.add(child);
+                    innerTargets.add(inner.get(0).getCurrentCallTarget());
+                    assertSame(published, language(first).builtinRoot(declaration).getCallTarget());
+                    assertSame(structuredTarget,
+                            ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(declaration));
+                }
+                second.enter();
+                try {
+                    assertSame(structuredTarget,
+                            ProtosTaskCPrimeEntryExecution.structuredDispatchTargetForEnteredContext(declaration));
+                } finally {
+                    second.leave();
+                }
+            } finally {
+                first.leave();
+            }
+        }
+    }
+
+    private static List<DirectCallNode> directCallsTo(Node node, CallTarget original) {
+        return descendants(node).stream().filter(DirectCallNode.class::isInstance)
+                .map(DirectCallNode.class::cast).filter(call -> call.getCallTarget() == original).toList();
+    }
+
+    private static ProtosBuiltinCallRootNode effectiveBuiltinRoot(Node caller, CallTarget original) {
+        // Task entry roots can reach the call through a source Closure's own root.
+        java.util.Set<Node> visited = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        java.util.ArrayDeque<Node> pending = new java.util.ArrayDeque<>();
+        pending.add(caller);
+        while (!pending.isEmpty()) {
+            Node root = pending.removeFirst();
+            if (!visited.add(root)) {
+                continue;
+            }
+            for (Node node : descendants(root)) {
+                if (node instanceof DirectCallNode call) {
+                    var effective = (com.oracle.truffle.api.RootCallTarget) call.getCurrentCallTarget();
+                    if (call.getCallTarget() == original) {
+                        return (ProtosBuiltinCallRootNode) effective.getRootNode();
+                    }
+                    pending.add(effective.getRootNode());
+                }
+            }
+        }
+        // Uncached and megamorphic entry uses the published root itself.
+        return (ProtosBuiltinCallRootNode) ((com.oracle.truffle.api.RootCallTarget) original).getRootNode();
     }
 
     private static ProtosClosureValue standardIfTrue(ProtosPrelude prelude) {
@@ -906,6 +1041,10 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         assertFalse(calls.isEmpty(), "structured dispatch adopts a direct-call specialization");
         for (DirectCallNode call : calls) {
             assertSame(expected, call.getCallTarget(), "the original target is declaration-owned");
+            assertNotSame(expected, call.getCurrentCallTarget(), "the effective structured target is split");
+            assertSame(((com.oracle.truffle.api.RootCallTarget) expected).getRootNode().getLanguage(ProtosLanguage.class),
+                    ((com.oracle.truffle.api.RootCallTarget) call.getCurrentCallTarget())
+                            .getRootNode().getLanguage(ProtosLanguage.class));
         }
     }
 
@@ -918,17 +1057,34 @@ final class ProtosSharedEngineExecutableOwnershipTest {
             for (Class<?> type = child.getClass(); type != Node.class; type = type.getSuperclass()) {
                 assertNoFieldOfType(type, ProtosActivation.class, ProtosClosureValue.class,
                         ProtosPrelude.class, ProtosLanguageContext.class, ProtosObjectValue.class,
-                        ProtosTask.class, ProtosNativeClosureBody.class);
+                        ProtosTask.class, ProtosNativeClosureBody.class,
+                        com.guillermomolina.protos.runtime.control.ProtosReturnHome.class);
                 for (Field field : type.getDeclaredFields()) {
                     if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
                         continue;
                     }
                     field.setAccessible(true);
                     Object retained = field.get(child);
-                    assertNotSame(first, retained, field.getName());
+                    if (first != null) {
+                        assertNotSame(first, retained, field.getName());
+                    }
+                    assertFalse(retained instanceof ProtosActivation
+                            || retained instanceof ProtosPrelude
+                            || retained instanceof ProtosLanguageContext
+                            || retained instanceof ProtosTask
+                            || retained instanceof ProtosClosureValue
+                            || retained instanceof com.guillermomolina.protos.runtime.control.ProtosReturnHome);
                     if (retained instanceof Object[] values) {
                         for (Object value : values) {
-                            assertNotSame(first, value, field.getName());
+                            if (first != null) {
+                                assertNotSame(first, value, field.getName());
+                            }
+                            assertFalse(value instanceof ProtosActivation
+                                    || value instanceof ProtosPrelude
+                                    || value instanceof ProtosLanguageContext
+                                    || value instanceof ProtosTask
+                                    || value instanceof ProtosClosureValue
+                                    || value instanceof com.guillermomolina.protos.runtime.control.ProtosReturnHome);
                         }
                     }
                 }

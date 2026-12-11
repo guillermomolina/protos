@@ -401,9 +401,24 @@ final class ProtosI109ASharedLocalEachLoweringTest {
         assertTrue(source.contains("@Child private StructuredCallNode structuredCall;"));
         assertTrue(source.contains("static final int LIMIT = 3;"));
         assertTrue(source.contains("@Specialization(guards = \"callTarget == cachedCallTarget\", limit = \"LIMIT\")"));
-        assertTrue(source.contains("@Cached(\"create(cachedCallTarget)\") DirectCallNode directCallNode"));
+        assertTrue(source.contains("@Cached(\"createStructuredDirectCallNode(cachedCallTarget)\") DirectCallNode directCallNode"));
         assertTrue(source.contains("return directCallNode.call(arguments);"));
         assertTrue(source.contains("return indirectCallNode.call(callTarget, arguments);"));
+        assertTrue(source.contains("if (callNode.isCallTargetCloningAllowed())"));
+        assertTrue(source.contains("callNode.cloneCallTarget();"));
+        assertTrue(source.contains("ProtosTaskCPrimeEntryExecution.isStructuredDeclaration(declaration)"));
+        String dispatchers = read(
+                "src/main/java/com/guillermomolina/protos/"
+                        + "execution/bytecode/activation/ProtosFunctionCallDispatchers.java");
+        assertEquals(2, occurrences(dispatchers,
+                "@Cached(\"createBuiltinDirectCallNode(builtinCallTarget(cachedClosure, enteredContext))\")"));
+        assertEquals(2, occurrences(dispatchers,
+                "@Cached(\"createBuiltinDirectCallNode(cachedRoot.getCallTarget())\")"));
+        assertEquals(1, occurrences(dispatchers, "static DirectCallNode createBuiltinDirectCallNode("));
+        assertEquals(1, occurrences(dispatchers, "callNode.cloneCallTarget();"));
+        assertTrue(dispatchers.contains("callNode.isCallTargetCloningAllowed()"));
+        assertTrue(dispatchers.contains("builtin.shouldAlwaysClone()"));
+        assertTrue(dispatchers.contains("builtinRoot(cachedLanguage, closure) == cachedRoot"));
         assertFalse(source.contains("structuredCall.call("));
         assertFalse(source.contains("@Child private IndirectCallNode structuredCall"));
     }

@@ -1108,7 +1108,7 @@ final class ProtosPerf044MatchingInlineTest {
                         assertEquals(Boolean.FALSE, site.getCallTarget().call(
                                 live.newModuleActivation(), selector, 17L));
                         mutable.assignLocalSlot(selector,
-                                ProtosClosureValue.nativeClosure((activation, supplied) -> 991L));
+                                ProtosClosureValue.externalClosure((activation, supplied) -> 991L));
                         assertEquals(Boolean.FALSE, site.getCallTarget().call(
                                 live.newModuleActivation(), selector, 17L));
                         mutable.removeLocalSlot(selector);

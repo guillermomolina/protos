@@ -31,6 +31,7 @@ import com.oracle.truffle.api.CompilerDirectives;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives.InliningCutoff;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
@@ -207,12 +208,21 @@ final class ProtosBuiltinCallRootNode extends RootNode {
 
         abstract Object execute(CallTarget callTarget, Object[] arguments);
 
+        @NeverDefault
+        static DirectCallNode createStructuredDirectCallNode(CallTarget target) {
+            DirectCallNode callNode = DirectCallNode.create(target);
+            if (callNode.isCallTargetCloningAllowed()) {
+                callNode.cloneCallTarget();
+            }
+            return callNode;
+        }
+
         @Specialization(guards = "callTarget == cachedCallTarget", limit = "LIMIT")
         static Object directCall(
                 CallTarget callTarget,
                 Object[] arguments,
                 @Cached("callTarget") CallTarget cachedCallTarget,
-                @Cached("create(cachedCallTarget)") DirectCallNode directCallNode) {
+                @Cached("createStructuredDirectCallNode(cachedCallTarget)") DirectCallNode directCallNode) {
             return directCallNode.call(arguments);
         }
 
@@ -290,6 +300,10 @@ final class ProtosBuiltinCallRootNode extends RootNode {
      * when to clone and owns the resulting targets; clones are never published in the
      * language cache.
      */
+    final boolean shouldAlwaysClone() {
+        return ProtosTaskCPrimeEntryExecution.isStructuredDeclaration(declaration);
+    }
+
     @Override
     public boolean isCloningAllowed() {
         return true;

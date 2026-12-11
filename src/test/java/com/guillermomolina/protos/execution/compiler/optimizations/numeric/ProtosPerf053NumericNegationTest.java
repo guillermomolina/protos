@@ -382,7 +382,7 @@ final class ProtosPerf053NumericNegationTest {
             ProtosObjectValue floating = new ProtosObjectValue(core.floatPrototype());
             boolean comparison = List.of("<", "<=", ">", ">=", "==").contains(selector);
             Object expected = comparison ? (Object) true : (Object) 91.0d;
-            floating.createLocalSlot(selector, ProtosClosureValue.nativeClosure((activation, supplied) -> {
+            floating.createLocalSlot(selector, ProtosClosureValue.externalClosure((activation, supplied) -> {
                 calls.incrementAndGet();
                 return expected;
             }));

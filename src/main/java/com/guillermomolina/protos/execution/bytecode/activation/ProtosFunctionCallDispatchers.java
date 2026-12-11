@@ -42,6 +42,8 @@ import com.oracle.truffle.api.dsl.GenerateCached;
 import com.oracle.truffle.api.dsl.GenerateInline;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Idempotent;
+import com.oracle.truffle.api.dsl.ImportStatic;
+import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NonIdempotent;
 import com.oracle.truffle.api.dsl.ReportPolymorphism.Megamorphic;
 import com.oracle.truffle.api.dsl.Specialization;
@@ -87,6 +89,17 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
  */
 final class ProtosFunctionCallDispatchers {
     private ProtosFunctionCallDispatchers() {}
+
+    @NeverDefault
+    static DirectCallNode createBuiltinDirectCallNode(RootCallTarget target) {
+        DirectCallNode callNode = DirectCallNode.create(target);
+        if (target.getRootNode() instanceof ProtosBuiltinCallRootNode builtin
+                && callNode.isCallTargetCloningAllowed()
+                && builtin.shouldAlwaysClone()) {
+            callNode.cloneCallTarget();
+        }
+        return callNode;
+    }
 
     /*
      * A source function may bypass method selection only while ordinary
@@ -872,6 +885,7 @@ final class ProtosFunctionCallDispatchers {
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
+    @ImportStatic(ProtosFunctionCallDispatchers.class)
     abstract static class BuiltinFunctionCachedCallNode extends Node {
 
         abstract Object execute(
@@ -903,7 +917,7 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
                 @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
-                @Cached("create(builtinCallTarget(cachedClosure, enteredContext))")
+                @Cached("createBuiltinDirectCallNode(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
@@ -934,7 +948,7 @@ final class ProtosFunctionCallDispatchers {
                 // The root's owning language, never a Context: no foreign root is entered.
                 @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
                 @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
-                @Cached("create(cachedRoot.getCallTarget())")
+                @Cached("createBuiltinDirectCallNode(cachedRoot.getCallTarget())")
                         DirectCallNode callNode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
@@ -983,6 +997,7 @@ final class ProtosFunctionCallDispatchers {
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
+    @ImportStatic(ProtosFunctionCallDispatchers.class)
     abstract static class BuiltinMethodCachedCallNode extends Node {
 
         abstract Object execute(
@@ -1014,7 +1029,7 @@ final class ProtosFunctionCallDispatchers {
                 Object callerReference,
                 ProtosLanguageContext enteredContext,
                 @Cached(value = "closure", weak = true) ProtosClosureValue cachedClosure,
-                @Cached("create(builtinCallTarget(cachedClosure, enteredContext))")
+                @Cached("createBuiltinDirectCallNode(builtinCallTarget(cachedClosure, enteredContext))")
                         DirectCallNode callNode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
@@ -1045,7 +1060,7 @@ final class ProtosFunctionCallDispatchers {
                 // The root's owning language, never a Context: no foreign root is entered.
                 @Cached("enteredContext.languageForRuntime()") ProtosLanguage cachedLanguage,
                 @Cached("builtinRoot(cachedLanguage, closure)") RootNode cachedRoot,
-                @Cached("create(cachedRoot.getCallTarget())")
+                @Cached("createBuiltinDirectCallNode(cachedRoot.getCallTarget())")
                         DirectCallNode callNode,
                 @Exclusive @Cached FunctionDirectInvokeNode invoke) {
             return invoke.execute(
