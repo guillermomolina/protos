@@ -1,0 +1,171 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// The parent turn controls a real non-task-backed producer through control;
+// gate proves the requested boundary was reached, without polling or sleeps.
+f: fixture()
+f.config.occupied = existing
+f.config.pauseAt = pauseAt
+f.config.beforeEffect = beforeEffect
+f.config.failureAt = failureAt
+f.config.cleanupFailureAt = cleanupFailureAt
+wanted: null
+if(existing) { wanted = bytes("old") }
+receipt: f.publish(wanted, bytes("new"), 3)
+control.receipt: receipt
+if(pauseAt != "beforeStart") {
+    gate.value()
+    if((pauseAt == "sourceRemove") || (pauseAt == "directoryRemove")) {
+        if(failureAt == "") { check(receipt.outcome().published) }
+    }
+    if(readyBeforeCancel) { control.complete() }
+}
+check(receipt.completion.cancel() === receipt.completion)
+if((pauseAt != "beforeStart") && !beforeEffect && !readyBeforeCancel) {
+    // At acquisition/mode/commit boundaries, wait until ensure has explicitly
+    // requested producer cancellation and is observing its still-pending
+    // outcome. A committed producer remains independently completable.
+    if(waitForCustody) {
+        custodyGate.value()
+        check(!receipt.outcome().published)
+        if(pauseAt == "mode") {
+            check(f.state.stageCloses == 0)
+            check(f.state.sourceRemovals == 0)
+            check(f.state.directoryRemovals == 0)
+            check(f.state.commits == 0)
+            check(f.config.stageMode == f.config.targetMode)
+            check(f.state.modeEffects == 1)
+        }
+    }
+    control.complete()
+}
+signals(Cancelled, () => { receipt.completion.value() })
+observed: receipt.outcome()
+check(f.state.commits <= 1)
+check(f.state.directoryAttempts <= 1)
+check(f.state.stageCloses <= 1)
+check(f.state.targetCloses <= 1)
+check(f.state.sourceRemovals <= 1)
+check(f.state.directoryRemovals <= 1)
+committed: (pauseAt == "commit") && !beforeEffect
+if((pauseAt == "sourceRemove") || (pauseAt == "directoryRemove")) {
+    committed = failureAt == ""
+}
+check(observed.published == committed)
+if(committed) {
+    check(f.state.publishedContent !== null)
+    check(receipt.outcome().published)
+    if(existing) { check(f.state.sourceRemovals == 0) }
+} else {
+    check(f.state.publishedContent === null)
+}
+if(pauseAt == "beforeStart") {
+    check(f.state.events.size() == 0)
+}
+if(pauseAt == "targetOpen") {
+    if(beforeEffect) {
+        check(f.state.targetCloses == 0)
+    } else {
+        check(f.state.targetCloses == 1)
+    }
+    check(f.state.directoryAttempts == 0)
+    check(f.state.sourceRemovals == 0)
+    check(f.state.directoryRemovals == 0)
+}
+if(pauseAt == "stageOpen") {
+    if(beforeEffect) {
+        check(f.state.stageCloses == 0)
+        check(f.state.sourceRemovals == 0)
+    } else {
+        check(f.state.stageCloses == 1)
+        check(f.state.sourceRemovals == 1)
+    }
+    check(f.state.directoryRemovals == 1)
+    check(!f.state.sourceExists && !f.state.directoryExists)
+}
+if((pauseAt == "write") ||
+    (pauseAt == "sync") || (pauseAt == "stageClose")) {
+    check(f.state.stageCloses == 1)
+}
+if((pauseAt == "targetProfile") || (pauseAt == "targetDescriptor") ||
+    (pauseAt == "targetClose") || (pauseAt == "parentProfile") || (pauseAt == "entropy")) {
+    check(f.state.directoryAttempts == 0)
+    check(f.state.stageCloses == 0)
+    check(f.state.sourceRemovals == 0)
+    check(f.state.directoryRemovals == 0)
+    check(!f.state.sourceExists && !f.state.directoryExists)
+    check(f.state.commits == 0)
+    if(pauseAt == "targetProfile") { check(f.state.targetCloses == 0) }
+    if((pauseAt == "targetDescriptor") || (pauseAt == "targetClose")) {
+        check(f.state.targetCloses == 1)
+    }
+    if((pauseAt == "parentProfile") || (pauseAt == "entropy")) {
+        if(existing) {
+            check(f.state.targetCloses == 1)
+        } else {
+            check(f.state.targetCloses == 0)
+        }
+    }
+    if(pauseAt == "entropy") { check(f.state.entropyRequests == 1) }
+}
+if((pauseAt == "stagePathProfile") || (pauseAt == "mode") || (pauseAt == "read")) {
+    check(f.state.directoryAttempts == 1)
+    check(f.state.stageCloses == 1)
+    check(f.state.sourceRemovals == 1)
+    check(f.state.directoryRemovals == 1)
+    check(!f.state.sourceExists && !f.state.directoryExists)
+    check(f.state.commits == 0)
+    if(existing) {
+        check(f.state.targetCloses == 1)
+    } else {
+        check(f.state.targetCloses == 0)
+    }
+    if(pauseAt == "stagePathProfile") { check(eventCount(f.state.events, "mode") == 0) }
+}
+if(pauseAt == "mode") {
+    check(eventCount(f.state.events, "mode") == 1)
+    if(beforeEffect) {
+        check(f.config.stageMode == 384)
+        check(f.state.modeAtSourceRemoval == 384)
+        check(f.state.modeEffects == 0)
+    } else {
+        check(f.config.stageMode == f.config.targetMode)
+        check(f.state.modeAtSourceRemoval == f.config.targetMode)
+        check(f.state.modeEffects == 1)
+    }
+}
+if(pauseAt == "read") {
+    check(f.state.synced && f.state.stageClosed)
+    check(eventCount(f.state.events, "mode") == 1)
+    check(f.state.modeEffects == 1)
+    check(f.state.modeAtSourceRemoval == f.config.targetMode)
+}
+if((pauseAt == "directoryCreate") && beforeEffect) {
+    check(observed.stagingPath === null)
+    check(f.state.directoryRemovals == 0)
+}
+if((pauseAt == "directoryCreate") && !beforeEffect) {
+    check(f.state.directoryRemovals == 1)
+}
+if(cleanupFailureAt != "") {
+    check(observed.cleanupError === f.cleanupFailure)
+    check(observed.stagingPath == f.state.directory)
+} else {
+    check(observed.cleanupError === null)
+    check(observed.stagingPath === null)
+}
+// Keep the receipt available for host assertions of actual Future backing,
+// final cancellation, producer state and the absence of live child Tasks.
+true

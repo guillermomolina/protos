@@ -1,0 +1,386 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private publication policy. All authority is supplied lexically by the
+//! importing library; this SOURCE is neither a provider nor a public API.
+//! Provider support must authenticate the host's ordinary-access assurance.
+//! Profiles are observations, never authority to bypass native binding checks.
+//! A creation Boolean plus a later directory profile does not prove a shared
+//! protected binding; the provider must independently establish that custody.
+
+Paths: import("std:io/paths")
+TemporaryNames: import("./TemporaryNames.protos")
+
+invalid: () => { InvalidIOArgument {}.signal() }
+failed: () => { IOError {}.signal() }
+require: (condition) => { if(!condition) { failed() } }
+
+sameIdentity: (left, right) => {
+    (left.device == right.device) && (left.inode == right.inode)
+}
+
+sameAccess: (left, right) => {
+    sameIdentity(left, right) && (left.kind == right.kind) &&
+        (left.uid == right.uid) && (left.gid == right.gid) &&
+        (left.links == right.links) && (left.mode == right.mode)
+}
+
+snapshot: (bytes) => {
+    Error.handle(
+        () => Encoding.Latin1.encode(Encoding.Latin1.decode(bytes)),
+        (ignored) => { invalid() }
+    )
+}
+
+sameBytes: (left, right) => {
+    equal: left.size() == right.size()
+    index: 0
+    while(equal && (index < left.size())) {
+        equal = left[index] == right[index]
+        index = index + 1
+    }
+    equal
+}
+
+/// Fixed private closure requirements, not an extensible provider protocol.
+/// Acquisitions and namespace mutations must return their actual operation
+/// Futures. In particular, commit must not launch an independent guest Task.
+this.publish: (operations, readBoundedBytes, fs, path, entropy, expectedBytes, newBytes, maxBytes) => {
+    if(!operations.isWritableFilesystem(fs)) { invalid() }
+    if(!operations.isPath(path)) { invalid() }
+    if(Paths.components(path).size() == 0) { invalid() }
+    if(!operations.isEntropy(entropy)) { invalid() }
+    if(!(Integer.recognizes(maxBytes) && (maxBytes >= 0))) { invalid() }
+    expected: null
+    if(expectedBytes !== null) { expected = snapshot(expectedBytes) }
+    content: snapshot(newBytes)
+    if(expected !== null) {
+        if(expected.size() > maxBytes) { invalid() }
+    }
+    if(content.size() > maxBytes) { invalid() }
+
+    published: false
+    stagingPath: null
+    cleanupError: null
+    outcome: () => {
+        observed: {
+            published: published
+            stagingPath: stagingPath
+            cleanupError: cleanupError
+        }
+        observed.freeze()
+    }
+
+    completion: (() => {
+        parent: Paths.parent(path)
+        parentProfile: null
+        candidate: null
+        directoryFuture: null
+        directorySettled: false
+        directoryProfileFuture: null
+        directoryProfile: null
+        targetProfile: null
+        targetFuture: null
+        targetSettled: false
+        targetFile: null
+        targetCloseFuture: null
+        targetCloseSettled: false
+        stagePath: null
+        stageFuture: null
+        stageSettled: false
+        stageFile: null
+        stageProfileFuture: null
+        stageProfile: null
+        finalStageProfile: null
+        modeFuture: null
+        modeSettled: false
+        stageCloseFuture: null
+        stageCloseSettled: false
+        publicationFuture: null
+        publicationSettled: false
+        sourceRemovalFuture: null
+        sourceRemovalSettled: false
+        directoryRemovalFuture: null
+        directoryRemovalSettled: false
+
+        // A terminal result is recorded only after value() returns or signals
+        // an ordinary Error. Cancellation transfer bypasses the handler: the
+        // outer ensure then revisits the retained Future under §24 unwind.
+        diagnose: (error) => {
+            if(cleanupError === null) { cleanupError = error }
+            null
+        }
+        cleanup: () => {
+            if((publicationFuture !== null) && !publicationSettled) {
+                publicationFuture.cancel()
+                Error.handle(() => {
+                    publicationFuture.value()
+                    published = true
+                    publicationSettled = true
+                }, (ignored) => {
+                    publicationSettled = true
+                    null
+                })
+            }
+            if((directoryFuture !== null) && !directorySettled) {
+                directoryFuture.cancel()
+                Error.handle(() => {
+                    created: directoryFuture.value()
+                    if(created) { stagingPath = candidate }
+                    directorySettled = true
+                }, (ignored) => {
+                    directorySettled = true
+                    null
+                })
+            }
+            if((targetFuture !== null) && !targetSettled) {
+                targetFuture.cancel()
+                Error.handle(() => {
+                    targetFile = targetFuture.value()
+                    targetSettled = true
+                }, (ignored) => {
+                    targetSettled = true
+                    null
+                })
+            }
+            if((targetFile !== null) && !targetCloseSettled) {
+                Error.handle(() => {
+                    if(targetCloseFuture === null) { targetCloseFuture = targetFile.close() }
+                    targetCloseFuture.value()
+                    targetCloseSettled = true
+                }, (error) => {
+                    targetCloseSettled = true
+                    diagnose(error)
+                })
+            }
+            if((stageFuture !== null) && !stageSettled) {
+                stageFuture.cancel()
+                Error.handle(() => {
+                    stageFile = stageFuture.value()
+                    stageSettled = true
+                }, (ignored) => {
+                    stageSettled = true
+                    null
+                })
+            }
+            // A committed descriptor mutation must finish before release.
+            // Its operational Error, if already observed, remains primary.
+            if((modeFuture !== null) && !modeSettled) {
+                modeFuture.cancel()
+                Error.handle(() => {
+                    modeFuture.value()
+                    modeSettled = true
+                }, (ignored) => {
+                    modeSettled = true
+                    null
+                })
+            }
+            // A late acquisition needs its selected descriptor identity before
+            // closure. Never replace that observation with a pathname guess.
+            if((stageFile !== null) && (stageProfile === null) && !stageCloseSettled) {
+                Error.handle(() => {
+                    if(stageProfileFuture === null) {
+                        stageProfileFuture = operations.fileProfile(stageFile)
+                    }
+                    stageProfile = stageProfileFuture.value()
+                }, diagnose)
+            }
+            if((stageFile !== null) && !stageCloseSettled) {
+                Error.handle(() => {
+                    if(stageCloseFuture === null) { stageCloseFuture = stageFile.close() }
+                    stageCloseFuture.value()
+                    stageCloseSettled = true
+                }, (error) => {
+                    stageCloseSettled = true
+                    diagnose(error)
+                })
+            }
+            if(stagingPath !== null) {
+                // Observe the retained directory profile even when cancellation
+                // won its resume boundary. A failed/missing profile is a
+                // cleanup refusal, never permission to delete by name.
+                if(directoryProfile === null) {
+                    Error.handle(() => {
+                        if(directoryProfileFuture === null) {
+                            directoryProfileFuture = operations.pathProfile(fs, stagingPath)
+                        }
+                        directoryProfile = directoryProfileFuture.value()
+                    }, diagnose)
+                }
+                if((stageFile !== null) && !(published && (expected !== null))) {
+                    if((stageProfile === null) || (directoryProfile === null)) {
+                        Error.handle(failed, diagnose)
+                    } else {
+                        if(!sourceRemovalSettled) {
+                            Error.handle(() => {
+                                if(sourceRemovalFuture === null) {
+                                    // Mutable mode/link counts do not establish
+                                    // cleanup ownership (no-clobber adds a link).
+                                    // The provider must verify actual identity,
+                                    // parent binding and protected custody.
+                                    sourceRemovalFuture = operations.removeOwned(
+                                        fs, stagePath, stageProfile, stagingPath, directoryProfile
+                                    )
+                                }
+                                sourceRemovalFuture.value()
+                                sourceRemovalSettled = true
+                            }, (error) => {
+                                sourceRemovalSettled = true
+                                diagnose(error)
+                            })
+                        }
+                    }
+                }
+                if(directoryProfile === null) {
+                    Error.handle(failed, diagnose)
+                } else {
+                    if(!directoryRemovalSettled) {
+                        Error.handle(() => {
+                            if(directoryRemovalFuture === null) {
+                                directoryRemovalFuture = operations.removeOwned(
+                                    fs, stagingPath, directoryProfile, parent, parentProfile
+                                )
+                            }
+                            directoryRemovalFuture.value()
+                            stagingPath = null
+                            directoryRemovalSettled = true
+                        }, (error) => {
+                            directoryRemovalSettled = true
+                            diagnose(error)
+                        })
+                    }
+                }
+            }
+            null
+        }
+
+        (() => {
+            primaryError: null
+            Error.handle(() => {
+                require(operations.supportsPublication(fs))
+                initial: operations.metadata(fs, path).value()
+                if(expected === null) {
+                    require(initial === null)
+                } else {
+                    require(initial !== null)
+                    require(initial.kind == "regular")
+                    targetProfile = operations.pathProfile(fs, path).value()
+                    require((targetProfile.kind == "regular") &&
+                        (targetProfile.links == 1) && (targetProfile.mode < 512))
+                    targetFuture = operations.openWritableExisting(fs, path)
+                    targetFile = targetFuture.value()
+                    targetSettled = true
+                    selected: operations.fileProfile(targetFile).value()
+                    require(sameAccess(selected, targetProfile))
+                    targetCloseFuture = targetFile.close()
+                    targetCloseFuture.value()
+                    targetCloseSettled = true
+                }
+
+                parentProfile = operations.pathProfile(fs, parent).value()
+                candidate = TemporaryNames.child(parent, entropy, ".protos-publish-", "")
+                directoryFuture = operations.createPrivateDirectory(fs, candidate)
+                created: directoryFuture.value()
+                directorySettled = true
+                require(created)
+                stagingPath = candidate
+                directoryProfileFuture = operations.pathProfile(fs, stagingPath)
+                directoryProfile = directoryProfileFuture.value()
+                require((directoryProfile.kind == "directory") &&
+                    (directoryProfile.uid == directoryProfile.effectiveUid) &&
+                    (directoryProfile.mode == 448))
+
+                stagePath = candidate.child("content")
+                stageFuture = operations.openPrivateFile(fs, candidate, directoryProfile, stagePath)
+                stageFile = stageFuture.value()
+                stageSettled = true
+                stageProfileFuture = operations.fileProfile(stageFile)
+                stageProfile = stageProfileFuture.value()
+                require((stageProfile.kind == "regular") && (stageProfile.links == 1) &&
+                    (stageProfile.uid == stageProfile.effectiveUid) &&
+                    (stageProfile.mode == 384) && (stageProfile.size == 0))
+                observedStage: operations.pathProfile(fs, stagePath).value()
+                require(sameAccess(stageProfile, observedStage))
+                finalMode: stageProfile.mode
+                if(expected !== null) {
+                    require((targetProfile.uid == stageProfile.uid) &&
+                        (targetProfile.gid == stageProfile.gid))
+                    finalMode = targetProfile.mode
+                }
+
+                offset: 0
+                while(offset < content.size()) {
+                    count: content.size() - offset
+                    if(count > 65536) { count = 65536 }
+                    chunk: Encoding.Latin1.encode("")
+                    index: 0
+                    while(index < count) {
+                        chunk.add(content[offset + index])
+                        index = index + 1
+                    }
+                    stageFile.write(chunk).value()
+                    offset = offset + count
+                }
+                if(expected !== null) {
+                    modeFuture = operations.setStagedMode(
+                        fs, candidate, directoryProfile, stageFile, stageProfile, finalMode
+                    )
+                    modeFuture.value()
+                    modeSettled = true
+                }
+                finalStageProfile = operations.fileProfile(stageFile).value()
+                require(sameIdentity(stageProfile, finalStageProfile) &&
+                    (finalStageProfile.kind == "regular") &&
+                    (finalStageProfile.links == 1) &&
+                    (finalStageProfile.uid == stageProfile.uid) &&
+                    (finalStageProfile.gid == stageProfile.gid) &&
+                    (finalStageProfile.mode == finalMode) &&
+                    (finalStageProfile.size == content.size()))
+                // Cleanup uses the final access profile once it is verified.
+                stageProfile = finalStageProfile
+                stageFile.sync().value()
+                stageCloseFuture = stageFile.close()
+                stageCloseFuture.value()
+                stageCloseSettled = true
+
+                finalDirectory: operations.pathProfile(fs, candidate).value()
+                require(sameAccess(directoryProfile, finalDirectory))
+                finalPath: operations.pathProfile(fs, stagePath).value()
+                require(sameAccess(finalStageProfile, finalPath) &&
+                    (finalPath.size == content.size()))
+                if(expected !== null) {
+                    actual: readBoundedBytes(fs, path, maxBytes).value()
+                    require(sameBytes(expected, actual))
+                    finalTarget: operations.pathProfile(fs, path).value()
+                    require(sameAccess(targetProfile, finalTarget))
+                }
+                publicationFuture = operations.commit(
+                    fs, candidate, directoryProfile, stagePath, finalStageProfile, path, targetProfile
+                )
+                publicationFuture.value()
+                published = true
+                publicationSettled = true
+            }, (error) => {
+                primaryError = error
+                null
+            })
+            cleanup()
+            if(primaryError !== null) { primaryError.signal() }
+            fs
+        }).ensure(cleanup)
+    }).future()
+    receipt: { completion: completion; outcome: outcome }
+    receipt.freeze()
+}

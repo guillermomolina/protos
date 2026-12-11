@@ -1,0 +1,307 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Retained JUnit prefix, evaluated with a std:io/files SOURCE importer key.
+// Every simulated operation lives here, never in the distributable library.
+Publication: import("./internal/Publication.protos")
+Assertions: import("std:test/assertions")
+Paths: import("std:io/paths")
+check: Assertions.require
+signals: Assertions.signals
+bytes: (text) => Encoding.Latin1.encode(text)
+copyBytes: (value) => Encoding.Latin1.encode(Encoding.Latin1.decode(value))
+target: Path.relative().child("destination")
+
+profile: (kind, inode, mode, size, uid, gid, links) => {
+    value: {
+        kind: kind; device: 1; inode: inode; uid: uid; gid: gid
+        links: links; mode: mode; size: size; effectiveUid: 1000
+    }
+    value.freeze()
+}
+
+fixture: () => {
+    config: {
+        writable: true; supported: true; occupied: false; collision: false
+        failureAt: ""; failureOccurrence: 1; cleanupFailureAt: ""; pauseAt: ""; beforeEffect: false
+        directoryKind: "directory"; directoryMode: 448; directoryUid: 1000
+        stageKind: "regular"; stageMode: 384; stageUid: 1000; stageGid: 1000
+        stageLinks: 1; stageInitialSize: 0; stagePathInode: 30
+        finalStageInode: 30; finalStageMode: null; finalStageLinks: 1
+        finalDirectoryInode: 20; finalTargetInode: 10
+        targetKind: "regular"; targetMode: 420; targetUid: 1000
+        targetGid: 1000; targetLinks: 1; selectedTargetInode: 10
+        appearsAtCommit: false
+    }
+    state: {
+        events: Array(); writes: Array(); content: bytes(""); original: bytes("old")
+        publishedContent: null; directory: null; directoryExists: false
+        sourceExists: false; sourceConsumed: false; stageClosed: false
+        targetClosed: false; synced: false; entropyRequests: 0
+        commits: 0; directoryAttempts: 0; sourceRemovals: 0
+        directoryRemovals: 0; stageCloses: 0; targetCloses: 0
+        descriptorObservations: 0; directoryObservations: 0
+        targetObservations: 0; receivedTargetProfile: null; faultObservations: 0
+        modeEffects: 0; modeAtSourceRemoval: null
+    }
+    fs: {}
+    readOnly: {}
+    primary: IOError {}
+    cleanupFailure: IOError {}
+    operation: (name, body) => {
+        state.events = Array(...state.events, name)
+        inject: false
+        if(config.failureAt == name) {
+            state.faultObservations = state.faultObservations + 1
+            inject = state.faultObservations == config.failureOccurrence
+        }
+        if(config.pauseAt == name) {
+            value: null
+            if(!config.beforeEffect) { value = body() }
+            control.pending(value)
+        } else {
+            (() => {
+                if(inject) { primary.signal() }
+                if(config.cleanupFailureAt == name) { cleanupFailure.signal() }
+                body()
+            }).future()
+        }
+    }
+    directoryProfile: () => {
+        state.directoryObservations = state.directoryObservations + 1
+        inode: 20
+        if(state.directoryObservations > 1) { inode = config.finalDirectoryInode }
+        profile(config.directoryKind, inode, config.directoryMode, 0, config.directoryUid, 1000, 1)
+    }
+    targetProfile: () => {
+        state.targetObservations = state.targetObservations + 1
+        inode: 10
+        if(state.targetObservations > 1) { inode = config.finalTargetInode }
+        profile(config.targetKind, inode, config.targetMode, state.original.size(),
+            config.targetUid, config.targetGid, config.targetLinks)
+    }
+    stageProfile: () => {
+        mode: config.stageMode
+        inode: 30
+        links: config.stageLinks
+        size: config.stageInitialSize
+        if(state.descriptorObservations > 1) {
+            size = state.content.size()
+            inode = config.finalStageInode
+            links = config.finalStageLinks
+            if(config.finalStageMode !== null) { mode = config.finalStageMode }
+        }
+        profile(config.stageKind, inode, mode, size, config.stageUid, config.stageGid, links)
+    }
+    stageFile: {
+        write: (chunk) => operation("write", () => {
+            check(!state.stageClosed)
+            check(chunk.size() <= 65536)
+            state.writes = Array(...state.writes, copyBytes(chunk))
+            for(octet in chunk) { state.content.add(octet) }
+            null
+        })
+        sync: () => operation("sync", () => {
+            check(!state.stageClosed)
+            state.synced = true
+            null
+        })
+        close: () => {
+            state.stageCloses = state.stageCloses + 1
+            check(state.stageCloses == 1)
+            operation("stageClose", () => {
+                state.stageClosed = true
+                null
+            })
+        }
+    }
+    targetFile: {
+        close: () => {
+            state.targetCloses = state.targetCloses + 1
+            check(state.targetCloses == 1)
+            operation("targetClose", () => {
+                state.targetClosed = true
+                null
+            })
+        }
+    }
+    entropy: {
+        bytes: (count) => {
+            state.entropyRequests = state.entropyRequests + 1
+            check(count == 16)
+            operation("entropy", () => bytes("0123456789abcdef"))
+        }
+    }
+    operations: {
+        isWritableFilesystem: (value) => config.writable && (value === fs)
+        isPath: (value) => Error.handle(() => {
+            Paths.components(value)
+            true
+        }, (ignored) => false)
+        isEntropy: (value) => value === entropy
+        supportsPublication: (value) => config.supported
+        metadata: (value, path) => operation("metadata", () => {
+            result: null
+            if(config.occupied) { result = { kind: config.targetKind } }
+            result
+        })
+        pathProfile: (value, path) => {
+            if(path == target) {
+                operation("targetProfile", targetProfile)
+            } else {
+                if(Paths.components(path).size() == 0) {
+                    operation("parentProfile", () => profile("directory", 1, 493, 0, 1000, 1000, 1))
+                } else {
+                    if(path == state.directory) {
+                        operation("directoryProfile", directoryProfile)
+                    } else {
+                        operation("stagePathProfile", () => {
+                            p: stageProfile()
+                            profile(p.kind, config.stagePathInode, p.mode, p.size, p.uid, p.gid, p.links)
+                        })
+                    }
+                }
+            }
+        }
+        createPrivateDirectory: (value, path) => {
+            state.directoryAttempts = state.directoryAttempts + 1
+            operation("directoryCreate", () => {
+                if(config.collision) {
+                    false
+                } else {
+                    state.directory = path
+                    state.directoryExists = true
+                    true
+                }
+            })
+        }
+        openPrivateFile: (value, directory, binding, path) => operation("stageOpen", () => {
+            check(directory == state.directory)
+            check(binding.inode == 20)
+            check(path == directory.child("content"))
+            state.sourceExists = true
+            stageFile
+        })
+        openWritableExisting: (value, path) => operation("targetOpen", () => {
+            check(path == target)
+            targetFile
+        })
+        fileProfile: (file) => {
+            if(file === targetFile) {
+                operation("targetDescriptor", () => profile(config.targetKind,
+                    config.selectedTargetInode, config.targetMode, state.original.size(),
+                    config.targetUid, config.targetGid, config.targetLinks))
+            } else {
+                operation("stageDescriptor", () => {
+                    state.descriptorObservations = state.descriptorObservations + 1
+                    stageProfile()
+                })
+            }
+        }
+        setStagedMode: (value, directory, binding, file, selected, mode) => operation("mode", () => {
+            check(file === stageFile)
+            check(!state.stageClosed)
+            check(state.directoryExists)
+            check(selected.inode == 30)
+            state.modeEffects = state.modeEffects + 1
+            check(state.modeEffects == 1)
+            config.stageMode = mode
+            null
+        })
+        commit: (value, directory, binding, source, selected, destination, original) => {
+            state.commits = state.commits + 1
+            check(state.commits == 1)
+            state.receivedTargetProfile = original
+            operation("commit", () => {
+                check(state.synced && state.stageClosed)
+                check(destination == target)
+                check(directory == state.directory)
+                check(source == directory.child("content"))
+                check(binding.inode == 20)
+                check(selected.inode == 30)
+                if((original === null) && config.appearsAtCommit) { primary.signal() }
+                state.publishedContent = copyBytes(state.content)
+                if(original !== null) {
+                    state.sourceExists = false
+                    state.sourceConsumed = true
+                }
+                fs
+            })
+        }
+        removeOwned: (value, path, binding, parent, parentBinding) => {
+            check(path != target)
+            if(path == state.directory) {
+                state.directoryRemovals = state.directoryRemovals + 1
+                check(state.directoryRemovals == 1)
+                operation("directoryRemove", () => {
+                    check(binding.inode == 20)
+                    check(parentBinding.inode == 1)
+                    if((state.directoryObservations > 1) && (config.finalDirectoryInode != 20)) {
+                        cleanupFailure.signal()
+                    }
+                    if(state.sourceExists) { cleanupFailure.signal() }
+                    state.directoryExists = false
+                    null
+                })
+            } else {
+                state.sourceRemovals = state.sourceRemovals + 1
+                check(state.sourceRemovals == 1)
+                operation("sourceRemove", () => {
+                    check(path == state.directory.child("content"))
+                    check(parent == state.directory)
+                    check(parentBinding.inode == 20)
+                    if((state.directoryObservations > 1) && (config.finalDirectoryInode != 20)) {
+                        cleanupFailure.signal()
+                    }
+                    if((binding.inode != 30) || (config.stagePathInode != 30)) {
+                        cleanupFailure.signal()
+                    }
+                    check(!state.sourceConsumed)
+                    state.modeAtSourceRemoval = config.stageMode
+                    state.sourceExists = false
+                    null
+                })
+            }
+        }
+    }
+    read: (value, path, limit) => operation("read", () => {
+        check(path == target)
+        if(state.original.size() > limit) { primary.signal() }
+        copyBytes(state.original)
+    })
+    publish: (expected, content, limit) => Publication.publish(
+        operations, read, fs, target, entropy, expected, content, limit
+    )
+    {
+        config: config; state: state; fs: fs; readOnly: readOnly
+        primary: primary; cleanupFailure: cleanupFailure
+        operations: operations; read: read; entropy: entropy; publish: publish
+    }
+}
+
+eventCount: (events, name) => {
+    count: 0
+    for(event in events) { if(event == name) { count = count + 1 } }
+    count
+}
+eventIndex: (events, name) => {
+    result: -1
+    index: 0
+    for(event in events) {
+        if((event == name) && (result < 0)) { result = index }
+        index = index + 1
+    }
+    result
+}

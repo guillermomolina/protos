@@ -1,0 +1,1 @@
+- Add the private Protos file-publication composition and controlled guest policy/cancellation fixtures. The helper is not connected to the real provider or exported by `std:io/files`; safe publication is not publicly available.
