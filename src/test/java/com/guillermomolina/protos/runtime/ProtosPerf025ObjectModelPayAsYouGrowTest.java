@@ -167,6 +167,76 @@ final class ProtosPerf025ObjectModelPayAsYouGrowTest {
     }
 
     @Test
+    void storageShapeCertifiesTheInstalledAuthority() {
+        ProtosObjectValue owner =
+                new ProtosObjectValue(ProtosObjectValue.rootObject());
+        ProtosExecutionContextValue context =
+                new ProtosExecutionContextValue(ProtosObjectValue.rootObject());
+
+        assertTrue(owner.usesObjectStorageForRuntime());
+        assertFalse(context.usesObjectStorageForRuntime());
+        assertNotSame(owner.getShape(), context.getShape());
+
+        Object value = new Object();
+        owner.createLocalSlot("value", value);
+        assertTrue(owner.usesObjectStorageForRuntime());
+
+        ProtosValueLookup.StructuralSelection selection =
+                ProtosValueLookup.selectStructural(owner, "value");
+        assertNotNull(selection);
+
+        ProtosValueLookup.StructuralSelection shared =
+                selection.withoutOwners();
+
+        assertSame(owner, shared.liveHomeOrNull(owner));
+        assertSame(value, shared.readFrom(owner));
+        assertTrue(selection.isValid());
+
+        var previousShape = owner.getShape();
+        ProtosLexicalBindingAuthority independent =
+                ProtosLexicalBindingAuthority.newMapBackedForRuntime();
+
+        owner.replaceLexicalBindingAuthorityPreservingBindings(independent);
+
+        assertFalse(owner.usesObjectStorageForRuntime());
+        assertNotSame(previousShape, owner.getShape());
+        assertFalse(selection.isValid());
+        assertNull(shared.liveHomeOrNull(owner));
+        assertNull(ProtosValueLookup.selectStructural(owner, "value"));
+        assertSame(value, owner.readLocalSlot("value").orElseThrow());
+
+        owner.close();
+        assertTrue(owner.isClosed());
+        assertFalse(owner.usesObjectStorageForRuntime());
+
+        owner.freeze();
+        assertTrue(owner.isFrozen());
+        assertFalse(owner.usesObjectStorageForRuntime());
+        assertSame(value, owner.readLocalSlot("value").orElseThrow());
+    }
+
+    @Test
+    void independentAuthorityHandoffPreservesStorageClassification() {
+        ProtosExecutionContextValue context =
+                new ProtosExecutionContextValue(ProtosObjectValue.rootObject());
+
+        Object value = new Object();
+        context.createLocalSlot("value", value);
+
+        var previousShape = context.getShape();
+        ProtosLexicalBindingAuthority replacement =
+                ProtosLexicalBindingAuthority.newMapBackedForRuntime();
+
+        context.installFrameLexicalBindingAuthority(replacement);
+
+        assertSame(replacement, context.lexicalBindingAuthorityForRuntime());
+        assertFalse(context.usesObjectStorageForRuntime());
+        assertSame(previousShape, context.getShape());
+        assertSame(value, context.readLocalSlot("value").orElseThrow());
+        assertNull(ProtosValueLookup.selectStructural(context, "value"));
+    }
+
+    @Test
     void cachedSlotCreationRejectsAnIndependentAuthority() {
         ProtosMapBackedLexicalBindingAuthority authority =
                 new ProtosMapBackedLexicalBindingAuthority();

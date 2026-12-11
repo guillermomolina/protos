@@ -38,6 +38,7 @@ public final class ProtosPrelude {
     private final ProtosObjectValue contextPrototype;
     private final ProtosObjectValue errorPrototype;
     private final Object arrayPrototypeBinding;
+    private final Object mapPrototypeBinding;
     private final ProtosObjectValue runtimeAnyPrototype;
     private final ProtosClosureValue runtimeAnyMatchMethod;
     private final ProtosClosureValue runtimeObjectMatchMethod;
@@ -668,8 +669,9 @@ public final class ProtosPrelude {
                     "prelude Error binding must be an ordinary child of Object");
         }
         this.errorPrototype = errorPrototype;
-        // Frozen Prelude binding: resolve once, not during every Array creation.
+        // Frozen Prelude bindings: resolve once for collection construction.
         this.arrayPrototypeBinding = bindings.readLocalSlot("Array").orElse(null);
+        this.mapPrototypeBinding = bindings.readLocalSlot("Map").orElse(null);
         this.frozenSmallIntegerOperators =
                 ProtosNumericSelectionNode.frozenPrimitiveOperatorFlags(this, false);
         this.frozenFloatOperators =
@@ -1213,7 +1215,25 @@ public final class ProtosPrelude {
         return arrayPrototype;
     }
 
-    public ProtosObjectValue mapPrototype() { return requiredOrdinaryBinding("Map"); }
+    /*
+     * Non-throwing identity checks for construction admission. A missing or
+     * malformed binding does not admit a standard construction.
+     */
+    public boolean isArrayPrototypeForRuntime(ProtosObjectValue candidate) {
+        return candidate != null && arrayPrototypeBinding == candidate;
+    }
+
+    public boolean isMapPrototypeForRuntime(ProtosObjectValue candidate) {
+        return candidate != null && mapPrototypeBinding == candidate;
+    }
+
+    public ProtosObjectValue mapPrototype() {
+        if (!(mapPrototypeBinding instanceof ProtosObjectValue object)) {
+            throw new IllegalArgumentException(
+                    "standard Map binding must be an ordinary object");
+        }
+        return object;
+    }
     public ProtosMapValue newMap() { return new ProtosMapValue(mapPrototype()); }
 
     public ProtosArrayValue newArray(java.util.List<?> elements) {

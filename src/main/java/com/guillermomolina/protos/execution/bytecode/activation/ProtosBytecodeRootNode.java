@@ -5877,24 +5877,21 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
 
         /**
-         * Owner-free facts of the standard factory proof: the call and construct selections of
-         * the factory and the Prelude binding of the standard prototype that must home the
-         * construct. It retains no factory, Prelude, prototype or owner.
+         * Owner-free facts of the standard factory proof: the call and construct selections
+         * of the factory. The actual Prelude supplies the identity of the standard prototype.
+         * It retains no factory, Prelude, prototype or owner.
          */
         static final class SharedFactoryProof {
             final ProtosValueLookup.StructuralSelection call;
             final ProtosValueLookup.StructuralSelection construct;
-            final ProtosValueLookup.StructuralSelection prototypeBinding;
             final boolean map;
 
             SharedFactoryProof(
                     ProtosValueLookup.StructuralSelection call,
                     ProtosValueLookup.StructuralSelection construct,
-                    ProtosValueLookup.StructuralSelection prototypeBinding,
                     boolean map) {
                 this.call = call;
                 this.construct = construct;
-                this.prototypeBinding = prototypeBinding;
                 this.map = map;
             }
         }
@@ -5917,13 +5914,11 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
                     ProtosValueLookup.selectStructural(factory, "call");
             ProtosValueLookup.StructuralSelection construct =
                     ProtosValueLookup.selectStructural(factory, "construct");
-            ProtosValueLookup.StructuralSelection binding =
-                    ProtosNumericSelectionNode.selectBinding(prelude, map ? "Map" : "Array");
-            if (call == null || construct == null || binding == null) {
+            if (call == null || construct == null) {
                 return null;
             }
             return new SharedFactoryProof(
-                    call.withoutOwners(), construct.withoutOwners(), binding.withoutOwners(), map);
+                    call.withoutOwners(), construct.withoutOwners(), map);
         }
 
         /*
@@ -5934,6 +5929,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         @NonIdempotent
         static boolean liveStandardFactory(
                 SharedFactoryProof proof, ProtosObjectValue factory, ProtosPrelude prelude) {
+            if (prelude == null || !ProtosValueLookup.isOrdinaryObject(factory)) {
+                return false;
+            }
             ProtosObjectValue callHome = proof.call.liveHomeOrNull(factory);
             if (callHome == null
                     || !ProtosStandardObjectProtocol.isCanonicalStandardCallSelection(
@@ -5942,9 +5940,9 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
             }
             ProtosObjectValue constructHome = proof.construct.liveHomeOrNull(factory);
             if (constructHome == null
-                    || constructHome
-                            != ProtosNumericSelectionNode.liveBoundPrototypeOrNull(
-                                    prelude, proof.prototypeBinding)) {
+                    || !(proof.map
+                            ? prelude.isMapPrototypeForRuntime(constructHome)
+                            : prelude.isArrayPrototypeForRuntime(constructHome))) {
                 return false;
             }
             Object construct = proof.construct.readFrom(constructHome);

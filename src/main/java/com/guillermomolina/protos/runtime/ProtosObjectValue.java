@@ -132,6 +132,12 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
                     .propertyAssumptions(true)
                     .build();
 
+    static Shape representationShape(Class<? extends ProtosObjectValue> representation) {
+        return Shape.newBuilder(INITIAL_SHAPE)
+                .dynamicType(representation)
+                .build();
+    }
+
     private static final ProtosObjectValue ROOT = new ProtosObjectValue();
 
     // Selector dependency only. The authoritative value remains in ROOT's
@@ -159,6 +165,7 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
     private ProtosLexicalBindingAuthority lexicalBindingAuthority;
     private static final int CLOSED_FLAG = 1;
     private static final int FROZEN_FLAG = 2;
+    private static final int INDEPENDENT_STORAGE_FLAG = 4;
 
     private ProtosObjectValue() {
         super(INITIAL_SHAPE);
@@ -178,9 +185,21 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
      * their object authority, backed by the object itself.
      */
     protected ProtosObjectValue(Object parent, ProtosLexicalBindingAuthority lexicalBindingAuthority) {
-        super(INITIAL_SHAPE);
+        this(INITIAL_SHAPE, parent, lexicalBindingAuthority);
+    }
+
+    ProtosObjectValue(Shape representationShape, Object parent) {
+        this(representationShape, parent, EMPTY_LEXICAL_BINDINGS);
+    }
+
+    private ProtosObjectValue(
+            Shape initialShape,
+            Object parent,
+            ProtosLexicalBindingAuthority lexicalBindingAuthority) {
+        super(initialShape);
         this.parent = Objects.requireNonNull(parent, "parent");
         Objects.requireNonNull(lexicalBindingAuthority, "lexicalBindingAuthority");
+        updateStorageShape(lexicalBindingAuthority);
         this.lexicalBindingAuthority = lexicalBindingAuthority;
     }
 
@@ -301,8 +320,24 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
      * {@code Shape} describe its slots.
      */
     public final boolean usesObjectStorageForRuntime() {
-        ProtosLexicalBindingAuthority authority = lexicalBindingAuthority;
-        return authority == EMPTY_LEXICAL_BINDINGS || isObjectAuthority(authority);
+        return (getShape().getFlags() & INDEPENDENT_STORAGE_FLAG) == 0;
+    }
+
+    /*
+     * The Shape certifies whether this object's properties describe its
+     * lexical bindings. The authority remains the sole owner of the values.
+     * Changing from empty to own storage does not change this classification.
+     */
+    private void updateStorageShape(ProtosLexicalBindingAuthority authority) {
+        boolean own = authority == EMPTY_LEXICAL_BINDINGS
+                || isObjectAuthority(authority);
+        int flags = getShape().getFlags();
+        int updated = own
+                ? flags & ~INDEPENDENT_STORAGE_FLAG
+                : flags | INDEPENDENT_STORAGE_FLAG;
+        if (updated != flags) {
+            DynamicObject.SetShapeFlagsNode.getUncached().execute(this, updated);
+        }
     }
 
     private boolean isObjectAuthority(ProtosLexicalBindingAuthority authority) {
@@ -712,6 +747,7 @@ public class ProtosObjectValue extends DynamicObject implements TruffleObject {
         ProtosLexicalBindingAuthority replaced = lexicalBindingAuthority;
         ProtosLexicalBindingAuthorityCalls.transferAll(replaced, replacement);
 
+        updateStorageShape(replacement);
         this.lexicalBindingAuthority = replacement;
         if (replaced != replacement) {
             replaced.retireInstallation();

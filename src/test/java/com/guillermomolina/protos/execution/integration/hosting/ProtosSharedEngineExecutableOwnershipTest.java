@@ -1478,6 +1478,116 @@ final class ProtosSharedEngineExecutableOwnershipTest {
     }
 
     @Test
+    void sharedCollectionFactoryProofUsesTheActualPreludeIdentity() {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            first.eval(ProtosLanguage.ID, "0");
+            second.eval(ProtosLanguage.ID, "0");
+
+            ProtosPrelude firstPrelude =
+                    languageContext(first).numericFactoryPreludeForRuntime();
+            ProtosPrelude secondPrelude =
+                    languageContext(second).numericFactoryPreludeForRuntime();
+
+            assertNotSame(firstPrelude, secondPrelude);
+
+            for (boolean map : new boolean[] {false, true}) {
+                ProtosObjectValue firstPrototype = map
+                        ? firstPrelude.mapPrototype()
+                        : firstPrelude.arrayPrototype();
+
+                ProtosObjectValue secondPrototype = map
+                        ? secondPrelude.mapPrototype()
+                        : secondPrelude.arrayPrototype();
+
+                assertNotSame(firstPrototype, secondPrototype);
+
+                var proof = ProtosBytecodeRootNode.MakeArray
+                        .sharedFactoryProof(firstPrototype, firstPrelude, map);
+
+                assertNotNull(proof);
+
+                assertTrue(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, firstPrototype, firstPrelude));
+
+                assertTrue(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, secondPrototype, secondPrelude));
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, firstPrototype, secondPrelude));
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, secondPrototype, firstPrelude));
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, firstPrototype, null));
+
+                ProtosObjectValue firstDerived =
+                        new ProtosObjectValue(firstPrototype);
+                firstDerived.freeze();
+
+                ProtosObjectValue secondDerived =
+                        new ProtosObjectValue(secondPrototype);
+                secondDerived.freeze();
+
+                var derivedProof = ProtosBytecodeRootNode.MakeArray
+                        .sharedFactoryProof(firstDerived, firstPrelude, map);
+
+                assertNotNull(derivedProof);
+
+                assertTrue(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        derivedProof, firstDerived, firstPrelude));
+
+                assertTrue(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        derivedProof, secondDerived, secondPrelude));
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        derivedProof, firstDerived, secondPrelude));
+
+                ProtosObjectValue overridden =
+                        new ProtosObjectValue(firstPrototype);
+
+                overridden.createLocalSlot(
+                        "call",
+                        ProtosObjectValue.rootObject()
+                                .readLocalSlot("call").orElseThrow());
+
+                overridden.freeze();
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        derivedProof, overridden, firstPrelude));
+
+                ProtosObjectValue bindings =
+                        new ProtosObjectValue(firstPrelude.contextPrototype());
+
+                bindings.createLocalSlot(
+                        "Context", firstPrelude.contextPrototype());
+
+                bindings.createLocalSlot(
+                        "Error", firstPrelude.errorPrototype());
+
+                // Map has an invalid binding; Array is absent.
+                bindings.createLocalSlot("Map", 1L);
+                bindings.freeze();
+
+                ProtosPrelude reduced =
+                        new ProtosPrelude(
+                                bindings, firstPrelude.contextPrototype());
+
+                assertFalse(ProtosBytecodeRootNode.MakeArray.liveStandardFactory(
+                        proof, firstPrototype, reduced));
+
+                assertFalse(reduced.isArrayPrototypeForRuntime(firstPrototype));
+                assertFalse(reduced.isMapPrototypeForRuntime(firstPrototype));
+
+                assertFalse(reduced.isArrayPrototypeForRuntime(null));
+                assertFalse(reduced.isMapPrototypeForRuntime(null));
+            }
+        }
+    }
+
+    @Test
     void sharedSpecializationProofsRetainOnlyOwnerFreeFacts() throws Exception {
         for (Class<?> proof : List.of(
                 ProtosBytecodeRootNode.MakeRange.SharedConstructionProof.class,

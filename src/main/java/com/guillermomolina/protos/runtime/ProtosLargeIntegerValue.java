@@ -22,6 +22,7 @@ import com.oracle.truffle.api.interop.InteropLibrary;
 import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
+import com.oracle.truffle.api.object.Shape;
 
 import java.math.BigInteger;
 import java.util.Objects;
@@ -47,6 +48,9 @@ import java.util.Objects;
  */
 @ExportLibrary(InteropLibrary.class)
 public final class ProtosLargeIntegerValue extends ProtosObjectValue {
+    private static final Shape REPRESENTATION_SHAPE =
+            representationShape(ProtosLargeIntegerValue.class);
+
     private static final int FLOAT_PRECISION = 24;
     private static final int FLOAT_MAX_BITS = 128;
     private static final int DOUBLE_PRECISION = 53;
@@ -55,7 +59,8 @@ public final class ProtosLargeIntegerValue extends ProtosObjectValue {
     private final BigInteger value;
 
     ProtosLargeIntegerValue(ProtosObjectValue bigIntegerPrototype, BigInteger value) {
-        super(Objects.requireNonNull(bigIntegerPrototype, "bigIntegerPrototype"));
+        super(REPRESENTATION_SHAPE,
+                Objects.requireNonNull(bigIntegerPrototype, "bigIntegerPrototype"));
         this.value = Objects.requireNonNull(value, "value");
         if (value.bitLength() < Long.SIZE) {
             throw new IllegalArgumentException("a signed-64 Integer is not a large Integer");

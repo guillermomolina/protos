@@ -369,7 +369,7 @@ public final class ProtosStandardMapProtocol {
          ProtosPrelude prelude) {
   return prelude != null
           && isStandardConstructBehavior(construct)
-          && prelude.bindings().readLocalSlot("Map").orElse(null) == home;
+          && prelude.isMapPrototypeForRuntime(home);
  }
 
  /**

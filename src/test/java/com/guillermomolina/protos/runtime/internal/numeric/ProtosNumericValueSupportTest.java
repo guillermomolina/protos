@@ -49,6 +49,81 @@ final class ProtosNumericValueSupportTest {
     }
 
     @Test
+    void structuralShapesDistinguishNumericRepresentationsWithoutAuthenticatingFamilies()
+            throws IOException {
+        ProtosPrelude prelude = new ProtosCoreBootstrap()
+                .bootstrap(Path.of("protos", "lib", "core"));
+
+        ProtosObjectValue prototype =
+                new ProtosObjectValue(ProtosObjectValue.rootObject());
+        Object marker = new Object();
+        prototype.createLocalSlot("structuralProbe", marker);
+        prototype.freeze();
+
+        ProtosObjectValue ordinary = new ProtosObjectValue(prototype);
+        ordinary.freeze();
+
+        ProtosLargeIntegerValue large = new ProtosLargeIntegerValue(
+                prototype, BigInteger.ONE.shiftLeft(130));
+
+        Object family = new Object();
+        ProtosSealedValue sealed = ProtosSealedValue.seal(
+                family, ordinary, new Object());
+
+        ProtosObjectValue fraction = assertInstanceOf(
+                ProtosObjectValue.class,
+                ProtosNumericValueSupport.divideIntegersExactly(
+                        1L, 3L, prelude));
+
+        ProtosObjectValue complex = assertInstanceOf(
+                ProtosObjectValue.class,
+                ProtosComplexNumericSupport.normalize(1L, 2L, prelude));
+
+        assertTrue(ProtosNumericValueSupport.isCurrentNumber(large));
+        assertTrue(ProtosNumericValueSupport.isFraction(fraction));
+        assertTrue(ProtosComplexNumericSupport.isComplex(complex));
+        assertFalse(ProtosNumericValueSupport.isCurrentNumber(sealed));
+        assertFalse(ProtosNumericValueSupport.isCurrentNumber(ordinary));
+
+        assertNotSame(ordinary.getShape(), large.getShape());
+        assertNotSame(ordinary.getShape(), sealed.getShape());
+        assertNotSame(large.getShape(), sealed.getShape());
+        assertSame(sealed.getShape(), fraction.getShape());
+        assertSame(sealed.getShape(), complex.getShape());
+
+        var ordinarySelection =
+                ProtosValueLookup.selectStructural(ordinary, "structuralProbe");
+        assertNotNull(ordinarySelection);
+
+        var ordinaryShared = ordinarySelection.withoutOwners();
+        assertSame(prototype, ordinaryShared.liveHomeOrNull(ordinary));
+        assertSame(marker, ordinaryShared.readFrom(prototype));
+
+        assertNull(ordinaryShared.liveHomeOrNull(large));
+        assertNull(ordinaryShared.liveHomeOrNull(fraction));
+        assertNull(ordinaryShared.liveHomeOrNull(complex));
+
+        var sealedSelection =
+                ProtosValueLookup.selectStructural(sealed, "structuralProbe");
+        assertNotNull(sealedSelection);
+
+        var sealedShared = sealedSelection.withoutOwners();
+        assertSame(prototype, sealedShared.liveHomeOrNull(sealed));
+        assertSame(marker, sealedShared.readFrom(prototype));
+
+        // Matching sealed Shapes never authenticate numeric family membership.
+        assertNull(sealedShared.liveHomeOrNull(fraction));
+        assertNull(sealedShared.liveHomeOrNull(complex));
+
+        assertNull(ProtosValueLookup.selectStructural(large, "structuralProbe"));
+        assertNull(ProtosValueLookup.selectStructural(fraction, "structuralProbe"));
+        assertNull(ProtosValueLookup.selectStructural(complex, "structuralProbe"));
+
+        assertTrue(sealed.belongsTo(family));
+        assertFalse(sealed.belongsTo(new Object()));
+    }
+
+    @Test
     void currentNumericValueIdentityAndHashAreUnchanged() {
         Long first = Long.valueOf(42L);
         Long twin =

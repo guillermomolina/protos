@@ -337,6 +337,28 @@ final class ProtosI115BDeferredCallerTest {
     }
 
     @Test
+    void singleArgumentPublishedEntryAdmitsPreludeAndTask() throws Exception {
+        withCore(module -> {
+            ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+            ProtosActivation owner = domainModule(module, domain);
+            ProtosPrelude prelude = owner.prelude().orElseThrow();
+            Object[] arguments = {owner};
+
+            assertTrue(ProtosFrameArguments.hasPublishedActivation(arguments));
+            assertSame(prelude, ProtosFrameArguments.admittedPreludeOrNull(arguments));
+            assertNull(ProtosFrameArguments.admittedCompactTask(arguments));
+
+            ProtosTask task = domain.createTask(null, current -> {});
+            owner.attachTask(task);
+
+            assertSame(prelude, ProtosFrameArguments.admittedPreludeOrNull(arguments));
+            assertSame(task, ProtosFrameArguments.admittedCompactTask(arguments));
+            assertSame(owner, arguments[0]);
+            assertEquals(1, arguments.length);
+        });
+    }
+
+    @Test
     void explicitAndInheritedTaskStayExact() throws Exception {
         withCore(module -> {
             ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();

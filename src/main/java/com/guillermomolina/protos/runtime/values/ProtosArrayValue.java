@@ -28,6 +28,7 @@ import com.oracle.truffle.api.interop.UnsupportedMessageException;
 import com.oracle.truffle.api.library.ExportLibrary;
 import com.oracle.truffle.api.library.ExportMessage;
 import com.oracle.truffle.api.nodes.Node;
+import com.oracle.truffle.api.profiles.ValueProfile;
 
 import java.util.AbstractList;
 import java.util.Arrays;
@@ -61,6 +62,11 @@ public final class ProtosArrayValue extends ProtosObjectValue {
         private boolean published;
 
         private IndexedGeneration(Object[] values) {
+            this(values, ValueProfile.getUncached());
+        }
+
+        private IndexedGeneration(
+                Object[] values, ValueProfile firstFamilyProfile) {
             Objects.requireNonNull(values, "values");
             length = values.length;
 
@@ -70,8 +76,9 @@ public final class ProtosArrayValue extends ProtosObjectValue {
             }
 
             Object first = values[0];
-            Class<?> family = first instanceof Long || first instanceof Double
-                    || first instanceof Boolean ? first.getClass() : null;
+            Class<?> family = firstFamilyProfile.profile(
+                    first instanceof Long || first instanceof Double
+                            || first instanceof Boolean ? first.getClass() : null);
             for (int index = 1; family != null && index < values.length; index++) {
                 if (values[index] == null || values[index].getClass() != family) {
                     family = null;
@@ -330,9 +337,13 @@ public final class ProtosArrayValue extends ProtosObjectValue {
         private static final FromArrayNode UNCACHED = new FromArrayNode(GENERIC);
 
         @CompilationFinal private int representation;
+        private final ValueProfile firstFamilyProfile;
 
         private FromArrayNode(int representation) {
             this.representation = representation;
+            this.firstFamilyProfile = representation == GENERIC
+                    ? ValueProfile.getUncached()
+                    : ValueProfile.createIdentityProfile();
         }
 
         public static FromArrayNode create() {
@@ -393,7 +404,9 @@ public final class ProtosArrayValue extends ProtosObjectValue {
                 return new IndexedGeneration(storage);
             }
             if (current == GENERIC) {
-                return new IndexedGeneration(normalized(values, new Object[length], 0));
+                return new IndexedGeneration(
+                        normalized(values, new Object[length], 0),
+                        firstFamilyProfile);
             }
             return initialize(values);
         }

@@ -16,6 +16,8 @@
  */
 package com.guillermomolina.protos.runtime;
 
+import com.oracle.truffle.api.object.Shape;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -40,11 +42,14 @@ import java.util.Objects;
  * still reject them.
  */
 public final class ProtosSealedValue extends ProtosObjectValue {
+    private static final Shape REPRESENTATION_SHAPE =
+            representationShape(ProtosSealedValue.class);
+
     private final Object family;
     private final Object state;
 
     private ProtosSealedValue(Object parent, Object family, Object state) {
-        super(parent);
+        super(REPRESENTATION_SHAPE, parent);
         this.family = Objects.requireNonNull(family, "family");
         this.state = Objects.requireNonNull(state, "state");
     }

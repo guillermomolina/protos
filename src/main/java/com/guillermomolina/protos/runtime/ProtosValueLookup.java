@@ -167,12 +167,24 @@ public final class ProtosValueLookup {
             return null;
         }
 
-        /** Whether {@code current} is an admitted own-storage object with the observed Shape. */
+        /*
+         * Every recorded Shape certifies own storage and the represented
+         * object layout. A sealed representation still requires family
+         * authentication: its Shape does not identify its private family.
+         */
         private boolean admitsShape(Object current, int index) {
+            Shape shape = shapes[index];
             return current instanceof ProtosObjectValue object
-                    && object.usesObjectStorageForRuntime()
-                    && !ProtosNumericValueSupport.isCurrentNumber(object)
-                    && shapes[index].check(object);
+                    && shape.check(object)
+                    && admitsNonNumericRepresentation(shape, object);
+        }
+
+        private static boolean admitsNonNumericRepresentation(
+                Shape shape, ProtosObjectValue object) {
+            Object representation = shape.getDynamicType();
+            return (representation != ProtosLargeIntegerValue.class
+                    && representation != ProtosSealedValue.class)
+                    || !ProtosNumericValueSupport.isCurrentNumber(object);
         }
 
         /*

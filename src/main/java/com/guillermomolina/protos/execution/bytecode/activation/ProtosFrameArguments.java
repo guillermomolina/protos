@@ -1190,7 +1190,8 @@ final class ProtosFrameArguments {
 
 
     /**
-     * Reads the running root's own admitted B5 header without publishing it.
+     * Reads the running root's admitted arguments without publishing an activation.
+     * A published activation is admitted independently of the B5 header length.
      * A published activation or the Closure's own Prelude takes precedence;
      * otherwise slot 3 supplies a Prelude or an exact Activation's Prelude.
      * Null means no transported Prelude. The dispatcher registers inherited
@@ -1198,11 +1199,11 @@ final class ProtosFrameArguments {
      * accessor does not recover an exact caller from a synthetic header.
      */
     static ProtosPrelude admittedPreludeOrNull(Object[] arguments) {
+        if (hasPublishedActivation(arguments)) {
+            return publishedActivation(arguments).preludeOrNullForRuntime();
+        }
         if (arguments.length >= HEADER_LENGTH) {
             Object first = arguments[CLOSURE_INDEX];
-            if (first instanceof ProtosActivation activation) {
-                return activation.preludeOrNullForRuntime();
-            }
             if (first instanceof ProtosClosureValue closure) {
                 ProtosPrelude own = closure.preludeOrNullForRuntime();
                 if (own != null) {
@@ -1636,14 +1637,14 @@ final class ProtosFrameArguments {
             InlinedConditionProfile publishedActivationPresence,
             InlinedConditionProfile closureHeaderPresence,
             InlinedConditionProfile callerActivationPresence) {
+        boolean published = hasPublishedActivation(arguments);
+        if (publishedActivationPresence != null
+                ? publishedActivationPresence.profile(inliningTarget, published)
+                : published) {
+            return publishedActivation(arguments).taskForRuntime();
+        }
         if (arguments.length >= HEADER_LENGTH) {
             Object first = arguments[CLOSURE_INDEX];
-            boolean publishedActivation = first instanceof ProtosActivation;
-            if (publishedActivationPresence != null
-                    ? publishedActivationPresence.profile(inliningTarget, publishedActivation)
-                    : publishedActivation) {
-                return ((ProtosActivation) first).taskForRuntime();
-            }
             boolean sourceClosure = first instanceof ProtosClosureValue;
             if (closureHeaderPresence != null
                     ? closureHeaderPresence.profile(inliningTarget, sourceClosure)

@@ -49,6 +49,88 @@ final class ProtosPerf025ArraySnapshotGenerationTest {
                             + "ProtosArrayValue.java");
 
     @Test
+    void generalizedConstructionPreservesPrimitiveStorageAndOwnership() {
+        Object parent = ProtosObjectValue.rootObject();
+        Object marker = new Object();
+        Object other = new Object();
+
+        for (ProtosArrayValue.FromArrayNode node :
+                new ProtosArrayValue.FromArrayNode[] {
+                    ProtosArrayValue.FromArrayNode.create(),
+                    ProtosArrayValue.FromArrayNode.getUncached()
+                }) {
+
+            ProtosArrayValue initial = node.execute(
+                    parent, new Object[] {1L, 2L});
+            assertFalse(initial.requiresTransferPopulationForRuntime());
+            assertEquals(List.of(1L, 2L), initial.indexedSnapshot());
+
+            ProtosArrayValue mixed = node.execute(
+                    parent, new Object[] {1L, marker});
+            assertTrue(mixed.requiresTransferPopulationForRuntime());
+            assertEquals(List.of(1L, marker), mixed.indexedSnapshot());
+
+            // Exercise the stable non-primitive first-family profile.
+            for (int repeat = 0; repeat < 16; repeat++) {
+                Object first = repeat % 2 == 0 ? marker : other;
+                Object[] supplied = {first, 7L};
+
+                ProtosArrayValue array = node.execute(parent, supplied);
+                assertTrue(array.requiresTransferPopulationForRuntime());
+                assertSame(parent, array.parent().orElseThrow());
+
+                supplied[0] = new Object();
+                supplied[1] = 99L;
+
+                assertEquals(List.of(first, 7L), array.indexedSnapshot());
+            }
+
+            // A generalized construction site must still recover each
+            // primitive storage representation when its values permit it.
+            Object[][] homogeneous = {
+                {3L, 4L},
+                {1.5d, 2.5d},
+                {true, false},
+                {Integer.valueOf(8), Integer.valueOf(9)}
+            };
+
+            List<?> expected = List.of(
+                    List.of(3L, 4L),
+                    List.of(1.5d, 2.5d),
+                    List.of(true, false),
+                    List.of(8L, 9L));
+
+            for (int family = 0; family < homogeneous.length; family++) {
+                ProtosArrayValue array = node.execute(
+                        parent, homogeneous[family]);
+
+                assertFalse(array.requiresTransferPopulationForRuntime());
+                assertEquals(expected.get(family), array.indexedSnapshot());
+
+                ProtosArrayValue destination =
+                        ProtosArrayValue.transferShellForRuntime(parent, array);
+
+                assertFalse(destination.requiresTransferPopulationForRuntime());
+                assertEquals(array.indexedSnapshot(), destination.indexedSnapshot());
+            }
+
+            ProtosArrayValue heterogeneous = node.execute(
+                    parent, new Object[] {3L, true, 4.5d, marker});
+
+            assertTrue(heterogeneous.requiresTransferPopulationForRuntime());
+            assertEquals(
+                    List.of(3L, true, 4.5d, marker),
+                    heterogeneous.indexedSnapshot());
+
+            ProtosArrayValue empty = node.execute(parent, new Object[0]);
+            assertEquals(List.of(), empty.indexedSnapshot());
+
+            assertEquals(List.of(1L, 2L), initial.indexedSnapshot());
+            assertEquals(List.of(1L, marker), mixed.indexedSnapshot());
+        }
+    }
+
+    @Test
     void unpublishedArrayReplacesInPlaceAndRepeatedSnapshotsReuseGeneration()
             throws Exception {
         Object first = new Object();
