@@ -907,6 +907,119 @@ final class ProtosSharedEngineExecutableOwnershipTest {
         }
     }
 
+    /** One multi-entry Map construction site whose entries read Context-local state. */
+    private static final String MAP_CONSTRUCTION_PROGRAM =
+            """
+            base: 0
+            setBase: (n) => {
+                base = n
+                base
+            }
+            build: (n) => {
+                %{ "a": base + n; "b": base + n + 1; "c": base + n + 2; "d": base + n + 3 }
+            }
+            verify: (expected, offset) => {
+                m: build(offset)
+                n: build(offset)
+                m.atPut("a", 0)
+                (m !== n) && (m["a"] == 0) &&
+                    (n["a"] == expected + offset) &&
+                    (n["b"] == expected + offset + 1) &&
+                    (n["c"] == expected + offset + 2) &&
+                    (n["d"] == expected + offset + 3) &&
+                    (n.size() == 4)
+            }
+            0
+            """;
+
+    @Test
+    void multiEntryMapConstructionIsSharedButBuildsContextLocalMaps() {
+        try (Engine engine = Engine.create();
+                Context first = builder(engine).build();
+                Context second = builder(engine).build()) {
+            assertSame(language(first), language(second));
+            assertNotSame(languageContext(first), languageContext(second));
+
+            first.eval(ProtosLanguage.ID, MAP_CONSTRUCTION_PROGRAM);
+            second.eval(ProtosLanguage.ID, MAP_CONSTRUCTION_PROGRAM);
+
+            var firstBindings = first.getBindings(ProtosLanguage.ID);
+            var secondBindings = second.getBindings(ProtosLanguage.ID);
+
+            assertEquals(100L, firstBindings.getMember("setBase").execute(100L).asLong());
+            assertEquals(200L, secondBindings.getMember("setBase").execute(200L).asLong());
+
+            for (int round = 1; round <= 10; round++) {
+                assertTrue(firstBindings.getMember("verify")
+                        .execute(100L, (long) round).asBoolean());
+                assertTrue(secondBindings.getMember("verify")
+                        .execute(200L, (long) round).asBoolean());
+            }
+
+            assertEquals(300L, firstBindings.getMember("setBase").execute(300L).asLong());
+            assertTrue(firstBindings.getMember("verify").execute(300L, 11L).asBoolean());
+            assertTrue(secondBindings.getMember("verify").execute(200L, 11L).asBoolean());
+        }
+    }
+
+    @Test
+    void multiEntryMapConstructionSuspendsInEarlyHashWithoutReplay() throws Exception {
+        try (Engine engine = Engine.create(); Context context = builder(engine).build()) {
+            context.eval(ProtosLanguage.ID, "0");
+            context.enter();
+            try {
+                ProtosLanguageContext state = ProtosLanguageContext.current();
+                ProtosPrelude prelude = state.numericFactoryPreludeForRuntime();
+                var target = state.compileAdmittedSource(source("""
+                        trail: ""
+                        note: (s) => {
+                            trail = trail + s
+                            s
+                        }
+                        Gated: Object {
+                            hash: () => {
+                                note("h")
+                                probe()
+                                gate.value()
+                                note("H")
+                                7
+                            }
+                        }
+                        k: Gated {}
+                        m: %{ note("a"): note("1"); k: note("2"); note("c"): note("3"); note("d"): note("4") }
+                        (m.size() == 4) && (m["a"] == "1") && (m["c"] == "3") && (m["d"] == "4") && (trail == "a12hHc3d4")
+                        """, "map-construction-suspension.protos", "protos-test:/map-construction-suspension"));
+                ((ProtosBytecodeRootNode) ((com.oracle.truffle.api.RootCallTarget) target).getRootNode())
+                        .getBytecodeNode().setUncachedThreshold(0);
+                ProtosActorExecutionDomain domain = new ProtosActorExecutionDomain();
+                ProtosActivation module = prelude.newModuleActivation(
+                        new ProtosActorModuleState(), null, prelude.newExecutionContext(), domain);
+                ProtosFutureValue gate = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                ProtosFutureValue completion = new ProtosFutureValue(prelude.futurePrototype(), domain);
+                AtomicInteger probes = new AtomicInteger();
+                module.context().createLocalSlot("gate", gate);
+                module.context().createLocalSlot("probe", ProtosClosureValue.externalClosure(
+                        (activation, supplied) -> (long) probes.incrementAndGet()));
+                ProtosTask task = domain.createTask(null, completion,
+                        current -> ProtosBytecodeTaskExecution.execute(current, target, module));
+                completion.attachProducerTask(task, module);
+                assertTrue(domain.dispatchOne());
+                assertEquals(ProtosTask.State.SUSPENDED, task.state());
+                assertEquals(1, probes.get());
+                assertTrue(gate.resolve(new ProtosObjectValue(prelude.contextPrototype()), module));
+                assertTrue(domain.dispatchOne());
+                assertEquals(ProtosTask.State.COMPLETED, task.state());
+                // The program checks the exact trail: no completed key, value or
+                // hash is replayed and each later association runs exactly once.
+                assertEquals(1, probes.get(), "the suspended hash must not replay");
+                assertSame(Boolean.TRUE, task.result().orElseThrow());
+                assertFalse(domain.dispatchOne(), "terminal invocation retains no runnable waiter");
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
     @Test
     void distinctEachCallSitesSplitBothLayersAndKeepPublishedDefinitions() throws Exception {
         String program = """

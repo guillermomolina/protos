@@ -174,7 +174,7 @@ final class ProtosFilesystemLibraryConformanceTest {
             activation.context().createLocalSlot("portable", ProtosStandardFilesystemProtocol.createCapability(
                     prelude.bytesPrototypeForRuntime(), activation, portable));
             ProtosObjectValue control = (ProtosObjectValue) activation.context().readLocalSlot("control").orElseThrow();
-            control.createLocalSlot("entropyRequests", ProtosClosureValue.nativeClosure((current, args) ->
+            control.createLocalSlot("entropyRequests", ProtosClosureValue.externalClosure((current, args) ->
                     (long) x.entropy().requests.size()));
             ProtosExecutionOutcome outcome =
                     com.guillermomolina.protos.execution.ProtosTestExecutionSupport.execute(

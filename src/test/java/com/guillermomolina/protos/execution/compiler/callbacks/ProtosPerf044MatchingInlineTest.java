@@ -766,6 +766,73 @@ final class ProtosPerf044MatchingInlineTest {
     }
 
     @Test
+    void multiEntryOrdinaryCaseOfKeepsRetainedActionsAndCaptures() throws Exception {
+        // The captured action requires ordinary table construction,
+        // retaining the evaluated literal actions and their captures.
+        String actions = """
+                trail: ""
+                Any: { match: (subject) => [subject] }
+                select: (value) => {
+                    match(value) {
+                        1: () => { trail = trail + "1"\n 11 }
+                        2: () => { trail = trail + "2"\n 22 }
+                        3: () => { trail = trail + "3"\n 33 }
+                        4: () => { trail = trail + "4"\n 44 }
+                        Any: (other) => { trail = trail + "A"\n other + 100 }
+                    }
+                }
+                """;
+        assertSame(Boolean.TRUE, run(actions + """
+                first: select(3)
+                firstTrail: trail
+                second: select(9)
+                (first == 33) && (firstTrail == "3") && (second == 109) && (trail == "3A")
+                """));
+        assertSame(Boolean.TRUE, run("""
+                saved: { table: null }
+                picked: null
+                subject: { caseOf: (table) => {
+                    saved.table = table
+                    picked = table[2]
+                    7
+                } }
+                selected: match(subject) { 1: () => 11; 2: () => 22; 3: () => 33; Any: () => 53 }
+                (selected == 7) && (saved.table.size() == 4) && (saved.table[2] === picked) && (picked() == 22) && (saved.table[Any]() == 53)
+                """));
+    }
+
+    @Test
+    void multiEntryCaseOfReusesEvaluatedLexicalAnyAfterDeclinedAdmission() throws Exception {
+        String program = """
+                value: 9
+                match(value) {
+                    1: 11
+                    2: 22
+                    3: 33
+                    4: 44
+                    Any: 109
+                }
+                """;
+
+        List<String> operations = names(program);
+
+        assertTrue(count(operations, "AdmitsDirectLongCaseOf") > 0);
+        assertTrue(count(operations, "AdmitsStandardCaseAny") > 0);
+        assertTrue(count(operations, "PrepareMapInitialDefinition") > 0);
+
+        ProtosPrelude prelude = new ProtosCoreBootstrap().bootstrap(CORE);
+        var module = prelude.newModuleActivation();
+
+        ProtosTestExecutionSupport.evaluate(
+                "Any: { match: (subject) => true }",
+                module);
+
+        assertEquals(
+                109L,
+                ProtosTestExecutionSupport.evaluate(program, module));
+    }
+
+    @Test
     void inlineRegionKeepsItsOwnLexicalMatcher() throws Exception {
         String program = """
                 run: () => {

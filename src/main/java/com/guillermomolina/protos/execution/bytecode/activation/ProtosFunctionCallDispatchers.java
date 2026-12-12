@@ -45,6 +45,7 @@ import com.oracle.truffle.api.dsl.Idempotent;
 import com.oracle.truffle.api.dsl.ImportStatic;
 import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.dsl.NonIdempotent;
+import com.oracle.truffle.api.dsl.ReportPolymorphism;
 import com.oracle.truffle.api.dsl.ReportPolymorphism.Megamorphic;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.frame.VirtualFrame;
@@ -638,6 +639,7 @@ final class ProtosFunctionCallDispatchers {
     @GenerateInline
     @GenerateCached(false)
     @GenerateUncached
+    @ReportPolymorphism
     abstract static class FunctionCachedCallNode extends Node {
 
         @NonIdempotent

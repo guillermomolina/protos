@@ -35,6 +35,7 @@ import com.guillermomolina.protos.semantic.ast.CanonicalIndexedAssign;
 import com.guillermomolina.protos.semantic.ast.CanonicalIntrinsic;
 import com.guillermomolina.protos.semantic.ast.CanonicalLiteral;
 import com.guillermomolina.protos.semantic.ast.CanonicalLookup;
+import com.guillermomolina.protos.semantic.ast.CanonicalMapConstruction;
 import com.guillermomolina.protos.semantic.ast.CanonicalMember;
 import com.guillermomolina.protos.semantic.ast.CanonicalNotIdentity;
 import com.guillermomolina.protos.semantic.ast.CanonicalObject;
@@ -182,6 +183,7 @@ final class ProtosBytecodeClosureExecutionPlan {
                 if (!(defaultExpression instanceof CanonicalLiteral)
                         && !(defaultExpression instanceof CanonicalClosure)
                         && !(defaultExpression instanceof CanonicalObject)
+                        && !(defaultExpression instanceof CanonicalMapConstruction)
                         && !(defaultExpression instanceof CanonicalLookup)
                         && !(defaultExpression instanceof CanonicalIntrinsic)
                         && !(defaultExpression instanceof CanonicalMember)

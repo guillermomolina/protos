@@ -439,19 +439,176 @@ class CanonicalMapConstructionExecutionTest {
 
     @Test
     void compilerEmitsSharedDirectKeyOperationBeforeEachOrdinaryComparison() {
-        List<String> names = ProtosTestExecutionSupport.callEntered(
-                () -> lower("mapping: %{ \"a\": 1; \"b\": 2 }\nmapping")
+        List<String> names = instructionNames("mapping: %{ \"a\": 1; \"b\": 2 }\nmapping");
+        // One shared initial definition region for both written entries: one
+        // hash and one equality attempt, each guarding the ordinary prepared
+        // send that runs only when admission declines.
+        assertEquals(1, count(names, "MakeMap"));
+        assertEquals(1, count(names, "PrepareMapInitialDefinition"));
+        assertEquals(2, count(names, "StructuredTryStandardKeyOperation"));
+        assertEquals(2, count(names, "StructuredPrepareChildCall"));
+        assertEquals(1, count(names, "StructuredComparisonCandidate"));
+    }
+
+    @Test
+    void compilerEmitsOneInitialDefinitionRegionIndependentOfEntryCount() {
+        for (int entries : new int[] {0, 1, 2, 3, 24, 129}) {
+            List<String> names = instructionNames("mapping: " + stringKeyedLiteral(entries) + "\nmapping");
+            String label = entries + " entries";
+            assertEquals(1, count(names, "MakeMap"), label);
+            if (entries == 0) {
+                assertEquals(0, count(names, "PrepareMapInitialDefinition"), label);
+                assertEquals(0, count(names, "StructuredTryStandardKeyOperation"), label);
+                assertEquals(0, count(names, "StructuredPrepareChildCall"), label);
+                assertEquals(0, count(names, "StructuredComparisonCandidate"), label);
+            } else {
+                assertEquals(1, count(names, "PrepareMapInitialDefinition"), label);
+                assertEquals(2, count(names, "StructuredTryStandardKeyOperation"), label);
+                assertEquals(2, count(names, "StructuredPrepareChildCall"), label);
+                assertEquals(1, count(names, "StructuredComparisonCandidate"), label);
+            }
+            if (entries <= 1) {
+                assertEquals(0, count(names, "MapEntryIndexLessThan"), label);
+            } else {
+                // The loop condition plus the entries - 1 selection tests.
+                assertEquals(entries, count(names, "MapEntryIndexLessThan"), label);
+                assertTrue(names.stream().anyMatch(name -> name.contains("branch.backward")), label);
+            }
+        }
+    }
+
+    @Test
+    void bytecodeBackendConstructsTwentyFourStringKeyedEntries() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "m: " + stringKeyedLiteral(24) + "\n(m.size() == 24)" + everyAssociation(24),
+                core().newModuleActivation()));
+    }
+
+    @Test
+    void bytecodeBackendConstructsNonPowerOfTwoEntryCount() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "m: " + stringKeyedLiteral(11) + "\n(m.size() == 11)"
+                        + " && (m[\"k0\"] == 0) && (m[\"k5\"] == 5) && (m[\"k10\"] == 10)",
+                core().newModuleActivation()));
+    }
+
+    @Test
+    void bytecodeBackendConstructsOneHundredTwentyNineEntries() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "m: " + stringKeyedLiteral(129) + "\n(m.size() == 129)" + everyAssociation(129),
+                core().newModuleActivation()));
+    }
+
+    @Test
+    void bytecodeBackendComparesManySameHashKeysInInsertionOrder() throws Exception {
+        // Every candidate of the shared hash is compared, query key as
+        // receiver, in insertion order; one hash per entry.
+        assertSame(Boolean.TRUE, evaluateWithTracedKeys(
+                "m: %{ key(\"1\", 7): val(\"1\"); key(\"2\", 7): val(\"2\");"
+                        + " key(\"3\", 7): val(\"3\"); key(\"4\", 7): val(\"4\") }\n"
+                        + "(m.size() == 4)"
+                        + " && (trace == \"k1v1h1k2v2h2e21k3v3h3e31e32k4v4h4e41e42e43\")"
+                        + " && (counts.hash == 4) && (counts.equality == 6)"
+                        + " && (m[make(\"3\", 7)] == \"3\")"));
+    }
+
+    @Test
+    void bytecodeBackendRejectsMiddleDuplicateBeforeLaterEntries() throws Exception {
+        ProtosActivation activation = core().newModuleActivation();
+        ProtosTestExecutionSupport.evaluate(TRACED_KEYS, activation);
+        assertThrows(
+                ProtosSignalException.class,
+                () -> ProtosTestExecutionSupport.evaluate(
+                        "%{ key(\"1\", 1): val(\"1\"); key(\"2\", 2): val(\"2\");"
+                                + " key(\"2\", 2): val(\"x\"); key(\"4\", 4): val(\"4\");"
+                                + " key(\"5\", 5): val(\"5\") }",
+                        activation));
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "(trace == \"k1v1h1k2v2h2k2vxh2e22\") && (counts.hash == 3)", activation));
+    }
+
+    @Test
+    void bytecodeBackendConstructsNestedMultiEntryMaps() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "m: %{ \"a\": %{ \"x\": 1; \"y\": 2; \"z\": 3 };"
+                        + " \"b\": 10;"
+                        + " \"c\": %{ \"x\": %{ 1: \"one\"; 2: \"two\" }; \"w\": 4 } }\n"
+                        + "(m.size() == 3) && (m[\"a\"].size() == 3) && (m[\"a\"][\"x\"] == 1)"
+                        + " && (m[\"a\"][\"z\"] == 3) && (m[\"b\"] == 10)"
+                        + " && (m[\"c\"].size() == 2) && (m[\"c\"][\"w\"] == 4)"
+                        + " && (m[\"c\"][\"x\"].size() == 2) && (m[\"c\"][\"x\"][2] == \"two\")",
+                core().newModuleActivation()));
+    }
+
+    @Test
+    void bytecodeBackendConstructsMultiEntryMapInDefaultArgument() throws Exception {
+        assertSame(Boolean.TRUE, evaluateWithTracedKeys(
+                "f: (x, m: %{ key(\"1\", 1): val(\"1\"); key(\"2\", 1): val(\"2\");"
+                        + " key(\"3\", 2): val(\"3\") }) => m\n"
+                        + "omitted: f(0)\n"
+                        + "afterOmitted: trace\n"
+                        + "supplied: f(0, %{ \"s\": 1 })\n"
+                        + "(afterOmitted == \"k1v1h1k2v2h2e21k3v3h3\")"
+                        + " && (trace == afterOmitted) && (supplied.size() == 1)"
+                        + " && (omitted.size() == 3) && (omitted[make(\"2\", 1)] == \"2\")"));
+    }
+
+    @Test
+    void bytecodeBackendConstructsIndependentMapsPerInvocation() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "build: (n) => { %{ \"a\": n; \"b\": n + 1; \"c\": n + 2 } }\n"
+                        + "first: build(1)\n"
+                        + "second: build(10)\n"
+                        + "first.atPut(\"a\", 99)\n"
+                        + "(first !== second) && (first[\"a\"] == 99) && (second[\"a\"] == 10)"
+                        + " && (first[\"c\"] == 3) && (second[\"c\"] == 12)",
+                core().newModuleActivation()));
+    }
+
+    @Test
+    void bytecodeBackendMultiEntryInheritedFactoryBypassesAtPut() throws Exception {
+        assertSame(Boolean.TRUE, ProtosTestExecutionSupport.evaluate(
+                "calls: 0\n"
+                        + "Counted: Map {\n"
+                        + "    atPut: (key, value) => { calls = calls + 1\n value }\n"
+                        + "}\n"
+                        + "Map: Counted\n"
+                        + "mapping: " + stringKeyedLiteral(24) + "\n"
+                        + "(calls == 0) && (mapping.size() == 24) && (mapping[\"k23\"] == 23)",
+                core().newModuleActivation()));
+    }
+
+    /* A literal %{ "k0": 0; ...; "kN-1": N-1 }. */
+    private static String stringKeyedLiteral(int entries) {
+        StringBuilder literal = new StringBuilder("%{ ");
+        for (int index = 0; index < entries; index++) {
+            if (index > 0) {
+                literal.append("; ");
+            }
+            literal.append('"').append('k').append(index).append("\": ").append(index);
+        }
+        return literal.append(" }").toString();
+    }
+
+    /* Conjuncts checking every association of stringKeyedLiteral in m. */
+    private static String everyAssociation(int entries) {
+        StringBuilder checks = new StringBuilder();
+        for (int index = 0; index < entries; index++) {
+            checks.append(" && (m[\"k").append(index).append("\"] == ").append(index).append(')');
+        }
+        return checks.toString();
+    }
+
+    private static List<String> instructionNames(String characters) {
+        return ProtosTestExecutionSupport.callEntered(
+                () -> lower(characters)
                         .getBytecodeNode().getInstructionsAsList().stream()
                         .map(Instruction::getName)
                         .toList());
-        // One hash and one equality attempt per entry, each guarding the
-        // ordinary prepared send that runs only when admission declines.
-        assertEquals(4, names.stream()
-                .filter(name -> name.contains("StructuredTryStandardKeyOperation")).count());
-        assertEquals(4, names.stream()
-                .filter(name -> name.contains("StructuredPrepareChildCall")).count());
-        assertEquals(2, names.stream()
-                .filter(name -> name.contains("StructuredComparisonCandidate")).count());
+    }
+
+    private static long count(List<String> names, String fragment) {
+        return names.stream().filter(name -> name.contains(fragment)).count();
     }
 
     private static ProtosBytecodeRootNode lower(String characters) {

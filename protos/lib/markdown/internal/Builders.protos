@@ -127,3 +127,47 @@ append: (output, value) => {
 }
 
 string: (output) => { Encoding.UTF8.decode(output) }
+
+// Materialize trusted generated pairs from a flat scalar table.
+// Text fields contain a scalar count followed by that many scalars.
+// Each invocation owns its result and every pair in it.
+unpackTable: (data, count, leftText, rightText) => {
+    result: sized(count)
+    cursor: 0
+    index: 0
+    while(index < count) {
+        left: null
+        right: null
+        column: 0
+        while(column < 2) {
+            textField: rightText
+            if(column == 0) { textField = leftText }
+            value: data[cursor]
+            cursor = cursor + 1
+            if(textField) {
+                length: value
+                output: text()
+                offset: 0
+                while(offset < length) {
+                    scalar(output, data[cursor])
+                    cursor = cursor + 1
+                    offset = offset + 1
+                }
+                value = string(output)
+            }
+            if(column == 0) {
+                left = value
+            } else {
+                right = value
+            }
+            column = column + 1
+        }
+        pair: [left, right]
+        pair.freeze()
+        result[index] = pair
+        index = index + 1
+    }
+    if(cursor != data.size()) { Error().signal() }
+    result.freeze()
+    result
+}

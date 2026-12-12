@@ -7599,6 +7599,19 @@ abstract class ProtosBytecodeRootNode extends RootNode implements BytecodeRootNo
         }
     }
 
+    /**
+     * Ordering of two compiler-owned Map entry ordinals of one written Map
+     * construction. Never a guest numeric operation: no selection, lookup,
+     * messaging, conversion or allocation.
+     */
+    @Operation(storeBytecodeIndex = false)
+    public static final class MapEntryIndexLessThan {
+        @Specialization
+        public static boolean compare(long left, long right) {
+            return left < right;
+        }
+    }
+
     /** Compare an admitted literal key with the evaluated subject. */
     @Operation(storeBytecodeIndex = false)
     @ConstantOperand(type = long.class, name = "key")

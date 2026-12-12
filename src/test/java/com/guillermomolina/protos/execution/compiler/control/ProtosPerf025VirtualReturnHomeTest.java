@@ -211,6 +211,29 @@ final class ProtosPerf025VirtualReturnHomeTest {
     }
 
     @Test
+    void customHashReturningFromEarlierMapEntrySkipsLaterEntries() throws Exception {
+        withCore(module -> {
+            // The hash of the second written key returns non-locally from
+            // run: the third entry's key and value are never evaluated.
+            assertSame(
+                    Boolean.TRUE,
+                    evaluate(
+                            "trail: \"\"\n"
+                                    + "note: (s) => {\n    trail = trail + s\n    s\n}\n"
+                                    + "run: () => {\n"
+                                    + "    escape: () => { ^42 }\n"
+                                    + "    k: Object {\n        hash: () => escape()\n    }\n"
+                                    + "    m: %{ note(\"a\"): note(\"1\"); k: note(\"2\");"
+                                    + " note(\"c\"): note(\"3\"); note(\"d\"): note(\"4\") }\n"
+                                    + "    0\n"
+                                    + "}\n"
+                                    + "r: run()\n"
+                                    + "(r == 42) && (trail == \"a12\")",
+                            module));
+        });
+    }
+
+    @Test
     void immediateMethodInvocationOwnsItsHomeDespiteACapturedHome() throws Exception {
         withCore(module -> {
             ProtosPrelude prelude = module.prelude().orElseThrow();
