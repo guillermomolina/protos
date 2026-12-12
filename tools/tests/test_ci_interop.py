@@ -2181,6 +2181,59 @@ class CompositorEnvironmentTests(unittest.TestCase):
         self.assertEqual(guest_path, launch.call_args_list[2].kwargs["env"]["PATH"])
 
 
+    def test_early_guest_exit_preserves_diagnostics(self):
+        from clipboard_tests import clipboard_wayland_compositor as c
+        from unittest.mock import Mock
+
+        sway = Mock()
+        copy_process = Mock()
+        copy_process.poll.return_value = 0
+
+        guest = Mock()
+        guest.poll.return_value = 17
+        guest.returncode = 17
+        guest.wait.return_value = 17
+
+        def launch(command, **kwargs):
+            if command[0] == "/usr/bin/sway":
+                return sway
+            if command[0] == "/usr/bin/wl-copy":
+                return copy_process
+
+            kwargs["stdout"].write(b"guest stdout\n")
+            kwargs["stdout"].flush()
+            kwargs["stderr"].write(b"guest failure diagnostic\n")
+            kwargs["stderr"].flush()
+            return guest
+
+        pastes = [
+            subprocess.CompletedProcess(
+                ["wl-paste"], 0, c.EXTERNAL.encode("utf-8"), b""),
+            subprocess.CompletedProcess(
+                ["wl-paste"], 0, b"unexpected", b""),
+        ]
+
+        with (
+            patch.object(c.shutil, "which",
+                         side_effect=lambda name: "/usr/bin/" + name),
+            patch.object(c, "_wayland_socket",
+                         return_value=Path("wayland-0")),
+            patch.object(c.subprocess, "Popen", side_effect=launch),
+            patch.object(c.subprocess, "run", side_effect=pastes),
+        ):
+            result = c.run_compositor(
+                ["protos"], Path("clipboard.protos"), "PASS",
+                Path.cwd(), {})
+
+        self.assertFalse(result.ok)
+        self.assertEqual(17, result.returncode)
+        self.assertEqual(b"guest stdout\n", result.stdout)
+        self.assertEqual(b"guest failure diagnostic\n", result.stderr)
+        self.assertIn("ended early with exit 17", " ".join(result.problems))
+        self.assertIn("44 octets", " ".join(result.problems))
+        guest.kill.assert_not_called()
+
+
 class WorkflowProfileTests(unittest.TestCase):
     def test_locked_manifest_identity_is_storage_independent(self):
         workflow = (a.ROOT / ".github/workflows/interop.yml").read_text(

@@ -16,8 +16,9 @@
 // std:clipboard interoperability with a real, isolated, headless Wayland
 // compositor and the external wl-copy/wl-paste test tools, driven by
 // dist/clipboard_tests/clipboard_wayland.py. The only argument is the compositor's socket
-// path; nothing else (environment, desktop session) is consulted. The
-// selection itself coordinates the two sides:
+// path; the scripted replacement regression additionally supplies an
+// explicit replacement-probe argument. No desktop session is consulted.
+// The selection itself coordinates the two sides:
 //   1. the harness copies "external ñ 🌍\n" before this program starts;
 //   2. this program publishes a Unicode text; the harness pastes it twice and
 //      copies "ack-1";
@@ -59,7 +60,11 @@ signals: (label, expected, body) => {
     check(label + " has the expected category", error.parent() === expected)
 }
 
-clipboard: Clipboard.openWayland(process.args()[0], "seat0", "readWrite", 122880, 20000)
+arguments: process.args()
+replacementProbe: (arguments.size() == 2) && (arguments[1] == "replacement-probe")
+check("scenario arguments", (arguments.size() == 1) || replacementProbe)
+
+clipboard: Clipboard.openWayland(arguments[0], "seat0", "readWrite", 122880, 20000)
 
 large: () => {
     text: "Large ✓ text 🌍0123456789\n"
@@ -78,37 +83,45 @@ same: (left, right) => {
     answer
 }
 
-/// Serves the clipboard until its text differs from current, within a
-/// bounded number of rounds; exhausting them is a failure, not a hang.
-awaitChange: (current) => {
-    observed: current
+/// Serves the clipboard until the exact expected selection is observed.
+/// An old transfer may reach EOF during replacement without delivering
+/// its complete text. Such an observation is not an acknowledgement.
+/// Exhausting the existing bounded rounds remains a failure.
+awaitSelection: (label, expected) => {
+    matched: false
     rounds: 0
-    while(same(observed, current) && (rounds < 3000)) {
+    while(!matched && (rounds < 3000)) {
         count: 0
         while(count < 200) {
             clipboard.poll()
             count = count + 1
         }
-        observed = clipboard.readText()
+        matched = same(clipboard.readText(), expected)
         rounds = rounds + 1
     }
-    check("the selection changed in time", !same(observed, current))
-    observed
+    check(label, matched)
 }
 
 check("another application's selection", clipboard.readText() == "external ñ 🌍\n")
 unicode: "Protos ✓ ünïcode 🌍 e\u{301}\r\nsecond\tline\n\n"
 clipboard.writeText(unicode)
-check("external pastes, then replacement", same(awaitChange(unicode), "ack-1"))
-big: large()
-clipboard.writeText(big)
-check("large external paste, then replacement", same(awaitChange(big), "ack-2"))
-clipboard.writeText("ack-2-observed")
-check("cleared selection is absent", awaitChange("ack-2-observed") === null)
-clipboard.writeText("absence-observed")
-check("another application's final selection",
-    same(awaitChange("absence-observed"), "external-survives-close"))
+awaitSelection("external pastes, then replacement", "ack-1")
+
+if(!replacementProbe) {
+    big: large()
+    clipboard.writeText(big)
+    awaitSelection("large external paste, then replacement", "ack-2")
+    clipboard.writeText("ack-2-observed")
+    awaitSelection("cleared selection is absent", null)
+    clipboard.writeText("absence-observed")
+    awaitSelection("another application's final selection", "external-survives-close")
+}
+
 check("close", clipboard.close() === clipboard)
 check("close is idempotent", clipboard.close() === clipboard)
 
-print("CLIPBOARD-WAYLAND-PASS")
+if(replacementProbe) {
+    print("CLIPBOARD-REPLACEMENT-PASS")
+} else {
+    print("CLIPBOARD-WAYLAND-PASS")
+}
