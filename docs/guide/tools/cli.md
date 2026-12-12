@@ -12,11 +12,11 @@ The dispatch code is
 
 | Command | What it does | Guide |
 |---|---|---|
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <file> [args...]` | Runs one source file | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] -e <source> [args...]` | Runs one source String | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>]` | Starts the interactive REPL | below |
-| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
-| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] -e <source> [args...]` | Runs one source String | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]]` | Starts the interactive REPL | below |
+| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
+| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
@@ -276,7 +276,7 @@ put every Test Tool option after `test`, for example
 project is tested with its checked-in manifest and lock: the CLI does not
 generate locks or install dependencies.
 
-### Filesystem authority (D248-B / I155 / I156)
+### Filesystem authority (D248-B / D280-P2 / I155 / I156 / I194)
 
 `--allow-filesystem=<directory>` grants the initial RootActor module one
 bootstrap-local `filesystem` binding over exactly one existing host directory.
@@ -288,23 +288,52 @@ protos --allow-filesystem=./data app.protos
 protos --allow-filesystem=./data -e 'print(filesystem === filesystem)'
 protos --allow-filesystem=./data
 protos run --allow-filesystem=./data app
+protos run --allow-filesystem=./data --filesystem-mode=portable app
+protos run --allow-filesystem=./data --filesystem-mode=reinforced app
 protos debug --allow-filesystem=./data app.protos
 ```
+
+There is one Filesystem API and one grant option. The optional
+`--filesystem-mode=` selects which provider serves that one grant:
+
+| Mode | Provider | Host responsibility |
+|---|---|---|
+| `portable` (default) | The ordinary provider of the host filesystem, used through exact path components below the directory | The host keeps the directory, its ancestors and mounts stable and under its control; it is not protection against a hostile process changing that namespace concurrently |
+| `reinforced` | The kernel-confined Linux provider described [below](#platform-contract-and-confinement) | The platform requirements below; otherwise startup is refused |
+
+Both modes give the program the same capability and the same `std:io/files`
+library. The provider is selected once, before any guest expression runs, and
+never falls back: a `reinforced` grant that cannot be provided fails, and a
+`portable` grant never becomes reinforced. Neither mode is a sandbox of the
+whole process. The portable provider does not offer `File.sync` or
+`Files.setTimes`, and safe publication (`Files.publishBytes`) is available
+under neither CLI mode.
+
+**Migration.** Before I194, `--allow-filesystem` always selected the
+reinforced provider. It now selects `portable` by default and, when no mode is
+given, prints one notice on stderr before the program starts (never on
+stdout or the debug protocol stream). Deployments that rely on kernel
+confinement add `--filesystem-mode=reinforced`; giving either mode explicitly
+silences the notice.
 
 - `<directory>` is a host-native absolute or relative path. A relative path is
   resolved against the directory in which `protos` was invoked, never against
   the source file, the package root, `package.toml` or a module identity.
 - The directory must already exist and its final component must not be a
-  symbolic link. It is never created for you. It is opened once at startup;
-  from then on the opened directory, not its path text, is the authority.
-  Renaming or replacing an ancestor of the path afterwards does not move the
-  grant.
+  symbolic link. It is never created for you. Under `reinforced` it is opened
+  once at startup; from then on the opened directory, not its path text, is
+  the authority, and renaming or replacing an ancestor of the path afterwards
+  does not move the grant. Under `portable` it is validated once at startup
+  and the host must keep that path and its ancestors stable for the grant's
+  lifetime.
 - Access is recursive but confined to that directory. Guest code names files
   with Core paths: `Path.relative()` is the authorized directory itself and
   `child(name)` selects one entry below it. Symbolic links (intermediate or
   final) are never followed, `..` and separator-containing components are
-  refused, and no other mount, including a bind mount of the same filesystem,
-  is ever entered. The authorized directory itself may be a mount point.
+  refused. Under `reinforced` no other mount, including a bind mount of the
+  same filesystem, is ever entered; under `portable` the host excludes
+  unwanted mounts from the directory. The authorized directory itself may be a
+  mount point.
 - The capability is the ordinary Core `Filesystem`: `open(path, read:, write:,
   create:, createNew:, truncate:)`, `entries(path)`, `replace(source, target)`
   and `remove(path)`. There is no `mkdir`, no append mode, no general
@@ -324,20 +353,25 @@ protos debug --allow-filesystem=./data app.protos
 The option may be given once, before the direct file, `-e` or the REPL, or
 after `run`/`debug` but before their entry. After the entry it is an ordinary
 `process.args()` element and grants nothing. It is refused for `package`,
-`test`, `format`, `lint` and `language-server`.
+`test`, `format`, `lint` and `language-server`. `--filesystem-mode` follows the
+same placement rules, in any order with `--allow-filesystem`, at most once in
+total across both positions of `run`/`debug`, and only together with a
+directory grant.
 
 A duplicated, bare (`--allow-filesystem`), empty or malformed option exits with
-usage status `2`. Startup is refused with status `1`, before any guest
+usage status `2`, and so does a repeated, bare, empty or unknown
+`--filesystem-mode` or one given without `--allow-filesystem`. Startup is refused with status `1`, before any guest
 expression runs (and under `debug` without a `PROTOS_DEBUG_READY` record), when:
 
 - the directory does not exist, is a file, or its final component is a
   symbolic link; or
-- the host cannot provide the kernel confinement described below.
+- `reinforced` was selected and the host cannot provide the kernel
+  confinement described below.
 
 #### Platform contract and confinement
 
-The grant is implemented on Linux x86_64 only. Confinement is enforced by the
-kernel:
+This section describes `--filesystem-mode=reinforced`. That provider is
+implemented on Linux x86_64 only. Confinement is enforced by the kernel:
 
 - every entry below the directory is selected relative to the opened directory
   with `openat2` and `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS`,
@@ -491,7 +525,7 @@ to the selected pre-existing directory. None affects Package Tool preflight.
 
 ### `protos debug`
 
-`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir>] <file>` runs one file through the standard Debug Adapter Protocol
+`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable|reinforced]] <file>` runs one file through the standard Debug Adapter Protocol
 debugger. Before guest execution it writes exactly one `PROTOS_DEBUG_READY`
 JSON record to standard output; afterwards guest output travels over DAP. It is
 intended to be launched by an editor integration rather than by hand.

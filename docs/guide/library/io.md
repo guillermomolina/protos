@@ -38,7 +38,10 @@ Keep three situations apart:
   acquire, read or check a Filesystem.
 - **Application Filesystem authority** exists only when the host grants it,
   for example `--allow-filesystem=<dir>` for a program, which binds a
-  writable `filesystem` confined to that directory.
+  writable `filesystem` confined to that directory. The same API is served by
+  the default portable provider or, with `--filesystem-mode=reinforced`, by
+  the kernel-confined Linux provider; see the
+  [CLI guide](../tools/cli.md#filesystem-authority-d248-b--d280-p2--i155--i156--i194).
 - **Test Tool fixtures** (`protos test --project . --fixtures DIR`) give each
   external-project test Case its own **read-only** Filesystem as
   `environment.filesystem`, released when the Case ends. Reads, metadata and
@@ -181,7 +184,9 @@ the limit measures octets, not String scalar count.
 
 These operations need more than the Core Filesystem surface: no-follow
 metadata, strict reads, exclusive creation and confined removal. The
-`--allow-filesystem` grant provides all of them; a host-provisioned captured
+`--allow-filesystem` grant provides all of them in both its portable and its
+reinforced mode (the portable provider under its host-controlled namespace
+preconditions); a host-provisioned captured
 Filesystem provides observations and strict reads, as may a host-authorized
 live read-only provider. Providers without the required guarantee refuse with
 `IOError` before any effect instead of falling back to something weaker.
@@ -281,7 +286,9 @@ exact grant. Embedders use
 ordinary POSIX access conditions: no relevant ACL/default ACL/security metadata,
 stable access profile and protected stage and parent bindings throughout
 publication and cleanup. This is a host assertion, not runtime detection.
-The ordinary directory factory and current CLI filesystem option do not assert it.
+The ordinary directory factory, the portable factory and both CLI filesystem
+modes do not assert it, so publication over them is refused before any
+Entropy is requested or any Filesystem effect happens.
 
 With an assured host-provisioned `fs` and genuine `entropy`:
 

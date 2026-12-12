@@ -190,6 +190,74 @@ final class ProtosStandaloneProcessBootstrapTest {
         assertEquals(0, runtimeHost.processFilesystemCountForTesting());
     }
 
+    private static ProtosStandaloneProcessBootstrap.Result bootstrapWith(
+            ProtosStandaloneHostedExecution.FilesystemGrant grant,
+            ProtosPolyglotRuntimeHost runtimeHost) throws Exception {
+        return ProtosStandaloneHostedExecution.bootstrapProcess(
+                CORE,
+                new ProtosStandardLibraryModuleResolver(CORE.getParent()),
+                List.of(),
+                ProtosStandaloneHostedExecution.readableBackend(
+                        java.io.InputStream.nullInputStream()),
+                ProtosStandaloneHostedExecution.writableBackend(
+                        java.io.OutputStream.nullOutputStream()),
+                ProtosStandaloneHostedExecution.writableBackend(
+                        java.io.OutputStream.nullOutputStream()),
+                ProtosWorkspacePackageApplicationExecution.NetworkGrant.NONE,
+                ProtosStandaloneHostedExecution.ResolverGrant.NONE,
+                grant,
+                runtimeHost);
+    }
+
+    /**
+     * D280-P2: the explicit portable host factory binds the same bootstrap-local capability with
+     * mutation operations, and each Process owns its own independently provisioned custody.
+     */
+    @Test
+    void portableGrantGivesEachProcessIndependentCustody(
+            @org.junit.jupiter.api.io.TempDir Path data) throws Exception {
+        ProtosStandaloneHostedExecution.FilesystemGrant grant =
+                ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(data);
+        ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open();
+        try {
+            ProtosStandaloneProcessBootstrap.Result first = bootstrapWith(grant, runtimeHost);
+            ProtosStandaloneProcessBootstrap.Result second = bootstrapWith(grant, runtimeHost);
+            Object firstSlot =
+                    first.activation().context().readLocalSlot("filesystem").orElseThrow();
+            Object secondSlot =
+                    second.activation().context().readLocalSlot("filesystem").orElseThrow();
+            ProtosFilesystemValue filesystem =
+                    assertInstanceOf(ProtosFilesystemValue.class, firstSlot);
+            assertInstanceOf(ProtosFilesystemValue.class, secondSlot);
+            assertNotSame(firstSlot, secondSlot, "no capability is shared between Processes");
+            assertTrue(filesystem.hasLocalSlot("open"));
+            assertTrue(filesystem.hasLocalSlot("replace"));
+            assertTrue(filesystem.hasLocalSlot("remove"));
+            assertFalse(first.activation().context().hasLocalSlot("network"));
+            assertEquals(2, runtimeHost.processFilesystemCountForTesting());
+            first.process().requestTerminationForRuntime();
+            second.process().requestTerminationForRuntime();
+        } finally {
+            runtimeHost.close();
+        }
+        assertEquals(0, runtimeHost.processFilesystemCountForTesting());
+    }
+
+    @Test
+    void missingPortableFilesystemRootFailsBootstrapWithoutAProcess(
+            @org.junit.jupiter.api.io.TempDir Path data) throws Exception {
+        try (ProtosPolyglotRuntimeHost runtimeHost = ProtosPolyglotRuntimeHost.open()) {
+            assertThrows(
+                    ProtosStandaloneHostedExecution.FilesystemGrantProvisioningException.class,
+                    () -> bootstrapWith(
+                            ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(
+                                    data.resolve("missing")),
+                            runtimeHost));
+            assertEquals(0, runtimeHost.processFilesystemCountForTesting());
+            assertFalse(java.nio.file.Files.exists(data.resolve("missing")));
+        }
+    }
+
     @Test
     void missingGrantedFilesystemRootFailsBootstrapWithoutAProcess(
             @org.junit.jupiter.api.io.TempDir Path data) throws Exception {

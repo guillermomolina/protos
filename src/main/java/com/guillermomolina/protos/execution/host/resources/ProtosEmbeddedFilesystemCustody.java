@@ -25,7 +25,6 @@ import com.guillermomolina.protos.runtime.io.ProtosPathComponents;
 import com.oracle.truffle.api.TruffleFile;
 import com.oracle.truffle.api.TruffleLanguage;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.DirectoryStream;
@@ -82,8 +81,6 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
         return true;
     }
 
-    private static final int MAX_READ_CHUNK = 64 * 1024;
-    private static final int ZERO_FILL_CHUNK = 64 * 1024;
     /** Bound on open-or-create re-selection when concurrent creators and removers keep racing. */
     private static final int MAX_CREATE_SELECTIONS = 16;
 
@@ -92,12 +89,11 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
             NO_MUTATION_CANCELLATION = () -> {};
     private static final ProtosFilesystemTreeObservationFlow.Cancellation
             NO_ENTRIES_CANCELLATION = () -> {};
-    private static final ProtosFileFlow.Cancellation NO_FILE_CANCELLATION = () -> {};
 
     private final TruffleFile base;
     private final String separator;
     /* Guarded by this; the open-File custody list is created by the first successful open. */
-    private ArrayList<ChannelResource> openResources;
+    private ArrayList<ProtosSelectedChannelResource> openResources;
     private boolean closed;
     private int acquisitions;
 
@@ -165,7 +161,7 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
             // Cancellation won before any portable effect; nothing was acquired.
             return NO_OPEN_CANCELLATION;
         }
-        ChannelResource resource = new ChannelResource(this, channel);
+        ProtosSelectedChannelResource resource = new ProtosSelectedChannelResource(this::unregister, channel);
         if (!register(resource)) {
             resource.release();
             completion.failed();
@@ -392,7 +388,7 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
         return closed;
     }
 
-    private synchronized boolean register(ChannelResource resource) {
+    private synchronized boolean register(ProtosSelectedChannelResource resource) {
         if (closed) {
             return false;
         }
@@ -406,7 +402,7 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
         return true;
     }
 
-    private synchronized void unregister(ChannelResource resource) {
+    private synchronized void unregister(ProtosSelectedChannelResource resource) {
         if (openResources != null) {
             int index = indexOfOpenResource(resource);
             if (index >= 0) {
@@ -416,7 +412,7 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
     }
 
     /** Identity position of {@code resource} in the custody list, or {@code -1}. */
-    private int indexOfOpenResource(ChannelResource resource) {
+    private int indexOfOpenResource(ProtosSelectedChannelResource resource) {
         for (int index = 0; index < openResources.size(); index++) {
             if (openResources.get(index) == resource) {
                 return index;
@@ -430,17 +426,17 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
      * work, and a concurrent File operation observes its closed channel as an ordinary failure.
      */
     void close() {
-        ChannelResource[] retired;
+        ProtosSelectedChannelResource[] retired;
         synchronized (this) {
             closed = true;
             int count = openResources == null ? 0 : openResources.size();
-            retired = new ChannelResource[count];
+            retired = new ProtosSelectedChannelResource[count];
             for (int index = 0; index < count; index++) {
                 retired[index] = openResources.get(index);
             }
             openResources = null;
         }
-        for (ChannelResource resource : retired) {
+        for (ProtosSelectedChannelResource resource : retired) {
             resource.release();
         }
     }
@@ -464,242 +460,5 @@ final class ProtosEmbeddedFilesystemCustody implements ProtosStandardFilesystemP
 
     TruffleFile baseForTesting() {
         return base;
-    }
-
-    /**
-     * One selected provider resource. The channel is bound to the resource chosen by the open, so
-     * later namespace changes never retarget it; positions are explicit per operation.
-     */
-    private static final class ChannelResource
-            implements ProtosFileFlow.ReadableResource,
-                    ProtosFileFlow.WritableResource,
-                    ProtosFileFlow.SeekableResource,
-                    ProtosFileFlow.SizedResource,
-                    ProtosFileFlow.TruncatableResource,
-                    ProtosFileFlow.SyncableResource {
-        private final ProtosEmbeddedFilesystemCustody custody;
-        private final SeekableByteChannel channel;
-        /* Guarded by this. */
-        private boolean closed;
-
-        ChannelResource(ProtosEmbeddedFilesystemCustody custody, SeekableByteChannel channel) {
-            this.custody = custody;
-            this.channel = channel;
-        }
-
-        @Override
-        public synchronized ProtosFileFlow.Cancellation readAt(
-                long position, int maxBytes, ProtosFileFlow.ReadCompletion completion) {
-            Objects.requireNonNull(completion, "completion");
-            if (closed || !representable(position) || maxBytes <= 0) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            ByteBuffer buffer = ByteBuffer.allocate(Math.min(maxBytes, MAX_READ_CHUNK));
-            try {
-                channel.position(position);
-                int read = channel.read(buffer);
-                if (read < 0) {
-                    completion.eof();
-                } else if (read == 0) {
-                    completion.failed();
-                } else {
-                    byte[] bytes = new byte[read];
-                    buffer.flip();
-                    buffer.get(bytes);
-                    completion.data(bytes);
-                }
-            } catch (IOException | RuntimeException failure) {
-                completion.failed();
-            }
-            return NO_FILE_CANCELLATION;
-        }
-
-        /**
-         * Positioned write (FILESYSTEM.md §18.2.1). A start beyond EOF first fills the logical gap
-         * with explicit zeros, because a generic provider channel leaves gap content unspecified;
-         * if no byte of the write is then contributed, that tentative growth is truncated away.
-         */
-        @Override
-        public synchronized ProtosFileFlow.Cancellation writeAt(
-                long position, byte[] bytes, ProtosFileFlow.WriteCompletion completion) {
-            Objects.requireNonNull(bytes, "bytes");
-            Objects.requireNonNull(completion, "completion");
-            if (closed || !representable(position)) {
-                completion.failed(0);
-                return NO_FILE_CANCELLATION;
-            }
-            if (bytes.length == 0) {
-                completion.succeeded();
-                return NO_FILE_CANCELLATION;
-            }
-            long start = position;
-            long previousSize;
-            try {
-                previousSize = start > 0 ? channel.size() : 0;
-            } catch (IOException | RuntimeException failure) {
-                completion.failed(0);
-                return NO_FILE_CANCELLATION;
-            }
-            if (!completion.commitFirstContribution()) {
-                return NO_FILE_CANCELLATION;
-            }
-            ByteBuffer buffer = ByteBuffer.wrap(bytes);
-            try {
-                if (start > previousSize) {
-                    fillZeros(previousSize, start);
-                }
-                channel.position(start);
-                while (buffer.hasRemaining()) {
-                    if (channel.write(buffer) <= 0) {
-                        break;
-                    }
-                }
-            } catch (IOException | RuntimeException failure) {
-                // Falls through: the contributed prefix decides the outcome below.
-            }
-            if (buffer.hasRemaining()) {
-                if (buffer.position() == 0 && start > previousSize) {
-                    discardTentativeGrowth(previousSize);
-                }
-                completion.failed(buffer.position());
-            } else {
-                completion.succeeded();
-            }
-            return NO_FILE_CANCELLATION;
-        }
-
-        private void fillZeros(long from, long until) throws IOException {
-            ByteBuffer zeros = ByteBuffer.allocate((int) Math.min(ZERO_FILL_CHUNK, until - from));
-            channel.position(from);
-            long remaining = until - from;
-            while (remaining > 0) {
-                zeros.clear();
-                zeros.limit((int) Math.min(zeros.capacity(), remaining));
-                int written = channel.write(zeros);
-                if (written <= 0) {
-                    throw new IOException("zero-gap fill made no progress");
-                }
-                remaining -= written;
-            }
-        }
-
-        private void discardTentativeGrowth(long previousSize) {
-            try {
-                channel.truncate(previousSize);
-            } catch (IOException | RuntimeException ignored) {
-                // The write still reports no contribution; the channel failure is its outcome.
-            }
-        }
-
-        @Override
-        public synchronized ProtosFileFlow.Cancellation endPosition(
-                ProtosFileFlow.IntegerCompletion completion) {
-            return size(completion);
-        }
-
-        @Override
-        public synchronized ProtosFileFlow.Cancellation size(
-                ProtosFileFlow.IntegerCompletion completion) {
-            Objects.requireNonNull(completion, "completion");
-            if (closed) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            long size;
-            try {
-                size = channel.size();
-            } catch (IOException | RuntimeException failure) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            completion.succeeded(size);
-            return NO_FILE_CANCELLATION;
-        }
-
-        /** One provider truncation: never extends, and a no-op commits nothing. */
-        @Override
-        public synchronized ProtosFileFlow.Cancellation truncate(
-                long size, ProtosFileFlow.ChangeCompletion completion) {
-            Objects.requireNonNull(completion, "completion");
-            if (closed || size < 0) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            try {
-                long current = channel.size();
-                if (size >= current) {
-                    completion.succeeded();
-                    return NO_FILE_CANCELLATION;
-                }
-                if (!completion.commitChange()) {
-                    return NO_FILE_CANCELLATION;
-                }
-                channel.truncate(size);
-            } catch (IOException | RuntimeException failure) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            completion.succeeded();
-            return NO_FILE_CANCELLATION;
-        }
-
-        /** Advertised only for a provider {@link FileChannel}, whose force is a durability barrier. */
-        @Override
-        public synchronized ProtosFileFlow.Cancellation sync(
-                ProtosFileFlow.SyncCompletion completion) {
-            Objects.requireNonNull(completion, "completion");
-            if (closed || !(channel instanceof FileChannel file)) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            if (!completion.commitDurability()) {
-                return NO_FILE_CANCELLATION;
-            }
-            try {
-                file.force(true);
-            } catch (IOException | RuntimeException failure) {
-                completion.failed();
-                return NO_FILE_CANCELLATION;
-            }
-            completion.succeeded();
-            return NO_FILE_CANCELLATION;
-        }
-
-        @Override
-        public void close(ProtosFileFlow.CloseCompletion completion) {
-            Objects.requireNonNull(completion, "completion");
-            synchronized (this) {
-                if (closed) {
-                    completion.succeeded();
-                    return;
-                }
-                closed = true;
-            }
-            custody.unregister(this);
-            if (ProtosHostResourceClose.closePhysically(channel)) {
-                completion.succeeded();
-            } else {
-                completion.failed();
-            }
-        }
-
-        /**
-         * Custody release: an untransferred open result, or revocation at the terminal boundary.
-         * It does not take this resource's monitor, so it never waits on an in-flight operation;
-         * closing the channel makes that operation fail.
-         */
-        void release() {
-            custody.unregister(this);
-            try {
-                channel.close();
-            } catch (IOException | RuntimeException ignored) {
-                // Custody cleanup cannot create a new portable File result.
-            }
-        }
-
-        private static boolean representable(long position) {
-            return position >= 0;
-        }
     }
 }

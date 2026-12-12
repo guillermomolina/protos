@@ -161,6 +161,44 @@ final class ProtosFilesystemLibraryConformanceTest {
         }
     }
 
+    /**
+     * D280-P2: the portable ordinary grant never asserts the access-profile assurance, so the
+     * unchanged I207 policy refuses publication before entropy or any Filesystem effect.
+     */
+    @Test
+    void portableGrantRefusesPublicationWithoutEntropyOrEffect() throws Exception {
+        try (TemporaryFixture x = temporaryFixture("publication", TemporaryMode.NORMAL, List.of(ZERO_OCTETS));
+                var portable = com.guillermomolina.protos.execution.ProtosOrdinaryTreeFilesystemBackend
+                        .provisionWritable(authorityRoot)) {
+            ProtosActivation activation = x.process().activation();
+            activation.context().createLocalSlot("portable", ProtosStandardFilesystemProtocol.createCapability(
+                    prelude.bytesPrototypeForRuntime(), activation, portable));
+            ProtosObjectValue control = (ProtosObjectValue) activation.context().readLocalSlot("control").orElseThrow();
+            control.createLocalSlot("entropyRequests", ProtosClosureValue.nativeClosure((current, args) ->
+                    (long) x.entropy().requests.size()));
+            ProtosExecutionOutcome outcome =
+                    com.guillermomolina.protos.execution.ProtosTestExecutionSupport.execute(
+                            """
+                            Assertions: import("std:test/assertions")
+                            Files: import("std:io/files")
+                            path: Path.relative().child("published")
+                            refused: Files.publishBytes(portable, path, entropy, null, Encoding.Latin1.encode("x"), 1)
+                            initial: refused.outcome()
+                            Assertions.require(!initial.published && (initial.stagingPath === null))
+                            Assertions.signals(IOError, () => { refused.completion.value() })
+                            Assertions.require(control.entropyRequests() == 0)
+                            true
+                            """,
+                            activation);
+            assertEquals(ProtosExecutionOutcome.State.COMPLETED, outcome.state(),
+                    () -> "guest assertions failed: " + outcome.error());
+            assertSame(Boolean.TRUE, outcome.value());
+        }
+        try (var entries = Files.list(authorityRoot)) {
+            assertEquals(0, entries.count(), "publication left no Filesystem effect");
+        }
+    }
+
     @Test
     void privatePublicationPolicyExercisesActualGuestComposition() throws Exception {
         ProtosActivation activation = publicationActivation();

@@ -330,6 +330,8 @@ Path normalization, component/equality rules, and host-native path conversion re
 
 These are environmental preconditions that the host guarantees, not facts the runtime proves; the authorization is not an assertion of protection against hostile concurrent namespace manipulation, and the runtime adds no machinery to enforce them. Within them, ordinary concurrent changes to regular-file contents, replacement of a regular file by another regular file and other operations that preserve these conditions remain supported, and an already open File keeps the resource it selected. Authorized stable mounts and hardlink aliases reached through exact components belong to the selected namespace. The runtime still rejects unsafe static entries, such as link or reparse indirection on the route to the selected root, and invalid names, and never knowingly crosses its authority boundary. This authorization never downgrades a stronger grant: a provider that already guarantees confinement under concurrent namespace changes keeps that guarantee and its restrictions, and the embedding authority of `PROCESS_IO.md` is unchanged.
 
+An ordinary controlled-namespace authorization may be read-only or writable; the distinction is fixed by the host when it provisions the grant and a read-only authorization is enforced by its provider. The standalone application grant of `PROCESS_IO.md` selects a writable ordinary controlled-namespace authorization by default (D280-P2); it relies on exactly the host preconditions above, is not equivalent to the kernel-confined reinforced grant, and is never a fallback of it or from it. The commitment, stable File identity and acquisition requirements of §18 apply to it unchanged.
+
 ### 20.2 Portable Path value semantics
 
 The portable semantic content of a `Path` is filesystem-independent. A Path consists of:
@@ -828,8 +830,19 @@ kernel-confined read-write grant (§20.1) continues to provide every
 guarantee, host-provisioned captured Filesystems (§20.4) continue to provide
 the observation guarantees, and a host-provisioned live read-only Filesystem
 over an ordinary controlled namespace may provide the observation guarantees.
-Other providers gain no additional guarantees. A live read-only Filesystem
-gains no mutation authority.
+A host-provisioned writable Filesystem over an ordinary controlled namespace
+(for example the portable application grant of `PROCESS_IO.md`, D280-P2) may
+provide every guarantee only when its provider actually implements each of
+them under that authorization: exclusive creation as one exclusive provider
+creation, namespace replacement as one atomic provider replacement of the
+final entries (§20.3), and removal as one nonrecursive removal of the exact
+final entry; an operation the provider cannot perform with its required
+guarantee fails rather than being emulated. Such a provider is not a
+kernel-confined grant and provides no safe-publication assurance; optional
+File capabilities, including durable synchronization and descriptor-bound
+timestamp mutation, are advertised only where the selected resource actually
+establishes them. Other providers gain no additional guarantees. A live
+read-only Filesystem gains no mutation authority.
 
 **Bounded regular-file reading (D294-C1-R3).**
 `readBoundedBytes(fs, path, maxBytes)` answers a fresh task-backed Future

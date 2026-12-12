@@ -194,23 +194,39 @@ binding of the RootActor's initial module, it is still absent without the
 option, and nothing propagates it automatically.
 
 The capability's namespace is the selected, already existing host directory,
-recursively. The directory is opened once at startup and that opened directory,
-not its path text, is the authority. `Path.relative()` names it, and every Path
-is resolved below it without following links or entering another mount; the
-host path is never visible to Protos code. A `File` keeps referring to the file
-it opened even if that file's name is later renamed, replaced or removed.
+recursively. `Path.relative()` names it, and every Path is resolved below it
+through exact components without following links; the host path is never
+visible to Protos code. A `File` keeps referring to the file it opened even if
+that file's name is later renamed, replaced or removed.
+
+There is one Filesystem API, served by one of two providers that the person
+starting the Process selects with `--filesystem-mode` (D280-P2):
+
+- `portable`, the default, uses the ordinary provider of the host filesystem.
+  It relies on the host keeping the directory, its ancestors and its mounts
+  stable and under the host's control while the program runs; it is not
+  protection against another process changing that namespace concurrently.
+- `reinforced` uses the kernel-confined Linux provider described below.
+
+The selection happens once at startup and never falls back in either
+direction. A grant without `--filesystem-mode` prints one migration notice on
+stderr, because before I194 the unqualified grant meant `reinforced`; existing
+deployments that rely on kernel confinement add `--filesystem-mode=reinforced`.
+Neither mode sandboxes the whole process.
 
 Startup refuses the grant (exit `1`, before any guest code) when the directory
-is missing, is not a directory or is a final symbolic link, or when the host
-cannot provide the kernel confinement the grant relies on: Linux x86_64 with
-`openat2` and a Landlock ABI of at least 3. Every operation of one grant runs on
-its own Landlock-restricted thread. Namespace mutations such as `remove` and
+is missing, is not a directory or is a final symbolic link, or, under
+`reinforced`, when the host cannot provide the kernel confinement that mode
+relies on: Linux x86_64 with `openat2` and a Landlock ABI of at least 3. Under
+`reinforced` the directory is opened once at startup and that opened
+directory, not its path text, is the authority, no other mount is entered, and
+every operation of one grant runs on its own Landlock-restricted thread. Namespace mutations such as `remove` and
 `replace` are checked against the current directory hierarchy, including when
 a parent directory was moved outside the grant after its descriptor was opened.
 An already-open File retains access through its descriptor: moving its entry
 does not retroactively revoke previously authorized reads or writes. This
 confines the granted capability, not the whole JVM; see the
-[CLI guide](tools/cli.md#filesystem-authority-d248-b--i155--i156)
+[CLI guide](tools/cli.md#filesystem-authority-d248-b--d280-p2--i155--i156--i194)
 for the platform contract and the limits.
 
 ```protos
@@ -242,7 +258,7 @@ The File stays bound to the resource it opened even if
 its entry is later replaced or removed; and closing the File releases it. Any File still open when the Process terminates is
 revoked with the capability. Neither `write`, `close` nor `replace` promises
 crash durability; only an explicit `sync()` on a File that offers it requests
-that.
+that, and Files of the portable provider do not offer it.
 
 ### Confined tree operations with `std:io/files`
 
@@ -251,8 +267,8 @@ tree copies, traversal and glob on top of the grant, entirely in Protos
 source. It needs no extra authority: every call names `filesystem`
 explicitly. What it relies on is the provider's stronger guarantees (no-follow
 metadata, strict reads, exclusive creation, confined removal), which the
-`--allow-filesystem` grant provides and other providers refuse with `IOError`
-rather than approximating.
+`--allow-filesystem` grant provides in both modes and other providers refuse
+with `IOError` rather than approximating.
 
 ```protos
 Files: import("std:io/files")

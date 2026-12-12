@@ -355,6 +355,40 @@ final class ProtosWorkspaceRunCliTest {
         assertEquals(2, duplicate.code());
         Result bare = runPublic("run", "--allow-filesystem", "Main");
         assertEquals(2, bare.code());
+        // D280-P2 provider selection: one mode across both regions, only with a root.
+        assertEquals(2, runPublic("run", "--filesystem-mode=portable", "Main").code());
+        assertEquals(2, runPublic("--filesystem-mode=reinforced", "run", "Main").code());
+        assertEquals(2, runPublic("run", "--allow-filesystem=a", "--filesystem-mode", "Main").code());
+        assertEquals(2, runPublic("run", "--allow-filesystem=a", "--filesystem-mode=", "Main").code());
+        assertEquals(2, runPublic("run", "--allow-filesystem=a", "--filesystem-mode=other", "Main").code());
+        assertEquals(2, runPublic("--filesystem-mode=portable", "run", "--allow-filesystem=a",
+                "--filesystem-mode=portable", "Main").code());
+        assertEquals(2, runPublic("run", "--allow-filesystem=a", "--filesystem-mode=portable",
+                "--filesystem-mode=reinforced", "Main").code());
+    }
+
+    /** D280-P2: the explicit portable host grant reaches the workspace application only. */
+    @Test
+    void workspaceRunReceivesThePortableFilesystemGrant() throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), FILESYSTEM_MAIN);
+        String lockBefore = Files.readString(project.resolve("protos.lock"));
+        Path data = Files.createDirectories(temp.resolve("portable-data/nested"));
+
+        Result granted =
+                runWorkspace(
+                        new ProtosCli(),
+                        project,
+                        "Main",
+                        FilesystemGrant.portableDirectory(data.getParent()),
+                        "portable-value");
+
+        assertEquals(0, granted.code(), granted.stderr());
+        assertEquals("portable-value\n", granted.stdout());
+        assertEquals("portable-value", Files.readString(data.resolve("run.txt")));
+        assertTrue(Files.notExists(project.resolve("nested")));
+        assertEquals(lockBefore, Files.readString(project.resolve("protos.lock")));
     }
 
     @Test

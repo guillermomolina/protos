@@ -184,8 +184,10 @@ final class ProtosTestToolProjectArchitectureTest {
         String secureConstructor =
                 between(backend, "public ProtosNioReadOnlyTreeFilesystemBackend(Path authorityRoot)",
                         "private ProtosNioReadOnlyTreeFilesystemBackend(\n            Path authorityRoot");
-        assertTrue(secureConstructor.contains("this.ordinaryProvider = null;"));
         assertFalse(secureConstructor.contains("newReadOnlyFileSystem"));
+        // The ordinary route lives only in the common ordinary custody (I194 extraction).
+        assertFalse(backend.contains("ordinaryProvider"));
+        assertTrue(backend.contains("ProtosOrdinaryTreeFilesystemBackend.provisionReadOnly(provider, base)"));
         String subtree = between(backend, "public ProtosNioReadOnlyTreeFilesystemBackend openSubtree(",
                 "public boolean secureConfinementAvailable()");
         assertFalse(subtree.contains("ordinaryProvider") || subtree.contains("authorizeOrdinaryReadOnly("));
@@ -193,12 +195,21 @@ final class ProtosTestToolProjectArchitectureTest {
                 between(backend, "public boolean secureConfinementAvailable()", "}");
         assertTrue(secureFlag.contains("secureRoot != null"));
         assertFalse(secureFlag.contains("ordinaryProvider"));
-        // Ordinary custody advertises strict reads only, never mutations.
+        // Fixture custody is provisioned read-only and advertises strict reads only, never
+        // mutations; only the separately provisioned writable grant declares them.
         assertFalse(backend.contains("LibrarySupport.MUTATIONS"));
+        String ordinary =
+                read(MAIN_JAVA.resolve("execution/host/io/ProtosOrdinaryTreeFilesystemBackend.java"));
+        String readOnlyProvisioning =
+                between(ordinary, "static ProtosOrdinaryTreeFilesystemBackend provisionReadOnly(",
+                        "public static ProtosOrdinaryTreeFilesystemBackend provisionWritable(");
+        assertTrue(readOnlyProvisioning.contains(
+                "new ProtosOrdinaryTreeFilesystemBackend(provider, base, false)"));
         // No worker, executor or scheduler is introduced for Case custody.
         for (String forbidden :
                 new String[] {"new Thread(", "Executors.", "ExecutorService", "ScheduledExecutor"}) {
             assertFalse(backend.contains(forbidden), forbidden);
+            assertFalse(ordinary.contains(forbidden), forbidden);
         }
 
         // Package and source providers are not widened for fixtures.

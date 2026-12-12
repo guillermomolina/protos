@@ -90,7 +90,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
         Files.writeString(root.resolve("nested/leaf.txt"), "nested-data\n");
     }
 
-    private ProtosNioReadOnlyTreeFilesystemBackend provision() throws IOException {
+    private ProtosOrdinaryTreeFilesystemBackend provision() throws IOException {
         return ProtosNioReadOnlyTreeFilesystemBackend.authorizeOrdinaryReadOnly(root, List.of())
                 .provision();
     }
@@ -171,11 +171,13 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                         BasicFileAttributes.class,
                         LinkOption.NOFOLLOW_LINKS);
 
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             assertSame(
                     ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
                     backend.librarySupport());
-            assertFalse(backend.secureConfinementAvailable());
+            assertThrows(
+                    NoSuchMethodException.class,
+                    () -> backend.getClass().getMethod("secureConfinementAvailable"));
             requireCompleted(
                     """
                     fs: filesystem
@@ -231,7 +233,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
         assertTrue(symbolicLink(root.resolve("dir-link"), outside));
         assertTrue(symbolicLink(root.resolve("dangling-link"), outside.resolve("missing")));
 
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             requireCompleted(
                     """
                     fs: filesystem
@@ -272,7 +274,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
         } catch (UnsupportedOperationException | IOException unavailable) {
             assumeTrue(false, "the host cannot create hard links");
         }
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             requireCompleted(
                     """
                     Assertions.require(Files.metadata(filesystem, p("alias.txt")).value().kind == "regular")
@@ -304,7 +306,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     void windowsReservedNamesAndJunctionsAreRejected() throws Exception {
         assumeTrue(root.getFileSystem().getSeparator().equals("\\"), "requires a Windows host");
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             for (String reserved :
                     List.of("CON", "con.txt", "NUL .txt", "COM1", "LPT\u00b9", "name.", "name ",
                             "data.txt:stream", "a*b")) {
@@ -318,7 +320,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                         .start();
         assumeTrue(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0,
                 "the host cannot create a junction");
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             String observed = observe(backend, "junction");
             assertTrue(observed.equals("LINK") || observed.equals("failed"), observed);
             assertEquals("failed", observe(backend, "junction", "leaf.txt"));
@@ -341,7 +343,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
         try {
             // A privileged host bypasses directory permissions and cannot produce a denial.
             assumeTrue(!Files.isExecutable(locked), "the host cannot deny directory search");
-            try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+            try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
                 requireCompleted(
                         """
                         ioError(() => { Files.readBoundedBytes(filesystem, p("locked/inside.txt"), 4096).value() })
@@ -371,10 +373,13 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                     """,
                     secure);
         }
-        try (ProtosNioReadOnlyTreeFilesystemBackend ordinary = provision()) {
-            assertFalse(ordinary.secureConfinementAvailable());
-            assertThrows(IOException.class, () -> ordinary.openSubtree(List.of()));
-            assertThrows(IOException.class, ordinary::captureRootForHostCustody);
+        // The ordinary custody is its own type: it has no secure subtree or capture surface and
+        // never gains writable authority from the read-only fixture route.
+        try (ProtosOrdinaryTreeFilesystemBackend ordinary = provision()) {
+            assertFalse(ordinary.writableAuthority());
+            assertFalse(ordinary.supportsPublication());
+            assertSame(ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                    ordinary.librarySupport());
         }
         assertThrows(IOException.class,
                 () -> ProtosNioReadOnlyTreeFilesystemBackend.authorizeOrdinaryReadOnly(
@@ -397,7 +402,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void knownSpecialEntriesAreObservedButNeverOpened() throws Exception {
         assumeTrue(mkfifo(root.resolve("fifo")), "the host cannot create a FIFO");
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             // Opening a FIFO would block; rejection before acquisition keeps this immediate.
             requireCompleted(
                     """
@@ -415,7 +420,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void readOnlyExistingOpensSucceedAndEveryMutationFails() throws Exception {
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             requireCompleted(
                     """
                     fs: filesystem
@@ -456,7 +461,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void boundedReadsUseStrictReadOnlyAuthorityAndFailClosedAfterRevocation() throws Exception {
         populate();
-        ProtosNioReadOnlyTreeFilesystemBackend backend = provision();
+        ProtosOrdinaryTreeFilesystemBackend backend = provision();
         try {
             assertSame(ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
                     backend.librarySupport());
@@ -496,7 +501,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     void ordinaryFixtureIsACopySourceOnly() throws Exception {
         populate();
         Path target = Files.createDirectories(root.resolveSibling(root.getFileName() + "-target"));
-        try (ProtosNioReadOnlyTreeFilesystemBackend source = provision();
+        try (ProtosOrdinaryTreeFilesystemBackend source = provision();
                 ProtosLinuxConfinedReadWriteTreeFilesystemBackend writable =
                         ProtosLinuxConfinedFilesystemTestSupport.provision(target)) {
             ProtosActivation activation = bind("filesystem", source, prelude.newModuleActivation());
@@ -518,7 +523,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void contentsAreLive() throws Exception {
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             // One custody observed by two root executions, each in its own fresh activation.
             requireCompleted(
                     "Assertions.require(Files.readAllText(filesystem, p(\"data.txt\"), Encoding.UTF8).value() == \"fixture-data\\n\")",
@@ -538,7 +543,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void selectedChannelSurvivesRegularFileReplacement() throws Exception {
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             Opened opened = open(backend, "data.txt");
             Files.writeString(root.resolve("replacement.tmp"), "replacement");
             Files.move(root.resolve("replacement.tmp"), root.resolve("data.txt"),
@@ -552,7 +557,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void untransferredAcquisitionIsReleasedByItsReleaseAction() throws Exception {
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             Opened untransferred = open(backend, "data.txt");
             assertEquals("fixture-data\n", read(untransferred.resource()));
             untransferred.release().run();
@@ -566,7 +571,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void revocationRetiresRetainedFiles() throws Exception {
         populate();
-        ProtosNioReadOnlyTreeFilesystemBackend backend = provision();
+        ProtosOrdinaryTreeFilesystemBackend backend = provision();
         Opened retained = open(backend, "data.txt");
         backend.close();
         backend.close();
@@ -579,7 +584,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void revokedCustodyRefusesLaterAcquisition() throws Exception {
         populate();
-        ProtosNioReadOnlyTreeFilesystemBackend backend = provision();
+        ProtosOrdinaryTreeFilesystemBackend backend = provision();
         backend.close();
         assertNull(open(backend, "data.txt"), "revoked custody acquires nothing");
     }
@@ -588,8 +593,8 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void independentCustodySurvivesAnotherRevocation() throws Exception {
         populate();
-        ProtosNioReadOnlyTreeFilesystemBackend first = provision();
-        try (ProtosNioReadOnlyTreeFilesystemBackend second = provision()) {
+        ProtosOrdinaryTreeFilesystemBackend first = provision();
+        try (ProtosOrdinaryTreeFilesystemBackend second = provision()) {
             Opened firstFile = open(first, "data.txt");
             Opened secondFile = open(second, "nested/leaf.txt");
             first.close();
@@ -600,9 +605,34 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
         }
     }
 
+    // Common ordinary implementation reuse: the fixture route and the portable writable route
+    // are the same custody type, provisioned independently with fixed read-only authority.
+    @Test
+    void fixtureRouteReusesTheCommonOrdinaryCustodyReadOnly() throws Exception {
+        populate();
+        Path writableRoot =
+                Files.createDirectories(root.resolveSibling(root.getFileName() + "-portable"));
+        try (ProtosOrdinaryTreeFilesystemBackend fixture = provision();
+                ProtosOrdinaryTreeFilesystemBackend portable =
+                        ProtosOrdinaryTreeFilesystemBackend.provisionWritable(writableRoot)) {
+            assertSame(ProtosOrdinaryTreeFilesystemBackend.class, fixture.getClass());
+            assertSame(fixture.getClass(), portable.getClass());
+            assertFalse(fixture.writableAuthority());
+            assertTrue(portable.writableAuthority());
+            assertSame(ProtosStandardFilesystemProtocol.LibrarySupport.STRICT_READS,
+                    fixture.librarySupport());
+            Opened file = open(fixture, "data.txt");
+            assertEquals(1, fixture.openResourceCountForTesting());
+            assertEquals(0, portable.openResourceCountForTesting());
+            assertEquals("fixture-data\n", read(file.resource()));
+            assertTrue(close(file.resource()));
+            assertEquals(0, fixture.openResourceCountForTesting());
+        }
+    }
+
     private record Opened(ProtosFileFlow.ReadableResource resource, Runnable release) {}
 
-    private static Opened open(ProtosNioReadOnlyTreeFilesystemBackend backend, String path) {
+    private static Opened open(ProtosOrdinaryTreeFilesystemBackend backend, String path) {
         Opened[] opened = new Opened[1];
         boolean[] failed = new boolean[1];
         backend.open(
@@ -620,6 +650,10 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
                             ProtosFileFlow.Capabilities capabilities,
                             Runnable releaseIfUntransferred) {
                         assertTrue(capabilities.readable() && !capabilities.writable());
+                        // The shared selected-channel resource exposes only this restricted
+                        // fixture descriptor: no optional File operation is advertised.
+                        assertFalse(capabilities.seekable() || capabilities.sized()
+                                || capabilities.truncatable() || capabilities.syncable());
                         opened[0] =
                                 new Opened(
                                         assertInstanceOf(
@@ -692,7 +726,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     }
 
     /** One direct metadata observation: the kind, {@code "absent"} or {@code "failed"}. */
-    private static String observe(ProtosNioReadOnlyTreeFilesystemBackend backend, String... path) {
+    private static String observe(ProtosOrdinaryTreeFilesystemBackend backend, String... path) {
         String[] outcome = new String[1];
         backend.metadata(
                 new ProtosPathComponents(List.of(path)),
@@ -720,7 +754,7 @@ final class ProtosNioOrdinaryReadOnlyFilesystemTest {
     @Test
     void invalidComponentsFailBeforeAnyObservation() throws Exception {
         populate();
-        try (ProtosNioReadOnlyTreeFilesystemBackend backend = provision()) {
+        try (ProtosOrdinaryTreeFilesystemBackend backend = provision()) {
             assertEquals("absent", observe(backend, "missing", "child"));
             for (String invalid : List.of("", ".", "..", "a/b", "a" + (char) 0 + "b")) {
                 assertEquals("failed", observe(backend, "missing", invalid), invalid);

@@ -104,8 +104,8 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      * Guarded by this. A backend leaves this map exactly once: at its Process's termination or
      * when this host closes.
      */
-    private final Map<ProtosProcessRuntime, ProtosLinuxConfinedReadWriteTreeFilesystemBackend>
-            processFilesystems = new IdentityHashMap<>();
+    private final Map<ProtosProcessRuntime, AutoCloseable> processFilesystems =
+            new IdentityHashMap<>();
     private boolean closed;
 
     private ProtosPolyglotRuntimeHost(
@@ -657,7 +657,7 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      *     not transferred and the caller still owns the backend
      */
     synchronized void attachProcessFilesystemForRuntime(
-            ProtosProcessRuntime process, ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend) {
+            ProtosProcessRuntime process, AutoCloseable backend) {
         Objects.requireNonNull(process, "process");
         Objects.requireNonNull(backend, "backend");
         if (closed) {
@@ -679,18 +679,18 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
      * @return the revocation failure, or {@code null}
      */
     Throwable releaseProcessFilesystemForRuntime(ProtosProcessRuntime process) {
-        ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend;
+        AutoCloseable backend;
         synchronized (this) {
             backend = processFilesystems.remove(process);
         }
         return backend == null ? null : closeFilesystem(backend);
     }
 
-    private static Throwable closeFilesystem(ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend) {
+    private static Throwable closeFilesystem(AutoCloseable backend) {
         try {
             backend.close();
             return null;
-        } catch (RuntimeException failure) {
+        } catch (Exception failure) {
             return failure;
         }
     }
@@ -848,7 +848,7 @@ public final class ProtosPolyglotRuntimeHost implements AutoCloseable {
         // Backends whose Process never reached its termination callback, for example after a
         // failed Context binding, are revoked here; termination already released the others.
         // A handle-close failure leaves the backend revoked and must not keep the Engine open.
-        for (ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend : processFilesystems.values()) {
+        for (AutoCloseable backend : processFilesystems.values()) {
             closeFilesystem(backend);
         }
         processFilesystems.clear();

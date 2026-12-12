@@ -18,7 +18,11 @@
 // and glob, temporary resources and explicit timestamps. Run it over an empty directory grant:
 //
 //     mkdir -p ./files-demo
-//     protos --allow-filesystem=./files-demo --allow-entropy protos/examples/filesystem/library-files.protos
+//     protos --allow-filesystem=./files-demo --filesystem-mode=reinforced --allow-entropy protos/examples/filesystem/library-files.protos
+//
+// The explicit reinforced mode is what lets Files.setTimes store descriptor
+// timestamps; under the default portable mode every other step runs unchanged
+// and the timestamp step reports that the update failed.
 //
 // Every operation names the granted `filesystem` capability explicitly and
 // answers a Future; `.value()` waits for it. Paths are lexical subtrees of

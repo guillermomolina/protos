@@ -33,8 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * I155 / I156 / D248-B public CLI behavior of {@code --allow-filesystem=<directory>}, served by
- * the Linux FFM kernel-confined backend. Positive cases require the host confinement primitives
+ * I155 / I156 / D248-B public CLI behavior of {@code --allow-filesystem=<directory>} with the
+ * explicitly selected {@code --filesystem-mode=reinforced}, served by the Linux FFM
+ * kernel-confined backend (D280-P2 made the unqualified grant portable). Positive cases require the host confinement primitives
  * and report an explicit admission (skip) on a host without them; denials never depend on it.
  */
 final class ProtosI155CliFilesystemGrantTest {
@@ -53,6 +54,8 @@ final class ProtosI155CliFilesystemGrantTest {
                 filesystem, Path.relative().child("nested").child("note.txt"), Encoding.UTF8
             ).value())
             """;
+
+    private static final String REINFORCED = "--filesystem-mode=reinforced";
 
     @TempDir Path temporary;
 
@@ -89,7 +92,7 @@ final class ProtosI155CliFilesystemGrantTest {
      */
     private Path grantedRoot() throws IOException {
         Path root = grantRoot();
-        Result probe = run(grant(root), "-e", "null");
+        Result probe = run(REINFORCED, grant(root), "-e", "null");
         assumeTrue(
                 probe.code() == 0,
                 "ADMISSION: host cannot provide the I156 confinement primitives: " + probe.stderr());
@@ -107,7 +110,7 @@ final class ProtosI155CliFilesystemGrantTest {
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
 
         Path root = grantedRoot();
-        Result allowed = run(grant(root), "-e", WRITE_THEN_READ);
+        Result allowed = run(REINFORCED, grant(root), "-e", WRITE_THEN_READ);
         assertEquals(0, allowed.code(), allowed.stderr());
         assertEquals("granted\n", allowed.stdout());
         assertEquals("granted", Files.readString(root.resolve("nested/note.txt")));
@@ -123,7 +126,7 @@ final class ProtosI155CliFilesystemGrantTest {
         assertTrue(denied.stderr().startsWith("Error:"), denied.stderr());
         assertTrue(Files.notExists(root.resolve("nested/note.txt")));
 
-        Result allowed = run(grant(root), source.toString(), "arg1");
+        Result allowed = run(REINFORCED, grant(root), source.toString(), "arg1");
         assertEquals(0, allowed.code(), allowed.stderr());
         assertEquals("granted\n", allowed.stdout());
     }
@@ -144,7 +147,7 @@ final class ProtosI155CliFilesystemGrantTest {
         Path root = grantedRoot();
         Path relative = Path.of("").toAbsolutePath().relativize(root);
         assumeTrue(!relative.isAbsolute(), "temporary directory has no relative spelling");
-        Result allowed = run("--allow-filesystem=" + relative, "-e", WRITE_THEN_READ);
+        Result allowed = run(REINFORCED, "--allow-filesystem=" + relative, "-e", WRITE_THEN_READ);
         assertEquals(0, allowed.code(), allowed.stderr());
         assertEquals("granted", Files.readString(root.resolve("nested/note.txt")));
     }
@@ -168,7 +171,7 @@ final class ProtosI155CliFilesystemGrantTest {
                 filesystem.remove(nested.child("old.txt")).value()
                 print(filesystem.entries(nested).value().size())
                 """;
-        Result result = run(grant(root), "-e", program);
+        Result result = run(REINFORCED, grant(root), "-e", program);
         assertEquals(0, result.code(), result.stderr());
         assertEquals("nested:directory;\nnew\n0\n", result.stdout());
         assertTrue(Files.isDirectory(root.resolve("nested")));
@@ -178,8 +181,8 @@ final class ProtosI155CliFilesystemGrantTest {
     @Test
     void dataPersistsAcrossSeparateInvocations() throws Exception {
         Path root = grantedRoot();
-        assertEquals(0, run(grant(root), "-e", WRITE_THEN_READ).code());
-        Result second = run(grant(root), "-e", READ_NOTE);
+        assertEquals(0, run(REINFORCED, grant(root), "-e", WRITE_THEN_READ).code());
+        Result second = run(REINFORCED, grant(root), "-e", READ_NOTE);
         assertEquals(0, second.code(), second.stderr());
         assertEquals("granted\n", second.stdout());
     }
@@ -188,8 +191,8 @@ final class ProtosI155CliFilesystemGrantTest {
     void differentGrantsDoNotShareAuthority() throws Exception {
         Path first = grantedRoot();
         Path second = Files.createDirectories(temporary.resolve("other/nested")).getParent();
-        assertEquals(0, run(grant(first), "-e", WRITE_THEN_READ).code());
-        Result other = run(grant(second), "-e", READ_NOTE);
+        assertEquals(0, run(REINFORCED, grant(first), "-e", WRITE_THEN_READ).code());
+        Result other = run(REINFORCED, grant(second), "-e", READ_NOTE);
         assertEquals(1, other.code());
         assertTrue(other.stderr().startsWith("Error:"), other.stderr());
     }
@@ -210,20 +213,20 @@ final class ProtosI155CliFilesystemGrantTest {
     @Test
     void malformedOptionsAreUsageFailures() throws Exception {
         Path root = grantRoot();
-        assertEquals(2, run(grant(root), grant(root), "-e", "null").code());
+        assertEquals(2, run(REINFORCED, grant(root), grant(root), "-e", "null").code());
         assertEquals(2, run("run", grant(root), grant(root), "app").code());
-        assertEquals(2, run(grant(root), "debug", grant(root), "entry.protos").code());
+        assertEquals(2, run(REINFORCED, grant(root), "debug", grant(root), "entry.protos").code());
         assertEquals(2, run("--allow-filesystem", "-e", "null").code());
         assertEquals(2, run("--allow-filesystem=", "-e", "null").code());
         assertEquals(2, run("--allow-filesystem=bad\0path", "-e", "null").code());
-        assertEquals(2, run(grant(root), "--version").code());
-        assertEquals(2, run(grant(root), "--help").code());
+        assertEquals(2, run(REINFORCED, grant(root), "--version").code());
+        assertEquals(2, run(REINFORCED, grant(root), "--help").code());
     }
 
     @Test
     void provisioningFailuresExitOneBeforeAnyGuestExpression() throws Exception {
         Path missing = temporary.resolve("missing");
-        Result absent = run(grant(missing), "-e", "print(\"ran\")");
+        Result absent = run(REINFORCED, grant(missing), "-e", "print(\"ran\")");
         assertEquals(1, absent.code());
         assertFalse(absent.stdout().contains("ran"), absent.stdout());
         assertTrue(absent.stderr().contains("cannot authorize Filesystem root"), absent.stderr());
@@ -231,7 +234,7 @@ final class ProtosI155CliFilesystemGrantTest {
         assertTrue(Files.notExists(missing), "the directory is never created");
 
         Path file = Files.writeString(temporary.resolve("file"), "x");
-        Result notDirectory = run(grant(file), "-e", "print(\"ran\")");
+        Result notDirectory = run(REINFORCED, grant(file), "-e", "print(\"ran\")");
         assertEquals(1, notDirectory.code());
         assertFalse(notDirectory.stdout().contains("ran"));
     }
@@ -245,7 +248,7 @@ final class ProtosI155CliFilesystemGrantTest {
         } catch (UnsupportedOperationException | IOException | SecurityException unavailable) {
             assumeTrue(false, "host cannot create symlink fixture");
         }
-        Result refused = run(grant(link), "-e", "print(\"ran\")");
+        Result refused = run(REINFORCED, grant(link), "-e", "print(\"ran\")");
         assertEquals(1, refused.code());
         assertFalse(refused.stdout().contains("ran"));
         assertTrue(refused.stderr().contains("cannot authorize Filesystem root"), refused.stderr());
@@ -254,7 +257,7 @@ final class ProtosI155CliFilesystemGrantTest {
     @Test
     void bundledToolsCannotReceiveTheGrant() throws Exception {
         Path root = grantRoot();
-        assertEquals(2, run(grant(root), "package").code());
+        assertEquals(2, run(REINFORCED, grant(root), "package").code());
         assertEquals(2, run("package", grant(root)).code());
         assertEquals(2, run("test", grant(root)).code());
         assertEquals(2, run("format", grant(root)).code());
@@ -265,8 +268,8 @@ final class ProtosI155CliFilesystemGrantTest {
     @Test
     void grantImpliesNoNetworkOrResolver() throws Exception {
         Path root = grantedRoot();
-        Result network = run(grant(root), "-e", "network");
-        Result resolver = run(grant(root), "-e", "resolver");
+        Result network = run(REINFORCED, grant(root), "-e", "network");
+        Result resolver = run(REINFORCED, grant(root), "-e", "resolver");
         assertEquals(1, network.code());
         assertTrue(network.stderr().startsWith("Error:"), network.stderr());
         assertEquals(1, resolver.code());
@@ -277,12 +280,12 @@ final class ProtosI155CliFilesystemGrantTest {
     void grantCombinesWithInspectionAndPreservesForeignProviderParsing() throws Exception {
         Path root = grantedRoot();
         Result inspected =
-                run("--inspect", grant(root), "-e", "print(filesystem === filesystem)");
+                run("--inspect", REINFORCED, grant(root), "-e", "print(filesystem === filesystem)");
         assertEquals(0, inspected.code(), inspected.stderr());
         assertEquals("true\n", inspected.stdout());
 
         Result provider =
-                run(grant(root), "--foreign-provider-path",
+                run(REINFORCED, grant(root), "--foreign-provider-path",
                         temporary.resolve("no-provider").toString(), "-e", "null");
         assertEquals(2, provider.code());
         assertTrue(provider.stderr().contains("no such foreign provider path"), provider.stderr());
@@ -295,10 +298,10 @@ final class ProtosI155CliFilesystemGrantTest {
     void exitCodesSeparateUsageProvisioningAndGuestFailures() throws Exception {
         Path root = grantedRoot();
         assertEquals(2, run("--allow-filesystem", "-e", "null").code());
-        assertEquals(1, run(grant(temporary.resolve("absent")), "-e", "null").code());
-        Result guest = run(grant(root), "-e", "filesystem.remove(Path.relative().child(\"x\")).value()");
+        assertEquals(1, run(REINFORCED, grant(temporary.resolve("absent")), "-e", "null").code());
+        Result guest = run(REINFORCED, grant(root), "-e", "filesystem.remove(Path.relative().child(\"x\")).value()");
         assertEquals(1, guest.code());
         assertTrue(guest.stderr().startsWith("Error:"), guest.stderr());
-        assertEquals(0, run(grant(root), "-e", "null").code());
+        assertEquals(0, run(REINFORCED, grant(root), "-e", "null").code());
     }
 }

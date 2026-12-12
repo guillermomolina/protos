@@ -182,7 +182,10 @@ when asked, over a directory that must already exist
 (`protos --allow-filesystem=<existing-directory> protos/tutorials/12-system-resources/02-filesystem-text-roundtrip.protos`);
 the LM006 system/resource integration harness also executes it with confined
 test storage. Without the explicit grant there is no `filesystem` binding: the
-capability is intentionally not made ambient for tutorial convenience.
+capability is intentionally not made ambient for tutorial convenience. The
+lessons use the default portable provider of that grant;
+`--filesystem-mode=reinforced` selects kernel confinement on supported Linux
+hosts instead, with the same program and no fallback.
 
 The filesystem progression continues with three lessons:
 
