@@ -62,7 +62,7 @@ UNICODE = "Protos ✓ ünïcode \U0001F30D é\r\nsecond\tline\n\n".encode("utf-
 EXTERNAL = "external ñ \U0001F30D\n"
 SCENARIOS = ("unicode", "empty", "absent", "html", "invalid", "large", "fragmented",
              "disconnect", "noextension", "churn", "stall", "trickle", "publish",
-             "slowsync", "cancelfirst", "malformed", "composition")
+             "slowsync", "cancelfirst", "malformed", "composition", "replacement")
 # Mandatory evidence of each program, recorded by the scripted compositor.
 PROTOCOL_STAGES = ("unicode-read", "empty-read", "absent-read", "invalid-recovered",
                    "large-recovered", "html-recovered", "fragmented-replaced", "disconnected",
@@ -73,6 +73,7 @@ PUBLISH_STAGES = ("publication-1-verified", "publication-2-verified", "publicati
                   "non-pipe-file", "non-pipe-socket", "flags-blocking", "flags-nonblocking",
                   "slowsync-timeout", "slowsync-recovered", "cancel-first", "cancel-first-recovered")
 COMPOSITION_STAGES = ("screen-publication-served",)
+REPLACEMENT_STAGES = ("replacement-during-read", "ack-read")
 STEP_TIMEOUT = 20.0
 # A bounded operation of the programs that must expire (timeoutMs 1000).
 SHORT_TIMEOUT = 1.0
@@ -445,7 +446,8 @@ class _Connection:
     def initial_selection(self) -> None:
         contents = {"unicode": UNICODE, "empty": b"", "html": b"<b>x</b>", "invalid": b"\xff\xfe",
                     "large": LARGE, "fragmented": b"first", "disconnect": b"lost",
-                    "publish": b"pending", "trickle": b"never complete", "churn": b"churn"}
+                    "publish": b"pending", "trickle": b"never complete", "churn": b"churn",
+                    "replacement": EXTERNAL.encode("utf-8")}
         if self.scenario in ("unicode", "fragmented"):
             self.announce(b"never requested", primary=True)
         if self.scenario == "absent":
@@ -492,6 +494,19 @@ class _Connection:
             os.close(fd)
             self.stage("disconnected")
             return
+        if self.scenario == "replacement":
+            if record["proxy"] is not None:
+                # The old transfer reaches EOF without content while its
+                # owner is replaced. The new acknowledgement is readable.
+                try:
+                    self.announce(b"ack-1")
+                    self.send((record["proxy"], 1, b""))
+                    self.stage("replacement-during-read")
+                finally:
+                    os.close(fd)
+                return
+            if record["content"] == b"ack-1":
+                self.stage("ack-read")
         if record["proxy"] is not None:
             # The program's own publication, served back to it.
             try:
@@ -576,6 +591,12 @@ class _Connection:
         mimes, self.pending_mimes = self.pending_mimes, []
         if mimes != [TEXT]:
             self.violation(f"source offered {mimes}")
+        if self.scenario == "replacement":
+            if number != 1:
+                self.violation("unexpected replacement-probe publication")
+                return
+            self.announce(None, proxy=source)
+            return
         if self.scenario == "cancelfirst":
             if number == 1:
                 # Cancelled before the barrier: never confirmed.
@@ -981,7 +1002,9 @@ def finish(result: Result, returncode: int, stdout: bytes, stderr: bytes, marker
 
 def run_protocol(launcher: list[str], program: Path, marker: str, stages: tuple[str, ...],
                  cwd: Path, env: dict[str, str], timeout: float = 600,
-                 *, with_screen: bool = False) -> Result:
+                 *, with_screen: bool = False,
+                 socket_scenario: str | None = None,
+                 program_args: tuple[str, ...] = ()) -> Result:
     """Run one program against the scripted compositor of a private directory."""
     result = Result()
     directory = Path(tempfile.mkdtemp(prefix="protos-clipboard-"))
@@ -1013,8 +1036,10 @@ def run_protocol(launcher: list[str], program: Path, marker: str, stages: tuple[
             graceful = terminal.returncode == 0
         else:
             try:
-                completed = subprocess.run([*launcher, *grant_options(), str(program), str(directory)],
-                                           cwd=cwd, env=isolated(env), stdin=subprocess.DEVNULL,
+                argument = directory if socket_scenario is None else directory / socket_scenario
+                completed = subprocess.run(
+                    [*launcher, *grant_options(), str(program), str(argument), *program_args],
+                    cwd=cwd, env=isolated(env), stdin=subprocess.DEVNULL,
                                            capture_output=True, timeout=timeout)
                 finish(result, completed.returncode, completed.stdout, completed.stderr, marker)
                 graceful = True
@@ -1040,6 +1065,19 @@ def compositor_tools() -> list[str]:
 
 def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, env: dict[str, str],
                    timeout: float = 600) -> Result:
-    """Run the interoperability program under an isolated headless sway."""
+    """Require the scripted replacement regression and real interoperability."""
     from . import clipboard_wayland_compositor
-    return clipboard_wayland_compositor.run_compositor(launcher, program, marker, cwd, env, timeout)
+
+    regression = run_protocol(
+        launcher, program, "CLIPBOARD-REPLACEMENT-PASS",
+        REPLACEMENT_STAGES, cwd, env, timeout,
+        socket_scenario="replacement",
+        program_args=("replacement-probe",))
+    if not regression.ok:
+        regression.problems.insert(0, "scripted replacement regression failed")
+        return regression
+
+    result = clipboard_wayland_compositor.run_compositor(
+        launcher, program, marker, cwd, env, timeout)
+    result.log.insert(0, "scripted replacement regression: PASS\n" + regression.diagnostics())
+    return result
