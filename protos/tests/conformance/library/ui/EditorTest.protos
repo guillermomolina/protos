@@ -19,6 +19,7 @@ Test: import("std:test/test")
 Module: import("std:ui/editor")
 Editor: Module.Editor
 Graphemes: import("std:text/graphemes")
+Arrays: import("std:collections/array")
 
 require: (value) => Assertions.require(value)
 rejects: (body) => Assertions.signals(Error, body)
@@ -62,6 +63,45 @@ budget: (editor, expectedBytes, expectedEntries) => {
     }
     require(total == expectedBytes)
 }
+
+// White-box revision index: its retained blocks reproduce exactly the complete
+// public segmentation of the current text, with bounded block lengths.
+LIMIT: 1024
+indexed: (editor) => {
+    state: editor.slotValue("editorState")
+    index: state.bounds
+    expected: Graphemes.boundaries(state.text)
+    require(index.count == state.text.size())
+    rank: 0
+    ordinal: 0
+    position: 0
+    while(ordinal < index.blocks.size()) {
+        current: index.blocks[ordinal]
+        require(index.starts[ordinal] == position)
+        require(current.length <= LIMIT)
+        for(relative in current.bounds) {
+            require(expected[rank] == (position + relative))
+            rank = rank + 1
+        }
+        position = position + current.length
+        ordinal = ordinal + 1
+    }
+    require(position == state.text.size())
+    require(rank == (expected.size() - 1))
+    require(expected[rank] == state.text.size())
+    index
+}
+
+// Deterministic linear congruential sequence.
+random: (seed) => {
+    state: { value: seed }
+    (bound) => {
+        state.value = ((state.value * 1103515245) + 12345) % 2147483648
+        (state.value.div(65536)) % bound
+    }
+}
+pieces: Array("a", "\u{301}", "\u{200D}", "\u{1F468}", "\u{1F1FA}", "\u{1F1F8}", "\r", "\n",
+    "\u{915}", "\u{94D}", "\u{600}", "\u{1100}", "\u{1161}", "\u{754C}", "\t", " ")
 
 tests: [
     Test("module is cached and exports only the ordinary Editor prototype", () => {
@@ -336,6 +376,79 @@ tests: [
         require(editor.undo()); require(editor.text() == b)
         budget(editor, 3145730, 2)
         require(editor.undo()); require(editor.text() == a)
+    }),
+    Test("incremental revisions match complete segmentation through edits undo and redo", () => {
+        next: random(294)
+        editor: Editor(repeat("ab\u{301}\r\n\u{1F1FA}", 400))
+        texts: Array(editor.text())
+        indexed(editor)
+        round: 0
+        while(round < 60) {
+            bounds: Graphemes.boundaries(editor.text())
+            first: bounds[next(bounds.size())]
+            last: bounds[next(bounds.size())]
+            editor.select(first, last)
+            inserted: ""
+            count: next(6)
+            while(count > 0) { inserted = inserted + pieces[next(pieces.size())]; count = count - 1 }
+            before: editor.revision()
+            editor.replaceSelection(inserted)
+            index: indexed(editor)
+            if(editor.revision() != before) {
+                require(index.processed <= (3 * LIMIT))
+                texts = Arrays.append(texts, editor.text())
+            }
+            round = round + 1
+        }
+        position: texts.size() - 1
+        while(editor.undo()) {
+            position = position - 1
+            require(editor.text() == texts[position])
+            indexed(editor)
+        }
+        require(position == 0)
+        while(editor.redo()) {
+            position = position + 1
+            require(editor.text() == texts[position])
+            indexed(editor)
+        }
+        require(position == (texts.size() - 1))
+    }),
+    Test("maximum-size documents edit incrementally and reject overflow atomically", () => {
+        source: repeat("a", 1048576)
+        editor: Editor(source)
+        editor.select(524288, 524289)
+        editor.replaceSelection("b")
+        index: indexed(editor)
+        require(index.processed <= (3 * LIMIT))
+        require(index.reused >= (index.blocks.size() - 3))
+        state: editor.slotValue("editorState")
+        editor.select(7, 7)
+        selected: editor.slotValue("editorState")
+        rejects(() => editor.replaceSelection("c"))
+        rejects(() => editor.replaceSelection("\u{E9}"))
+        require(editor.slotValue("editorState") === selected)
+        require(selected.bounds === state.bounds)
+        require(editor.undo())
+        require(editor.text() == source)
+        require(editor.slotValue("editorState").bounds.processed <= (3 * LIMIT))
+    }),
+    Test("empty documents and frozen receivers keep their revision index", () => {
+        editor: Editor()
+        empty: indexed(editor)
+        require(empty.blocks.size() == 0)
+        editor.replaceSelection("e\u{301}")
+        indexed(editor)
+        editor.select(0, 2)
+        editor.replaceSelection("")
+        require(indexed(editor).blocks.size() == 0)
+        require(editor.undo())
+        indexed(editor)
+        state: editor.slotValue("editorState")
+        editor.freeze()
+        rejects(() => editor.replaceSelection("x"))
+        rejects(() => editor.redo())
+        require(editor.slotValue("editorState") === state)
     }),
     Test("block-built scalar slices preserve BOM controls and exact history", () => {
         suffix: "\r\n\t\u{0}\u{1F600}"

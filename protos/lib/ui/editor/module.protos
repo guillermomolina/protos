@@ -16,7 +16,6 @@
 //! Ordinary receiver-local exact text editing, scalar grapheme selection and
 //! bounded inverse history. Imports are inert and require no host authority.
 Document: import("./internal/Document.protos")
-Graphemes: import("std:text/graphemes")
 Arrays: import("std:collections/array")
 
 local: (receiver) => {
@@ -25,7 +24,7 @@ local: (receiver) => {
 }
 
 selected: (state, selection) => Document.state(state.text, state.bounds, selection,
-    state.revision, state.undo, state.redo, state.bytes)
+    state.revision, state.undo, state.redo, state.bytes, state.size)
 
 travel: (receiver, forward) => {
     state: local(receiver)
@@ -45,10 +44,9 @@ travel: (receiver, forward) => {
         }
         // These are exact scalar spans. They need not be boundaries in the
         // current revision: inserting a combining mark can have joined clusters.
-        text: Document.replace(state.text, entry.offset,
-            entry.offset + removed.size(), inserted)
-        Document.admit(text)
-        bounds: Graphemes.boundaries(text)
+        revised: Document.revise(state, entry.offset,
+            entry.offset + removed.size(), removed, inserted)
+        bounds: revised.bounds
         Document.endpoint(bounds, selection.anchor)
         Document.endpoint(bounds, selection.caret)
         source = Arrays.slice(source, 0, source.size() - 1).freeze()
@@ -56,8 +54,10 @@ travel: (receiver, forward) => {
         undo: source
         redo: target
         if(forward) { undo = target; redo = source }
-        receiver.editorState = Document.state(text, bounds, selection,
-            state.revision + 1, undo, redo, state.bytes)
+        receiver.editorState = Document.state(revised.text, bounds, selection,
+            state.revision + 1, undo, redo, state.bytes, revised.size)
+        // Derived acceleration data, recorded only after publication succeeds.
+        Document.rememberIndex(bounds)
     }
     changed
 }
@@ -68,6 +68,7 @@ this.Editor: {
     init: (text: "") => {
         initial: Document.create(text)
         this.editorState: initial
+        Document.rememberIndex(initial.bounds)
     }
     /// Answers the exact current String.
     text: () => local(this).text
@@ -94,15 +95,22 @@ this.Editor: {
         start: state.selection.anchor
         end: state.selection.caret
         if(start > end) { start = end; end = state.selection.anchor }
-        result: Document.replace(state.text, start, end, text)
-        Document.admit(result)
+        // Prefix and suffix are unchanged, so content changes exactly when
+        // the removed span differs from the inserted String.
+        removed: Document.slice(state.text, start, end)
+        changed: removed != text
+        revised: null
         bounds: state.bounds
-        if(result != state.text) { bounds = Graphemes.boundaries(result) }
-        caret: bounds[Document.lower(bounds, start + text.size())]
+        if(changed) {
+            revised = Document.revise(state, start, end, removed, text)
+            bounds = revised.bounds
+        } else {
+            Document.payload(text)
+        }
+        caret: Document.at(bounds, Document.lower(bounds, start + text.size()))
         selection: Document.selection(caret, caret)
         next: selected(state, selection)
-        if(result != state.text) {
-            removed: Document.slice(state.text, start, end)
+        if(changed) {
             byteCost: Document.payload(removed) + Document.payload(text)
             entry: {
                 offset: start
@@ -124,12 +132,13 @@ this.Editor: {
                 first = first + 1
             }
             undo = Arrays.slice(undo, first, undo.size()).freeze()
-            next = Document.state(result, bounds, selection, state.revision + 1,
-                undo, Array().freeze(), bytes)
+            next = Document.state(revised.text, bounds, selection, state.revision + 1,
+                undo, Array().freeze(), bytes, revised.size)
         }
         // All prospective work is immutable. A frozen receiver fails this one
         // ordinary assignment, without mutating hidden state through a closure.
         this.editorState = next
+        if(changed) { Document.rememberIndex(bounds) }
         this
     }
     /// Applies one exact inverse change, or answers false for empty undo.

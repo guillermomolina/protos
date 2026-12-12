@@ -83,8 +83,8 @@ extend: (data, screen, number, boundary: null, column: null) => {
             (((boundary !== null) && (projected.next < boundary)) ||
              ((column !== null) && (projected.width < column)))) {
         index: projected.next
-        start: data.bounds[index]
-        end: data.bounds[index + 1]
+        start: Document.at(data.bounds, index)
+        end: Document.at(data.bounds, index + 1)
         source: Document.slice(data.text, start, end)
         rendered: source
         tab: source == "\t"
@@ -98,8 +98,15 @@ extend: (data, screen, number, boundary: null, column: null) => {
             // Provider, lifecycle and locale Errors keep their identity.
             if(width === null) { width = 1; rendered = "?" }
         }
-        piece: { start: start; end: end; visual: projected.width; width: width;
-            text: rendered; tab: tab; color: color(data, start) }.freeze()
+        piece: {
+            start: start
+            end: end
+            visual: projected.width
+            width: width
+            text: rendered
+            tab: tab
+            color: color(data, start)
+        }.freeze()
         nextWidth: projected.width + width
         projected.pieces.add(piece)
         projected.columns.add(nextWidth)
@@ -157,5 +164,5 @@ offset: (data, screen, number, desired) => {
     logical: data.lines[number]
     projected: extend(data, screen, number, column: desired + 1)
     index: upperColumn(projected.columns, desired) - 1
-    data.bounds[logical.first + index]
+    Document.at(data.bounds, logical.first + index)
 }

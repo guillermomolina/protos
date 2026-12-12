@@ -86,8 +86,14 @@ screen: (rows: 12, columns: 40, counters: false) => {
         if(fake.counterMode && (fake.puts.size() == 1024)) {
             fake.puts = Arrays.slice(fake.puts, 1, 1024)
         }
-        fake.puts = Arrays.append(fake.puts, { row: row; column: column; text: value;
-            foreground: foreground; background: background; reverse: reverse }.freeze())
+        fake.puts = Arrays.append(fake.puts, {
+            row: row
+            column: column
+            text: value
+            foreground: foreground
+            background: background
+            reverse: reverse
+        }.freeze())
         fake.lines[row][column] = value
         if(width == 2) { fake.lines[row][column + 1] = "" }
         fake

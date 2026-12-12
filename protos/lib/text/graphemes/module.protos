@@ -15,7 +15,7 @@
 
 //! Unicode 17 default extended grapheme boundaries, without normalization.
 Segmentation: import("./internal/Segmentation.protos")
-segmenter: Segmentation.create()
+segmenter: Segmentation.canonical
 
 /// A fresh frozen Array of scalar offsets including 0 and text.size().
 /// Empty text answers Array(0); a non-String signals an ordinary Error.

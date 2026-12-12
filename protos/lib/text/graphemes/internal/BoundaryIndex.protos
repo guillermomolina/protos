@@ -1,0 +1,277 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private immutable revision-local grapheme boundary index for editing.
+//!
+//! A document is a frozen Array of bounded blocks of consecutive scalars.
+//! Each block retains only its scalar length, the canonical contextual state
+//! entering and leaving it, and the frozen ascending boundary positions inside
+//! it relative to its first scalar. The boundary at the end of a nonempty
+//! document is implicit. Blocks are shared by reference between revisions.
+//!
+//! Convergence invariant: the boundary decisions from a position onward are a
+//! function of the canonical state at that position and the scalars from that
+//! position onward. A replacement therefore retraverses from the start of the
+//! block containing it, with that block's recorded entry state, and stops at
+//! the first unchanged suffix block whose recorded entry state equals the
+//! traversed state at its shifted start. Propagation is followed for as many
+//! blocks as needed; no fixed neighborhood is assumed.
+Segmentation: import("./Segmentation.protos")
+Arrays: import("std:collections/array")
+
+segmenter: Segmentation.canonical
+
+// Every block except the last has MINIMUM <= length <= LIMIT scalars.
+TARGET: 512
+LIMIT: 1024
+MINIMUM: 128
+
+// Traverses values[from, to) from cursor.state into one frozen block.
+block: (values, from, to, cursor) => {
+    entry: cursor.state
+    out: Segmentation.filled(to - from, 0)
+    cursor.count = 0
+    segmenter.traverse(values, from, to, cursor, out, from)
+    bounds: out
+    if(cursor.count < out.size()) { bounds = Arrays.slice(out, 0, cursor.count) }
+    bounds.freeze()
+    { length: to - from; entry: entry; exit: cursor.state; bounds: bounds }.freeze()
+}
+
+// Emits values[from, to) as one block, or as near-equal blocks of at most
+// TARGET + 1 scalars when the region exceeds LIMIT.
+emit: (blocks, values, from, to, cursor) => {
+    length: to - from
+    pieces: 1
+    if(length > LIMIT) { pieces = (length + TARGET - 1).div(TARGET) }
+    piece: 0
+    start: from
+    while(piece < pieces) {
+        stop: from + ((length * (piece + 1)).div(pieces))
+        if(stop > start) { blocks.add(block(values, start, stop, cursor)) }
+        start = stop
+        piece = piece + 1
+    }
+    null
+}
+
+// Freezes blocks with absolute block starts and cumulative boundary ranks.
+assemble: (text, count, blocks, processed, reused) => {
+    total: blocks.size()
+    starts: Segmentation.filled(total, 0)
+    ranks: Segmentation.filled(total + 1, 0)
+    position: 0
+    rank: 0
+    index: 0
+    while(index < total) {
+        starts[index] = position
+        ranks[index] = rank
+        position = position + blocks[index].length
+        rank = rank + blocks[index].bounds.size()
+        index = index + 1
+    }
+    ranks[total] = rank
+    blocks.freeze()
+    starts.freeze()
+    ranks.freeze()
+    {
+        text: text
+        count: count
+        blocks: blocks
+        starts: starts
+        ranks: ranks
+        // Scalars traversed and blocks shared to build this revision.
+        processed: processed
+        reused: reused
+    }.freeze()
+}
+
+// A growable open Array of blocks; capacity doubles, contents are copied once.
+collector: (capacity) => {
+    items: Segmentation.filled(capacity, null)
+    used: 0
+    {
+        add: (value) => {
+            if(used == items.size()) {
+                items = Arrays.concat(items, Segmentation.filled(items.size() + 1, null))
+            }
+            items[used] = value
+            used = used + 1
+            null
+        }
+        toArray: () => {
+            result: items
+            if(used < items.size()) { result = Arrays.slice(items, 0, used) }
+            result
+        }
+    }
+}
+
+/// Complete canonical traversal of a whole document into a fresh index.
+/// A non-String or a String that is not valid Unicode is an ordinary Error.
+create: (text) => {
+    values: Segmentation.scalars(text)
+    count: values.size()
+    blocks: collector(count.div(TARGET) + 1)
+    cursor: segmenter.cursor()
+    emit(blocks, values, 0, count, cursor)
+    assemble(text, count, blocks.toArray(), count, 0)
+}
+
+/// The index of text, the result of replacing old scalars [start, end) of the
+/// previous revision with inserted scalars. source(a, b) answers the scalars
+/// of text in [a, b). Unchanged prefix blocks are shared. The affected region
+/// is retraversed from its containing block's entry state, and a suffix block
+/// is shared only once the traversed state equals its recorded entry state.
+replace: (previous, text, start, end, inserted, source) => {
+    old: previous.blocks
+    starts: previous.starts
+    total: old.size()
+    count: previous.count - (end - start) + inserted
+    delta: inserted - (end - start)
+    // The block containing start, or the last block for an append.
+    first: 0
+    if(total > 0) {
+        low: 0
+        high: total - 1
+        while(low < high) {
+            middle: (low + high + 1).div(2)
+            if(starts[middle] <= start) { low = middle } else { high = middle - 1 }
+        }
+        first = low
+        // A short predecessor joins the retraversed region.
+        if((first > 0) && (old[first - 1].length < MINIMUM)) { first = first - 1 }
+    }
+    blocks: collector(total + (inserted.div(TARGET)) + 2)
+    index: 0
+    while(index < first) {
+        blocks.add(old[index])
+        index = index + 1
+    }
+    cursor: segmenter.cursor()
+    position: 0
+    if(total > 0) {
+        cursor.state = old[first].entry
+        position = starts[first]
+    }
+    // The first old block that begins at or after the replaced interval.
+    next: first
+    while((next < total) && (starts[next] < end)) { next = next + 1 }
+    processed: 0
+    reused: first
+    finished: false
+    while(!finished) {
+        stop: count
+        if(next < total) { stop = starts[next] + delta }
+        if((next < total) && ((stop - position) < MINIMUM)) {
+            // Too short to stand as a block: the next old block joins it.
+            next = next + 1
+        } else {
+            if(stop > position) {
+                values: source(position, stop)
+                emit(blocks, values, 0, stop - position, cursor)
+                processed = processed + (stop - position)
+            }
+            position = stop
+            if(next >= total) {
+                finished = true
+            } else {
+                if(cursor.state == old[next].entry) {
+                    // Identical state and identical remaining scalars.
+                    while(next < total) {
+                        blocks.add(old[next])
+                        reused = reused + 1
+                        next = next + 1
+                    }
+                    finished = true
+                } else {
+                    next = next + 1
+                }
+            }
+        }
+    }
+    assemble(text, count, blocks.toArray(), processed, reused)
+}
+
+/// The number of boundaries, including 0 and the scalar count.
+size: (index) => {
+    answer: 1
+    if(index.count > 0) { answer = index.ranks[index.blocks.size()] + 1 }
+    answer
+}
+
+/// The boundary of ascending rank, in [0, size(index)).
+at: (index, rank) => {
+    total: index.blocks.size()
+    ranks: index.ranks
+    answer: index.count
+    if(rank < ranks[total]) {
+        low: 0
+        high: total - 1
+        while(low < high) {
+            middle: (low + high + 1).div(2)
+            if(ranks[middle] <= rank) { low = middle } else { high = middle - 1 }
+        }
+        answer = index.starts[low] + index.blocks[low].bounds[rank - ranks[low]]
+    }
+    answer
+}
+
+/// Lower-bound rank of value: the first boundary >= value, or size(index)
+/// when value lies beyond the document.
+lower: (index, value) => {
+    answer: 0
+    if(value > index.count) {
+        answer = size(index)
+    } else {
+        if((value > 0) && (index.count > 0)) {
+            starts: index.starts
+            low: 0
+            high: index.blocks.size() - 1
+            while(low < high) {
+                middle: (low + high + 1).div(2)
+                if(starts[middle] <= value) { low = middle } else { high = middle - 1 }
+            }
+            bounds: index.blocks[low].bounds
+            relative: value - starts[low]
+            first: 0
+            last: bounds.size()
+            while(first < last) {
+                middle: (first + last).div(2)
+                if(bounds[middle] < relative) { first = middle + 1 } else { last = middle }
+            }
+            answer = index.ranks[low] + first
+            if(first == bounds.size()) { answer = index.ranks[low + 1] }
+        }
+    }
+    answer
+}
+
+/// A fresh frozen Array of every boundary, for whole-document verification.
+toArray: (index) => {
+    result: Segmentation.filled(size(index), 0)
+    position: 0
+    ordinal: 0
+    while(ordinal < index.blocks.size()) {
+        base: index.starts[ordinal]
+        for(relative in index.blocks[ordinal].bounds) {
+            result[position] = base + relative
+            position = position + 1
+        }
+        ordinal = ordinal + 1
+    }
+    result[result.size() - 1] = index.count
+    result.freeze()
+}

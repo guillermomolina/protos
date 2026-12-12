@@ -28,6 +28,7 @@ import com.ibm.icu.util.VersionInfo;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -112,6 +113,134 @@ final class ProtosTerminalUnicodeConformanceTest {
     @Test
     void officialUnicode17GraphemeBreakCorpus() throws Exception {
         StringBuilder program = verifier();
+        for (OfficialCase official : officialCases()) {
+            program.append("verify(").append(official.line()).append(", ")
+                    .append(string(official.scalars())).append(", ")
+                    .append(array(official.bounds()))
+                    .append(", ").append(description(official.line(), official.scalars())).append(")\n");
+        }
+        execute(program.toString());
+    }
+
+    /**
+     * Every official case built through incremental Editor revisions, appending
+     * and prepending one scalar per revision; each scalar offset is selectable
+     * exactly when it is an official boundary.
+     */
+    @Test
+    void officialUnicode17CorpusThroughIncrementalEditorRevisions() throws Exception {
+        StringBuilder program = new StringBuilder("""
+                Editor: import("std:ui/editor").Editor
+                Arrays: import("std:collections/array")
+                Mismatch: Error {}
+                // Selection probes change no content and record no history.
+                accepts: (editor, offset) => {
+                    result: true
+                    Error.handle(() => { editor.select(offset, offset) }, (error) => {
+                        result = false
+                        null
+                    })
+                    result
+                }
+                fail: (line, description, phase, text) => {
+                    Mismatch { message: description + " " + phase; corpusLine: line; sequence: text }.signal()
+                }
+                check: (editor, text, expected, revision, line, description, phase) => {
+                    same: (editor.text() == text) && (editor.revision() == revision)
+                    rank: 0
+                    offset: 0
+                    while(same && (offset <= text.size())) {
+                        boundary: (rank < expected.size()) && (expected[rank] == offset)
+                        if(boundary) { rank = rank + 1 }
+                        same = accepts(editor, offset) == boundary
+                        offset = offset + 1
+                    }
+                    if(!same || (rank != expected.size())) { fail(line, description, phase, text) }
+                    null
+                }
+                join: (pieces, from, to) => "".concat(...Arrays.slice(pieces, from, to))
+                // expectedAt(k) is the independent boundary vector of the k-scalar
+                // intermediate document; k == 0 is the empty document.
+                direction: (line, pieces, official, partial, description, phase, append) => {
+                    size: pieces.size()
+                    textAt: (k) => {
+                        result: join(pieces, 0, k)
+                        if(!append) { result = join(pieces, size - k, size) }
+                        result
+                    }
+                    expectedAt: (k) => {
+                        result: Array(0)
+                        if(k > 0) { result = partial[k - 1] }
+                        if(k == size) { result = official }
+                        result
+                    }
+                    editor: Editor()
+                    check(editor, "", expectedAt(0), 0, line, description, phase + " initial")
+                    k: 0
+                    while(k < size) {
+                        if(append) {
+                            end: editor.text().size()
+                            editor.select(end, end)
+                            editor.replaceSelection(pieces[k])
+                        } else {
+                            editor.select(0, 0)
+                            editor.replaceSelection(pieces[size - 1 - k])
+                        }
+                        k = k + 1
+                        check(editor, textAt(k), expectedAt(k), k, line, description, phase + " edit")
+                    }
+                    revision: size
+                    while(k > 0) {
+                        if(!editor.undo()) { fail(line, description, phase + " undo", textAt(k)) }
+                        k = k - 1
+                        revision = revision + 1
+                        check(editor, textAt(k), expectedAt(k), revision, line, description, phase + " undo")
+                    }
+                    if(editor.undo()) { fail(line, description, phase + " undo termination", "") }
+                    while(k < size) {
+                        if(!editor.redo()) { fail(line, description, phase + " redo", textAt(k)) }
+                        k = k + 1
+                        revision = revision + 1
+                        check(editor, textAt(k), expectedAt(k), revision, line, description, phase + " redo")
+                    }
+                    if(editor.redo()) { fail(line, description, phase + " redo termination", textAt(k)) }
+                    if(editor.text() != join(pieces, 0, size)) { fail(line, description, phase + " final", textAt(k)) }
+                    null
+                }
+                verify: (line, pieces, official, prefixes, suffixes, description) => {
+                    direction(line, pieces, official, prefixes, description, "append", true)
+                    direction(line, pieces, official, suffixes, description, "prepend", false)
+                    null
+                }
+                """);
+        for (OfficialCase official : officialCases()) {
+            int[] scalars = official.scalars();
+            StringBuilder prefixes = new StringBuilder("Array(");
+            StringBuilder suffixes = new StringBuilder("Array(");
+            for (int count = 1; count <= scalars.length; count++) {
+                if (count > 1) {
+                    prefixes.append(", ");
+                    suffixes.append(", ");
+                }
+                prefixes.append(array(expected(Arrays.copyOfRange(scalars, 0, count))));
+                suffixes.append(array(expected(Arrays.copyOfRange(scalars, scalars.length - count, scalars.length))));
+            }
+            prefixes.append(')');
+            suffixes.append(')');
+            program.append("verify(").append(official.line()).append(", ")
+                    .append(pieces(scalars)).append(", ")
+                    .append(array(official.bounds())).append(", ")
+                    .append(prefixes).append(", ")
+                    .append(suffixes)
+                    .append(", ").append(description(official.line(), scalars)).append(")\n");
+        }
+        execute(program.toString());
+    }
+
+    private record OfficialCase(int line, int[] scalars, int[] bounds) {}
+
+    private static List<OfficialCase> officialCases() throws Exception {
+        List<OfficialCase> result = new ArrayList<>();
         List<String> lines = Files.readAllLines(Path.of(
                 "src/test/resources/unicode/17.0.0/GraphemeBreakTest.txt"));
         assertTrue(!lines.isEmpty() && lines.get(0).equals("# GraphemeBreakTest-17.0.0.txt"),
@@ -145,14 +274,23 @@ final class ProtosTerminalUnicodeConformanceTest {
                 }
             }
             cases++;
-            int[] sequence = scalars.stream().mapToInt(Integer::intValue).toArray();
-            program.append("verify(").append(line + 1).append(", ")
-                    .append(string(sequence)).append(", ")
-                    .append(array(bounds.stream().mapToInt(Integer::intValue).toArray()))
-                    .append(", ").append(description(line + 1, sequence)).append(")\n");
+            result.add(new OfficialCase(line + 1,
+                    scalars.stream().mapToInt(Integer::intValue).toArray(),
+                    bounds.stream().mapToInt(Integer::intValue).toArray()));
         }
         assertEquals(766, cases, "Unicode 17 official data-case count");
-        execute(program.toString());
+        return result;
+    }
+
+    private static String pieces(int[] sequence) {
+        StringBuilder result = new StringBuilder("Array(");
+        for (int index = 0; index < sequence.length; index++) {
+            if (index > 0) {
+                result.append(", ");
+            }
+            result.append(string(new int[] {sequence[index]}));
+        }
+        return result.append(')').toString();
     }
 
     private static StringBuilder verifier() {

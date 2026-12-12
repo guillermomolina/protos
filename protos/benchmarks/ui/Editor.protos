@@ -13,12 +13,67 @@
 // WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
 // the specific language governing rights and limitations under the License.
 
-// External runner owns warm-up, repetitions and timing. Final value is true
-// only after every production-model/presentation workload passes its checks.
+// Run from the repository root, for the complete stress workload:
+//     protos --allow-timing protos/benchmarks/ui/Editor.protos
+// or, for the small deterministic local-operation latency diagnostic:
+//     protos --allow-timing protos/benchmarks/ui/Editor.protos latency
+// Each phase is timed with the explicitly granted monotonic Timing capability;
+// without it every workload is still validated and durations report zero.
+// A progress line precedes every expensive phase and repeated workloads report
+// at bounded intervals. Final value is true only after every
+// production-model/presentation workload passes its checks. No elapsed-time
+// threshold is asserted.
 Model: import("std:ui/editor")
 Editor: Model.Editor
 Terminal: import("std:ui/terminal")
+Graphemes: import("std:text/graphemes")
 Assertions: import("std:test/assertions")
+JSON: import("std:json/json")
+
+writer: TextWriter(process.stdout(), process.stdoutEncoding())
+timed: context.hasSlot("timing")
+
+decimal: (value) => JSON.encode(JSON.number(value, 0))
+
+sample: () => {
+    result: 0
+    if(timed) { result = timing.monotonicNanoseconds() }
+    result
+}
+
+report: (line) => {
+    // Waiting for each line keeps progress visible during long phases.
+    writer.writeLine(line).value()
+    null
+}
+
+// Announces the phase before it starts, then reports its elapsed time.
+measure: (workload, phase, operation) => {
+    report("editor workload=" + workload + " phase=" + phase + " status=start")
+    before: sample()
+    result: operation()
+    elapsed: sample() - before
+    report("editor workload=" + workload + " phase=" + phase + " status=done nanos=" +
+        decimal(elapsed) + " ms=" + decimal(elapsed.div(1000000)))
+    result
+}
+
+// Repeats step count times inside one measured phase, reporting progress at
+// most every interval rounds and after the last one.
+rounds: (workload, phase, count, interval, step) => {
+    measure(workload, phase, () => {
+        round: 0
+        while(round < count) {
+            step(round)
+            round = round + 1
+            if(((round % interval) == 0) || (round == count)) {
+                report("editor workload=" + workload + " phase=" + phase + " progress=" +
+                    decimal(round) + "/" + decimal(count))
+            }
+        }
+        null
+    })
+}
 
 repeat: (text, count) => {
     result: ""
@@ -47,79 +102,231 @@ backend: () => {
     screen
 }
 
-for(size in Array(1024, 65536, 1048576)) {
-    for(unit in Array("a", "a\n")) {
-        source: repeat(unit, size.div(unit.size()))
-        // Construction: exact source admission and one initial segmentation.
-        editor: Editor(source)
-        Assertions.require(Encoding.UTF8.encode(editor.text()).size() == size)
+// Realistic mixed documents near the payload limit: ASCII source lines and
+// mixed Unicode with combining marks, wide scalars, flags and CRLF. head and
+// last are the first and final grapheme clusters of unit; rest and init are
+// the remainders of unit without them.
+mixed: Array(
+    {
+        name: "mixed-ascii"
+        unit: "abcdefghijklmnopqrstuvwx0123456\n"
+        clusters: 32
+        head: "a"
+        rest: "bcdefghijklmnopqrstuvwx0123456\n"
+        init: "abcdefghijklmnopqrstuvwx0123456"
+        last: "\n"
+    },
+    {
+        name: "mixed-unicode"
+        unit: "a\u{301}\u{754C}\u{1F1EA}\u{1F1F8}\r\n"
+        clusters: 4
+        head: "a\u{301}"
+        rest: "\u{754C}\u{1F1EA}\u{1F1F8}\r\n"
+        init: "a\u{301}\u{754C}\u{1F1EA}\u{1F1F8}"
+        last: "\r\n"
+    }
+)
+
+// Exact content and selection after one measured operation.
+expect: (editor, text, anchor, caret) => {
+    Assertions.require(editor.text() == text)
+    selection: editor.selection()
+    Assertions.require((selection.anchor == anchor) && (selection.caret == caret))
+}
+
+// Small deterministic diagnostic: each local operation is measured alone on
+// near-limit documents. Expected Strings are built outside every measurement.
+latency: () => {
+    for(shape in mixed) {
+        workload: "latency-" + shape.name
+        unitBytes: Encoding.UTF8.encode(shape.unit).size()
+        copies: 1048000.div(unitBytes)
+        half: copies.div(2)
+        report("editor workload=" + workload + " phase=build status=start")
+        source: repeat(shape.unit, copies)
+        Assertions.require(Encoding.UTF8.encode(source).size() <= 1048000)
+        bounds: measure(workload, "segmentation", () => Graphemes.boundaries(source))
+        Assertions.require(bounds.size() == ((copies * shape.clusters) + 1))
+        editor: measure(workload, "construction", () => Editor(source))
+        expect(editor, source, 0, 0)
         screen: backend()
         view: Terminal.editorOn(screen, editor)
-
-        // First draw: caret is at the start; only the small viewport is measured.
-        Assertions.require(view.draw(0, 0, 8, 32))
-        firstMeasurements: screen.measurements
-        Assertions.require(firstMeasurements <= (7 * 32))
-        if(unit == "a") { Assertions.require(firstMeasurements < size) }
-
-        // Redraw: same revision, viewport and caret reuse the established prefix.
-        round: 0
-        while(round < 20) {
-            Assertions.require(view.draw(0, 0, 8, 32))
-            round = round + 1
-        }
-        Assertions.require(screen.measurements == firstMeasurements)
-
-        // Navigation: no redraw or edit inside this phase.
-        round = 0
-        while(round < 20) {
-            if(unit == "a") {
-                Assertions.require(view.handle({kind: "key"; key: "right"}))
-                Assertions.require(view.handle({kind: "key"; key: "left"}))
+        measure(workload, "first-draw", () => Assertions.require(view.draw(0, 0, 8, 32)))
+        units: Array(0, half, copies)
+        names: Array("beginning", "middle", "end")
+        place: 0
+        while(place < units.size()) {
+            where: names[place]
+            before: repeat(shape.unit, units[place])
+            after: repeat(shape.unit, copies - units[place])
+            at: before.size()
+            // Replace one whole grapheme cluster with a single character.
+            replaced: null
+            from: at
+            to: at
+            if(units[place] < copies) {
+                to = at + shape.head.size()
+                replaced = before + "b" + shape.rest + repeat(shape.unit, copies - units[place] - 1)
             } else {
-                Assertions.require(view.handle({kind: "key"; key: "down"}))
+                from = at - shape.last.size()
+                replaced = repeat(shape.unit, copies - 1) + shape.init + "b"
             }
-            round = round + 1
+            editor.select(from, to)
+            measure(workload, "replacement-" + where, () => editor.replaceSelection("b"))
+            expect(editor, replaced, from + 1, from + 1)
+            measure(workload, "undo-" + where, () => Assertions.require(editor.undo()))
+            expect(editor, source, from, to)
+            measure(workload, "redo-" + where, () => Assertions.require(editor.redo()))
+            expect(editor, replaced, from + 1, from + 1)
+            Assertions.require(editor.undo())
+            expect(editor, source, from, to)
+            // Insert one character, draw the new revision, redraw it, delete it.
+            inserted: before + "x" + after
+            editor.select(at, at)
+            measure(workload, "insertion-" + where, () => editor.replaceSelection("x"))
+            expect(editor, inserted, at + 1, at + 1)
+            measure(workload, "revision-draw-" + where, () => Assertions.require(view.draw(0, 0, 8, 32)))
+            measure(workload, "unchanged-redraw-" + where, () => Assertions.require(view.draw(0, 0, 8, 32)))
+            editor.select(at, at + 1)
+            measure(workload, "deletion-" + where, () => editor.replaceSelection(""))
+            expect(editor, source, at, at)
+            place = place + 1
         }
-        Assertions.require(editor.revision() == 0)
-        Assertions.require(editor.text() == source)
-
-        // Long-line scrolling: establish a farther prefix once, then reuse it.
-        if(unit == "a") {
-            editor.select(size.div(2), size.div(2))
-            beforeScroll: screen.measurements
-            Assertions.require(view.draw(0, 0, 8, 32))
-            Assertions.require(screen.measurements > beforeScroll)
-            Assertions.require(screen.measurements < size)
-            afterScroll: screen.measurements
-            Assertions.require(view.draw(0, 0, 8, 32))
-            Assertions.require(screen.measurements == afterScroll)
-        }
-
-        // Editing: each replacement is one bounded inverse-history entry.
-        editor.select(0, 1)
-        round = 0
-        while(round < 140) {
-            editor.replaceSelection("b")
-            editor.select(0, 1)
-            editor.replaceSelection("a")
-            editor.select(0, 1)
-            round = round + 1
-        }
-        // Undo and redo: entry transfer, separate from replacement and drawing.
-        round = 0
-        while(round < 128) { Assertions.require(editor.undo()); round = round + 1 }
-        Assertions.require(editor.undo() === false)
-        round = 0
-        while(round < 128) { Assertions.require(editor.redo()); round = round + 1 }
-        Assertions.require(editor.text() == source)
-        Assertions.require(screen.contributions > 0)
+        report("editor workload=" + workload + " status=validated")
     }
+    null
 }
-combined: "a" + repeat("\u{301}", 32768)
-editor: Editor(combined)
-editor.select(0, combined.size())
-editor.replaceSelection("b")
-Assertions.require(editor.undo())
-Assertions.require(editor.text() == combined)
+
+// The complete stress workload.
+stress: () => {
+    for(size in Array(1024, 65536, 1048576)) {
+        for(unit in Array("a", "a\n")) {
+            workload: "uniform-" + decimal(size) + "-" + decimal(unit.size())
+            report("editor workload=" + workload + " phase=build status=start")
+            source: repeat(unit, size.div(unit.size()))
+            // Construction: exact source admission and one initial segmentation.
+            editor: measure(workload, "construction", () => Editor(source))
+            Assertions.require(Encoding.UTF8.encode(editor.text()).size() == size)
+            screen: backend()
+            view: Terminal.editorOn(screen, editor)
+
+            // First draw: caret is at the start; only the small viewport is measured.
+            measure(workload, "first-draw", () => Assertions.require(view.draw(0, 0, 8, 32)))
+            firstMeasurements: screen.measurements
+            Assertions.require(firstMeasurements <= (7 * 32))
+            if(unit == "a") { Assertions.require(firstMeasurements < size) }
+
+            // Redraw: same revision, viewport and caret reuse the established prefix.
+            rounds(workload, "redraw", 20, 5, (round) => Assertions.require(view.draw(0, 0, 8, 32)))
+            Assertions.require(screen.measurements == firstMeasurements)
+
+            // Navigation: no redraw or edit inside this phase.
+            rounds(workload, "navigation", 20, 5, (round) => {
+                if(unit == "a") {
+                    Assertions.require(view.handle({kind: "key"; key: "right"}))
+                    Assertions.require(view.handle({kind: "key"; key: "left"}))
+                } else {
+                    Assertions.require(view.handle({kind: "key"; key: "down"}))
+                }
+            })
+            Assertions.require(editor.revision() == 0)
+            Assertions.require(editor.text() == source)
+
+            // Long-line scrolling: establish a farther prefix once, then reuse it.
+            if(unit == "a") {
+                editor.select(size.div(2), size.div(2))
+                beforeScroll: screen.measurements
+                measure(workload, "scroll", () => Assertions.require(view.draw(0, 0, 8, 32)))
+                Assertions.require(screen.measurements > beforeScroll)
+                Assertions.require(screen.measurements < size)
+                afterScroll: screen.measurements
+                measure(workload, "scroll-redraw", () => Assertions.require(view.draw(0, 0, 8, 32)))
+                Assertions.require(screen.measurements == afterScroll)
+            }
+
+            // Editing: each replacement is one bounded inverse-history entry.
+            editor.select(0, 1)
+            rounds(workload, "replacement", 140, 5, (round) => {
+                editor.replaceSelection("b")
+                editor.select(0, 1)
+                editor.replaceSelection("a")
+                editor.select(0, 1)
+            })
+            // Undo and redo: entry transfer, separate from replacement and drawing.
+            rounds(workload, "undo", 128, 5, (round) => Assertions.require(editor.undo()))
+            Assertions.require(editor.undo() === false)
+            rounds(workload, "redo", 128, 5, (round) => Assertions.require(editor.redo()))
+            Assertions.require(editor.text() == source)
+            Assertions.require(screen.contributions > 0)
+        }
+    }
+    combined: "a" + repeat("\u{301}", 32768)
+    editor: measure("combining-32768", "construction", () => Editor(combined))
+    editor.select(0, combined.size())
+    measure("combining-32768", "replacement", () => editor.replaceSelection("b"))
+    measure("combining-32768", "undo", () => Assertions.require(editor.undo()))
+    Assertions.require(editor.text() == combined)
+
+    // Realistic mixed documents near the payload limit.
+    for(shape in mixed) {
+        workload: shape.name
+        unitBytes: Encoding.UTF8.encode(shape.unit).size()
+        copies: 1048000.div(unitBytes)
+        report("editor workload=" + workload + " phase=build status=start")
+        source: repeat(shape.unit, copies)
+        bounds: measure(workload, "segmentation", () => Graphemes.boundaries(source))
+        Assertions.require(bounds.size() == ((copies * shape.clusters) + 1))
+        Assertions.require(bounds[bounds.size() - 1] == source.size())
+        editor: measure(workload, "construction", () => Editor(source))
+        Assertions.require(editor.text() == source)
+        screen: backend()
+        view: Terminal.editorOn(screen, editor)
+        measure(workload, "first-draw", () => Assertions.require(view.draw(0, 0, 8, 32)))
+
+        // Unit-aligned beginning, middle and end positions; each is a boundary.
+        positions: Array(0, copies.div(2) * shape.unit.size(), source.size())
+        names: Array("beginning", "middle", "end")
+        place: 0
+        while(place < positions.size()) {
+            at: positions[place]
+            where: names[place]
+            editor.select(at, at)
+            rounds(workload, "insertion-" + where, 64, 8, (round) => {
+                editor.replaceSelection("x")
+            })
+            Assertions.require(editor.text().size() == (source.size() + 64))
+            editor.select(at, at + 64)
+            measure(workload, "deletion-" + where, () => editor.replaceSelection(""))
+            Assertions.require(editor.text() == source)
+            rounds(workload, "undo-" + where, 65, 5, (round) => Assertions.require(editor.undo()))
+            Assertions.require(editor.text() == source)
+            rounds(workload, "redo-" + where, 65, 5, (round) => Assertions.require(editor.redo()))
+            Assertions.require(editor.text() == source)
+            place = place + 1
+        }
+
+        // Replacement of one whole unit in the middle, then the exact inverse.
+        middle: copies.div(2) * shape.unit.size()
+        editor.select(middle, middle + shape.unit.size())
+        measure(workload, "replacement", () => editor.replaceSelection("y"))
+        Assertions.require(editor.undo())
+        Assertions.require(editor.text() == source)
+
+        // Edit followed by presentation refresh and redraw near the caret.
+        editor.select(middle, middle)
+        rounds(workload, "edit-redraw", 32, 5, (round) => {
+            Assertions.require(view.handle({kind: "text"; text: "z"}))
+            Assertions.require(view.draw(0, 0, 8, 32))
+        })
+        Assertions.require(editor.text().size() == (source.size() + 32))
+        rounds(workload, "redraw", 32, 5, (round) => Assertions.require(view.draw(0, 0, 8, 32)))
+        report("editor workload=" + workload + " status=validated")
+    }
+    null
+}
+
+arguments: process.args()
+diagnostic: (arguments.size() > 0) && (arguments[0] == "latency")
+if(diagnostic) { latency() } else { stress() }
+report("BENCHMARK editor timed=" + decimal(timed.ifTrueIfFalse(() => { 1 }, () => { 0 })))
 true

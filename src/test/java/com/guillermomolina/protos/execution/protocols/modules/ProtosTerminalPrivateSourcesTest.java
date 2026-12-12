@@ -48,6 +48,7 @@ final class ProtosTerminalPrivateSourcesTest {
                 "LifecycleFailureTest.protos",
                 "EventMappingTest.protos",
                 "MouseEventsTest.protos",
+                "EditorIndexTest.protos",
                 "Support.protos")) {
             String alias = "terminal-test:" + filename;
             sources.put(
@@ -68,9 +69,14 @@ final class ProtosTerminalPrivateSourcesTest {
         }
 
         // Relative imports from overlay sources require exact authorized entries.
-        for (String filename : List.of(
-                "Segmentation.protos", "UnicodeData.protos")) {
-            String relative = "text/graphemes/internal/" + filename;
+        for (String relative : List.of(
+                "text/graphemes/internal/Segmentation.protos",
+                "text/graphemes/internal/GraphemeClasses.protos",
+                "text/graphemes/internal/UnicodeData.protos",
+                "text/graphemes/internal/BoundaryIndex.protos",
+                "ui/editor/internal/Document.protos",
+                "source/internal/ArrayBuilder.protos")) {
+            String filename = Path.of(relative).getFileName().toString();
             sources.put(
                     "terminal-test:" + filename,
                     new ProtosExactModuleOverlayResolver.ExactModule(
@@ -143,6 +149,11 @@ final class ProtosTerminalPrivateSourcesTest {
     @Test
     void mouseEvents() throws Exception {
         verify("MouseEventsTest.protos", 41L);
+    }
+
+    @Test
+    void editorIndex() throws Exception {
+        verify("EditorIndexTest.protos", 11L);
     }
 
     @Test
