@@ -114,7 +114,7 @@ instead.
 | Resolve a hostname and connect to a chosen address (`std:network/resolvers`, requires `network` and `resolver`, manual) | `io/hostname-resolution.protos` |
 | Authenticate TLS over a TCP connection and send one HTTP request (`std:tls/client`, requires `network` and `resolver`, manual) | `io/tls-client-over-tcp.protos` |
 | Write, append to and list application data under an explicit directory grant (requires `--allow-filesystem`) | `filesystem/cli-confined-data.protos` |
-| Create directories, write and copy exclusively, glob, create temporary resources and set descriptor timestamps (`std:io/files`, requires `--allow-filesystem` and `--allow-entropy`) | `filesystem/library-files.protos` |
+| Create directories, write and copy exclusively, glob, create temporary resources and set descriptor timestamps (`std:io/files`, requires `--allow-filesystem` and `--allow-entropy`; timestamps need `--filesystem-mode=reinforced`) | `filesystem/library-files.protos` |
 | Import a neighboring SOURCE context and pass output behavior explicitly | `modules/direct-file-import/main.protos` |
 | Publish a pricing MODULE with an encapsulated discount helper | `modules/public-module-pricing/` (`protos run Main`) |
 | Test a package project with registered test groups, captured output and per-source progress (Test Tool, package project) | [`modules/public-module-pricing/`](modules/public-module-pricing/README.md#testing-the-package) (`protos test --project .`) |
@@ -224,6 +224,13 @@ a directory that already contains a `notes` subdirectory:
 mkdir -p ./app-data/notes
 bin/protos --allow-filesystem=./app-data protos/examples/filesystem/cli-confined-data.protos
 ```
+
+That grant uses the default portable provider, which relies on the host
+keeping `./app-data` under its control and prints a one-line migration notice
+on stderr. Add `--filesystem-mode=portable` to silence it, or
+`--filesystem-mode=reinforced` to require the kernel-confined Linux provider;
+that mode fails at startup on other hosts and never falls back. See the
+[CLI guide](../../docs/guide/tools/cli.md#filesystem-authority-d248-b--d280-p2--i155--i156--i194).
 
 It writes through `std:io/process_streams` rather than `print(...)`, so the
 ungranted print-example sweep does not run it.

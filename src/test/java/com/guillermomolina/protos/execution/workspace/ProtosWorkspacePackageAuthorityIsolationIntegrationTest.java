@@ -288,36 +288,41 @@ final class ProtosWorkspacePackageAuthorityIsolationIntegrationTest {
         ProtosStandardLibraryModuleResolver standard = new ProtosStandardLibraryModuleResolver(STANDARD_LIBRARY);
         ProtosPackageExecutionPlan plan = ProtosWorkspacePackagePreflight.build(CORE, TOOL_ROOT, project, standard);
         ProtosWorkspacePackageModuleResolver modules = new ProtosWorkspacePackageModuleResolver(project, plan, standard);
-        ProtosWorkspacePackageApplicationExecution.ApplicationAuthority authority =
-                new ProtosWorkspacePackageApplicationExecution.ApplicationAuthority(
-                        List.of(), exactEnvironmentDomain(), List.of(), null, null, null,
-                        null, null, null,
-                        ProtosStandaloneHostedExecution.FilesystemGrant.directory(temp.resolve("missing")));
-        try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
-            com.guillermomolina.protos.runtime.ProtosPrelude prelude =
-                    new ProtosCoreBootstrap().bootstrap(CORE, modules);
-            for (boolean service : new boolean[] {false, true}) {
-                AtomicReference<ProtosProcessRuntime> process = new AtomicReference<>();
-                assertThrows(java.io.IOException.class, () -> {
-                    if (service) {
-                        ProtosWorkspacePackageApplicationExecution.executeServiceEntry(
-                                CORE, modules, modules.entryModule("Main"), authority,
-                                NetworkGrant.NONE, ResolverGrant.HOST_RESOLVER, EntropyGrant.NONE,
-                                ClockGrant.NONE, "service", process::set, host);
-                    } else {
-                        ProtosWorkspacePackageApplicationExecution.executeEntry(
-                                CORE, modules, modules.entryModule("Main"), authority,
-                                NetworkGrant.NONE, ResolverGrant.HOST_RESOLVER, EntropyGrant.NONE,
-                                ClockGrant.NONE, false, "bootstrap failed", process::set, host);
-                    }
-                });
-                assertEquals(null, process.get());
-                // Provisioning prunes retired grants: only the new probe remains in host custody.
-                ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
-                assertEquals(1, host.provisionedResolverCountForTesting());
-                probe.retireForRuntime();
-                assertFalse(host.networkHostInitializedForTesting());
-                assertEquals(0, host.activeContextCountForTesting());
+        // Both the reinforced and the explicit portable (D280-P2) providers fail closed here.
+        for (ProtosStandaloneHostedExecution.FilesystemGrant grant : List.of(
+                ProtosStandaloneHostedExecution.FilesystemGrant.directory(temp.resolve("missing")),
+                ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(
+                        temp.resolve("missing")))) {
+            ProtosWorkspacePackageApplicationExecution.ApplicationAuthority authority =
+                    new ProtosWorkspacePackageApplicationExecution.ApplicationAuthority(
+                            List.of(), exactEnvironmentDomain(), List.of(), null, null, null,
+                            null, null, null, grant);
+            try (ProtosPolyglotRuntimeHost host = ProtosPolyglotRuntimeHost.open()) {
+                com.guillermomolina.protos.runtime.ProtosPrelude prelude =
+                        new ProtosCoreBootstrap().bootstrap(CORE, modules);
+                for (boolean service : new boolean[] {false, true}) {
+                    AtomicReference<ProtosProcessRuntime> process = new AtomicReference<>();
+                    assertThrows(java.io.IOException.class, () -> {
+                        if (service) {
+                            ProtosWorkspacePackageApplicationExecution.executeServiceEntry(
+                                    CORE, modules, modules.entryModule("Main"), authority,
+                                    NetworkGrant.NONE, ResolverGrant.HOST_RESOLVER, EntropyGrant.NONE,
+                                    ClockGrant.NONE, "service", process::set, host);
+                        } else {
+                            ProtosWorkspacePackageApplicationExecution.executeEntry(
+                                    CORE, modules, modules.entryModule("Main"), authority,
+                                    NetworkGrant.NONE, ResolverGrant.HOST_RESOLVER, EntropyGrant.NONE,
+                                    ClockGrant.NONE, false, "bootstrap failed", process::set, host);
+                        }
+                    });
+                    assertEquals(null, process.get());
+                    // Provisioning prunes retired grants: only the new probe remains in host custody.
+                    ProtosResolverCapabilityValue probe = host.provisionHostResolver(prelude);
+                    assertEquals(1, host.provisionedResolverCountForTesting());
+                    probe.retireForRuntime();
+                    assertFalse(host.networkHostInitializedForTesting());
+                    assertEquals(0, host.activeContextCountForTesting());
+                }
             }
         }
     }

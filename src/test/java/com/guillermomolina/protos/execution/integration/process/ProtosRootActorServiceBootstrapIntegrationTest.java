@@ -366,6 +366,18 @@ final class ProtosRootActorServiceBootstrapIntegrationTest {
     @Test
     void grantedFilesystemStaysLiveAfterReadyAndIsRevokedAtClose() throws Exception {
         Path data = Files.createDirectories(directory.resolve("data/nested")).getParent();
+        assertServiceKeepsFilesystemUntilClose(data, FilesystemGrant.directory(data));
+    }
+
+    /** D280-P2: the explicit portable grant has the same service ownership and revocation. */
+    @Test
+    void portableFilesystemStaysLiveAfterReadyAndIsRevokedAtClose() throws Exception {
+        Path data = Files.createDirectories(directory.resolve("portable-data/nested")).getParent();
+        assertServiceKeepsFilesystemUntilClose(data, FilesystemGrant.portableDirectory(data));
+    }
+
+    private void assertServiceKeepsFilesystemUntilClose(Path data, FilesystemGrant grant)
+            throws Exception {
         Path entry = write("fs-service.protos", FILESYSTEM_SERVICE);
         write("fs-client.protos", FILESYSTEM_CLIENT);
         ServiceOutput out = new ServiceOutput();
@@ -384,7 +396,7 @@ final class ProtosRootActorServiceBootstrapIntegrationTest {
                             err,
                             NetworkGrant.NONE,
                             ResolverGrant.NONE,
-                            FilesystemGrant.directory(data),
+                            grant,
                             Map.of());
         } catch (ProtosRootActorServiceSession.InitializationFailedException failed) {
             throw new AssertionError(
@@ -409,6 +421,17 @@ final class ProtosRootActorServiceBootstrapIntegrationTest {
     @Test
     void failedInitializationRevokesTheGrantedFilesystem() throws Exception {
         Path data = Files.createDirectories(directory.resolve("failing-data"));
+        assertFailedInitializationRevokes(data, FilesystemGrant.directory(data));
+    }
+
+    @Test
+    void failedInitializationRevokesThePortableFilesystem() throws Exception {
+        Path data = Files.createDirectories(directory.resolve("failing-portable-data"));
+        assertFailedInitializationRevokes(data, FilesystemGrant.portableDirectory(data));
+    }
+
+    private void assertFailedInitializationRevokes(Path data, FilesystemGrant grant)
+            throws Exception {
         Path entry =
                 write(
                         "fs-failing.protos",
@@ -428,7 +451,7 @@ final class ProtosRootActorServiceBootstrapIntegrationTest {
                         OutputStream.nullOutputStream(),
                         NetworkGrant.NONE,
                         ResolverGrant.NONE,
-                        FilesystemGrant.directory(data),
+                        grant,
                         Map.of(),
                         () -> hosts[0] = ProtosPolyglotRuntimeHost.open(),
                         (activation, process) -> {}));

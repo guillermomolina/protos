@@ -385,7 +385,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
         }
 
         ProtosPolyglotProcessContext processContext = null;
-        ProtosNioReadOnlyTreeFilesystemBackend fixtureBackend = null;
+        ProtosOrdinaryTreeFilesystemBackend fixtureBackend = null;
         Throwable primary = null;
 
         try {
@@ -567,7 +567,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
     private static void retireAttempt(
             ProtosProcessRuntime process,
             ProtosPolyglotProcessContext processContext,
-            ProtosNioReadOnlyTreeFilesystemBackend fixtureBackend,
+            ProtosOrdinaryTreeFilesystemBackend fixtureBackend,
             Throwable primary)
             throws IOException {
         Throwable cleanup = null;
@@ -583,7 +583,7 @@ final class ProtosTestLogicalCaseAttemptBridge {
         if (fixtureBackend != null) {
             try {
                 fixtureBackend.close();
-            } catch (IOException | RuntimeException | Error failure) {
+            } catch (RuntimeException | Error failure) {
                 if (cleanup == null) {
                     cleanup = failure;
                 } else {

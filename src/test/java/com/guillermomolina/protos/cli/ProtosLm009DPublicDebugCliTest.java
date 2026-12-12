@@ -248,6 +248,12 @@ final class ProtosLm009DPublicDebugCliTest {
                     readiness + System.lineSeparator(),
                     controlOut.toString(StandardCharsets.UTF_8));
             assertEquals("debug-granted", Files.readString(data.resolve("debug.txt")));
+            // D280-P2: the unqualified grant's migration notice is a diagnostic, never framing.
+            String diagnosticText = diagnostics.toString(StandardCharsets.UTF_8);
+            assertTrue(
+                    diagnosticText.contains("--allow-filesystem now selects portable confinement"),
+                    diagnosticText);
+            assertFalse(controlOut.toString(StandardCharsets.UTF_8).contains("portable"));
         } finally {
             if (client != null) {
                 client.close();

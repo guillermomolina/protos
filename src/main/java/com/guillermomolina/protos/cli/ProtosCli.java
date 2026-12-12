@@ -118,6 +118,14 @@ public final class ProtosCli {
 
     private static final String ALLOW_FILESYSTEM_OPTION = "--allow-filesystem";
     private static final String ALLOW_FILESYSTEM_PREFIX = "--allow-filesystem=";
+    private static final String FILESYSTEM_MODE_OPTION = "--filesystem-mode";
+    private static final String FILESYSTEM_MODE_PREFIX = "--filesystem-mode=";
+    private static final String FILESYSTEM_MODE_PORTABLE = "portable";
+    private static final String FILESYSTEM_MODE_REINFORCED = "reinforced";
+    private static final String FILESYSTEM_DEFAULT_MIGRATION_WARNING =
+            "protos: --allow-filesystem now selects portable confinement by default; use"
+                    + " --filesystem-mode=reinforced to retain reinforced confinement."
+                    + " Portable mode requires a host-controlled namespace.";
 
     public ProtosCli() {
         this(ProtosLocalExactPackageMaterializationProvider::forDistributionRoot);
@@ -201,7 +209,7 @@ public final class ProtosCli {
                             || value.equals("--allow-execution")
                             || value.startsWith("--allow-execution=")
                             || value.equals(ALLOW_LIBRARY_OPTION)
-                            || isFilesystemGrantOption(value)
+                            || isFilesystemOption(value)
                             || value.equals("--service")
                             || value.startsWith("--service="))) {
                 return usage(err, "application permissions and service mode are not available to bundled Tools");
@@ -266,6 +274,8 @@ public final class ProtosCli {
             boolean allowTiming = false;
             boolean allowExecution = false;
             Path grantedFilesystemRoot = null;
+            // Provider-policy selection of the Filesystem grant; null means unspecified.
+            String filesystemMode = null;
             String requestedService = null;
             int first = 0;
             while (first < args.length
@@ -280,9 +290,21 @@ public final class ProtosCli {
                             || args[first].equals("--allow-timing")
                             || args[first].equals("--allow-execution")
                             || args[first].startsWith("--allow-execution=")
-                            || isFilesystemGrantOption(args[first])
+                            || isFilesystemOption(args[first])
                             || args[first].equals("--service")
                             || args[first].startsWith("--service="))) {
+                if (isFilesystemModeOption(args[first])) {
+                    if (filesystemMode != null) {
+                        return usage(err, "--filesystem-mode may be given only once");
+                    }
+                    try {
+                        filesystemMode = filesystemMode(args[first]);
+                    } catch (IllegalArgumentException invalid) {
+                        return usage(err, invalid.getMessage());
+                    }
+                    first++;
+                    continue;
+                }
                 if (isFilesystemGrantOption(args[first])) {
                     if (grantedFilesystemRoot != null) {
                         return usage(err, "--allow-filesystem may be given only once");
@@ -446,7 +468,6 @@ public final class ProtosCli {
             clockAuthorized = allowClock;
             timingAuthorized = allowTiming;
             executionAuthorized = allowExecution;
-            filesystemGrant = filesystemGrant(grantedFilesystemRoot);
 
             final boolean testToolCommand =
                     args.length > 0 && args[0].equals("test");
@@ -458,6 +479,7 @@ public final class ProtosCli {
                     && (allowResolver || allowNetwork
                             || allowEntropy || allowClock || allowTiming || allowExecution
                             || grantedFilesystemRoot != null
+                            || filesystemMode != null
                             || requestedService != null
                             || Arrays.stream(args).anyMatch(
                                     value -> (!testToolCommand
@@ -471,7 +493,7 @@ public final class ProtosCli {
                                             || value.equals("--allow-execution")
                                             || value.startsWith("--allow-execution=")
                                             || value.equals(ALLOW_LIBRARY_OPTION)
-                                            || isFilesystemGrantOption(value)
+                                            || isFilesystemOption(value)
                                             || value.equals("--service")
                                             || value.startsWith("--service=")))) {
                 return usage(
@@ -482,6 +504,7 @@ public final class ProtosCli {
             if ((allowResolver || allowNetwork || allowEntropy || allowClock || allowTiming
                     || allowExecution
                     || grantedFilesystemRoot != null
+                    || filesystemMode != null
                     || requestedService != null)
                     && args.length > 0
                     && (args[0].equals("--help")
@@ -491,6 +514,13 @@ public final class ProtosCli {
                 return usage(err, "application options require application execution");
             }
 
+            if (args.length == 0 || !(args[0].equals("run") || args[0].equals("debug"))) {
+                // Outside run/debug the options before the input are the only option region.
+                if (filesystemMode != null && grantedFilesystemRoot == null) {
+                    return usage(err, "--filesystem-mode requires --allow-filesystem=<directory>");
+                }
+                filesystemGrant = filesystemGrant(grantedFilesystemRoot, filesystemMode, err);
+            }
             if (args.length == 0) {
                 if (requestedService != null) {
                     return usage(err, "--service requires a source file");
@@ -529,7 +559,7 @@ public final class ProtosCli {
                                 || args[entry].equals("--allow-timing")
                                 || args[entry].equals("--allow-execution")
                                 || args[entry].startsWith("--allow-execution=")
-                                || isFilesystemGrantOption(args[entry])
+                                || isFilesystemOption(args[entry])
                                 || args[entry].equals("--service")
                                 || args[entry].startsWith("--service="))) {
                     if (args[entry].equals("--foreign-provider-path")) {
@@ -547,6 +577,15 @@ public final class ProtosCli {
                             return usage(err, invalid);
                         }
                         entry++;
+                    } else if (isFilesystemModeOption(args[entry])) {
+                        if (filesystemMode != null) {
+                            return usage(err, "--filesystem-mode may be given only once");
+                        }
+                        try {
+                            filesystemMode = filesystemMode(args[entry]);
+                        } catch (IllegalArgumentException invalid) {
+                            return usage(err, invalid.getMessage());
+                        }
                     } else if (isFilesystemGrantOption(args[entry])) {
                         if (grantedFilesystemRoot != null) {
                             return usage(err, "--allow-filesystem may be given only once");
@@ -627,7 +666,11 @@ public final class ProtosCli {
                 clockAuthorized = allowClock;
                 timingAuthorized = allowTiming;
                 executionAuthorized = allowExecution;
-                filesystemGrant = filesystemGrant(grantedFilesystemRoot);
+                // Both option regions are merged before the mode is checked against the root.
+                if (filesystemMode != null && grantedFilesystemRoot == null) {
+                    return usage(err, "--filesystem-mode requires --allow-filesystem=<directory>");
+                }
+                filesystemGrant = filesystemGrant(grantedFilesystemRoot, filesystemMode, err);
                 if (args[0].equals("debug")) {
                     if (requestedService != null) {
                         return usage(err, "--service is not supported by debug");
@@ -717,6 +760,34 @@ public final class ProtosCli {
         return value.equals(ALLOW_FILESYSTEM_OPTION) || value.startsWith(ALLOW_FILESYSTEM_PREFIX);
     }
 
+    private static boolean isFilesystemModeOption(String value) {
+        return value.equals(FILESYSTEM_MODE_OPTION) || value.startsWith(FILESYSTEM_MODE_PREFIX);
+    }
+
+    /** The Filesystem grant root or its provider-policy selector. */
+    private static boolean isFilesystemOption(String value) {
+        return isFilesystemGrantOption(value) || isFilesystemModeOption(value);
+    }
+
+    /**
+     * Parses one {@code --filesystem-mode=portable|reinforced} option.
+     *
+     * @throws IllegalArgumentException with the usage diagnostic when the option is malformed
+     */
+    private static String filesystemMode(String option) {
+        if (!option.startsWith(FILESYSTEM_MODE_PREFIX)) {
+            throw new IllegalArgumentException("--filesystem-mode requires =portable or =reinforced");
+        }
+        String value = option.substring(FILESYSTEM_MODE_PREFIX.length());
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("--filesystem-mode requires =portable or =reinforced");
+        }
+        if (!value.equals(FILESYSTEM_MODE_PORTABLE) && !value.equals(FILESYSTEM_MODE_REINFORCED)) {
+            throw new IllegalArgumentException("unknown --filesystem-mode: " + value);
+        }
+        return value;
+    }
+
     /**
      * Parses one {@code --allow-filesystem=<directory>} option into an absolute host path,
      * resolving a relative value against the invocation directory. Only syntax is checked here;
@@ -739,8 +810,23 @@ public final class ProtosCli {
         }
     }
 
-    private static FilesystemGrant filesystemGrant(Path root) {
-        return root == null ? FilesystemGrant.NONE : FilesystemGrant.directory(root);
+    /**
+     * The application Filesystem grant of one invocation (D280-P2): no root grants nothing; an
+     * explicit reinforced mode selects the unchanged reinforced grant; an explicit portable mode
+     * or no mode selects the portable grant. An unqualified grant reports the changed default
+     * once, on the diagnostic stream, before guest execution. No mode ever falls back to another.
+     */
+    private static FilesystemGrant filesystemGrant(Path root, String mode, PrintStream err) {
+        if (root == null) {
+            return FilesystemGrant.NONE;
+        }
+        if (FILESYSTEM_MODE_REINFORCED.equals(mode)) {
+            return FilesystemGrant.directory(root);
+        }
+        if (mode == null) {
+            err.println(FILESYSTEM_DEFAULT_MIGRATION_WARNING);
+        }
+        return FilesystemGrant.portableDirectory(root);
     }
 
     private static boolean validServiceBinding(String name) {
@@ -3387,6 +3473,9 @@ public final class ProtosCli {
                         + "  protos --allow-filesystem=<dir>\n"
                         + "  protos run --allow-filesystem=<dir> <entry> [args...]\n"
                         + "  protos debug --allow-filesystem=<dir> <file> [args...]\n"
+                        + "  protos --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <file> [args...]\n"
+                        + "  protos run --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <entry> [args...]\n"
+                        + "  protos debug --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <file> [args...]\n"
                         + "  protos run [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <entry> [args...]\n"
                         + "  protos debug [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] <file> [args...]\n"
                         + "  protos [--foreign-provider-path <paths>] [--allow-library <alias>=<target>] run|debug ...\n\n"
@@ -3405,6 +3494,8 @@ public final class ProtosCli {
                         + "      no shell, no Filesystem or other authority; before <file>, -e, REPL or the run/debug entry)\n"
                         + "  --allow-filesystem=<dir> (application RootActor only; one existing "
                         + "directory)\n"
+                        + "  --filesystem-mode=portable|reinforced (with --allow-filesystem only; "
+                        + "default portable)\n"
                         + "  --service=<binding> (direct SOURCE message-service entry)\n"
                         + "  -h, --help\n"
                         + "  -v, --version\n\n"
@@ -3489,7 +3580,18 @@ public final class ProtosCli {
                         + "it there is no filesystem binding. It may be given once, before the "
                         + "input; the same spelling after the input is an ordinary "
                         + "process.args() element. It is not available to bundled Tools and "
-                        + "implies no Network, Resolver or inspection authority.\n"
+                        + "implies no Network, Resolver or inspection authority. "
+                        + "--filesystem-mode selects the provider of that one grant, at most "
+                        + "once, before the input (for run and debug, before or after the "
+                        + "subcommand), in any order with --allow-filesystem: portable, the "
+                        + "default, is the ordinary provider of the host filesystem, which "
+                        + "requires the host to keep the directory, its ancestors and mounts "
+                        + "under its control and is not a sandbox against concurrent hostile "
+                        + "namespace changes; reinforced is the kernel-confined Linux provider "
+                        + "and fails before guest execution where its platform requirements "
+                        + "are not met. There is no fallback between modes. A grant without "
+                        + "--filesystem-mode prints a migration notice on stderr; use "
+                        + "--filesystem-mode=reinforced to keep the former default.\n"
                         + "--allow-resolver is default-off, independent of --allow-network and "
                         + "all other grants, and grants no TCP. Give it once before a SOURCE, "
                         + "-e, REPL, run or debug application entry, including SOURCE and MODULE "

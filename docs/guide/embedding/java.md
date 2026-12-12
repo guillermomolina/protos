@@ -174,6 +174,26 @@ entries. Entropy is non-transferable to another Actor or to P; use an
 ActorRef broker to request ordinary completed Bytes when another Actor needs
 random data.
 
+## Standalone Filesystem grants
+
+The Polyglot `Context` policy above is unchanged. Separately, Java hosts that
+bootstrap a standalone Process through `ProtosStandaloneHostedExecution` choose
+its Filesystem grant explicitly with `FilesystemGrant`:
+
+| Factory | Provider |
+|---|---|
+| `FilesystemGrant.NONE` | No `filesystem` binding |
+| `FilesystemGrant.directory(root)`, `new FilesystemGrant(root)` | Reinforced kernel-confined Linux provider, as before I194 |
+| `FilesystemGrant.directoryWithOrdinaryAccessProfile(root)` | Reinforced provider with the explicit publication access-profile assurance |
+| `FilesystemGrant.portableDirectory(root)` | Portable ordinary provider of the host filesystem (D280-P2) |
+
+The existing factories keep their reinforced semantics: only the CLI default
+changed. A portable grant relies on the host keeping `root`, its ancestors and
+mounts stable and under its control; it never asserts the publication access
+profile, does not offer `File.sync` or `Files.setTimes`, and never falls back
+to or from the reinforced provider. Each provisioned grant belongs to exactly
+one Process and is revoked when that Process terminates.
+
 ## Explicit Entropy authorization
 
 Use one independent option on the `Context` builder. It is **not** inferred
