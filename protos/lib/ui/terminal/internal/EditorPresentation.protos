@@ -16,7 +16,6 @@
 //! Borrowed regional editor. The caller owns focus, polling and publication.
 Domains: import("../../internal/Domains.protos")
 Document: import("../../editor/internal/Document.protos")
-Graphemes: import("std:text/graphemes")
 Layout: import("./Layout.protos")
 Presentation: import("./Presentation.protos")
 Projection: import("./EditorProjection.protos")
@@ -41,7 +40,9 @@ create: (screen, editor, guarded) => {
         text: editor.text()
         revision: editor.revision()
         if((data === null) || (data.revision != revision) || (data.text != text)) {
-            data = Projection.create(text, Graphemes.boundaries(text), revision)
+            // The last index a standard Editor published is reused only for an
+            // exactly equal String; otherwise the text is fully traversed.
+            data = Projection.create(text, Document.indexOf(text), revision)
             desired = null
         }
         selection: editor.selection()
@@ -200,8 +201,8 @@ create: (screen, editor, guarded) => {
                                 if(key == "right") { target = maximum(anchor, caret) }
                             } else {
                                 if(key == "left") { index = maximum(0, index - 1) }
-                                if(key == "right") { index = minimum(data.bounds.size() - 1, index + 1) }
-                                target = data.bounds[index]
+                                if(key == "right") { index = minimum(Document.count(data.bounds) - 1, index + 1) }
+                                target = Document.at(data.bounds, index)
                             }
                             move = true
                         }
@@ -227,8 +228,8 @@ create: (screen, editor, guarded) => {
                             if(anchor == caret) {
                                 other: index
                                 if(key == "backspace") { other = maximum(0, index - 1) }
-                                if(key == "delete") { other = minimum(data.bounds.size() - 1, index + 1) }
-                                editor.select(caret, data.bounds[other])
+                                if(key == "delete") { other = minimum(Document.count(data.bounds) - 1, index + 1) }
+                                editor.select(caret, Document.at(data.bounds, other))
                             }
                             editor.replaceSelection("")
                             desired = null

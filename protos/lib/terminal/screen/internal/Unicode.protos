@@ -17,7 +17,25 @@
 Shared: import("../../../text/graphemes/internal/Segmentation.protos")
 Data: import("../../../text/graphemes/internal/UnicodeData.protos")
 filled: Shared.filled
-contains: Shared.contains
+// Whether scalar lies in one of the flat inclusive ranges (bisection).
+contains: (ranges, scalar) => {
+    found: false
+    low: 0
+    high: ranges.size().div(2) - 1
+    while((low <= high) && !found) {
+        middle: (low + high).div(2)
+        if(scalar < ranges[middle * 2]) {
+            high = middle - 1
+        } else {
+            if(scalar > ranges[(middle * 2) + 1]) {
+                low = middle + 1
+            } else {
+                found = true
+            }
+        }
+    }
+    found
+}
 scalars: Shared.scalars
 scalarString: Shared.scalarString
 
@@ -40,7 +58,7 @@ EAW_AMBIGUOUS: 2
 CELL_SCALARS: 5
 
 create: () => {
-    common: Shared.create()
+    common: Shared.canonical
     properties: (scalar) => {
         segmentation: common.properties(scalar)
         width: EAW_NARROW

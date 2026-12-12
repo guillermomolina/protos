@@ -113,8 +113,36 @@ website files.
 ## Editor workloads
 
 `ui/Editor.protos` uses the real std:ui/editor and std:ui/terminal modules with a
-bounded counting Screen backend. External timing covers 1 KiB, 64 KiB and 1 MiB
+bounded counting Screen backend. It covers 1 KiB, 64 KiB and 1 MiB
 long-line/many-short-line documents, repeated typing/navigation, bounded inverse
-undo/redo, a small viewport over a large document, and an extensive combining
-cluster. The final value must be true. There are no timing thresholds; run only
-through the operator's selected benchmark runner with a pinned candidate.
+undo/redo, a small viewport over a large document, an extensive combining
+cluster, and near-limit mixed ASCII and mixed Unicode documents with insertion
+and deletion at the beginning, middle and end, replacement, undo/redo, and
+edits followed by presentation refresh and redraw. Run it from the repository
+root:
+
+    protos --allow-timing protos/benchmarks/ui/Editor.protos
+
+Initial segmentation, construction, first draw, redraw, navigation, long-line
+scrolling, replacement, insertion, deletion, undo, redo and presentation phases
+are timed separately with the explicitly granted monotonic Timing capability;
+without `--allow-timing` every workload is still validated and durations are
+reported as zero. A progress line precedes every expensive phase, and repeated
+phases report progress at bounded intervals (at most every 5 rounds for
+replacement, undo and redo). The final value must be true. There are no timing
+thresholds.
+
+A small deterministic latency diagnostic runs instead of the stress workload
+when the first application argument is `latency`:
+
+    protos --allow-timing protos/benchmarks/ui/Editor.protos latency
+
+For near-limit mixed ASCII and mixed Unicode documents it separately measures
+complete initial segmentation, construction, first draw, and, at the beginning,
+middle and end, one single-character replacement of a whole grapheme cluster,
+its undo and redo, one single-character insertion, the draw of that new
+revision, an unchanged-revision redraw and one single-character deletion. Each
+operation validates its exact resulting content and selection. The diagnostic
+does not replace the complete workload, and its durations include the remaining
+whole-document work (String reconstruction, logical lines, highlighting and
+projection), not only incremental segmentation.

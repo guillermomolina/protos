@@ -14,8 +14,12 @@
 // the specific language governing rights and limitations under the License.
 
 //! Private exact scalar text operations and immutable document revisions.
-Graphemes: import("std:text/graphemes")
+//! Each revision owns an immutable incremental grapheme boundary index.
+Segmentation: import("../../../text/graphemes/internal/Segmentation.protos")
+Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
 Builder: import("../../../source/internal/ArrayBuilder.protos")
+
+LIMIT: 1048576
 
 // Default UTF8 emits no synthetic BOM; an actual U+FEFF is counted normally.
 payload: (text) => {
@@ -24,7 +28,7 @@ payload: (text) => {
 }
 
 admit: (text) => {
-    if(payload(text) > 1048576) { Error().signal() }
+    if(payload(text) > LIMIT) { Error().signal() }
     text
 }
 
@@ -68,27 +72,26 @@ replace: (text, start, end, inserted) => {
     result
 }
 
-// Lower-bound index, including bounds.size() if value is beyond the document.
-lower: (bounds, value) => {
-    low: 0
-    high: bounds.size()
-    while(low < high) {
-        middle: (low + high).div(2)
-        if(bounds[middle] < value) { low = middle + 1 } else { high = middle }
-    }
-    low
-}
+/// Number of boundaries of a revision index, including 0 and text.size().
+count: (bounds) => Index.size(bounds)
+
+/// The boundary of ascending rank.
+at: (bounds, rank) => Index.at(bounds, rank)
+
+// Lower-bound rank, including count(bounds) if value is beyond the document.
+lower: (bounds, value) => Index.lower(bounds, value)
 
 endpoint: (bounds, value) => {
     Integer.recognizes(value).ifFalse(() => Error().signal())
     index: lower(bounds, value)
-    ((index < bounds.size()) && (bounds[index] == value)).ifFalse(() => Error().signal())
+    ((index < count(bounds)) && (at(bounds, index) == value)).ifFalse(() => Error().signal())
     value
 }
 
 selection: (anchor, caret) => { { anchor: anchor; caret: caret }.freeze() }
 
-state: (text, bounds, selection, revision, undo, redo, bytes) => { {
+// size is the exact UTF-8 payload of text, maintained additively per change.
+state: (text, bounds, selection, revision, undo, redo, bytes, size) => { {
     text: text
     bounds: bounds
     selection: selection
@@ -96,34 +99,86 @@ state: (text, bounds, selection, revision, undo, redo, bytes) => { {
     undo: undo
     redo: redo
     bytes: bytes
+    size: size
 }.freeze() }
 
 create: (text) => {
-    admit(text)
-    state(text, Graphemes.boundaries(text), selection(0, 0), 0,
-        Array().freeze(), Array().freeze(), 0)
+    size: payload(text)
+    if(size > LIMIT) { Error().signal() }
+    state(text, Index.create(text), selection(0, 0), 0,
+        Array().freeze(), Array().freeze(), 0, size)
 }
 
-// Line boundaries refer to the shared grapheme Array, not byte/code-unit offsets.
+/// The prospective text, payload and boundary index of replacing the exact
+/// scalar span [start, end), whose content is removed, with inserted. The
+/// span need not be a boundary interval of the current revision. Nothing is
+/// published; a limit or domain Error leaves every revision unchanged.
+revise: (current, start, end, removed, inserted) => {
+    size: current.size - payload(removed) + payload(inserted)
+    if(size > LIMIT) { Error().signal() }
+    text: replace(current.text, start, end, inserted)
+    bounds: Index.replace(current.bounds, text, start, end, inserted.size(),
+        (from, to) => Segmentation.scalars(slice(text, from, to)))
+    { text: text; size: size; bounds: bounds }.freeze()
+}
+
+// Actor-local derived acceleration data: at most one immutable canonical
+// index, the last one successfully published by a standard Editor. It owns
+// no Editor state and identifies no receiver; it is keyed only by the exact
+// String value its boundaries describe.
+memo: null
+
+/// Records the immutable index a standard Editor has just published.
+rememberIndex: (bounds) => {
+    memo = bounds
+    null
+}
+
+/// The canonical boundary index of text: the memoized index when its exact
+/// String equals text, otherwise a complete canonical traversal of text.
+indexOf: (text) => {
+    answer: null
+    if((memo !== null) && (memo.text == text)) { answer = memo }
+    if(answer === null) { answer = Index.create(text) }
+    answer
+}
+
+// Line boundaries refer to the shared grapheme index, not byte/code-unit offsets.
 // A final terminator deliberately produces a final editable empty line.
 lines: (text, bounds) => {
     result: Builder.create()
     first: 0
     start: 0
-    index: 0
-    while((index + 1) < bounds.size()) {
-        position: bounds[index]
-        ch: text[position]
-        if((ch == "\r") || (ch == "\n")) {
-            result.add({ start: start; end: position; first: first; last: index;
-                terminator: slice(text, position, bounds[index + 1]) }.freeze())
-            start = bounds[index + 1]
-            first = index + 1
+    rank: 0
+    ordinal: 0
+    while(ordinal < bounds.blocks.size()) {
+        base: bounds.starts[ordinal]
+        for(relative in bounds.blocks[ordinal].bounds) {
+            position: base + relative
+            ch: text[position]
+            if((ch == "\r") || (ch == "\n")) {
+                following: at(bounds, rank + 1)
+                result.add({
+                    start: start
+                    end: position
+                    first: first
+                    last: rank
+                    terminator: slice(text, position, following)
+                }.freeze())
+                start = following
+                first = rank + 1
+            }
+            rank = rank + 1
         }
-        index = index + 1
+        ordinal = ordinal + 1
     }
-    result.add({ start: start; end: text.size(); first: first;
-        last: bounds.size() - 1; terminator: "" }.freeze())
+    result.add({
+        start: start
+        end: text.size()
+        first: first
+        last: count(bounds) - 1
+        terminator: ""
+    }.freeze())
     result.toArray().freeze()
 }
 

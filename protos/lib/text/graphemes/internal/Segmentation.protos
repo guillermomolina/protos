@@ -14,7 +14,8 @@
 // the specific language governing rights and limitations under the License.
 
 //! Private host-independent Unicode 17 segmentation. Offsets count scalars.
-Data: import("./UnicodeData.protos")
+//! One cached transition table drives both complete and incremental traversal.
+Classes: import("./GraphemeClasses.protos")
 Arrays: import("std:collections/array")
 
 // Grapheme_Cluster_Break classes.
@@ -39,6 +40,13 @@ INCB_CONSONANT: 1
 INCB_LINKER: 2
 INCB_EXTEND: 3
 
+// A contextual state is previous property class * 18 + regional indicator
+// parity * 9 + emoji context * 3 + Indic conjunct context, where the three
+// contexts describe the scalars before the previous one. 112 property classes
+// give 2016 ordinary states; START is the explicit start-of-text state.
+CLASSES: 112
+START: 2016
+
 /// A fresh open Array of count copies of value, built by doubling.
 filled: (count, value) => {
     result: Array()
@@ -50,26 +58,6 @@ filled: (count, value) => {
         if(remaining > 0) { chunk = Arrays.concat(chunk, chunk) }
     }
     result
-}
-
-/// Whether scalar lies in one of the flat inclusive ranges (bisection).
-contains: (ranges, scalar) => {
-    found: false
-    low: 0
-    high: ranges.size().div(2) - 1
-    while((low <= high) && !found) {
-        middle: (low + high).div(2)
-        if(scalar < ranges[middle * 2]) {
-            high = middle - 1
-        } else {
-            if(scalar > ranges[(middle * 2) + 1]) {
-                low = middle + 1
-            } else {
-                found = true
-            }
-        }
-    }
-    found
 }
 
 /// The scalars of a String as a fresh Array of Integers, by strict UTF-8.
@@ -144,155 +132,168 @@ scalarString: (value) => {
 }
 
 create: () => {
-    known: Map()
-    breakClass: (data, scalar) => {
-        answer: OTHER
-        if(contains(data.control, scalar)) { answer = CONTROL }
-        if(contains(data.cr, scalar)) { answer = CR }
-        if(contains(data.lf, scalar)) { answer = LF }
-        if(contains(data.extend, scalar)) { answer = EXTEND }
-        if(contains(data.zwj, scalar)) { answer = ZWJ }
-        if(contains(data.regional, scalar)) { answer = REGIONAL }
-        if(contains(data.prepend, scalar)) { answer = PREPEND }
-        if(contains(data.spacing, scalar)) { answer = SPACING }
-        if(contains(data.l, scalar)) { answer = L }
-        if(contains(data.v, scalar)) { answer = V }
-        if(contains(data.t, scalar)) { answer = T }
-        if(contains(data.lv, scalar)) { answer = LV }
-        if(contains(data.lvt, scalar)) { answer = LVT }
-        answer
+    pages: Classes.pages
+    records: Classes.records
+
+    // Lazily filled transition rows, one per state including START.
+    rows: filled(START + 1, null)
+
+    classOf: (scalar) => {
+        pages[scalar.div(256)][scalar % 256]
     }
 
-    // Frozen record of every property the algorithms consult for one scalar.
-    properties: (scalar) => {
-        if(!known.containsKey(scalar)) {
-            data: Data
-            conjunct: INCB_NONE
-            if(contains(data.incbExtend, scalar)) { conjunct = INCB_EXTEND }
-            if(contains(data.linker, scalar)) { conjunct = INCB_LINKER }
-            if(contains(data.consonant, scalar)) { conjunct = INCB_CONSONANT }
-            known[scalar] = {
-                gcb: breakClass(data, scalar)
-                incb: conjunct
-                pictographic: contains(data.pictographic, scalar)
-            }.freeze()
-        }
-        known[scalar]
-    }
+    properties: (scalar) => records[classOf(scalar)]
 
-    // Unicode 17 default extended grapheme-cluster boundaries (UAX #29).
-    // Answers a fresh frozen Array of ascending scalar boundaries, including 0.
-    segment: (values) => {
-        count: values.size()
-        boundary: filled(count + 1, false)
-        clusters: 0
-        if(count > 0) {
-            boundary[0] = true
-            boundary[count] = true
-            clusters = 1
-            // State over the scalars before the candidate boundary:
-            // consecutive regional indicators, the GB11 emoji state (1: after
-            // ExtPict Extend*, 2: after ExtPict Extend* ZWJ) and the GB9c
-            // conjunct state (1: after Consonant [Extend|Linker]*, 2: with a Linker).
-            regionalRun: 0
-            emoji: 0
-            conjunct: 0
-            before: properties(values[0])
-            index: 1
-            while(index < count) {
-                previous: before
-                if(previous.gcb == REGIONAL) { regionalRun = regionalRun + 1 } else { regionalRun = 0 }
-                if(previous.pictographic) {
+    // The Unicode 17 rules (UAX #29) define the transition. A nonnegative
+    // result is the next state; a negative result encodes a boundary before
+    // the right scalar and the next state as 0 - next - 1.
+    transition: (state, rightClass) => {
+        result: 0 - (rightClass * 18) - 1
+        // GB1: start of text is always a boundary and has no context.
+        if(state != START) {
+            previous: records[state.div(18)]
+            after: records[rightClass]
+            regionalRun: state.div(9) % 2
+            emoji: state.div(3) % 3
+            conjunct: state % 3
+            if(previous.gcb == REGIONAL) { regionalRun = (regionalRun + 1) % 2 } else { regionalRun = 0 }
+            if(previous.pictographic) {
+                emoji = 1
+            } else {
+                if((previous.gcb == EXTEND) && (emoji == 1)) {
                     emoji = 1
                 } else {
-                    if((previous.gcb == EXTEND) && (emoji == 1)) {
-                        emoji = 1
-                    } else {
-                        if((previous.gcb == ZWJ) && (emoji == 1)) { emoji = 2 } else { emoji = 0 }
-                    }
+                    if((previous.gcb == ZWJ) && (emoji == 1)) { emoji = 2 } else { emoji = 0 }
                 }
-                if(previous.incb == INCB_CONSONANT) {
-                    conjunct = 1
-                } else {
-                    if((previous.incb == INCB_LINKER) && (conjunct >= 1)) {
-                        conjunct = 2
-                    } else {
-                        // An InCB Extend keeps the current conjunct state.
-                        if((previous.incb != INCB_EXTEND) || (conjunct == 0)) { conjunct = 0 }
-                    }
-                }
-                after: properties(values[index])
-                left: previous.gcb
-                right: after.gcb
-                decided: false
-                split: true
-                // GB3
-                if((left == CR) && (right == LF)) {
-                    split = false
-                    decided = true
-                }
-                // GB4, GB5
-                if(!decided && ((left == CR) || (left == LF) || (left == CONTROL))) { decided = true }
-                if(!decided && ((right == CR) || (right == LF) || (right == CONTROL))) { decided = true }
-                // GB6, GB7, GB8
-                if(!decided && (left == L) &&
-                        ((right == L) || (right == V) || (right == LV) || (right == LVT))) {
-                    split = false
-                    decided = true
-                }
-                if(!decided && ((left == LV) || (left == V)) && ((right == V) || (right == T))) {
-                    split = false
-                    decided = true
-                }
-                if(!decided && ((left == LVT) || (left == T)) && (right == T)) {
-                    split = false
-                    decided = true
-                }
-                // GB9, GB9a, GB9b
-                if(!decided && ((right == EXTEND) || (right == ZWJ) || (right == SPACING))) {
-                    split = false
-                    decided = true
-                }
-                if(!decided && (left == PREPEND)) {
-                    split = false
-                    decided = true
-                }
-                // GB9c
-                if(!decided && (conjunct == 2) && (after.incb == INCB_CONSONANT)) {
-                    split = false
-                    decided = true
-                }
-                // GB11
-                if(!decided && (emoji == 2) && after.pictographic) {
-                    split = false
-                    decided = true
-                }
-                // GB12, GB13
-                if(!decided && (left == REGIONAL) && (right == REGIONAL) && ((regionalRun % 2) == 1)) {
-                    split = false
-                    decided = true
-                }
-                // GB999
-                if(split) {
-                    boundary[index] = true
-                    clusters = clusters + 1
-                }
-                before = after
-                index = index + 1
             }
+            if(previous.incb == INCB_CONSONANT) {
+                conjunct = 1
+            } else {
+                if((previous.incb == INCB_LINKER) && (conjunct >= 1)) {
+                    conjunct = 2
+                } else {
+                    // An InCB Extend keeps the current conjunct state.
+                    if((previous.incb != INCB_EXTEND) || (conjunct == 0)) { conjunct = 0 }
+                }
+            }
+            left: previous.gcb
+            right: after.gcb
+            decided: false
+            split: true
+            // GB3
+            if((left == CR) && (right == LF)) {
+                split = false
+                decided = true
+            }
+            // GB4, GB5
+            if(!decided && ((left == CR) || (left == LF) || (left == CONTROL))) { decided = true }
+            if(!decided && ((right == CR) || (right == LF) || (right == CONTROL))) { decided = true }
+            // GB6, GB7, GB8
+            if(!decided && (left == L) &&
+                    ((right == L) || (right == V) || (right == LV) || (right == LVT))) {
+                split = false
+                decided = true
+            }
+            if(!decided && ((left == LV) || (left == V)) && ((right == V) || (right == T))) {
+                split = false
+                decided = true
+            }
+            if(!decided && ((left == LVT) || (left == T)) && (right == T)) {
+                split = false
+                decided = true
+            }
+            // GB9, GB9a, GB9b
+            if(!decided && ((right == EXTEND) || (right == ZWJ) || (right == SPACING))) {
+                split = false
+                decided = true
+            }
+            if(!decided && (left == PREPEND)) {
+                split = false
+                decided = true
+            }
+            // GB9c
+            if(!decided && (conjunct == 2) && (after.incb == INCB_CONSONANT)) {
+                split = false
+                decided = true
+            }
+            // GB11
+            if(!decided && (emoji == 2) && after.pictographic) {
+                split = false
+                decided = true
+            }
+            // GB12, GB13
+            if(!decided && (left == REGIONAL) && (right == REGIONAL) && ((regionalRun % 2) == 1)) {
+                split = false
+                decided = true
+            }
+            nextState: rightClass * 18 + regionalRun * 9 + emoji * 3 + conjunct
+            // GB999 otherwise.
+            result = nextState
+            if(split) { result = 0 - nextState - 1 }
         }
-        result: filled(clusters + 1, 0)
-        position: 1
-        index: 1
-        while(index <= count) {
-            if(boundary[index]) {
-                result[position] = index
+        result
+    }
+
+    /// The canonical traversal. Consumes values[start, stop) from cursor.state
+    /// and writes every boundary position minus origin into out from
+    /// cursor.count onward; cursor.state and cursor.count are advanced. The
+    /// start-of-text boundary is the START transition; the end-of-text
+    /// boundary is never written here.
+    traverse: (values, start, stop, cursor, out, origin) => {
+        state: cursor.state
+        position: cursor.count
+        index: start
+        while(index < stop) {
+            rightClass: classOf(values[index])
+            row: rows[state]
+            if(row === null) {
+                row = filled(CLASSES, null)
+                rows[state] = row
+            }
+            nextState: row[rightClass]
+            if(nextState === null) {
+                nextState = transition(state, rightClass)
+                row[rightClass] = nextState
+            }
+            if(nextState < 0) {
+                out[position] = index - origin
                 position = position + 1
+                state = 0 - nextState - 1
+            } else {
+                state = nextState
             }
             index = index + 1
         }
+        cursor.state = state
+        cursor.count = position
+        cursor
+    }
+
+    /// A fresh open cursor at start of text.
+    cursor: () => { { state: START; count: 0 } }
+
+    /// Complete traversal of a whole document: a fresh frozen Array of all
+    /// ascending scalar boundaries, including 0 and values.size().
+    segment: (values) => {
+        count: values.size()
+        result: filled(count + 1, 0)
+        position: 1
+        if(count > 0) {
+            progress: traverse(values, 0, count, cursor(), result, 0)
+            result[progress.count] = count
+            position = progress.count + 1
+        }
+        if(position < result.size()) { result = Arrays.slice(result, 0, position) }
         result.freeze()
     }
 
-    { segment: segment; properties: properties }
+    {
+        segment: segment
+        traverse: traverse
+        cursor: cursor
+        properties: properties
+    }.freeze()
 }
+
+/// The one canonical segmenter shared by every private Standard Library user.
+canonical: create()

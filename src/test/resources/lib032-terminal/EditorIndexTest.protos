@@ -1,0 +1,375 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Private incremental grapheme boundary index of std:ui/editor. Every
+// incremental revision is compared with complete canonical segmentation of the
+// same text; structural counters replace timing-dependent evidence.
+
+Assertions: import("std:test/assertions")
+Test: import("std:test/test")
+Index: import("terminal-test:BoundaryIndex.protos")
+Document: import("terminal-test:Document.protos")
+Segmentation: import("terminal-test:Segmentation.protos")
+Graphemes: import("std:text/graphemes")
+EditorModule: import("std:ui/editor")
+Editor: EditorModule.Editor
+
+require: (condition) => {
+    Assertions.require(condition)
+}
+
+minimum: (a, b) => { result: a; if(b < a) { result = b }; result }
+
+repeat: (text, count) => {
+    result: ""
+    chunk: text
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = result + chunk }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = chunk + chunk }
+    }
+    result
+}
+
+// Representatives of every Grapheme_Cluster_Break, InCB and ExtPict class.
+pool: Array(
+    "a", "Z", "0", " ", "\r", "\n", "\u{1}", "\u{7F}", "\u{85}", "\u{2028}", "\u{AD}",
+    "\u{FEFF}", "\u{300}", "\u{301}", "\u{20DD}", "\u{200C}", "\u{200D}", "\u{FE0F}",
+    "\u{1F3FB}", "\u{903}", "\u{93E}", "\u{E33}", "\u{600}", "\u{605}", "\u{110BD}",
+    "\u{1100}", "\u{1161}", "\u{11A8}", "\u{AC00}", "\u{AC01}", "\u{915}", "\u{937}",
+    "\u{94D}", "\u{93C}", "\u{995}", "\u{9CD}", "\u{1F468}", "\u{1F469}", "\u{2764}",
+    "\u{A9}", "\u{1F600}", "\u{1F1E6}", "\u{1F1FA}", "\u{1F1F8}", "\u{4E2D}", "\u{20000}"
+)
+pool.freeze()
+
+// Deterministic linear congruential sequence.
+random: (seed) => {
+    state: { value: seed }
+    (bound) => {
+        state.value = ((state.value * 1103515245) + 12345) % 2147483648
+        (state.value.div(65536)) % bound
+    }
+}
+
+sample: (next, count) => {
+    result: ""
+    index: 0
+    while(index < count) {
+        result = result + pool[next(pool.size())]
+        index = index + 1
+    }
+    result
+}
+
+structure: (index, text) => {
+    require(index.count == text.size())
+    require(index.text == text)
+    blocks: index.blocks
+    require(index.starts.size() == blocks.size())
+    require(index.ranks.size() == (blocks.size() + 1))
+    total: 0
+    rank: 0
+    ordinal: 0
+    while(ordinal < blocks.size()) {
+        current: blocks[ordinal]
+        require(current.length > 0)
+        require(index.starts[ordinal] == total)
+        require(index.ranks[ordinal] == rank)
+        require(current.length <= Index.LIMIT)
+        if((ordinal + 1) < blocks.size()) {
+            require(current.length >= Index.MINIMUM)
+            require(current.exit == blocks[ordinal + 1].entry)
+        }
+        previous: 0 - 1
+        for(relative in current.bounds) {
+            require((relative > previous) && (relative < current.length))
+            previous = relative
+        }
+        total = total + current.length
+        rank = rank + current.bounds.size()
+        ordinal = ordinal + 1
+    }
+    require(total == text.size())
+    require(index.ranks[blocks.size()] == rank)
+    all: Index.toArray(index)
+    if(blocks.size() > 0) {
+        require(blocks[0].entry == Segmentation.START)
+        require(blocks[0].bounds[0] == 0)
+        // Retained boundaries exclude EOF, which is materialized exactly once.
+        require(Index.size(index) == (rank + 1))
+        require(all.size() == (rank + 1))
+        require(all[all.size() - 1] == text.size())
+        require(Index.at(index, rank) == text.size())
+        ends: 0
+        for(value in all) { if(value == text.size()) { ends = ends + 1 } }
+        require(ends == 1)
+    } else {
+        require(text.size() == 0)
+        require(Index.size(index) == 1)
+        require((all.size() == 1) && (all[0] == 0))
+        require(Index.at(index, 0) == 0)
+    }
+}
+
+// The incremental index agrees with complete canonical segmentation, with
+// indexed access and lower-bound lookup at every scalar offset, and with the
+// bounded block invariants.
+agrees: (index, text) => {
+    expected: Graphemes.boundaries(text)
+    actual: Index.toArray(index)
+    require(actual.size() == expected.size())
+    require(Index.size(index) == expected.size())
+    position: 0
+    while(position < expected.size()) {
+        require(actual[position] == expected[position])
+        require(Index.at(index, position) == expected[position])
+        position = position + 1
+    }
+    rank: 0
+    offset: 0
+    while(offset <= (text.size() + 1)) {
+        while((rank < expected.size()) && (expected[rank] < offset)) { rank = rank + 1 }
+        require(Index.lower(index, offset) == rank)
+        offset = offset + 1
+    }
+    structure(index, text)
+}
+
+// Replaces the raw scalar span [start, end) with inserted, both incrementally.
+edit: (current, text, start, end, inserted) => {
+    next: Document.replace(text, start, end, inserted)
+    index: Index.replace(current, next, start, end, inserted.size(),
+        (from, to) => Segmentation.scalars(Document.slice(next, from, to)))
+    agrees(index, next)
+    { index: index; text: next }
+}
+
+tests: Array(
+    Test("complete traversal agrees with canonical segmentation", () => {
+        for(text in Array("", "a", "\r\n", "e\u{301}", repeat("ab\u{301}\r\n", 700))) {
+            agrees(Index.create(text), text)
+        }
+    }),
+    Test("deterministic raw-span edits agree with complete segmentation", () => {
+        next: random(20261212)
+        text: sample(next, 1500)
+        index: Index.create(text)
+        agrees(index, text)
+        round: 0
+        while(round < 120) {
+            start: next(text.size() + 1)
+            end: start + next(minimum(text.size() - start, 40) + 1)
+            inserted: sample(next, next(24))
+            if(next(4) == 0) { inserted = "" }
+            changed: edit(index, text, start, end, inserted)
+            index = changed.index
+            text = changed.text
+            round = round + 1
+        }
+    }),
+    Test("regional indicator parity propagates across several blocks", () => {
+        flags: repeat("\u{1F1FA}", 3001)
+        index: Index.create(flags)
+        require(index.blocks.size() > 3)
+        once: edit(index, flags, 0, 0, "\u{1F1F8}")
+        require(once.index.processed >= 3000)
+        twice: edit(once.index, once.text, 0, 0, "\u{1F1F8}")
+        back: edit(twice.index, twice.text, 0, 2, "")
+        require(back.text == flags)
+        // Removing the first indicator re-pairs the whole run.
+        edit(back.index, back.text, 0, 1, "")
+    }),
+    Test("emoji Extend and ZWJ context propagates across blocks", () => {
+        text: "\u{1F468}" + repeat("\u{301}", 2500) + "\u{200D}\u{1F469}"
+        index: Index.create(text)
+        require(Index.size(index) == 2)
+        lost: edit(index, text, 0, 1, "a")
+        require(Index.size(lost.index) == 3)
+        regained: edit(lost.index, lost.text, 0, 1, "\u{2764}")
+        require(Index.size(regained.index) == 2)
+    }),
+    Test("Indic conjunct context propagates across blocks", () => {
+        text: "\u{915}" + repeat("\u{93C}", 2200) + "\u{94D}\u{937}"
+        index: Index.create(text)
+        require(Index.size(index) == 2)
+        lost: edit(index, text, 0, 1, "a")
+        require(Index.size(lost.index) == 3)
+        regained: edit(lost.index, lost.text, 0, 1, "\u{995}")
+        require(Index.size(regained.index) == 2)
+        linkerless: edit(regained.index, regained.text, 2201, 2202, "\u{93C}")
+        require(Index.size(linkerless.index) == 3)
+    }),
+    Test("prepend sequences and CRLF join and split at block starts", () => {
+        text: repeat("\u{600}", 1300) + "a" + repeat("b", 700)
+        index: Index.create(text)
+        require(Index.at(index, 1) == 1301)
+        for(ordinal in Array(1, 2, 3)) {
+            if(ordinal < index.blocks.size()) {
+                at: index.starts[ordinal]
+                split: edit(index, text, at, at, "\n")
+                require(Index.at(split.index, Index.lower(split.index, at)) == at)
+                require(Index.at(split.index, Index.lower(split.index, at + 1)) == (at + 1))
+                edit(split.index, split.text, at, at + 1, "")
+            }
+        }
+        line: repeat("x", 1000) + "\r" + repeat("y", 1000)
+        lineIndex: Index.create(line)
+        joined: edit(lineIndex, line, 1001, 1001, "\n")
+        require(Index.lower(joined.index, 1001) == Index.lower(joined.index, 1002))
+        separated: edit(joined.index, joined.text, 1001, 1001, "z")
+        require(Index.at(separated.index, Index.lower(separated.index, 1001)) == 1001)
+        edit(separated.index, separated.text, 1001, 1002, "")
+    }),
+    Test("edits at internal block starts and suffix shifts reuse blocks", () => {
+        text: repeat("abcd\u{301}\n", 2000)
+        index: Index.create(text)
+        blocks: index.blocks.size()
+        require(blocks > 8)
+        for(ordinal in Array(1, 4, blocks - 1)) {
+            at: index.starts[ordinal]
+            grown: edit(index, text, at, at, "\u{301}xyz")
+            require(grown.index.processed <= (3 * Index.LIMIT))
+            require(grown.index.reused >= (blocks - 4))
+            shrunk: edit(grown.index, grown.text, at, at + 4, "")
+            require(shrunk.text == text)
+            require(shrunk.index.processed <= (3 * Index.LIMIT))
+        }
+        front: edit(index, text, 0, 0, repeat("q", 37))
+        require(front.index.reused >= (blocks - 3))
+        require(front.index.blocks[front.index.blocks.size() - 1] === index.blocks[blocks - 1])
+        tail: edit(index, text, text.size(), text.size(), "end")
+        require(tail.index.reused >= (blocks - 2))
+    }),
+    Test("repeated small edits keep bounded block storage and reuse", () => {
+        text: repeat("a\u{301}b ", 5000)
+        index: Index.create(text)
+        next: random(7)
+        round: 0
+        while(round < 100) {
+            at: next(text.size() + 1)
+            inserted: "x"
+            end: at
+            if((round % 2) == 1) { inserted = ""; end = minimum(text.size(), at + 3) }
+            following: Document.replace(text, at, end, inserted)
+            index = Index.replace(index, following, at, end, inserted.size(),
+                (from, to) => Segmentation.scalars(Document.slice(following, from, to)))
+            text = following
+            require(index.processed <= (3 * Index.LIMIT))
+            require(index.blocks.size() <= (text.size().div(Index.MINIMUM) + 1))
+            round = round + 1
+        }
+        agrees(index, text)
+    }),
+    Test("long combining clusters and empty documents", () => {
+        text: "a" + repeat("\u{301}", 6000)
+        index: Index.create(text)
+        require(Index.size(index) == 2)
+        middle: edit(index, text, 3000, 3000, "b")
+        require(Index.size(middle.index) == 3)
+        empty: edit(middle.index, middle.text, 0, middle.text.size(), "")
+        require(Index.size(empty.index) == 1)
+        require(empty.index.blocks.size() == 0)
+        require(Index.at(empty.index, 0) == 0)
+        edit(empty.index, "", 0, 0, text)
+    }),
+    Test("successful standard Editor publication alone feeds the exact-text memo", () => {
+        bounds: (editor) => editor.slotValue("editorState").bounds
+        editor: Editor(repeat("ab\r\n", 600))
+        built: bounds(editor)
+        // Construction publishes its exact index.
+        require(Document.indexOf(editor.text()) === built)
+        // A content edit publishes the new incremental index.
+        editor.select(4, 4)
+        editor.replaceSelection("\u{301}")
+        changed: bounds(editor)
+        require(changed !== built)
+        require(changed.processed <= (3 * Index.LIMIT))
+        require(Document.indexOf(editor.text()) === changed)
+        // Selection changes and equal-content replacements keep the index.
+        editor.select(0, 0)
+        require(bounds(editor) === changed)
+        editor.select(0, 2)
+        editor.replaceSelection("ab")
+        require(bounds(editor) === changed)
+        require(Document.indexOf(editor.text()) === changed)
+        // Undo and redo publish their new immutable indexes.
+        require(editor.undo())
+        undone: bounds(editor)
+        require((undone !== changed) && (undone !== built))
+        require(Document.indexOf(editor.text()) === undone)
+        agrees(undone, editor.text())
+        require(editor.redo())
+        redone: bounds(editor)
+        require((redone !== undone) && (redone !== changed))
+        require(Document.indexOf(editor.text()) === redone)
+        agrees(redone, editor.text())
+        // A different String never obtains the memoized index.
+        other: editor.text() + "x"
+        miss: Document.indexOf(other)
+        require(miss !== redone)
+        agrees(miss, other)
+        missed: Document.indexOf("x\u{301}y")
+        require(missed !== redone)
+        agrees(missed, "x\u{301}y")
+        // A receiver-freezing rejection publishes no prospective index.
+        frozen: Editor("q\u{301}r")
+        published: bounds(frozen)
+        frozen.select(3, 3)
+        frozen.freeze()
+        Assertions.signals(Error, () => frozen.replaceSelection("\u{302}"))
+        require(Document.indexOf(frozen.text()) === published)
+        require(Document.indexOf("q\u{301}r\u{302}") !== published)
+        agrees(Document.indexOf("q\u{301}r\u{302}"), "q\u{301}r\u{302}")
+        // A rejected overflow edit publishes no prospective index.
+        full: Editor(repeat("a", Document.LIMIT))
+        fullIndex: bounds(full)
+        full.select(0, 0)
+        Assertions.signals(Error, () => full.replaceSelection("b"))
+        require(bounds(full) === fullIndex)
+        require(Document.indexOf(full.text()) === fullIndex)
+        // Interleaved edits to two Editors displace the memo yet stay exact.
+        left: Editor(repeat("\u{1F1E6}", 301))
+        right: Editor(repeat("\u{915}\u{94D}", 300))
+        step: 0
+        while(step < 6) {
+            left.select(0, 0)
+            left.replaceSelection("\u{1F1FA}")
+            right.select(0, 0)
+            right.replaceSelection("\u{937}\u{94D}")
+            require(Document.indexOf(right.text()) === bounds(right))
+            leftIndex: Document.indexOf(left.text())
+            require(leftIndex !== bounds(left))
+            agrees(leftIndex, left.text())
+            agrees(bounds(left), left.text())
+            agrees(bounds(right), right.text())
+            step = step + 1
+        }
+    }),
+    Test("undo and redo apply raw spans incrementally", () => {
+        source: repeat("ab", 1500)
+        editor: Editor(source)
+        editor.select(1500, 1500)
+        editor.replaceSelection("\u{301}")
+        state: editor.slotValue("editorState")
+        agrees(state.bounds, editor.text())
+        require(editor.undo())
+        undone: editor.slotValue("editorState")
+        agrees(undone.bounds, source)
+        require(undone.bounds.processed <= (3 * Index.LIMIT))
+        require(editor.redo())
+        agrees(editor.slotValue("editorState").bounds, editor.text())
+    })
+)

@@ -154,6 +154,94 @@ tests: [
                 {kind: "mouse"}, {kind: "unknown"})) { require(p.handle(event) === false) }
         require(editor.text() == "abc")
     }),
+    Test("presentation follows external edits of a large multi-block document", () => {
+        screen: S.screen()
+        editor: Editor(repeat("ab\r\n", 3000))
+        p: Terminal.editorOn(screen, editor)
+        require(p.draw(0, 0, 6, 20))
+        // External joins and splits far from the start and at the caret.
+        editor.select(6001, 6001)
+        editor.replaceSelection("\u{301}")
+        require(p.draw(0, 0, 6, 20))
+        editor.select(6000, 6000)
+        require(p.handle(S.key("right"))); caret(editor, 6002, 6002)
+        require(p.handle(S.key("left"))); caret(editor, 6000, 6000)
+        // A new CR before an existing CRLF splits it from the following pair.
+        editor.select(6003, 6003)
+        editor.replaceSelection("\r")
+        require(p.draw(0, 0, 6, 20))
+        editor.select(6003, 6003)
+        require(p.handle(S.key("right"))); caret(editor, 6004, 6004)
+        require(p.handle(S.key("right"))); caret(editor, 6006, 6006)
+        require(editor.undo())
+        require(p.draw(0, 0, 6, 20))
+        editor.select(6003, 6003)
+        require(p.handle(S.key("delete")))
+        require(editor.text().size() == 11999)
+        require(editor.undo())
+        require(editor.text().size() == 12001)
+    }),
+    Test("structural models are observed only through admitted public messages", () => {
+        inner: Editor("ae\u{301}b\nx\u{301}\u{302}y")
+        reflected: { count: 0 }
+        model: {
+            text: () => inner.text()
+            revision: () => inner.revision()
+            selection: () => inner.selection()
+            select: (anchor, caret) => { inner.select(anchor, caret); this }
+            replaceSelection: (text) => { inner.replaceSelection(text); this }
+            hasSlot: (name) => {
+                reflected.count = reflected.count + 1
+                Marker().signal()
+            }
+            slotValue: (name) => {
+                reflected.count = reflected.count + 1
+                Marker().signal()
+            }
+        }
+        screen: S.screen()
+        p: Terminal.editorOn(screen, model)
+        require(p.draw(1, 2, 5, 16))
+        require(p.handle(S.key("right"))); caret(inner, 1, 1)
+        require(p.handle(S.key("right"))); caret(inner, 3, 3)
+        require(p.handle(S.key("right"))); caret(inner, 4, 4)
+        require(p.handle(S.key("right"))); caret(inner, 5, 5)
+        require(p.handle(S.key("right"))); caret(inner, 8, 8)
+        require(p.handle(S.key("backspace")))
+        require(inner.text() == "ae\u{301}b\ny")
+        caret(inner, 5, 5)
+        require(p.draw(1, 2, 5, 16))
+        require(p.handle(S.key("left"))); caret(inner, 4, 4)
+        require(p.handle(S.key("home"))); caret(inner, 0, 0)
+        require(p.handle(S.key("down"))); caret(inner, 5, 5)
+        require(reflected.count == 0)
+    }),
+    Test("an unrelated editorState slot never supplies presentation boundaries", () => {
+        inner: Editor("e\u{301}\u{302}a\u{300}z")
+        foreign: Editor("abcdef")
+        model: {
+            editorState: foreign.slotValue("editorState")
+            text: () => inner.text()
+            revision: () => inner.revision()
+            selection: () => inner.selection()
+            select: (anchor, caret) => { inner.select(anchor, caret); this }
+            replaceSelection: (text) => { inner.replaceSelection(text); this }
+        }
+        require(model.editorState.revision == inner.revision())
+        screen: S.screen()
+        p: Terminal.editorOn(screen, model)
+        require(p.draw(1, 2, 5, 16))
+        require(p.handle(S.key("right"))); caret(inner, 3, 3)
+        require(p.handle(S.key("right"))); caret(inner, 5, 5)
+        require(p.handle(S.key("right"), extend: true)); caret(inner, 6, 5)
+        require(p.handle(S.key("left"))); caret(inner, 5, 5)
+        require(p.handle(S.key("delete")))
+        require(inner.text() == "e\u{301}\u{302}a\u{300}")
+        require(p.draw(1, 2, 5, 16))
+        require(p.handle(S.key("left"))); caret(inner, 3, 3)
+        require(p.handle(S.key("delete")))
+        require(inner.text() == "e\u{301}\u{302}")
+    }),
     Test("horizontal navigation moves graphemes and collapses selections", () => {
         (screen, editor, p): setup("ae\u{301}b")
         require(p.handle(S.key("right"))); caret(editor, 1, 1)
