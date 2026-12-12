@@ -519,8 +519,8 @@ The repository Makefile provides separate development gates:
 | `make test-protos-lib LIB=markdown` | Complete Markdown corpus when registered |
 | `make test-protos-foreign` | Independent foreign-provider validation |
 | `make test-all` | Exhaustive Java, Protos and foreign-provider validation |
-| `make check-all` | Existing check controls followed by `make test-smoke` |
-| `make test-smoke` | Selected Java smoke methods followed by complete Core/non-library Protos validation |
+| `make check-all` | Existing check controls followed by the `make test-smoke` consumers, reusing the JVM package prepared by `make check` |
+| `make test-smoke` | One JVM package, then selected Java smoke methods (direct Surefire) and complete Core/non-library Protos validation |
 | `make test-java-smoke` | Bounded Java/JUnit smoke selection |
 | `make test-java-core` | Complete ordinary Core Java/JUnit coverage |
 | `make test-java-libs` | Complete ordinary Standard Library Java/JUnit coverage |
@@ -531,7 +531,7 @@ Choose the gate by purpose:
 | Purpose | Gate |
 | --- | --- |
 | Exhaustive validation of what a change affects | The complete focal corpora (`make test-protos-lib LIB=...`, `make test-protos`, specific Java tests) plus `make test` or `make test-protos-libs` as the affected scope requires |
-| Local integrated check gate | `make check-all`, which is `make check` followed by `make test-smoke`; it is **not** an alias for `make test-all` and does not replace affected regressions |
+| Local integrated check gate | `make check-all`, which is `make check` followed by the `make test-smoke` validations without a second package; it is **not** an alias for `make test-all` and does not replace affected regressions |
 | Exhaustive local validation | `make test-all` |
 | Exhaustive CI validation | Weekly and default manual CI dispatch over all libraries |
 | Release validation | The release-aware exhaustive functional validation of the exact candidate (see `AGENTS.work/RELEASE.md`) |

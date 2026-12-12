@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+https://github.com/guillermomolina/protos
+
+Software distributed under the License is distributed on an "AS IS" basis,
+WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+the specific language governing rights and limitations under the License.
+-->
+<!--
+    Packages the Core source tree as the Truffle internal resource
+    (lib/ tree plus the "files" list and aggregate "sha256").
+
+    The published tree is compared with its sources by content. It is
+    regenerated only when any file differs, is missing, or is residual; an
+    identical tree is reused untouched. The metadata is always recomputed
+    from the current contents into a build work directory and published only
+    when it is missing or differs.
+
+    Required properties (absolute paths):
+      core.source              Core source tree (protos/lib)
+      core.resource.root       published resource root
+      core.resource.checksums  per-file checksum build artifacts
+      core.resource.work       metadata work directory
+-->
+<project name="package-core-resources" default="package" basedir=".">
+
+    <target name="check-arguments">
+        <fail unless="core.source" message="core.source is required"/>
+        <fail unless="core.resource.root" message="core.resource.root is required"/>
+        <fail unless="core.resource.checksums" message="core.resource.checksums is required"/>
+        <fail unless="core.resource.work" message="core.resource.work is required"/>
+        <fail message="Core resource source directory does not exist: ${core.source}">
+            <condition>
+                <not>
+                    <available file="${core.source}" type="dir"/>
+                </not>
+            </condition>
+        </fail>
+    </target>
+
+    <target name="compare-tree" depends="check-arguments">
+        <resourcecount property="core.source.file.count">
+            <fileset dir="${core.source}"/>
+        </resourcecount>
+        <resourcecount property="core.source.directory.count">
+            <dirset dir="${core.source}"/>
+        </resourcecount>
+        <resourcecount property="core.published.file.count">
+            <fileset dir="${core.resource.root}/lib"
+                     erroronmissingdir="false"
+                     defaultexcludes="no"/>
+        </resourcecount>
+        <resourcecount property="core.published.directory.count">
+            <dirset dir="${core.resource.root}/lib"
+                    erroronmissingdir="false"
+                    defaultexcludes="no"/>
+        </resourcecount>
+        <resourcecount property="core.resource.difference.count">
+            <union>
+                <!-- Source files missing from, or differing in content with, the published tree. -->
+                <fileset dir="${core.source}">
+                    <different targetdir="${core.resource.root}/lib" ignoreFileTimes="true" ignoreContents="false"/>
+                </fileset>
+                <!-- Source directories missing from the published tree. -->
+                <dirset dir="${core.source}">
+                    <present targetdir="${core.resource.root}/lib" present="srconly"/>
+                </dirset>
+                <!-- Any residual content outside lib/ and the two metadata files. -->
+                <fileset dir="${core.resource.root}" erroronmissingdir="false" defaultexcludes="no"
+                         excludes="lib/**,files,sha256"/>
+                <dirset dir="${core.resource.root}" erroronmissingdir="false" defaultexcludes="no"
+                        includes="*/**" excludes="lib/**"/>
+            </union>
+        </resourcecount>
+        <condition property="core.resource.stale">
+            <or>
+                <not>
+                    <available file="${core.resource.root}/lib" type="dir"/>
+                </not>
+                <not>
+                    <equals arg1="${core.resource.difference.count}" arg2="0"/>
+                </not>
+                <not>
+                    <equals arg1="${core.source.file.count}"
+                            arg2="${core.published.file.count}"/>
+                </not>
+                <not>
+                    <equals arg1="${core.source.directory.count}"
+                            arg2="${core.published.directory.count}"/>
+                </not>
+            </or>
+        </condition>
+    </target>
+
+    <target name="regenerate-tree" depends="compare-tree" if="core.resource.stale">
+        <delete dir="${core.resource.root}" failonerror="true"/>
+        <copy todir="${core.resource.root}/lib" failonerror="true">
+            <fileset dir="${core.source}"/>
+        </copy>
+        <echo message="Core resources regenerated: ${core.resource.root}"/>
+    </target>
+
+    <target name="reuse-tree" depends="compare-tree" unless="core.resource.stale">
+        <echo message="Core resources verified and reused: ${core.resource.root}"/>
+    </target>
+
+    <target name="compute-metadata" depends="regenerate-tree,reuse-tree">
+        <delete dir="${core.resource.work}" failonerror="true"/>
+        <delete dir="${core.resource.checksums}" failonerror="true"/>
+        <mkdir dir="${core.resource.work}"/>
+        <pathconvert property="core.resource.files" pathsep="&#10;" dirsep="/">
+            <fileset dir="${core.resource.root}" includes="lib/**"/>
+            <globmapper from="${core.resource.root}/*" to="META-INF/resources/protos/core/*=rw-r--r--" handledirsep="true"/>
+        </pathconvert>
+        <echo file="${core.resource.work}/files" message="${core.resource.files}&#10;"/>
+        <checksum algorithm="SHA-256" todir="${core.resource.checksums}" totalproperty="core.resource.sha256" forceoverwrite="yes">
+            <fileset dir="${core.resource.root}" includes="lib/**"/>
+        </checksum>
+        <echo file="${core.resource.work}/sha256" message="${core.resource.sha256}&#10;"/>
+        <condition property="core.resource.files.current">
+            <filesmatch file1="${core.resource.work}/files" file2="${core.resource.root}/files"/>
+        </condition>
+        <condition property="core.resource.sha256.current">
+            <filesmatch file1="${core.resource.work}/sha256" file2="${core.resource.root}/sha256"/>
+        </condition>
+    </target>
+
+    <target name="publish-files" depends="compute-metadata" unless="core.resource.files.current">
+        <copy file="${core.resource.work}/files" tofile="${core.resource.root}/files" overwrite="true" failonerror="true"/>
+        <echo message="Core resource file list published"/>
+    </target>
+
+    <target name="publish-sha256" depends="compute-metadata" unless="core.resource.sha256.current">
+        <copy file="${core.resource.work}/sha256" tofile="${core.resource.root}/sha256" overwrite="true" failonerror="true"/>
+        <echo message="Core resource checksum published"/>
+    </target>
+
+    <target name="package" depends="publish-files,publish-sha256"/>
+</project>
