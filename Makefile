@@ -365,9 +365,16 @@ help:
 		'  make check          Run compilerability / PE bailout checks: toolchain,' \
 		'                      static PE guards, generated-dispatch BCI and the global' \
 		'                      Native Image analysis up to reachability (long-running);' \
-		'                      never runs make test or check-truffle-compilation' \
+		'                      never runs make test or check-truffle-compilation;' \
+		'                      uses the prospective directory-file guard' \
 		'  make check-static   make check without the standalone Native Image analysis' \
-		'                      (CI compilerability lane)' \
+		'                      (CI compilerability lane; canonical Git-index' \
+		'                      directory-file guard)' \
+		'  make directory-file-check  Canonical Git-index directory-file guard (CI);' \
+		'                      run after staging the intended candidate paths' \
+		'  make directory-file-prospective-check  Index plus working-tree deletions' \
+		'                      and non-ignored untracked regular files (local)' \
+		'  make directory-file-report / directory-file-prospective-report  Reports only' \
 		'  make verify         Run a clean Maven verify lifecycle' \
 		'  make clean          Remove Maven build output' \
 		'  make artifacts      Build the canonical exact-revision artifact set' \
@@ -934,7 +941,9 @@ test-protos-foreign-ci:
 # TEST009-AM: the strict full-corpus Truffle compilation gate is an explicit
 # audit target (`make check-truffle-compilation`)
 # and is never a prerequisite of `make check`; neither is `make test`.
-check: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-directory-file-limit check-build-reuse
+# `make check` uses the prospective (pre-staging) directory-file guard;
+# `make check-static` keeps the canonical Git-index guard for CI.
+check: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-prospective-directory-file-limit check-build-reuse
 
 # Every prerequisite of `make check` except the standalone Native Image
 # reachability analysis (CI compilerability lane; the CI native-image lane
@@ -978,7 +987,8 @@ dist:
 dist-validate: dist
 	$(SH) dist/validate_portable.sh $(DIST_VALIDATE_FLAGS)
 
-# I103-A: manual inventory until all violations are resolved.
+# I103-A: canonical Git-index inventory. This is the CI guard used by
+# `make check-static`; run `make directory-file-check` after staging.
 .PHONY: directory-file-report directory-file-check check-directory-file-limit
 directory-file-report:
 	$(PYTHON) scripts/directory_file_limit.py report
@@ -987,3 +997,15 @@ directory-file-check:
 	$(PYTHON) scripts/directory_file_limit.py check
 
 check-directory-file-limit: directory-file-check
+
+# Prospective local guard used by `make check` (and therefore `make check-all`):
+# the canonical index adjusted by working-tree deletions and type changes plus
+# every non-ignored untracked regular file. Read-only; never stages anything.
+.PHONY: directory-file-prospective-report directory-file-prospective-check check-prospective-directory-file-limit
+directory-file-prospective-report:
+	$(PYTHON) scripts/directory_file_limit.py report --prospective
+
+directory-file-prospective-check:
+	$(PYTHON) scripts/directory_file_limit.py check --prospective
+
+check-prospective-directory-file-limit: directory-file-prospective-check
