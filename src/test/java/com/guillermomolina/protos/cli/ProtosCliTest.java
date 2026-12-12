@@ -83,6 +83,10 @@ final class ProtosCliTest {
         assertTrue(help.o.contains("protos --allow-filesystem=<dir>\n"));
         assertTrue(help.o.contains("protos run --allow-filesystem=<dir> <entry> [args...]"));
         assertTrue(help.o.contains("protos debug --allow-filesystem=<dir> <file> [args...]"));
+        assertTrue(help.o.contains(
+                "protos run --allow-filesystem=<dir> --filesystem-mode=portable|reinforced <entry> [args...]"));
+        assertTrue(help.o.contains("--filesystem-mode=portable|reinforced (with --allow-filesystem only;"));
+        assertTrue(help.o.contains("There is no fallback between modes."));
         assertTrue(help.o.contains("never created"));
         assertTrue(help.o.contains("not available to bundled Tools"));
         assertFalse(help.o.contains("--allow-all"));
@@ -374,6 +378,16 @@ final class ProtosCliTest {
         R granted = run("--allow-filesystem=" + dir, "-e", "print(filesystem === filesystem)");
         assertEquals(0, granted.c, granted.e);
         assertEquals("true\n", granted.o);
+        // D280-P2: the unqualified grant is portable and says so once, on stderr only.
+        assertTrue(granted.e.contains("--allow-filesystem now selects portable confinement"),
+                granted.e);
+
+        R portable = run("--allow-filesystem=" + dir, "--filesystem-mode=portable",
+                "-e", "print(filesystem === filesystem)");
+        assertEquals(0, portable.c, portable.e);
+        assertEquals("true\n", portable.o);
+        assertEquals("", portable.e);
+        assertEquals(2, run("--filesystem-mode=portable", "-e", "null").c);
     }
 
     @Test

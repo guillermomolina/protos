@@ -54,6 +54,37 @@ final class ProtosStandaloneHostedExecutionEmbeddingTest {
                 () -> new ProtosStandaloneHostedExecution.FilesystemGrant(null, true));
     }
 
+    /**
+     * D280-P2: the portable provider is selected only by its explicit host factory. Every
+     * existing construction form keeps selecting the reinforced provider, and a portable grant
+     * can neither assert publication assurance nor exist without a root.
+     */
+    @Test
+    void portableProviderRequiresExplicitHostSelection() {
+        var root = directory.toAbsolutePath();
+        assertEquals(false, ProtosStandaloneHostedExecution.FilesystemGrant.NONE.portable());
+        assertEquals(false, new ProtosStandaloneHostedExecution.FilesystemGrant(root).portable());
+        assertEquals(false,
+                new ProtosStandaloneHostedExecution.FilesystemGrant(root, false).portable());
+        assertEquals(false, ProtosStandaloneHostedExecution.FilesystemGrant.directory(root).portable());
+        assertEquals(false, ProtosStandaloneHostedExecution.FilesystemGrant
+                .directoryWithOrdinaryAccessProfile(root).portable());
+        var portable = ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(root);
+        assertEquals(root, portable.authorizedRoot());
+        assertEquals(true, portable.portable());
+        assertEquals(true, portable.granted());
+        assertEquals(false, portable.ordinaryAccessProfileAssured());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ProtosStandaloneHostedExecution.FilesystemGrant(root, true, true));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ProtosStandaloneHostedExecution.FilesystemGrant(null, false, true));
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(null));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ProtosStandaloneHostedExecution.FilesystemGrant.portableDirectory(
+                        Path.of("relative")));
+    }
+
     @Test
     void terminalExpressionOfRecursiveFibonacciIsReturned() throws Exception {
         assertTerminalInteger(

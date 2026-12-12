@@ -21,6 +21,12 @@
 // first line that uses it fails. The grant is recursive but confined to
 // ./app-data: Paths are relative to that directory, links are never followed
 // and nothing outside it is reachable.
+//
+// The grant above uses the default portable provider, which relies on the host
+// keeping ./app-data, its ancestors and its mounts under its control. Add
+// --filesystem-mode=reinforced to select kernel confinement on a supported
+// Linux host instead; that mode fails before the program runs elsewhere and
+// never falls back. The program itself is the same in both modes.
 
 Files: import("std:io/files")
 ProcessStreams: import("std:io/process_streams")

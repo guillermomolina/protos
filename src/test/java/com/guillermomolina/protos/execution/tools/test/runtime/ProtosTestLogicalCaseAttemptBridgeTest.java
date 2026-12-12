@@ -1030,8 +1030,8 @@ final class ProtosTestLogicalCaseAttemptBridgeTest {
             }
             assertEquals(0, runtimeHost.activeContextCountForTesting());
             // Each Case revoked only its own custody: the authorization stays usable.
-            try (ProtosNioReadOnlyTreeFilesystemBackend custody = fixture.provision()) {
-                assertFalse(custody.secureConfinementAvailable());
+            try (ProtosOrdinaryTreeFilesystemBackend custody = fixture.provision()) {
+                assertFalse(custody.writableAuthority());
             }
         }
     }

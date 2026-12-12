@@ -373,28 +373,60 @@ public final class ProtosStandaloneHostedExecution {
      * #NONE} leaves the initial {@code filesystem} slot absent. The host root is never published
      * to guest code.
      *
+     * <p>The provider policy is fixed by the host at construction and selected exactly once at
+     * provisioning, never by fallback: the existing constructors, {@link #directory} and {@link
+     * #directoryWithOrdinaryAccessProfile} select the reinforced Linux provider, as before; only
+     * {@link #portableDirectory} selects the portable ordinary controlled-namespace provider
+     * (D280-P2), which relies on a host-controlled namespace and is not reinforced confinement.
+     *
      * @param authorizedRoot the absolute host directory, or {@code null} for {@link #NONE}
      * @param ordinaryAccessProfileAssured explicit host assertion of the ordinary access profile
      *     and protected bindings documented by {@link FilesystemGrant#directoryWithOrdinaryAccessProfile(Path)}
+     * @param portable whether the portable ordinary provider was explicitly selected
      */
-    public record FilesystemGrant(Path authorizedRoot, boolean ordinaryAccessProfileAssured) {
+    public record FilesystemGrant(
+            Path authorizedRoot, boolean ordinaryAccessProfileAssured, boolean portable) {
         public static final FilesystemGrant NONE = new FilesystemGrant(null);
 
         public FilesystemGrant(Path authorizedRoot) {
             this(authorizedRoot, false);
         }
 
+        /** The reinforced grant form, unchanged. */
+        public FilesystemGrant(Path authorizedRoot, boolean ordinaryAccessProfileAssured) {
+            this(authorizedRoot, ordinaryAccessProfileAssured, false);
+        }
+
         public FilesystemGrant {
             if (authorizedRoot == null && ordinaryAccessProfileAssured) {
                 throw new IllegalArgumentException("ordinary access assurance requires a Filesystem root");
+            }
+            if (authorizedRoot == null && portable) {
+                throw new IllegalArgumentException("a portable Filesystem mode requires a Filesystem root");
+            }
+            if (portable && ordinaryAccessProfileAssured) {
+                throw new IllegalArgumentException(
+                        "a portable Filesystem grant cannot assert the ordinary access profile");
             }
             if (authorizedRoot != null && !authorizedRoot.isAbsolute()) {
                 throw new IllegalArgumentException("authorized Filesystem root must be absolute");
             }
         }
 
+        /** The reinforced Linux grant of one directory, unchanged. */
         public static FilesystemGrant directory(Path authorizedRoot) {
             return new FilesystemGrant(Objects.requireNonNull(authorizedRoot, "authorizedRoot"));
+        }
+
+        /**
+         * Explicit portable ordinary controlled-namespace grant of one directory (D280-P2). The
+         * host keeps the root, its ancestors, mounts and entry types stable during dependent
+         * operations. It never asserts the ordinary access profile, so safe publication stays
+         * unavailable, and it never falls back to or from the reinforced provider.
+         */
+        public static FilesystemGrant portableDirectory(Path authorizedRoot) {
+            return new FilesystemGrant(
+                    Objects.requireNonNull(authorizedRoot, "authorizedRoot"), false, true);
         }
 
         /**
@@ -435,19 +467,29 @@ public final class ProtosStandaloneHostedExecution {
      * releases the backend; afterwards it does nothing.
      */
     static final class FilesystemProvisioning implements AutoCloseable {
-        private static final FilesystemProvisioning NONE = new FilesystemProvisioning(null, null);
+        private static final FilesystemProvisioning NONE =
+                new FilesystemProvisioning(null, null, null);
 
-        private final ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend;
+        private final ProtosStandardFilesystemProtocol.Backend backend;
+        /** The same object as {@link #backend}, through its revocation custody. */
+        private final AutoCloseable custody;
         private final ProtosFilesystemValue marker;
         private boolean transferred;
 
         private FilesystemProvisioning(
-                ProtosLinuxConfinedReadWriteTreeFilesystemBackend backend,
+                ProtosStandardFilesystemProtocol.Backend backend,
+                AutoCloseable custody,
                 ProtosFilesystemValue marker) {
             this.backend = backend;
+            this.custody = custody;
             this.marker = marker;
         }
 
+        /**
+         * Selects the grant's provider exactly once: the portable ordinary provider for an
+         * explicitly portable grant, otherwise the unchanged reinforced Linux provider. A provider
+         * failure refuses the grant; no other provider is ever attempted.
+         */
         static FilesystemProvisioning provision(FilesystemGrant grant)
                 throws FilesystemGrantProvisioningException {
             Objects.requireNonNull(grant, "filesystemGrant");
@@ -455,10 +497,18 @@ public final class ProtosStandaloneHostedExecution {
                 return NONE;
             }
             try {
-                return new FilesystemProvisioning(
+                if (grant.portable()) {
+                    ProtosOrdinaryTreeFilesystemBackend portable =
+                            ProtosOrdinaryTreeFilesystemBackend.provisionWritable(
+                                    grant.authorizedRoot());
+                    return new FilesystemProvisioning(
+                            portable, portable, new ProtosFilesystemValue());
+                }
+                ProtosLinuxConfinedReadWriteTreeFilesystemBackend reinforced =
                         ProtosLinuxConfinedReadWriteTreeFilesystemBackend.provision(
-                                grant.authorizedRoot(), grant.ordinaryAccessProfileAssured()),
-                        new ProtosFilesystemValue());
+                                grant.authorizedRoot(), grant.ordinaryAccessProfileAssured());
+                return new FilesystemProvisioning(
+                        reinforced, reinforced, new ProtosFilesystemValue());
             } catch (IOException | RuntimeException failure) {
                 throw new FilesystemGrantProvisioningException(
                         "cannot authorize Filesystem root "
@@ -488,17 +538,21 @@ public final class ProtosStandaloneHostedExecution {
             Objects.requireNonNull(runtimeHost, "runtimeHost");
             ProtosStandardFilesystemProtocol.installOperations(
                     marker, prelude.bytesPrototypeForRuntime(), bootstrap.activation(), backend);
-            runtimeHost.attachProcessFilesystemForRuntime(bootstrap.process(), backend);
+            runtimeHost.attachProcessFilesystemForRuntime(bootstrap.process(), custody);
             transferred = true;
         }
 
         @Override
         public void close() {
-            if (backend == null || transferred) {
+            if (custody == null || transferred) {
                 return;
             }
             // Revocation of an untransferred backend publishes no Protos-visible result.
-            backend.close();
+            try {
+                custody.close();
+            } catch (Exception revocationFailure) {
+                // The backend refuses every operation either way; startup reports its own outcome.
+            }
         }
     }
 

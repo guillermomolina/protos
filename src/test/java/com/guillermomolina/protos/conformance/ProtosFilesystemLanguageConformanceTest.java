@@ -238,6 +238,29 @@ final class ProtosFilesystemLanguageConformanceTest {
         assertEquals("kept", Files.readString(root.resolve("existing.txt")));
     }
 
+    /**
+     * D280-P2: the same {@code std:io/files} program over the portable ordinary grant. The
+     * library algorithms are the Protos ones; only the authorized host backend differs, and the
+     * link below the grant is still never traversed.
+     */
+    @Test
+    void filesLibraryOperationsOverThePortableGrant() throws Exception {
+        Path root = Files.createDirectories(authorityRoot.resolve("portable"));
+        Files.writeString(root.resolve("existing.txt"), "kept", StandardCharsets.UTF_8);
+        Path outside = Files.createDirectories(authorityRoot.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "secret", StandardCharsets.UTF_8);
+        createSymlinkOrSkip(root.resolve("outside-link"), outside);
+        CliResult result = runPortable(root, "files-operations.protos");
+        assertEquals(0, result.code(), result.stderr());
+        assertEquals("ok\n", result.stdout());
+        assertEquals("", result.stderr(), "an explicit mode prints no migration notice");
+        assertEquals("secret", Files.readString(outside.resolve("secret.txt")));
+        try (Stream<Path> entries = Files.list(outside)) {
+            assertEquals(List.of(outside.resolve("secret.txt")), entries.toList());
+        }
+        assertEquals("kept", Files.readString(root.resolve("existing.txt")));
+    }
+
     @Test
     void decodedArchiveExtractionUsesNestedAndExclusiveCreation() throws Exception {
         Path root = Files.createDirectories(authorityRoot.resolve("grant"));
@@ -413,14 +436,29 @@ final class ProtosFilesystemLanguageConformanceTest {
 
     private record CliResult(int code, String stdout, String stderr) {}
 
-    /** Runs one library fixture under the kernel-confined grant, or reports an admission skip. */
+    private static final String REINFORCED_MODE = "--filesystem-mode=reinforced";
+
+    /** Runs one library fixture under the explicitly selected portable ordinary grant. */
+    private static CliResult runPortable(Path root, String file) {
+        return runCli(
+                "--allow-filesystem=" + root,
+                "--filesystem-mode=portable",
+                CASE_ROOT.resolve("library").resolve(file).toAbsolutePath().toString());
+    }
+
+    /**
+     * Runs one library fixture under the explicitly selected reinforced kernel-confined grant, or
+     * reports an admission skip.
+     */
     private static CliResult runGranted(Path root, String file, String... grants) {
-        CliResult probe = runCli("--allow-filesystem=" + root, "-e", "null");
+        CliResult probe =
+                runCli("--allow-filesystem=" + root, REINFORCED_MODE, "-e", "null");
         assumeTrue(
                 probe.code() == 0,
                 "ADMISSION: host cannot provide the confinement primitives: " + probe.stderr());
         List<String> arguments = new ArrayList<>();
         arguments.add("--allow-filesystem=" + root);
+        arguments.add(REINFORCED_MODE);
         arguments.addAll(List.of(grants));
         arguments.add(CASE_ROOT.resolve("library").resolve(file).toAbsolutePath().toString());
         return runCli(arguments.toArray(String[]::new));
