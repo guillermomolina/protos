@@ -127,7 +127,10 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
                     last = (f"exit {pasted.returncode}, {len(pasted.stdout)} octets; "
                             f"stderr={pasted.stderr[-1000:]!r}")
                     if program_process is not None and program_process.poll() is not None:
-                        raise ScenarioFailure("the program ended early")
+                        raise ScenarioFailure(
+                            f"the program ended early with exit {program_process.returncode}; "
+                            f"expected paste of {len(expected)} octets, "
+                            f"attempt {attempt + 1}/{count}; last paste: {last}")
                     time.sleep(0.1)
             result.log.append(f"pasted {len(expected)} octets {count} times")
 
@@ -154,9 +157,11 @@ def run_compositor(launcher: list[str], program: Path, marker: str, cwd: Path, e
     except (OSError, subprocess.SubprocessError, ScenarioFailure) as error:
         result.problems.append(f"harness: {type(error).__name__}: {error}")
     finally:
-        if program_process is not None and program_process.poll() is None:
-            program_process.kill()
-            program_process.wait()
+        if program_process is not None:
+            if program_process.poll() is None:
+                result.log.append("terminating unfinished guest during cleanup")
+                program_process.kill()
+            result.returncode = program_process.wait()
             result.stdout = program_stdout.read_bytes() if program_stdout.exists() else b""
             result.stderr = program_stderr.read_bytes() if program_stderr.exists() else b""
         for process in copies:
