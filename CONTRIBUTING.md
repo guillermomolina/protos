@@ -521,6 +521,23 @@ every Pull Request is validated remotely with the exhaustive `FULL` profile, and
 the `protos-pr-exhaustive` check succeeds only when that complete validation
 succeeds for the exact candidate.
 
+Directory-file limit (at most 30 direct maintained regular files per
+directory):
+
+- `make check-all` (through `make check`) runs the prospective guard before
+  you stage anything. It starts from the Git index, applies working-tree
+  deletions and type changes, and conservatively treats every non-ignored
+  untracked regular file as a potential addition. Ignored build output is
+  excluded. The check is read-only: it never stages files or modifies the Git
+  index.
+- `make check-static`, used by the CI compilerability lane, keeps the
+  canonical Git-index guard.
+- After explicitly staging the intended candidate paths, run
+  `make directory-file-check` before committing, and repeat it whenever the
+  staged candidate changes. This inexpensive canonical check is still
+  required because the working tree cannot tell which exact subset of
+  additions and deletions you will ultimately stage.
+
 For every Pull Request that is opened, link Issues deliberately:
 
 - use `Closes #N`, `Fixes #N`, or `Resolves #N` only when merging the PR fully
