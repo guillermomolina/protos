@@ -1,0 +1,299 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+//! Private host-independent Unicode 17 segmentation. Offsets count scalars.
+//! One cached transition table drives both complete and incremental traversal.
+Classes: import("./GraphemeClasses.protos")
+Arrays: import("std:collections/array")
+
+// Grapheme_Cluster_Break classes.
+OTHER: 0
+CR: 1
+LF: 2
+CONTROL: 3
+EXTEND: 4
+ZWJ: 5
+REGIONAL: 6
+PREPEND: 7
+SPACING: 8
+L: 9
+V: 10
+T: 11
+LV: 12
+LVT: 13
+
+// Indic_Conjunct_Break classes.
+INCB_NONE: 0
+INCB_CONSONANT: 1
+INCB_LINKER: 2
+INCB_EXTEND: 3
+
+// A contextual state is previous property class * 18 + regional indicator
+// parity * 9 + emoji context * 3 + Indic conjunct context, where the three
+// contexts describe the scalars before the previous one. 112 property classes
+// give 2016 ordinary states; START is the explicit start-of-text state.
+CLASSES: 112
+START: 2016
+
+/// A fresh open Array of count copies of value, built by doubling.
+filled: (count, value) => {
+    result: Array()
+    chunk: Array(value)
+    remaining: count
+    while(remaining > 0) {
+        if((remaining % 2) == 1) { result = Arrays.concat(result, chunk) }
+        remaining = remaining.div(2)
+        if(remaining > 0) { chunk = Arrays.concat(chunk, chunk) }
+    }
+    result
+}
+
+/// The scalars of a String as a fresh Array of Integers, by strict UTF-8.
+/// A non-String or a String that is not valid Unicode is an ordinary Error.
+scalars: (text) => {
+    String.recognizes(text).ifFalse(() => Error().signal())
+    octets: null
+    Error.handle(() => { octets = Encoding.UTF8.encode(text) }, (error) => null)
+    if(octets === null) { Error().signal() }
+    result: filled(text.size(), 0)
+    offset: 0
+    index: 0
+    while(offset < octets.size()) {
+        lead: octets[offset]
+        value: lead
+        length: 1
+        if(lead >= 240) {
+            value = ((lead - 240) * 262144) + ((octets[offset + 1] - 128) * 4096) +
+                ((octets[offset + 2] - 128) * 64) + (octets[offset + 3] - 128)
+            length = 4
+        } else {
+            if(lead >= 224) {
+                value = ((lead - 224) * 4096) + ((octets[offset + 1] - 128) * 64) +
+                    (octets[offset + 2] - 128)
+                length = 3
+            } else {
+                if(lead >= 192) {
+                    value = ((lead - 192) * 64) + (octets[offset + 1] - 128)
+                    length = 2
+                }
+            }
+        }
+        result[index] = value
+        index = index + 1
+        offset = offset + length
+    }
+    if(index != result.size()) { Error().signal() }
+    result
+}
+
+/// The one-scalar String of a Unicode scalar value, or null when value is not
+/// a Unicode scalar. Decoding is behind one synthetic byte order mark, which
+/// the standard decoder consumes, so U+FEFF itself is preserved.
+scalarString: (value) => {
+    answer: null
+    if(Integer.recognizes(value)) {
+        if((value >= 0) && (value <= 1114111) && ((value < 55296) || (value > 57343))) {
+            octets: Encoding.UTF8.encode("\u{FEFF}")
+            if(value < 128) {
+                octets.add(value)
+            } else {
+                if(value < 2048) {
+                    octets.add(192 + value.div(64))
+                    octets.add(128 + (value % 64))
+                } else {
+                    if(value < 65536) {
+                        octets.add(224 + value.div(4096))
+                        octets.add(128 + (value.div(64) % 64))
+                        octets.add(128 + (value % 64))
+                    } else {
+                        octets.add(240 + value.div(262144))
+                        octets.add(128 + (value.div(4096) % 64))
+                        octets.add(128 + (value.div(64) % 64))
+                        octets.add(128 + (value % 64))
+                    }
+                }
+            }
+            answer = Encoding.UTF8.decode(octets)
+        }
+    }
+    answer
+}
+
+create: () => {
+    pages: Classes.pages
+    records: Classes.records
+
+    // Lazily filled transition rows, one per state including START.
+    rows: filled(START + 1, null)
+
+    classOf: (scalar) => {
+        pages[scalar.div(256)][scalar % 256]
+    }
+
+    properties: (scalar) => records[classOf(scalar)]
+
+    // The Unicode 17 rules (UAX #29) define the transition. A nonnegative
+    // result is the next state; a negative result encodes a boundary before
+    // the right scalar and the next state as 0 - next - 1.
+    transition: (state, rightClass) => {
+        result: 0 - (rightClass * 18) - 1
+        // GB1: start of text is always a boundary and has no context.
+        if(state != START) {
+            previous: records[state.div(18)]
+            after: records[rightClass]
+            regionalRun: state.div(9) % 2
+            emoji: state.div(3) % 3
+            conjunct: state % 3
+            if(previous.gcb == REGIONAL) { regionalRun = (regionalRun + 1) % 2 } else { regionalRun = 0 }
+            if(previous.pictographic) {
+                emoji = 1
+            } else {
+                if((previous.gcb == EXTEND) && (emoji == 1)) {
+                    emoji = 1
+                } else {
+                    if((previous.gcb == ZWJ) && (emoji == 1)) { emoji = 2 } else { emoji = 0 }
+                }
+            }
+            if(previous.incb == INCB_CONSONANT) {
+                conjunct = 1
+            } else {
+                if((previous.incb == INCB_LINKER) && (conjunct >= 1)) {
+                    conjunct = 2
+                } else {
+                    // An InCB Extend keeps the current conjunct state.
+                    if((previous.incb != INCB_EXTEND) || (conjunct == 0)) { conjunct = 0 }
+                }
+            }
+            left: previous.gcb
+            right: after.gcb
+            decided: false
+            split: true
+            // GB3
+            if((left == CR) && (right == LF)) {
+                split = false
+                decided = true
+            }
+            // GB4, GB5
+            if(!decided && ((left == CR) || (left == LF) || (left == CONTROL))) { decided = true }
+            if(!decided && ((right == CR) || (right == LF) || (right == CONTROL))) { decided = true }
+            // GB6, GB7, GB8
+            if(!decided && (left == L) &&
+                    ((right == L) || (right == V) || (right == LV) || (right == LVT))) {
+                split = false
+                decided = true
+            }
+            if(!decided && ((left == LV) || (left == V)) && ((right == V) || (right == T))) {
+                split = false
+                decided = true
+            }
+            if(!decided && ((left == LVT) || (left == T)) && (right == T)) {
+                split = false
+                decided = true
+            }
+            // GB9, GB9a, GB9b
+            if(!decided && ((right == EXTEND) || (right == ZWJ) || (right == SPACING))) {
+                split = false
+                decided = true
+            }
+            if(!decided && (left == PREPEND)) {
+                split = false
+                decided = true
+            }
+            // GB9c
+            if(!decided && (conjunct == 2) && (after.incb == INCB_CONSONANT)) {
+                split = false
+                decided = true
+            }
+            // GB11
+            if(!decided && (emoji == 2) && after.pictographic) {
+                split = false
+                decided = true
+            }
+            // GB12, GB13
+            if(!decided && (left == REGIONAL) && (right == REGIONAL) && ((regionalRun % 2) == 1)) {
+                split = false
+                decided = true
+            }
+            nextState: rightClass * 18 + regionalRun * 9 + emoji * 3 + conjunct
+            // GB999 otherwise.
+            result = nextState
+            if(split) { result = 0 - nextState - 1 }
+        }
+        result
+    }
+
+    /// The canonical traversal. Consumes values[start, stop) from cursor.state
+    /// and writes every boundary position minus origin into out from
+    /// cursor.count onward; cursor.state and cursor.count are advanced. The
+    /// start-of-text boundary is the START transition; the end-of-text
+    /// boundary is never written here.
+    traverse: (values, start, stop, cursor, out, origin) => {
+        state: cursor.state
+        position: cursor.count
+        index: start
+        while(index < stop) {
+            rightClass: classOf(values[index])
+            row: rows[state]
+            if(row === null) {
+                row = filled(CLASSES, null)
+                rows[state] = row
+            }
+            nextState: row[rightClass]
+            if(nextState === null) {
+                nextState = transition(state, rightClass)
+                row[rightClass] = nextState
+            }
+            if(nextState < 0) {
+                out[position] = index - origin
+                position = position + 1
+                state = 0 - nextState - 1
+            } else {
+                state = nextState
+            }
+            index = index + 1
+        }
+        cursor.state = state
+        cursor.count = position
+        cursor
+    }
+
+    /// A fresh open cursor at start of text.
+    cursor: () => { { state: START; count: 0 } }
+
+    /// Complete traversal of a whole document: a fresh frozen Array of all
+    /// ascending scalar boundaries, including 0 and values.size().
+    segment: (values) => {
+        count: values.size()
+        result: filled(count + 1, 0)
+        position: 1
+        if(count > 0) {
+            progress: traverse(values, 0, count, cursor(), result, 0)
+            result[progress.count] = count
+            position = progress.count + 1
+        }
+        if(position < result.size()) { result = Arrays.slice(result, 0, position) }
+        result.freeze()
+    }
+
+    {
+        segment: segment
+        traverse: traverse
+        cursor: cursor
+        properties: properties
+    }.freeze()
+}
+
+/// The one canonical segmenter shared by every private Standard Library user.
+canonical: create()

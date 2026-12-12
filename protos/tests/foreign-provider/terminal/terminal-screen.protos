@@ -98,6 +98,16 @@ first: screen
     columns: geometry.columns
 
     check("empty width", screen.textWidth("") == 0)
+    check("tolerant empty width", screen.textWidth("", allowUnsupported: true) == 0)
+    check("explicit strict width", screen.textWidth("A", allowUnsupported: false) == 1)
+    check("tolerant wide width", screen.textWidth("界", allowUnsupported: true) == 2)
+    check("actual representability null", screen.textWidth("A\t", allowUnsupported: true) === null)
+    check("emoji representability null",
+        screen.textWidth("\u{1F468}\u{200D}\u{1F469}", allowUnsupported: true) === null)
+    // U+0378 is unassigned: unlike control rejection above, this reaches
+    // libc wcwidth and exercises a genuine negative native width result.
+    check("native width refusal is null", screen.textWidth("\u{378}", allowUnsupported: true) === null)
+    check("native width refusal stays strict", caught(Error, () => screen.textWidth("\u{378}")) !== null)
     check("ASCII width", screen.textWidth("Hello") == 5)
     check("CJK width", screen.textWidth("\u{4E2D}\u{6587}") == 4)
     check("fullwidth width", screen.textWidth("\u{FF21}\u{FF22}") == 4)
@@ -349,6 +359,18 @@ stage("closed")
 acknowledgement: TextReader(process.stdin(), process.stdinEncoding())
 (() => {
     check("reopening authorized", acknowledgement.readLine().value() == "reopen")
+
+    editing: Screen.openControlling(keys: "editing")
+    (() => {
+        stage("editing-keys")
+        for(name in Array("home", "end", "delete", "pageUp", "pageDown")) {
+            event: editing.nextEvent(2000)
+            check("editing key " + name, (event !== null) &&
+                (event.kind == "key") && (event.key == name))
+        }
+    }).ensure(() => editing.close().value())
+    stage("editing-closed")
+    check("editing terminal restored", acknowledgement.readLine().value() == "restored")
 
     // Mouse mode uses the same independent worker and diagnostic channel.
     stage("mouse-open")

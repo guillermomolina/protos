@@ -48,6 +48,7 @@ final class ProtosTerminalPrivateSourcesTest {
                 "LifecycleFailureTest.protos",
                 "EventMappingTest.protos",
                 "MouseEventsTest.protos",
+                "EditorIndexTest.protos",
                 "Support.protos")) {
             String alias = "terminal-test:" + filename;
             sources.put(
@@ -65,6 +66,22 @@ final class ProtosTerminalPrivateSourcesTest {
                             ProtosModuleKey.source(
                                     "std:terminal/screen/internal/" + filename),
                             INTERNAL.resolve(filename)));
+        }
+
+        // Relative imports from overlay sources require exact authorized entries.
+        for (String relative : List.of(
+                "text/graphemes/internal/Segmentation.protos",
+                "text/graphemes/internal/GraphemeClasses.protos",
+                "text/graphemes/internal/UnicodeData.protos",
+                "text/graphemes/internal/BoundaryIndex.protos",
+                "ui/editor/internal/Document.protos",
+                "source/internal/ArrayBuilder.protos")) {
+            String filename = Path.of(relative).getFileName().toString();
+            sources.put(
+                    "terminal-test:" + filename,
+                    new ProtosExactModuleOverlayResolver.ExactModule(
+                            ProtosModuleKey.source("std:" + relative),
+                            LIBRARY.resolve(relative)));
         }
 
         return new ProtosCoreBootstrap().bootstrap(
@@ -121,12 +138,12 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void unicodeCells() throws Exception {
-        verify("UnicodeCellsTest.protos", 14L);
+        verify("UnicodeCellsTest.protos", 16L);
     }
 
     @Test
     void lifecycleFailure() throws Exception {
-        verify("LifecycleFailureTest.protos", 21L);
+        verify("LifecycleFailureTest.protos", 24L);
     }
 
     @Test
@@ -135,7 +152,12 @@ final class ProtosTerminalPrivateSourcesTest {
     }
 
     @Test
+    void editorIndex() throws Exception {
+        verify("EditorIndexTest.protos", 17L);
+    }
+
+    @Test
     void eventMapping() throws Exception {
-        verify("EventMappingTest.protos", 25L);
+        verify("EventMappingTest.protos", 26L);
     }
 }
