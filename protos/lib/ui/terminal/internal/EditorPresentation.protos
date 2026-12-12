@@ -60,22 +60,24 @@ create: (screen, editor, guarded) => {
             fits: (height >= 2) && (width >= 4)
             if(fits) {
                 selection: refresh()
-                caretLine: Document.lineAt(data.lines, selection.caret)
+                caretLine: Projection.lineAt(data, selection.caret)
                 caretColumn: Projection.column(data, screen, caretLine, selection.caret)
                 useful: height - 1
                 gutter: 0
-                digits: decimal(data.lines.size()).size()
+                lines: Projection.lineCount(data)
+                digits: decimal(lines).size()
                 if(width >= (digits + 6)) { gutter = digits + 1 }
                 available: width - gutter
                 if(caretLine < top) { top = caretLine }
                 if(caretLine >= (top + useful)) { top = caretLine - useful + 1 }
-                top = minimum(top, maximum(0, data.lines.size() - useful))
+                top = minimum(top, maximum(0, lines - useful))
                 // Reserve the entire caret occupant, including a wide cell.
                 needed: 1
                 caretBoundary: Document.lower(data.bounds, selection.caret)
-                caretIndex: caretBoundary - data.lines[caretLine].first
+                caretLogical: Projection.line(data, caretLine).logical
+                caretIndex: caretBoundary - caretLogical.first
                 projectedCaret: Projection.extend(data, screen, caretLine, boundary:
-                    minimum(data.lines[caretLine].last, caretBoundary + 1))
+                    minimum(caretLogical.last, caretBoundary + 1))
                 if(caretIndex < projectedCaret.pieces.size()) {
                     needed = minimum(available, projectedCaret.pieces.get(caretIndex).width)
                 }
@@ -84,7 +86,7 @@ create: (screen, editor, guarded) => {
                     left = caretColumn + needed - available
                 }
                 // Complete preflight of all visible lines precedes contributions.
-                last: minimum(data.lines.size(), top + useful)
+                last: minimum(lines, top + useful)
                 number: top
                 while(number < last) {
                     Projection.extend(data, screen, number, column: left + available)
@@ -136,7 +138,7 @@ create: (screen, editor, guarded) => {
                         }
                         pieceIndex = pieceIndex + 1
                     }
-                    logical: data.lines[number]
+                    logical: projected.logical
                     endColumn: projected.width - left
                     // The separator occupies no model column but may be selected.
                     selectedEnd: (logical.end >= start) && (logical.end < end)
@@ -184,7 +186,7 @@ create: (screen, editor, guarded) => {
                     caret: selection.caret
                     anchor: selection.anchor
                     index: Document.lower(data.bounds, caret)
-                    line: Document.lineAt(data.lines, caret)
+                    line: Projection.lineAt(data, caret)
                     target: caret
                     move: false
                     vertical: false
@@ -206,14 +208,14 @@ create: (screen, editor, guarded) => {
                             }
                             move = true
                         }
-                        if(key == "home") { target = data.lines[line].start; move = true }
-                        if(key == "end") { target = data.lines[line].end; move = true }
+                        if(key == "home") { target = Projection.line(data, line).logical.start; move = true }
+                        if(key == "end") { target = Projection.line(data, line).logical.end; move = true }
                         if((key == "up") || (key == "down") || (key == "pageUp") || (key == "pageDown")) {
                             if(desired === null) { desired = Projection.column(data, screen, line, caret) }
                             step: 1
                             if((key == "pageUp") || (key == "pageDown")) { step = rectangle.height - 1 }
                             if((key == "up") || (key == "pageUp")) { step = 0 - step }
-                            destination: minimum(data.lines.size() - 1, maximum(0, line + step))
+                            destination: minimum(Projection.lineCount(data) - 1, maximum(0, line + step))
                             target = Projection.offset(data, screen, destination, desired)
                             move = true
                             vertical = true
@@ -239,12 +241,10 @@ create: (screen, editor, guarded) => {
                             inserted: "\t"
                             if(key == "enter") {
                                 inserted = "\n"
-                                found: false
-                                for(logical in data.lines) {
-                                    if(!found && (logical.terminator != "")) {
-                                        inserted = logical.terminator
-                                        found = true
-                                    }
+                                // The first logical line's terminator is the
+                                // document's first terminator, when any exists.
+                                if(Projection.lineCount(data) > 1) {
+                                    inserted = Projection.line(data, 0).logical.terminator
                                 }
                             }
                             editor.replaceSelection(inserted)

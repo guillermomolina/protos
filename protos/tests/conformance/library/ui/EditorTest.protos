@@ -461,5 +461,53 @@ tests: [
         require(editor.undo()); require(editor.text() == source)
         require(editor.redo())
         require(editor.text() == "\u{FEFF}" + repeat("a", 256) + "x" + repeat("a", 186) + suffix)
+    }),
+    Test("fragment-backed replacements across blocks keep exact history and atomicity", () => {
+        left: "\u{FEFF}" + repeat("ab\u{301}\r\n", 150)
+        middle: repeat("xy\n", 900)
+        right: repeat("ab\u{301}\r\n", 150) + "\u{1F600}\u{1}"
+        source: left + middle + right
+        editor: Editor(source)
+        require(indexed(editor).blocks.size() > 4)
+        editor.select(left.size() + middle.size(), left.size())
+        editor.replaceSelection("Q\u{1F468}\r")
+        expected: left + "Q\u{1F468}\r" + right
+        require(editor.text() == expected)
+        selection(editor, left.size() + 3, left.size() + 3)
+        budget(editor, 2706, 1)
+        indexed(editor)
+        // A rejected replacement changes nothing.
+        before: snapshot(editor)
+        rejects(() => editor.replaceSelection(repeat("a", 1048576)))
+        rejects(() => editor.replaceSelection(7))
+        unchanged(editor, before)
+        budget(editor, 2706, 1)
+        require(editor.undo())
+        require(editor.text() == source)
+        selection(editor, left.size() + middle.size(), left.size())
+        indexed(editor)
+        require(editor.redo())
+        require(editor.text() == expected)
+        indexed(editor)
+        // A CR and then a joining LF inserted at the boundary nearest every
+        // block start add one logical line; two undos restore the text.
+        state: editor.slotValue("editorState")
+        boundaries: Graphemes.boundaries(state.text)
+        for(blockStart in state.bounds.starts) {
+            current: editor.text()
+            start: 0
+            for(value in boundaries) { if((start < blockStart) && (value >= blockStart)) { start = value } }
+            if((start > 0) && (start < current.size())) {
+                editor.select(start, start)
+                editor.replaceSelection("\r")
+                editor.replaceSelection("\n")
+                indexed(editor)
+                require(editor.undo()); require(editor.undo())
+                require(editor.text() == current)
+                indexed(editor)
+            }
+        }
+        require(editor.text() == expected)
     })
+
 ]

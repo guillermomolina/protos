@@ -15,9 +15,7 @@
 
 //! Private exact scalar text operations and immutable document revisions.
 //! Each revision owns an immutable incremental grapheme boundary index.
-Segmentation: import("../../../text/graphemes/internal/Segmentation.protos")
 Index: import("../../../text/graphemes/internal/BoundaryIndex.protos")
-Builder: import("../../../source/internal/ArrayBuilder.protos")
 
 LIMIT: 1048576
 
@@ -32,43 +30,16 @@ admit: (text) => {
     text
 }
 
-// Scalar fragments are aggregated in blocks of at most 256 arguments; the
-// final concat receives blocks, not one argument per scalar of a large slice.
-slice: (text, start, end) => {
-    count: end - start
-    result: ""
-    if(count > 0) {
-        if(count == 1) {
-            result = text[start]
-        } else {
-            if((start == 0) && (end == text.size())) {
-                result = text
-            } else {
-                blocks: Builder.create()
-                index: start
-                while(index < end) {
-                    size: end - index
-                    if(size > 256) { size = 256 }
-                    parts: Builder.sized(size)
-                    within: 0
-                    while(within < size) {
-                        parts[within] = text[index + within]
-                        within = within + 1
-                    }
-                    blocks.add("".concat(...parts))
-                    index = index + size
-                }
-                result = "".concat(...blocks.toArray())
-            }
-        }
-    }
-    result
-}
+/// The exact String of scalar offsets [start, end) of a revision index,
+/// assembled from its retained immutable block fragments. Offsets need not be
+/// boundaries, as for raw inverse-history spans.
+slice: (bounds, start, end) => Index.slice(bounds, start, end)
 
-replace: (text, start, end, inserted) => {
+// The exact text of replacing scalars [start, end) of an indexed revision.
+replace: (bounds, start, end, inserted) => {
     result: inserted
-    if(start > 0) { result = slice(text, 0, start).concat(inserted) }
-    if(end < text.size()) { result = result.concat(slice(text, end, text.size())) }
+    if(start > 0) { result = slice(bounds, 0, start).concat(inserted) }
+    if(end < bounds.count) { result = result.concat(slice(bounds, end, bounds.count)) }
     result
 }
 
@@ -116,9 +87,8 @@ create: (text) => {
 revise: (current, start, end, removed, inserted) => {
     size: current.size - payload(removed) + payload(inserted)
     if(size > LIMIT) { Error().signal() }
-    text: replace(current.text, start, end, inserted)
-    bounds: Index.replace(current.bounds, text, start, end, inserted.size(),
-        (from, to) => Segmentation.scalars(slice(text, from, to)))
+    text: replace(current.bounds, start, end, inserted)
+    bounds: Index.replace(current.bounds, text, start, end, inserted.size())
     { text: text; size: size; bounds: bounds }.freeze()
 }
 
@@ -143,51 +113,15 @@ indexOf: (text) => {
     answer
 }
 
-// Line boundaries refer to the shared grapheme index, not byte/code-unit offsets.
-// A final terminator deliberately produces a final editable empty line.
-lines: (text, bounds) => {
-    result: Builder.create()
-    first: 0
-    start: 0
-    rank: 0
-    ordinal: 0
-    while(ordinal < bounds.blocks.size()) {
-        base: bounds.starts[ordinal]
-        for(relative in bounds.blocks[ordinal].bounds) {
-            position: base + relative
-            ch: text[position]
-            if((ch == "\r") || (ch == "\n")) {
-                following: at(bounds, rank + 1)
-                result.add({
-                    start: start
-                    end: position
-                    first: first
-                    last: rank
-                    terminator: slice(text, position, following)
-                }.freeze())
-                start = following
-                first = rank + 1
-            }
-            rank = rank + 1
-        }
-        ordinal = ordinal + 1
-    }
-    result.add({
-        start: start
-        end: text.size()
-        first: first
-        last: count(bounds) - 1
-        terminator: ""
-    }.freeze())
-    result.toArray().freeze()
-}
+// Logical lines refer to the shared grapheme index, not byte/code-unit
+// offsets, and are resolved on demand; none is materialized eagerly. A final
+// terminator deliberately produces a final editable empty line.
 
-lineAt: (lines, offset) => {
-    low: 0
-    high: lines.size()
-    while(low < high) {
-        middle: (low + high).div(2)
-        if(lines[middle].start <= offset) { low = middle + 1 } else { high = middle }
-    }
-    low - 1
-}
+/// The number of logical lines of a revision index.
+lineCount: (bounds) => Index.lineCount(bounds)
+
+/// The frozen logical line {start, end, first, last, terminator} of number.
+line: (bounds, number) => Index.line(bounds, number)
+
+/// The greatest line whose start does not exceed the scalar offset.
+lineAt: (bounds, offset) => Index.lineAt(bounds, offset)

@@ -36,7 +36,6 @@ create: (text, bounds, revision) => {
         text: text
         bounds: bounds
         revision: revision
-        lines: Document.lines(text, bounds)
         projected: Map()
         runs: runs
         plain: plain
@@ -55,14 +54,22 @@ color: (data, offset) => {
     colors.slotValue(role)
 }
 
-// One revision-local state per observed line. Builders retain only the
-// measured prefix, with one column for every established boundary.
+/// The number of logical lines of the projected revision.
+lineCount: (data) => Document.lineCount(data.bounds)
+
+/// The logical line containing a scalar offset.
+lineAt: (data, offset) => Document.lineAt(data.bounds, offset)
+
+// One revision-local state per observed line, retaining its immutable logical
+// line record. Builders retain only the measured prefix, with one column for
+// every established boundary.
 line: (data, number) => {
     if(!data.projected.containsKey(number)) {
-        logical: data.lines[number]
+        logical: Document.line(data.bounds, number)
         columns: Builder.create()
         columns.add(0)
         data.projected[number] = {
+            logical: logical
             next: logical.first
             width: 0
             pieces: Builder.create()
@@ -77,15 +84,15 @@ line: (data, number) => {
 // and assembling a piece precedes every mutation: a Screen Error leaves its
 // next boundary unconsumed and the successfully established prefix reusable.
 extend: (data, screen, number, boundary: null, column: null) => {
-    logical: data.lines[number]
     projected: line(data, number)
+    logical: projected.logical
     while(!projected.complete &&
             (((boundary !== null) && (projected.next < boundary)) ||
              ((column !== null) && (projected.width < column)))) {
         index: projected.next
         start: Document.at(data.bounds, index)
         end: Document.at(data.bounds, index + 1)
-        source: Document.slice(data.text, start, end)
+        source: Document.slice(data.bounds, start, end)
         rendered: source
         tab: source == "\t"
         width: 0
@@ -152,17 +159,15 @@ visibleInterval: (projected, left, right) => {
 }
 
 column: (data, screen, number, offset) => {
-    logical: data.lines[number]
     index: Document.lower(data.bounds, offset)
     projected: extend(data, screen, number, boundary: index)
-    projected.columns.get(index - logical.first)
+    projected.columns.get(index - projected.logical.first)
 }
 
 // Greatest destination boundary whose visual column does not exceed desired.
 // One column beyond desired suffices; short lines stop at their actual end.
 offset: (data, screen, number, desired) => {
-    logical: data.lines[number]
     projected: extend(data, screen, number, column: desired + 1)
     index: upperColumn(projected.columns, desired) - 1
-    Document.at(data.bounds, logical.first + index)
+    Document.at(data.bounds, projected.logical.first + index)
 }

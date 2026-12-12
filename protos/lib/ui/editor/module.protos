@@ -97,7 +97,7 @@ this.Editor: {
         if(start > end) { start = end; end = state.selection.anchor }
         // Prefix and suffix are unchanged, so content changes exactly when
         // the removed span differs from the inserted String.
-        removed: Document.slice(state.text, start, end)
+        removed: Document.slice(state.bounds, start, end)
         changed: removed != text
         revised: null
         bounds: state.bounds

@@ -23,6 +23,8 @@ Index: import("terminal-test:BoundaryIndex.protos")
 Document: import("terminal-test:Document.protos")
 Segmentation: import("terminal-test:Segmentation.protos")
 Graphemes: import("std:text/graphemes")
+Arrays: import("std:collections/array")
+Builder: import("terminal-test:ArrayBuilder.protos")
 EditorModule: import("std:ui/editor")
 Editor: EditorModule.Editor
 
@@ -74,21 +76,183 @@ sample: (next, count) => {
     result
 }
 
+// Independent test-only reference: exact individual scalar reads aggregated
+// by concatenation, never the optimized fragment-backed extraction.
+referenceSlice: (text, start, end) => {
+    result: ""
+    parts: Builder.create()
+    index: start
+    while(index < end) {
+        parts.add(text[index])
+        if(parts.size() == 256) {
+            result = result.concat(...parts.toArray())
+            parts = Builder.create()
+        }
+        index = index + 1
+    }
+    if(parts.size() > 0) { result = result.concat(...parts.toArray()) }
+    result
+}
+
+referenceReplace: (text, start, end, inserted) => {
+    referenceSlice(text, 0, start) + inserted + referenceSlice(text, end, text.size())
+}
+
+// Reference logical lines from complete public segmentation: a line ends at
+// every boundary whose scalar is CR or LF, and its terminator extends to the
+// next boundary.
+referenceLines: (text) => {
+    all: Graphemes.boundaries(text)
+    result: Builder.create()
+    first: 0
+    rank: 0
+    while(rank < (all.size() - 1)) {
+        ch: text[all[rank]]
+        if((ch == "\r") || (ch == "\n")) {
+            result.add({
+                start: all[first]; end: all[rank]; first: first; last: rank
+                terminator: referenceSlice(text, all[rank], all[rank + 1])
+            })
+            first = rank + 1
+        }
+        rank = rank + 1
+    }
+    result.add({
+        start: all[first]; end: text.size(); first: first; last: all.size() - 1
+        terminator: ""
+    })
+    result.toArray()
+}
+
+// Logical lines, line count and lineAt agree with the reference: every line
+// and every scalar offset for short documents, otherwise a bounded
+// deterministic stride of lines and the offsets around their starts and ends.
+linesAgree: (index, text) => {
+    expected: referenceLines(text)
+    require(Index.lineCount(index) == expected.size())
+    stride: 1
+    if(text.size() > 600) { stride = (expected.size().div(60)) + 1 }
+    lineAt: (offset) => {
+        low: 0
+        high: expected.size()
+        while(low < high) {
+            middle: (low + high).div(2)
+            if(expected[middle].start <= offset) { low = middle + 1 } else { high = middle }
+        }
+        low - 1
+    }
+    number: 0
+    while(number < expected.size()) {
+        actual: Index.line(index, number)
+        want: expected[number]
+        Assertions.signals(Error, () => { actual.start = 0 })
+        require((actual.start == want.start) && (actual.end == want.end))
+        require((actual.first == want.first) && (actual.last == want.last))
+        require(actual.terminator == want.terminator)
+        if(stride > 1) {
+            for(offset in Array(want.start - 1, want.start, want.start + 1, want.end, want.end + 1)) {
+                if((offset >= 0) && (offset <= text.size())) {
+                    require(Index.lineAt(index, offset) == lineAt(offset))
+                }
+            }
+        }
+        if((number + 1) < expected.size()) {
+            number = minimum(number + stride, expected.size() - 1)
+        } else {
+            number = number + 1
+        }
+    }
+    if(stride == 1) {
+        offset: 0
+        while(offset <= text.size()) {
+            require(Index.lineAt(index, offset) == lineAt(offset))
+            offset = offset + 1
+        }
+    }
+}
+
+// Bounded slice agreement: every interval for short texts, otherwise
+// deterministic samples plus every block edge.
+slicesAgree: (index, text) => {
+    require(Index.slice(index, 0, text.size()) === index.text)
+    require(Index.slice(index, 0, 0) == "")
+    if(text.size() <= 40) {
+        start: 0
+        while(start <= text.size()) {
+            end: start
+            while(end <= text.size()) {
+                require(Index.slice(index, start, end) == referenceSlice(text, start, end))
+                end = end + 1
+            }
+            start = start + 1
+        }
+    } else {
+        next: random(text.size())
+        trial: 0
+        while(trial < 24) {
+            start: next(text.size() + 1)
+            end: start + next(minimum(text.size() - start, 3000) + 1)
+            require(Index.slice(index, start, end) == referenceSlice(text, start, end))
+            trial = trial + 1
+        }
+        for(base in index.starts) {
+            for(pair in Array(Array(base, base), Array(base - 1, base + 1),
+                    Array(base, minimum(text.size(), base + 1)))) {
+                if((pair[0] >= 0) && (pair[1] <= text.size())) {
+                    require(Index.slice(index, pair[0], pair[1]) ==
+                        referenceSlice(text, pair[0], pair[1]))
+                }
+            }
+        }
+    }
+}
+
 structure: (index, text) => {
     require(index.count == text.size())
     require(index.text == text)
     blocks: index.blocks
     require(index.starts.size() == blocks.size())
     require(index.ranks.size() == (blocks.size() + 1))
+    require(index.terminators.size() == (blocks.size() + 1))
+    Assertions.signals(Error, () => { index.terminators[0] = 0 })
     total: 0
     rank: 0
+    breaks: 0
     ordinal: 0
     while(ordinal < blocks.size()) {
         current: blocks[ordinal]
         require(current.length > 0)
         require(index.starts[ordinal] == total)
         require(index.ranks[ordinal] == rank)
+        require(index.terminators[ordinal] == breaks)
         require(current.length <= Index.LIMIT)
+        Assertions.signals(Error, () => { current.fragment = "" })
+        Assertions.signals(Error, () => { current.breaks[0] = 0 })
+        // The fragment is exactly the block's original scalar span.
+        require(String.recognizes(current.fragment))
+        require(current.fragment.size() == current.length)
+        require(current.fragment == referenceSlice(text, total, total + current.length))
+        // Terminator ranks ascend strictly and name boundaries at CR or LF;
+        // every such boundary is named.
+        expectedBreaks: Array()
+        relativeRank: 0
+        for(relative in current.bounds) {
+            ch: text[total + relative]
+            if((ch == "\r") || (ch == "\n")) {
+                expectedBreaks = Arrays.append(expectedBreaks, relativeRank)
+            }
+            relativeRank = relativeRank + 1
+        }
+        require(current.breaks.size() == expectedBreaks.size())
+        previousBreak: 0 - 1
+        position: 0
+        while(position < current.breaks.size()) {
+            require(current.breaks[position] == expectedBreaks[position])
+            require(current.breaks[position] > previousBreak)
+            require(current.breaks[position] < current.bounds.size())
+            previousBreak = current.breaks[position]
+            position = position + 1
+        }
         if((ordinal + 1) < blocks.size()) {
             require(current.length >= Index.MINIMUM)
             require(current.exit == blocks[ordinal + 1].entry)
@@ -100,10 +264,13 @@ structure: (index, text) => {
         }
         total = total + current.length
         rank = rank + current.bounds.size()
+        breaks = breaks + current.breaks.size()
         ordinal = ordinal + 1
     }
     require(total == text.size())
     require(index.ranks[blocks.size()] == rank)
+    require(index.terminators[blocks.size()] == breaks)
+    require(Index.lineCount(index) == (breaks + 1))
     all: Index.toArray(index)
     if(blocks.size() > 0) {
         require(blocks[0].entry == Segmentation.START)
@@ -146,14 +313,38 @@ agrees: (index, text) => {
         offset = offset + 1
     }
     structure(index, text)
+    linesAgree(index, text)
+    slicesAgree(index, text)
+}
+
+// Shared suffix blocks keep their identity and every derived field.
+reusedIdentity: (previous, index) => {
+    shared: 0
+    ordinal: 0
+    while(ordinal < index.blocks.size()) {
+        current: index.blocks[ordinal]
+        for(old in previous.blocks) {
+            if(old === current) {
+                shared = shared + 1
+                require(old.fragment === current.fragment)
+                require(old.breaks === current.breaks)
+                require(old.bounds === current.bounds)
+            }
+        }
+        ordinal = ordinal + 1
+    }
+    require(shared == index.reused)
 }
 
 // Replaces the raw scalar span [start, end) with inserted, both incrementally.
+// The expected text comes from the independent reference, and the
+// fragment-backed replacement must reproduce it exactly.
 edit: (current, text, start, end, inserted) => {
-    next: Document.replace(text, start, end, inserted)
-    index: Index.replace(current, next, start, end, inserted.size(),
-        (from, to) => Segmentation.scalars(Document.slice(next, from, to)))
+    next: referenceReplace(text, start, end, inserted)
+    require(Document.replace(current, start, end, inserted) == next)
+    index: Index.replace(current, next, start, end, inserted.size())
     agrees(index, next)
+    reusedIdentity(current, index)
     { index: index; text: next }
 }
 
@@ -263,9 +454,9 @@ tests: Array(
             inserted: "x"
             end: at
             if((round % 2) == 1) { inserted = ""; end = minimum(text.size(), at + 3) }
-            following: Document.replace(text, at, end, inserted)
-            index = Index.replace(index, following, at, end, inserted.size(),
-                (from, to) => Segmentation.scalars(Document.slice(following, from, to)))
+            following: referenceReplace(text, at, end, inserted)
+            require(Document.replace(index, at, end, inserted) == following)
+            index = Index.replace(index, following, at, end, inserted.size())
             text = following
             require(index.processed <= (3 * Index.LIMIT))
             require(index.blocks.size() <= (text.size().div(Index.MINIMUM) + 1))
@@ -370,6 +561,185 @@ tests: Array(
         agrees(undone.bounds, source)
         require(undone.bounds.processed <= (3 * Index.LIMIT))
         require(editor.redo())
+        agrees(editor.slotValue("editorState").bounds, editor.text())
+    }),
+    Test("logical lines and slices over every short terminator combination", () => {
+        tokens: Array("x", "\r", "\n", "\r\n")
+        agrees(Index.create(""), "")
+        empty: Index.line(Index.create(""), 0)
+        require((empty.start == 0) && (empty.end == 0) && (empty.terminator == ""))
+        require(Index.lineCount(Index.create("plain")) == 1)
+        for(a in tokens) {
+            agrees(Index.create(a), a)
+            for(b in tokens) {
+                agrees(Index.create(a + b), a + b)
+                for(c in tokens) {
+                    text: a + b + c
+                    agrees(Index.create(text), text)
+                }
+            }
+        }
+        for(text in Array("\n\n\n", "a\r\r\n\n", "a\r\n\r\n", "\r\n\n\r", "tail\n\n",
+                "\u{FEFF}\u{1}\r\u{1F600}e\u{301}\n\u{7F}\u{85}\u{2028}\r\n")) {
+            agrees(Index.create(text), text)
+        }
+        trailing: Index.create("a\n\n")
+        require(Index.lineCount(trailing) == 3)
+        final: Index.line(trailing, 2)
+        require((final.start == 3) && (final.end == 3) && (final.terminator == ""))
+    }),
+    Test("CRLF split between actual blocks joins and separates incrementally", () => {
+        text: repeat("x", 499) + "\r\n" + repeat("y", 1499)
+        index: Index.create(text)
+        agrees(index, text)
+        require(index.starts[1] == 500)
+        require(index.blocks[0].breaks.size() == 1)
+        require(index.blocks[1].breaks.size() == 0)
+        require(Index.lineCount(index) == 2)
+        require(Index.line(index, 0).terminator == "\r\n")
+        require(Index.lineAt(index, 500) == 0)
+        require(Index.lineAt(index, 501) == 1)
+        // Inserting between CR and LF separates them into two terminators.
+        split: edit(index, text, 500, 500, "z")
+        require(Index.lineCount(split.index) == 3)
+        require(Index.line(split.index, 0).terminator == "\r")
+        require(Index.line(split.index, 1).terminator == "\n")
+        // Removing the separator joins them across the block start again.
+        joined: edit(split.index, split.text, 500, 501, "")
+        require(joined.text == text)
+        require(Index.lineCount(joined.index) == 2)
+        require(Index.line(joined.index, 0).terminator == "\r\n")
+        // Deleting the LF leaves a CR terminator; inserting LF joins it.
+        lone: edit(joined.index, joined.text, 500, 501, "")
+        require(Index.line(lone.index, 0).terminator == "\r")
+        rejoined: edit(lone.index, lone.text, 500, 500, "\n")
+        require(rejoined.text == text)
+        require(Index.line(rejoined.index, 0).terminator == "\r\n")
+        require(rejoined.index.blocks[0] === lone.index.blocks[0])
+        // Deleting the CR leaves an independent LF terminator.
+        bare: edit(rejoined.index, rejoined.text, 499, 500, "")
+        require(Index.line(bare.index, 0).terminator == "\n")
+        // Inserting a CR before the first LF after a block start joins them.
+        currentText: repeat("abc\n", 700)
+        current: Index.create(currentText)
+        for(ordinal in Array(1, 2, 3)) {
+            at: current.starts[ordinal]
+            while(currentText[at] != "\n") { at = at + 1 }
+            lines: Index.lineCount(current)
+            joinedAt: edit(current, currentText, at, at, "\r")
+            current = joinedAt.index
+            currentText = joinedAt.text
+            require(Index.lineCount(current) == lines)
+            require(Index.line(current, Index.lineAt(current, at)).terminator == "\r\n")
+        }
+    }),
+    Test("inserting and deleting whole logical lines", () => {
+        text: repeat("one\ntwo\r\nthree\r", 200)
+        index: Index.create(text)
+        agrees(index, text)
+        lines: Index.lineCount(index)
+        for(number in Array(0, 1, 2, 301, lines - 2, lines - 1)) {
+            line: Index.line(index, number)
+            added: edit(index, text, line.start, line.start, "new\u{301} line\r\n")
+            require(Index.lineCount(added.index) == (lines + 1))
+            require(Index.line(added.index, number).terminator == "\r\n")
+            stop: text.size()
+            if((number + 1) < lines) { stop = Index.line(index, number + 1).start }
+            removed: edit(index, text, line.start, stop, "")
+            if((number + 1) < lines) {
+                require(Index.lineCount(removed.index) == (lines - 1))
+            }
+            restored: edit(removed.index, removed.text, line.start, line.start,
+                Index.slice(index, line.start, stop))
+            require(restored.text == text)
+        }
+    }),
+    Test("blocks without boundaries or terminators between terminator blocks", () => {
+        text: "a\n" + repeat("b", 3000) + "\r" + repeat("c\u{301}", 1500) + "\r\n" +
+            "e" + repeat("\u{301}", 3000) + "\n"
+        index: Index.create(text)
+        agrees(index, text)
+        terminatorFree: 0
+        boundaryFree: 0
+        for(current in index.blocks) {
+            if(current.breaks.size() == 0) { terminatorFree = terminatorFree + 1 }
+            if(current.bounds.size() == 0) { boundaryFree = boundaryFree + 1 }
+        }
+        require(terminatorFree > 4)
+        require(boundaryFree > 2)
+        require(Index.lineCount(index) == 5)
+        require(Index.lineAt(index, 2) == 1)
+        require(Index.lineAt(index, 3002) == 1)
+        require(Index.lineAt(index, 3003) == 2)
+        require(Index.line(index, 2).terminator == "\r\n")
+        require(Index.line(index, 3).terminator == "\n")
+        // A terminator inside the long cluster region splits it and is removed.
+        at: text.size() - 1500
+        inside: edit(index, text, at, at, "\n")
+        require(Index.lineCount(inside.index) == 6)
+        back: edit(inside.index, inside.text, at, at + 1, "")
+        require(back.text == text)
+    }),
+    Test("raw slices inside clusters preserve exact scalars", () => {
+        text: "\u{FEFF}e\u{301}\u{1F468}\u{200D}\u{1F469}\r\n\u{1}\u{1F1E6}\u{1F1FA}\u{915}\u{94D}\u{937}\u{20000}"
+        index: Index.create(text)
+        agrees(index, text)
+        require(Index.slice(index, 0, 1) == "\u{FEFF}")
+        require(Index.slice(index, 2, 3) == "\u{301}")
+        require(Index.slice(index, 4, 5) == "\u{200D}")
+        require(Index.slice(index, 6, 7) == "\r")
+        long: repeat(text, 400)
+        longIndex: Index.create(long)
+        require(longIndex.blocks.size() > 5)
+        agrees(longIndex, long)
+        // Partial, complete, multiple-block and empty slices.
+        first: longIndex.starts[1]
+        second: longIndex.starts[2]
+        fourth: longIndex.starts[4]
+        require(Index.slice(longIndex, first, second) == longIndex.blocks[1].fragment)
+        for(pair in Array(Array(first + 3, second - 2), Array(first - 1, fourth + 1),
+                Array(1, long.size() - 1), Array(second, second), Array(0, long.size()))) {
+            require(Index.slice(longIndex, pair[0], pair[1]) ==
+                referenceSlice(long, pair[0], pair[1]))
+        }
+    }),
+    Test("deterministic mixed Unicode editor edits, undo and redo", () => {
+        next: random(424242)
+        start: sample(next, 1200)
+        editor: Editor(start)
+        history: Array(start)
+        round: 0
+        while(round < 40) {
+            state: editor.slotValue("editorState")
+            count: Index.size(state.bounds)
+            anchor: Index.at(state.bounds, next(count))
+            caret: Index.at(state.bounds, next(count))
+            inserted: sample(next, next(12))
+            if(next(5) == 0) { inserted = repeat("\r\n", 300) }
+            low: minimum(anchor, caret)
+            high: anchor + caret - low
+            expected: referenceReplace(state.text, low, high, inserted)
+            editor.select(anchor, caret)
+            editor.replaceSelection(inserted)
+            require(editor.text() == expected)
+            if(history[history.size() - 1] != expected) {
+                history = Arrays.append(history, expected)
+            }
+            agrees(editor.slotValue("editorState").bounds, editor.text())
+            round = round + 1
+        }
+        position: history.size() - 1
+        while(editor.undo()) {
+            position = position - 1
+            require(editor.text() == history[position])
+            agrees(editor.slotValue("editorState").bounds, editor.text())
+        }
+        require(editor.text() == start)
+        while(editor.redo()) {
+            position = position + 1
+            require(editor.text() == history[position])
+        }
+        require(position == (history.size() - 1))
         agrees(editor.slotValue("editorState").bounds, editor.text())
     })
 )

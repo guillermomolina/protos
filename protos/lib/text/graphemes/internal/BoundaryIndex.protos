@@ -17,9 +17,16 @@
 //!
 //! A document is a frozen Array of bounded blocks of consecutive scalars.
 //! Each block retains only its scalar length, the canonical contextual state
-//! entering and leaving it, and the frozen ascending boundary positions inside
-//! it relative to its first scalar. The boundary at the end of a nonempty
-//! document is implicit. Blocks are shared by reference between revisions.
+//! entering and leaving it, the frozen ascending boundary positions inside it
+//! relative to its first scalar, its exact immutable String fragment, and the
+//! frozen ascending relative ranks of those boundaries whose scalar is CR or
+//! LF (logical terminator starts). The boundary at the end of a nonempty
+//! document is implicit. Blocks, with all their derived data, are shared by
+//! reference between revisions.
+//!
+//! Terminator ranks are derived only from canonical boundaries: an LF joined
+//! to a preceding CR has no boundary of its own and is never recorded, also
+//! when the CR ends one block and the LF begins the next.
 //!
 //! Convergence invariant: the boundary decisions from a position onward are a
 //! function of the canonical state at that position and the scalars from that
@@ -30,6 +37,7 @@
 //! blocks as needed; no fixed neighborhood is assumed.
 Segmentation: import("./Segmentation.protos")
 Arrays: import("std:collections/array")
+Builder: import("../../../source/internal/ArrayBuilder.protos")
 
 segmenter: Segmentation.canonical
 
@@ -38,8 +46,44 @@ TARGET: 512
 LIMIT: 1024
 MINIMUM: 128
 
-// Traverses values[from, to) from cursor.state into one frozen block.
-block: (values, from, to, cursor) => {
+/// The exact scalars [start, end) of text as one String. Scalar fragments are
+/// aggregated in blocks of at most 256 arguments; the final concat receives
+/// blocks, not one argument per scalar of a large slice. Only bounded regions
+/// and partial block fragments are extracted this way.
+scalarSlice: (text, start, end) => {
+    count: end - start
+    result: ""
+    if(count > 0) {
+        if(count == 1) {
+            result = text[start]
+        } else {
+            if((start == 0) && (end == text.size())) {
+                result = text
+            } else {
+                blocks: Builder.create()
+                index: start
+                while(index < end) {
+                    size: end - index
+                    if(size > 256) { size = 256 }
+                    parts: Builder.sized(size)
+                    within: 0
+                    while(within < size) {
+                        parts[within] = text[index + within]
+                        within = within + 1
+                    }
+                    blocks.add("".concat(...parts))
+                    index = index + size
+                }
+                result = "".concat(...blocks.toArray())
+            }
+        }
+    }
+    result
+}
+
+// Traverses values[from, to) from cursor.state into one frozen block; text is
+// the String whose scalars are exactly values.
+block: (text, values, from, to, cursor) => {
     entry: cursor.state
     out: Segmentation.filled(to - from, 0)
     cursor.count = 0
@@ -47,12 +91,29 @@ block: (values, from, to, cursor) => {
     bounds: out
     if(cursor.count < out.size()) { bounds = Arrays.slice(out, 0, cursor.count) }
     bounds.freeze()
-    { length: to - from; entry: entry; exit: cursor.state; bounds: bounds }.freeze()
+    // Relative ranks of the boundaries that begin with CR or LF.
+    found: Builder.create()
+    rank: 0
+    while(rank < bounds.size()) {
+        value: values[from + bounds[rank]]
+        if((value == 13) || (value == 10)) { found.add(rank) }
+        rank = rank + 1
+    }
+    breaks: found.toArray()
+    breaks.freeze()
+    {
+        length: to - from
+        entry: entry
+        exit: cursor.state
+        bounds: bounds
+        fragment: scalarSlice(text, from, to)
+        breaks: breaks
+    }.freeze()
 }
 
 // Emits values[from, to) as one block, or as near-equal blocks of at most
-// TARGET + 1 scalars when the region exceeds LIMIT.
-emit: (blocks, values, from, to, cursor) => {
+// TARGET + 1 scalars when the region exceeds LIMIT. text and values align.
+emit: (blocks, text, values, from, to, cursor) => {
     length: to - from
     pieces: 1
     if(length > LIMIT) { pieces = (length + TARGET - 1).div(TARGET) }
@@ -60,38 +121,46 @@ emit: (blocks, values, from, to, cursor) => {
     start: from
     while(piece < pieces) {
         stop: from + ((length * (piece + 1)).div(pieces))
-        if(stop > start) { blocks.add(block(values, start, stop, cursor)) }
+        if(stop > start) { blocks.add(block(text, values, start, stop, cursor)) }
         start = stop
         piece = piece + 1
     }
     null
 }
 
-// Freezes blocks with absolute block starts and cumulative boundary ranks.
+// Freezes blocks with absolute block starts, cumulative boundary ranks and
+// cumulative logical terminator counts.
 assemble: (text, count, blocks, processed, reused) => {
     total: blocks.size()
     starts: Segmentation.filled(total, 0)
     ranks: Segmentation.filled(total + 1, 0)
+    terminators: Segmentation.filled(total + 1, 0)
     position: 0
     rank: 0
+    breaks: 0
     index: 0
     while(index < total) {
         starts[index] = position
         ranks[index] = rank
+        terminators[index] = breaks
         position = position + blocks[index].length
         rank = rank + blocks[index].bounds.size()
+        breaks = breaks + blocks[index].breaks.size()
         index = index + 1
     }
     ranks[total] = rank
+    terminators[total] = breaks
     blocks.freeze()
     starts.freeze()
     ranks.freeze()
+    terminators.freeze()
     {
         text: text
         count: count
         blocks: blocks
         starts: starts
         ranks: ranks
+        terminators: terminators
         // Scalars traversed and blocks shared to build this revision.
         processed: processed
         reused: reused
@@ -126,16 +195,16 @@ create: (text) => {
     count: values.size()
     blocks: collector(count.div(TARGET) + 1)
     cursor: segmenter.cursor()
-    emit(blocks, values, 0, count, cursor)
+    emit(blocks, text, values, 0, count, cursor)
     assemble(text, count, blocks.toArray(), count, 0)
 }
 
 /// The index of text, the result of replacing old scalars [start, end) of the
-/// previous revision with inserted scalars. source(a, b) answers the scalars
-/// of text in [a, b). Unchanged prefix blocks are shared. The affected region
-/// is retraversed from its containing block's entry state, and a suffix block
-/// is shared only once the traversed state equals its recorded entry state.
-replace: (previous, text, start, end, inserted, source) => {
+/// previous revision with inserted scalars. Unchanged prefix blocks are
+/// shared. The affected region of text is extracted, decoded and retraversed
+/// from its containing block's entry state, and a suffix block is shared only
+/// once the traversed state equals its recorded entry state.
+replace: (previous, text, start, end, inserted) => {
     old: previous.blocks
     starts: previous.starts
     total: old.size()
@@ -180,8 +249,9 @@ replace: (previous, text, start, end, inserted, source) => {
             next = next + 1
         } else {
             if(stop > position) {
-                values: source(position, stop)
-                emit(blocks, values, 0, stop - position, cursor)
+                region: scalarSlice(text, position, stop)
+                values: Segmentation.scalars(region)
+                emit(blocks, region, values, 0, stop - position, cursor)
                 processed = processed + (stop - position)
             }
             position = stop
@@ -274,4 +344,119 @@ toArray: (index) => {
     }
     result[result.size() - 1] = index.count
     result.freeze()
+}
+
+// The greatest block whose start is <= offset; the index must be nonempty.
+containing: (index, offset) => {
+    starts: index.starts
+    low: 0
+    high: index.blocks.size() - 1
+    while(low < high) {
+        middle: (low + high + 1).div(2)
+        if(starts[middle] <= offset) { low = middle } else { high = middle - 1 }
+    }
+    low
+}
+
+/// The exact String of scalar offsets [start, end), 0 <= start <= end <=
+/// index.count. Offsets need not be boundaries. Complete intersecting blocks
+/// contribute their retained fragment; only partial first and last blocks are
+/// extracted scalar by scalar.
+slice: (index, start, end) => {
+    result: ""
+    if(end > start) {
+        if((start == 0) && (end == index.count)) {
+            result = index.text
+        } else {
+            blocks: index.blocks
+            starts: index.starts
+            total: blocks.size()
+            ordinal: containing(index, start)
+            first: blocks[ordinal]
+            base: starts[ordinal]
+            if(end <= (base + first.length)) {
+                result = scalarSlice(first.fragment, start - base, end - base)
+            } else {
+                parts: Builder.create()
+                while((ordinal < total) && (starts[ordinal] < end)) {
+                    current: blocks[ordinal]
+                    base = starts[ordinal]
+                    from: 0
+                    if(start > base) { from = start - base }
+                    to: current.length
+                    if((end - base) < to) { to = end - base }
+                    if((from == 0) && (to == current.length)) {
+                        parts.add(current.fragment)
+                    } else {
+                        parts.add(scalarSlice(current.fragment, from, to))
+                    }
+                    ordinal = ordinal + 1
+                }
+                result = "".concat(...parts.toArray())
+            }
+        }
+    }
+    result
+}
+
+/// The number of logical lines: logical terminators plus one.
+lineCount: (index) => {
+    index.terminators[index.blocks.size()] + 1
+}
+
+// The absolute boundary rank of terminator ordinal, in [0, lineCount - 1):
+// the first block whose cumulative count exceeds ordinal holds it, which
+// skips blocks without terminators that repeat a cumulative count.
+terminatorRank: (index, ordinal) => {
+    terminators: index.terminators
+    low: 0
+    high: index.blocks.size() - 1
+    while(low < high) {
+        middle: (low + high).div(2)
+        if(terminators[middle + 1] > ordinal) { high = middle } else { low = middle + 1 }
+    }
+    index.ranks[low] + index.blocks[low].breaks[ordinal - terminators[low]]
+}
+
+// The scalar offset at which zero-based logical line number begins.
+lineStart: (index, number) => {
+    answer: 0
+    if(number > 0) { answer = at(index, terminatorRank(index, number - 1) + 1) }
+    answer
+}
+
+/// The frozen logical line {start, end, first, last, terminator} of zero-based
+/// number. first and last are boundary ranks; the final line ends at the end
+/// of the document and has an empty terminator. A terminator extends to the
+/// next canonical boundary, so a CRLF split between blocks stays whole.
+line: (index, number) => {
+    first: 0
+    if(number > 0) { first = terminatorRank(index, number - 1) + 1 }
+    last: size(index) - 1
+    terminator: ""
+    end: index.count
+    if(number < (lineCount(index) - 1)) {
+        last = terminatorRank(index, number)
+        end = at(index, last)
+        terminator = slice(index, end, at(index, last + 1))
+    }
+    {
+        start: at(index, first)
+        end: end
+        first: first
+        last: last
+        terminator: terminator
+    }.freeze()
+}
+
+/// The greatest zero-based line whose start is <= offset. An offset need not
+/// be a boundary: one inside a CRLF belongs to the preceding line.
+lineAt: (index, offset) => {
+    low: 0
+    high: lineCount(index)
+    while(low < high) {
+        middle: (low + high).div(2)
+        if(lineStart(index, middle) <= offset) { low = middle + 1 } else { high = middle }
+    }
+    low - 1
 }

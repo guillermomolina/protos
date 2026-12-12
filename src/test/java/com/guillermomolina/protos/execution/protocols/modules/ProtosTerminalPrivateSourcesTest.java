@@ -153,7 +153,7 @@ final class ProtosTerminalPrivateSourcesTest {
 
     @Test
     void editorIndex() throws Exception {
-        verify("EditorIndexTest.protos", 11L);
+        verify("EditorIndexTest.protos", 17L);
     }
 
     @Test
