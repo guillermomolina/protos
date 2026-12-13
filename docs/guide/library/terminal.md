@@ -203,7 +203,7 @@ general Korean-script coverage or identical rendering in every emulator.
 
 ## Measuring text
 
-`screen.textWidth(text)` answers an exact Integer counting logical terminal
+`screen.textWidth(text, allowUnsupported: false)` answers an exact Integer counting logical terminal
 columns. `String.size()` counts Unicode scalars instead: `"Hello"` measures
 5 columns, `"A\u{4E2D}B"` measures 4, and `"e\u{301}"` measures 1 despite
 containing two scalars. Empty text measures zero.
@@ -214,6 +214,14 @@ signals an ordinary `Error` without a partial answer. Ambiguous character
 widths depend on the backend, consistently for the same Screen. Measurement
 is independent of geometry and pending content; it neither presents output
 nor processes input or resize.
+
+Pass `allowUnsupported: true` to receive canonical null for a real
+representability refusal, while admitted text keeps the same width and empty
+text still gives zero. Non-Strings and non-Boolean options are Errors.
+Operational, lifecycle, foreign-provider and locale failures still propagate;
+locale restoration must finish before null returns. Neither mode changes the
+pending image, and `put` remains strict. This supports visual projection by
+[`editorOn`](ui.md#borrowed-editor-presentation) without interpreting Error messages.
 
 For example, center admitted text when it fits:
 
@@ -338,3 +346,14 @@ opened. If restoring or releasing the terminal itself failed, later
 
 Always close in `ensure`: garbage collection and abrupt process termination
 do not restore the terminal.
+
+## Native editing keys
+
+`Screen.openControlling(mouse: "none", keys: "basic")` keeps existing defaults.
+Select `keys: "editing"` to additionally recognize native Home, End, Delete,
+PageUp and PageDown as `home`, `end`, `delete`, `pageUp` and `pageDown` key events.
+Only these two String modes are admitted, before native resource acquisition.
+Unavailable terminal keys are never synthesized. Mouse, timeout, resize, close
+and restoration contracts are unchanged; there is no raw mode or modifier
+inference. The [editor example](../../../protos/examples/terminal/editor.protos)
+keeps its own loop and borrows Screen to `editorOn`.

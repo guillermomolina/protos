@@ -2767,8 +2767,7 @@ conceptually correspond to scalar-count and scalar-at-index operations.
 Default extended-grapheme segmentation is not a Core String indexing rule. The
 Standard Library retains a separate default extended-grapheme segmentation
 capability using the Unicode 17.0.0 default rules preserved by the language
-decision. This Core section does not standardize the final public
-module/prototype/view topology or selector spelling of that capability.
+decision. Its public contract is defined below under **Standard Library grapheme boundaries**.
 
 Core v0.1 does not standardize separate `String.graphemes()` or
 `String.codePoints()` convenience protocols. Scalar indexing is already the
@@ -3032,6 +3031,20 @@ ropes, slices, interning, storage sharing, or another representation strategy
 provided every observable rule above is preserved. Core `concat` does not
 standardize a mutable String builder, fragment tree, stream, or intermediate
 representation.
+
+### Standard Library grapheme boundaries
+
+`std:text/graphemes` exports exactly `boundaries(text)` (D294-C1-R3).
+Import is inert, requires no authority and follows ordinary MODULE caching.
+A non-String signals an ordinary Error. Each call answers its own fresh frozen
+standard Array of exact Integers: all Unicode 17.0.0 default extended grapheme
+boundaries in strictly ascending zero-based scalar offsets, including 0 and
+`text.size()`. Empty text answers `Array(0)`. CRLF is one grapheme. The
+operation preserves the exact String without normalization and depends on no
+locale, terminal or host authority. No properties, tables, scalar conversion,
+segmenter or builder are exported. This changes neither Core String indexing
+nor its scalar size. Screen and Editor consume this same segmentation contract;
+terminal representability remains separately owned by `../io/TERMINAL.md`.
 
 ### Exact String semantic value and identity
 

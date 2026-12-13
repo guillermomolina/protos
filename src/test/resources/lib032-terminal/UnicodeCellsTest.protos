@@ -15,8 +15,8 @@
 
 // Private Unicode processing of std:terminal/screen: strict scalar
 // conversion, the Unicode 17 default extended grapheme-cluster rules and,
-// separately, terminal cell representability. Property data and backend
-// widths come from the fixture doubles of Support.protos.
+// separately, terminal cell representability. Property data is generated
+// production Unicode data; backend widths use the Support.protos ABI double.
 
 Assertions: import("std:test/assertions")
 Test: import("std:test/test")
@@ -28,13 +28,23 @@ require: (condition) => {
 }
 
 // Cluster boundaries of a scalar Array as [start, end) pairs.
-bounds: (values) => Unicode.create(Support.facility).segment(values)
+pairs: (instance, values) => {
+    flat: instance.segment(values)
+    result: Array()
+    index: 0
+    while((index + 1) < flat.size()) {
+        result = Support.Arrays.append(result, Array(flat[index], flat[index + 1]))
+        index = index + 1
+    }
+    result
+}
+bounds: (values) => pairs(Unicode.create(), values)
 
 segments: (values, expected) => {
     require(Support.same(bounds(values), expected))
 }
 
-clusters: (text) => Unicode.create(Support.facility).clusters(text, Support.columnWidth)
+clusters: (text) => Unicode.create().clusters(text, Support.columnWidth)
 
 rejected: (text) => {
     Assertions.signals(Error, () => clusters(text))
@@ -141,21 +151,14 @@ tests: [
             Assertions.signals(Error, () => clusters(value))
         }
     }),
-    Test("property ranges load lazily once per instance", () => {
-        instance: Unicode.create(Support.facility)
-        before: Support.queryCount()
-        require(Support.queryCount() == before)
-        instance.clusters("ab", Support.columnWidth)
-        loaded: Support.queryCount()
-        require(loaded > before)
-        instance.clusters("\u{4E2D}e\u{301}", Support.columnWidth)
-        instance.segment(Array(13, 10))
-        require(Support.queryCount() == loaded)
-        Assertions.signals(Error, () => Unicode.create({ ranges: (property, value) => null })
-            .clusters("a", Support.columnWidth))
+    Test("static properties are shared without a host property facility", () => {
+        instance: Unicode.create()
+        require(Support.same(instance.segment(Array(13, 10)), Array(0, 2)))
+        require(instance.clusters("ab", Support.columnWidth).size() == 2)
+        require(instance.clusters("\u{4E2D}e\u{301}", Support.columnWidth).size() == 2)
     }),
     Test("all modern Hangul syllable forms preserve exact scalars", () => {
-        instance: Unicode.create(Support.facility)
+        instance: Unicode.create()
         observe: (values) => {
             text: Support.text(values)
             result: instance.clusters(text, Support.columnWidth)
@@ -190,7 +193,7 @@ tests: [
         observe(Array(44032, 769))
     }),
     Test("nonselected Hangul forms remain rejected", () => {
-        instance: Unicode.create(Support.facility)
+        instance: Unicode.create()
         for(values in Array(
                 Array(4371, 4449), Array(4447, 4449), Array(4352, 4448),
                 Array(4352, 4470), Array(4352, 4449, 4547),
@@ -201,13 +204,13 @@ tests: [
                 Array(44032, 4520, 769), Array(4352, 4449, 65039),
                 Array(4352, 4449, 4520, 8205), Array(44032, 4520, 65039),
                 Array(4449), Array(4520))) {
-            Assertions.require(Support.same(instance.segment(values), Array(Array(0, values.size()))))
+            Assertions.require(Support.same(pairs(instance, values), Array(Array(0, values.size()))))
             error: Assertions.signals(Error, () => instance.clusters(Support.text(values), Support.columnWidth))
             Assertions.require(error.parent() === Error)
         }
     }),
     Test("modern Hangul admission requires exact native widths", () => {
-        instance: Unicode.create(Support.facility)
+        instance: Unicode.create()
         for(values in Array(Array(4352, 4449), Array(4370, 4469, 4546), Array(55176, 4520))) {
             text: Support.text(values)
             Assertions.require(instance.clusters(text, Support.columnWidth)[0].width == 2)
@@ -228,5 +231,38 @@ tests: [
                 index = index + 1
             }
         }
+    }),
+    Test("textWidth strict and tolerant modes agree for admitted complete text", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        screen.put(0, 0, "KEEP")
+        for(text in Array("", "A", "e\u{301}", "\u{4E2D}")) {
+            require(screen.textWidth(text) == screen.textWidth(text, allowUnsupported: false))
+            require(screen.textWidth(text) == screen.textWidth(text, allowUnsupported: true))
+        }
+        for(text in Array("\t", "A\n", "\u{301}", "A\u{1F468}\u{200D}\u{1F469}")) {
+            require(screen.textWidth(text, allowUnsupported: true) === null)
+            Assertions.signals(Error, () => screen.textWidth(text))
+            Assertions.signals(Error, () => screen.textWidth(text, allowUnsupported: false))
+            Assertions.signals(Error, () => screen.put(1, 0, text))
+        }
+        screen.present()
+        require(Support.same(Support.writes(double),
+            Array(Array("K", 0, false), Array("E", 0, false), Array("E", 0, false), Array("P", 0, false))))
+        require(double.state.localeDepth == 0)
+        screen.close()
+    }),
+    Test("measurement validates canonical Boolean and String before locale installation", () => {
+        (screen, double, counts): Support.open(Support.abi())
+        double.state.installFails = true
+        for(value in Array(null, 0, 1, "true", {}, Array())) {
+            error: Assertions.signals(Error, () => screen.textWidth("A", allowUnsupported: value))
+            require(error.parent() === Error)
+        }
+        for(value in Array(null, true, 1, Array())) {
+            error: Assertions.signals(Error, () => screen.textWidth(value, allowUnsupported: true))
+            require(error.parent() === Error)
+        }
+        double.state.installFails = false
+        screen.close()
     })
 ]

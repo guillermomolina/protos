@@ -257,9 +257,12 @@ NATIVE_RUNTIME_COMPILATION_REPORT := target/native-analysis/report.json
 # Applies to each analysis phase.
 NATIVE_RUNTIME_COMPILATION_TIMEOUT ?= 1800
 
+# Direct Native goals over an already prepared JVM package: staging, the
+# initialization arguments and the Native Image build, without a new lifecycle.
+NATIVE_PREPARED_BUILD_GOALS := antrun:run@stage-native-image-classes antrun:run@prepare-native-image-init-args native:compile-no-fork@build-stage1-native
 # Native CI consumes the previously compiled JVM application classes.
 ifeq ($(PROTOS_CI_JAVA_BUILD),1)
-NATIVE_CI_BUILD_GOALS := antrun:run@stage-native-image-classes antrun:run@prepare-native-image-init-args native:compile-no-fork@build-stage1-native
+NATIVE_CI_BUILD_GOALS := $(NATIVE_PREPARED_BUILD_GOALS)
 else
 NATIVE_CI_BUILD_GOALS := package
 endif
@@ -306,7 +309,7 @@ help:
 		'                      runtime compilation inventory, then CLI regressions' \
 		'  make clean-native   Remove Native-specific build and test artifacts' \
 		'  make test           Run Java, core Protos and foreign-provider tests' \
-		'  make test-smoke       Run Java smoke tests and complete Protos Core tests' \
+		'  make test-smoke       Package once, then Java smoke tests and complete Protos Core tests' \
 		'  make test-java-smoke  Run the selected Java/JUnit smoke methods' \
 		'  make test-java      Run the ordinary Java/JUnit test suite' \
 		'  make test-java-core   Run all ordinary Core Java/JUnit tests' \
@@ -350,7 +353,10 @@ help:
 		'  make test-protos-libs    Build once and run all Standard Library tests' \
 		'  make test-protos-lib LIB=toml    Build once and run one library' \
 		'  make test-all       Exhaustive Java, Protos and foreign-provider tests' \
-		'  make check-all      Existing check controls plus test-smoke' \
+		'  make check-all      Existing check controls, then the test-smoke consumers' \
+		'                      reusing the package prepared by check (no new package)' \
+		'  make check-build-reuse  Dry-run checks of the single-preparation Make traversals' \
+		'  make test-core-resource-packaging  Focal Maven/Ant Core resource packaging test' \
 		'  make test-protos-suite    Run the native Protos test suite (no build)' \
 		'                      Sharding: PROTOS_TEST_SHARD_COUNT=1 PROTOS_TEST_SHARD_INDEX=1' \
 		'                      Independent of local PROTOS_TEST_JOBS admission capacity' \
@@ -359,9 +365,16 @@ help:
 		'  make check          Run compilerability / PE bailout checks: toolchain,' \
 		'                      static PE guards, generated-dispatch BCI and the global' \
 		'                      Native Image analysis up to reachability (long-running);' \
-		'                      never runs make test or check-truffle-compilation' \
+		'                      never runs make test or check-truffle-compilation;' \
+		'                      uses the prospective directory-file guard' \
 		'  make check-static   make check without the standalone Native Image analysis' \
-		'                      (CI compilerability lane)' \
+		'                      (CI compilerability lane; canonical Git-index' \
+		'                      directory-file guard)' \
+		'  make directory-file-check  Canonical Git-index directory-file guard (CI);' \
+		'                      run after staging the intended candidate paths' \
+		'  make directory-file-prospective-check  Index plus working-tree deletions' \
+		'                      and non-ignored untracked regular files (local)' \
+		'  make directory-file-report / directory-file-prospective-report  Reports only' \
 		'  make verify         Run a clean Maven verify lifecycle' \
 		'  make clean          Remove Maven build output' \
 		'  make artifacts      Build the canonical exact-revision artifact set' \
@@ -528,20 +541,32 @@ test-java-libs:
 		test
 
 # TEST012: bounded local JUnit smoke coverage.
-test-java-smoke:
-	rm -rf target/java-test-reports/local-smoke
-	$(MVN) $(MVN_FLAGS) \
-		$(JAVA_LOCAL_PARALLEL_FLAGS) \
-		"-Dtest=$(JAVA_SMOKE_TEST_SELECTORS)" \
-		-Dprotos.surefire.reports=$(abspath target/java-test-reports/local-smoke) \
-		-DfailIfNoTests=true \
-		-Dsurefire.failIfNoSpecifiedTests=true \
-		test
+JAVA_SMOKE_REPORTS := target/java-test-reports/local-smoke
+JAVA_SMOKE_ARGS = \
+	$(JAVA_LOCAL_PARALLEL_FLAGS) \
+	"-Dtest=$(JAVA_SMOKE_TEST_SELECTORS)" \
+	-Dprotos.surefire.reports=$(abspath $(JAVA_SMOKE_REPORTS)) \
+	-DfailIfNoTests=true \
+	-Dsurefire.failIfNoSpecifiedTests=true
 
-# TEST012: fast local feedback with full Protos Core coverage.
+# Standalone: the test lifecycle prepares what the selection needs.
+test-java-smoke:
+	rm -rf $(JAVA_SMOKE_REPORTS)
+	$(MVN) $(MVN_FLAGS) $(JAVA_SMOKE_ARGS) test
+
+# Smoke consumers of a JVM package prepared earlier in the same traversal:
+# direct Surefire over the compiled tests, then the complete Protos Core suite.
+# Never a lifecycle phase; callers own the preceding preparation.
+define run-prepared-smoke
+	rm -rf $(JAVA_SMOKE_REPORTS)
+	$(MVN) $(MVN_FLAGS) $(JAVA_SMOKE_ARGS) surefire:test@default-test
+	+$(MAKE) --no-print-directory test-protos-suite PROTOS_REPOSITORY_TEST_SCOPE=core PROTOS_TEST_SHARD_COUNT=1 PROTOS_TEST_SHARD_INDEX=1
+endef
+
+# TEST012: fast local feedback with full Protos Core coverage; prepares once.
 test-smoke:
-	$(MAKE) --no-print-directory test-java-smoke
-	$(MAKE) --no-print-directory test-protos PROTOS_TEST_SHARD_COUNT=1 PROTOS_TEST_SHARD_INDEX=1
+	$(MAKE) --no-print-directory prepare-protos-tests
+	$(run-prepared-smoke)
 
 # Recursive phases serialize Java and shared artifact preparation even under -j.
 test test-all test-selective:
@@ -555,9 +580,11 @@ test test-all test-selective:
 	  done; [ $$status -eq 0 ]; }; \
 	fi
 
+# `make check` prepares the JVM package (check-generated-bytecode-bci-pe, or
+# the verified CI artifact); the smoke consumers reuse it without a new lifecycle.
 check-all:
 	$(MAKE) --no-print-directory check
-	$(MAKE) --no-print-directory test-smoke
+	$(run-prepared-smoke)
 
 # TEST008/PLAT047: slow-test controls and classification are telemetry only.
 # Their setup and verdict cannot fail `make test`. The two real Java test phases
@@ -785,16 +812,17 @@ endif
 # graph. Fails on any blocklist or neverPartOfCompilation violation and on any
 # incomplete GraalVM analysis or global inventory (an aborted GraalVM run is
 # classified and recorded under target/native-analysis/, never treated as a
-# complete inventory). Ordered after check-generated-bytecode-bci-pe: both run
-# Maven over target/classes.
+# complete inventory). check-generated-bytecode-bci-pe prepares the JVM package
+# (or verifies the CI artifact); the analysis phases then run only the direct
+# Native staging and build goals over target/classes, never a new lifecycle.
 check-native-runtime-compilation: check-generated-bytecode-bci-pe
 	$(PYTHON) tools/tests/test_native_runtime_compilation_gate.py
 	$(PYTHON) tools/native_runtime_compilation_gate.py check \
 		--timeout $(NATIVE_RUNTIME_COMPILATION_TIMEOUT) \
 		--log $(NATIVE_RUNTIME_COMPILATION_LOG) \
 		--report $(NATIVE_RUNTIME_COMPILATION_REPORT) \
-		--strict-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis -DskipTests package' \
-		--graph-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis,native-analysis-graph -DskipTests package'
+		--strict-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis -DskipTests $(NATIVE_PREPARED_BUILD_GOALS)' \
+		--graph-command '$(MVN) $(MVN_FLAGS) -Pnative,native-analysis,native-analysis-graph -DskipTests $(NATIVE_PREPARED_BUILD_GOALS)'
 
 # TEST009-F: packages once, then runs both strict modes; fail-closed.
 check-truffle-compilation:
@@ -913,12 +941,26 @@ test-protos-foreign-ci:
 # TEST009-AM: the strict full-corpus Truffle compilation gate is an explicit
 # audit target (`make check-truffle-compilation`)
 # and is never a prerequisite of `make check`; neither is `make test`.
-check: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-directory-file-limit
+# `make check` uses the prospective (pre-staging) directory-file guard;
+# `make check-static` keeps the canonical Git-index guard for CI.
+check: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-native-runtime-compilation check-prospective-directory-file-limit check-build-reuse
 
 # Every prerequisite of `make check` except the standalone Native Image
 # reachability analysis (CI compilerability lane; the CI native-image lane
 # owns the runtime compilation inventory of the production build).
-check-static: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-directory-file-limit
+check-static: toolchain check-local-range-index-pe check-local-range-operands-pe check-local-accessor-pe check-bytecode-api-pe check-generated-bytecode-bci-pe check-directory-file-limit check-build-reuse
+
+.PHONY: check-build-reuse test-core-resource-packaging
+
+# Static dry-run (make -n) inspection of the prepared-artifact traversals;
+# never runs Maven or product tests.
+check-build-reuse:
+	$(PYTHON) tools/tests/test_build_reuse.py
+
+# Focal Maven/Ant integration test of scripts/package-core-resources.xml over
+# isolated fixture directories under target/; not part of check or check-all.
+test-core-resource-packaging:
+	MVN='$(MVN)' $(PYTHON) tools/tests/test_core_resource_packaging.py
 
 verify:
 	$(MVN) $(MVN_FLAGS) clean verify
@@ -945,7 +987,8 @@ dist:
 dist-validate: dist
 	$(SH) dist/validate_portable.sh $(DIST_VALIDATE_FLAGS)
 
-# I103-A: manual inventory until all violations are resolved.
+# I103-A: canonical Git-index inventory. This is the CI guard used by
+# `make check-static`; run `make directory-file-check` after staging.
 .PHONY: directory-file-report directory-file-check check-directory-file-limit
 directory-file-report:
 	$(PYTHON) scripts/directory_file_limit.py report
@@ -954,3 +997,15 @@ directory-file-check:
 	$(PYTHON) scripts/directory_file_limit.py check
 
 check-directory-file-limit: directory-file-check
+
+# Prospective local guard used by `make check` (and therefore `make check-all`):
+# the canonical index adjusted by working-tree deletions and type changes plus
+# every non-ignored untracked regular file. Read-only; never stages anything.
+.PHONY: directory-file-prospective-report directory-file-prospective-check check-prospective-directory-file-limit
+directory-file-prospective-report:
+	$(PYTHON) scripts/directory_file_limit.py report --prospective
+
+directory-file-prospective-check:
+	$(PYTHON) scripts/directory_file_limit.py check --prospective
+
+check-prospective-directory-file-limit: directory-file-prospective-check

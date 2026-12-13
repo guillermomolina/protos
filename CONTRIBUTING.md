@@ -85,7 +85,17 @@ and `make test-native`. `make test` runs Java, core/non-library Protos and forei
 providers. Select a library with `make test-protos-lib LIB=toml`, all libraries
 with `make test-protos-libs`, or exhaustive integrated coverage with `make test-all`.
 `make check-all` combines the existing check controls and the fast `make test-smoke`
-feedback gate. Ordinary validation includes
+feedback gate. Each integrated traversal prepares the JVM package once: `make check`
+packages it (or verifies the CI artifact), and the later consumers within the same
+traversal (the Native analysis goals, the direct `surefire:test@default-test` smoke
+run and the Protos Core suite) reuse it instead of re-entering the Maven lifecycle.
+Standalone targets such as `make test-smoke`, `make test-java-smoke` and
+`make check-native-runtime-compilation` keep their own preparation and never rely
+on artifacts left by an earlier command. Separate Maven invocations still recompile
+sources; this is not incremental compilation. The packaged Core resource
+(`scripts/package-core-resources.xml`) is compared by content with `protos/lib`:
+an identical published tree and metadata are reused untouched, and any difference,
+missing or residual file regenerates them. Ordinary validation includes
 local slow-test telemetry and reduced-contention confirmation. CI timing remains
 advisory; test outcomes determine acceptance.
 
@@ -510,6 +520,23 @@ exhaustive suites (`make test`, `make test-all`) locally merely to duplicate CI:
 every Pull Request is validated remotely with the exhaustive `FULL` profile, and
 the `protos-pr-exhaustive` check succeeds only when that complete validation
 succeeds for the exact candidate.
+
+Directory-file limit (at most 30 direct maintained regular files per
+directory):
+
+- `make check-all` (through `make check`) runs the prospective guard before
+  you stage anything. It starts from the Git index, applies working-tree
+  deletions and type changes, and conservatively treats every non-ignored
+  untracked regular file as a potential addition. Ignored build output is
+  excluded. The check is read-only: it never stages files or modifies the Git
+  index.
+- `make check-static`, used by the CI compilerability lane, keeps the
+  canonical Git-index guard.
+- After explicitly staging the intended candidate paths, run
+  `make directory-file-check` before committing, and repeat it whenever the
+  staged candidate changes. This inexpensive canonical check is still
+  required because the working tree cannot tell which exact subset of
+  additions and deletions you will ultimately stage.
 
 For every Pull Request that is opened, link Issues deliberately:
 

@@ -53,9 +53,9 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
             self.assertEqual(7 + len(self.harness_scenarios()), len(plan))
-            plan[-2]()
+            dict(plan)["LIB034_SCREEN_IGNORED_WINCH"]()
             self.assertTrue(screen.call_args.kwargs["ignore_winch"])
-            plan[-1]()
+            dict(plan)["LIB034_SCREEN_HOST_HANDLER"]()
             host = screen.call_args.args[0]
             self.assertIn(str(provider_tests.ROOT / "dist/TerminalScreenHost.java"), host)
             self.assertIn("--foreign-provider-path", host)
@@ -74,7 +74,7 @@ class TerminalScreenProviderPlanTest(unittest.TestCase):
                 mock.patch.object(provider_tests.terminal_screen_pty, "run_screen", return_value=result), \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            plan[-1]()
+            dict(plan)["LIB034_SCREEN_HOST_HANDLER"]()
         runner.record.assert_called_with(
             "LIB034_SCREEN_HOST_HANDLER", provider_tests.FAIL,
             "missing active host-handler preservation evidence")
@@ -317,7 +317,7 @@ class TerminalUiProviderPlanTest(unittest.TestCase):
                                   return_value=result) as ui, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            plan[4]()
+            dict(plan)["I201_UI_PTY"]()
         ui.assert_called_once()
         self.assertEqual(provider_tests.CASES / "terminal/terminal-ui.protos", ui.call_args.args[1])
         self.assertIn("--foreign-provider-path", ui.call_args.args[0])
@@ -347,7 +347,7 @@ class TestToolTuiPlanTest(unittest.TestCase):
                 + self.harness.TEST_TOOL_FIRST_IDENTITY
                 + b"\x1b[0m\x1b[H" + red + b"FAIL\x1b[0m first failure"
                 + b"\x1b[2;1Htests/FailingTest.protos"
-                + b"\x1b[5;1H" + cyan + b"[stdout]\x1b[0m"
+                + b"\x1b[5;1H" + cyan + b"[stdout readable 0-13/13]\x1b[0m"
                 + b"FIRST-OUT-3K\\n\x1b[7;1H" + red + b"[stderr empty]\x1b[0m")
 
     def test_scenarios_require_readable_identities_and_the_authoritative_diagnostic(self) -> None:
@@ -442,8 +442,12 @@ class TestToolTuiPlanTest(unittest.TestCase):
                                   "run_test_tool_repository", return_value=result) as repository, \
                 mock.patch.object(provider_tests, "report"):
             provider_tests.plan_lib032(runner, Path("/installed"), Path("/provider.jar"), plan)
-            for index in range(len(scenarios) + 2):
-                plan[5 + index]()
+            operations = dict(plan)
+            for scenario in scenarios:
+                key = "I202_TEST_TOOL_TUI_" + scenario.upper().replace("-", "_")
+                operations[key]()
+            operations["I202_TEST_TOOL_TUI_REPOSITORY_ROUTES"]()
+            operations["I202_TEST_TOOL_TUI_NO_TTY"]()
         repository.assert_called_once()
         payload = repository.call_args.args[0]
         self.assertEqual("com.guillermomolina.protos.cli.ProtosCli", payload[-3])
@@ -832,6 +836,26 @@ class TerminalUiHarnessTest(unittest.TestCase):
                 self.assertIn(
                     'stage("' + name + '")\nawaitRestored()',
                     text)
+
+    def test_editor_keys_and_borrowed_redraw_are_in_both_real_plans(self) -> None:
+        self.assertEqual(5, len(self.harness.EDITING_KEYS))
+        self.assertEqual(self.harness.EDITING_KEYS, self.harness.KEYS[:5])
+        self.assertIn("editing-keys", self.harness.EXPECTED_STAGES)
+        self.assertIn("editing-closed", self.harness.EXPECTED_STAGES)
+        self.assertIn("editor-draw", self.harness.UI_STAGES)
+        self.assertIn("editor-redrawn", self.harness.UI_STAGES)
+        self.assertEqual((("restored",),), self.harness.UI_SCRIPT["editor-closed"])
+
+    def test_editor_projection_requires_real_reverse_glyphs(self) -> None:
+        session = self.session()
+        session.editor_start = 0
+        session.result.screen = b"\x1b[7mA" + "界".encode("utf-8") + b"?\x1b[0m"
+        session.editor_projection()
+        self.assertEqual([], session.result.problems)
+        session.result.screen = b"A" + "界".encode("utf-8") + b"?"
+        session.deadline = 0
+        session.editor_projection()
+        self.assertEqual(3, len(session.result.problems))
 
     def test_markers_contain_no_repeated_adjacent_characters(self) -> None:
         for steps in self.harness.UI_SCRIPT.values():

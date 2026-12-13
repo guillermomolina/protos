@@ -190,6 +190,7 @@ object/frozen-standard-roots.protos	suite-native	-
 object/local-slot-mutation.protos	suite-native	-
 object/composition.protos	suite-native	-
 object/construction-body-control.protos	suite-native	-
+library/text/GraphemesTest.protos	suite-native	-
 library/text/one-shot-and-wrappers.protos	suite-native	-
 library/text/encoding-errors.protos	suite-native	-
 library/text/reader-authority.protos	suite-native	-
@@ -369,6 +370,8 @@ library/ui/LayoutTest.protos	suite-native	-
 library/ui/InteractionTest.protos	suite-native	-
 library/ui/ModalTest.protos	suite-native	-
 library/ui/PresentationTest.protos	suite-native	-
+library/ui/EditorTest.protos	suite-native	-
+library/ui/EditorPresentationTest.protos	suite-native	-
 library/observable/ImportContractTest.protos	suite-native	-
 library/observable/ObservableTest.protos	suite-native	-
 library/observable/SubscriptionTest.protos	suite-native	-

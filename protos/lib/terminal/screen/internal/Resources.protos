@@ -93,7 +93,7 @@ characterEvent: (value) => {
 }
 
 /// The event of a native key code other than resize, or null when unsupported.
-nativeKeyEvent: (abi, code) => {
+nativeKeyEvent: (abi, code, keys: "basic") => {
     answer: null
     if(code == abi.KEY_UP) { answer = keyEvent("up") }
     if(code == abi.KEY_DOWN) { answer = keyEvent("down") }
@@ -101,6 +101,13 @@ nativeKeyEvent: (abi, code) => {
     if(code == abi.KEY_RIGHT) { answer = keyEvent("right") }
     if(code == abi.KEY_ENTER) { answer = keyEvent("enter") }
     if(code == abi.KEY_BACKSPACE) { answer = keyEvent("backspace") }
+    if(keys == "editing") {
+        if(code == abi.KEY_HOME) { answer = keyEvent("home") }
+        if(code == abi.KEY_END) { answer = keyEvent("end") }
+        if(code == abi.KEY_DC) { answer = keyEvent("delete") }
+        if(code == abi.KEY_PPAGE) { answer = keyEvent("pageUp") }
+        if(code == abi.KEY_NPAGE) { answer = keyEvent("pageDown") }
+    }
     answer
 }
 
@@ -114,7 +121,7 @@ localeKind: (operation) => {
 }
 
 /// Acquires the controlling terminal transactionally and answers a Screen.
-open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
+open: (abi, terminal, ScreenError, unicode, ownership, mouse: null, keys: "basic") => {
     failure: (operation, kind) => ScreenError {
         operation: operation
         kind: kind
@@ -576,7 +583,7 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
                                     if(prefix) {
                                         mouseParser.begin()
                                     } else {
-                                        event = nativeKeyEvent(abi, answer[1])
+                                        event = nativeKeyEvent(abi, answer[1], keys)
                                         if((event !== null) && (mouseParser !== null)) { mouseParser.reset() }
                                     }
                                 }
@@ -663,13 +670,18 @@ open: (abi, terminal, ScreenError, unicode, ownership, mouse: null) => {
             }
             /// Answers the exact logical column width of the complete admitted text,
             /// before clipping, without modifying or presenting the pending image.
-            textWidth: (text) => {
+            /// allowUnsupported true answers null only for actual classifier refusal;
+            /// operational Errors and mandatory locale restoration remain unchanged.
+            textWidth: (text, allowUnsupported: false) => {
                 requireDrawable("textWidth")
                 String.recognizes(text).ifFalse(() => Error().signal())
-                clusters: withLocale("textWidth", () => unicode.clusters(text, width))
+                if((allowUnsupported !== true) && (allowUnsupported !== false)) { Error().signal() }
+                clusters: withLocale("textWidth", () => unicode.clusters(text, width, allowUnsupported))
                 total: 0
-                for(cluster in clusters) {
-                    total = total + cluster.width
+                if(clusters === null) {
+                    total = null
+                } else {
+                    for(cluster in clusters) { total = total + cluster.width }
                 }
                 total
             }
