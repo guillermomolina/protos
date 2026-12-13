@@ -39,6 +39,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,59 @@ final class ProtosReplLexicalObservationTest {
                 hosted.process()
                         .executionHostForRuntime()
                         .orElseThrow();
+    }
+
+    @Test
+    void schedulerAttachedReplObservationExcludesRunningSegmentsAndLivePermits() throws Exception {
+        var hosted = open();
+        var ctx = context(hosted);
+        try (hosted) {
+            hosted.evaluatePersistent("<repl-observation>", "dog: { name: 1 }");
+            ctx.beginPersistentReplForRuntime(hosted.activation());
+            var root = hosted.process().rootActorForRuntime();
+            var scheduler = ctx.actorSchedulerForRuntime().orElseThrow();
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            var observer = Executors.newSingleThreadExecutor();
+            try {
+                assertTrue(ctx.persistentReplPlacedForRuntime());
+                scheduler.submitControl(root, () -> {
+                    entered.countDown();
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("running Actor segment was not released");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                // The gate is free: it is the scheduler's running segment that denies these
+                // observations before they enter the Context or inspect live lexical state.
+                observer.submit(() -> {
+                    assertTrue(ctx.tryObservePersistentLexicalNamesForRuntime(hosted.activation()).isEmpty());
+                    assertTrue(selectorsOf(hosted, "dog").isEmpty());
+                }).get(2, TimeUnit.SECONDS);
+                release.countDown();
+                scheduler.runPersistentSegment(root, false, () -> null);
+
+                var permit = scheduler.tryAcquireObservation(root).orElseThrow();
+                try {
+                    assertTrue(ctx.tryObservePersistentLexicalNamesForRuntime(hosted.activation()).isEmpty());
+                    assertTrue(selectorsOf(hosted, "dog").isEmpty());
+                } finally {
+                    permit.close();
+                }
+                assertTrue(ctx.tryObservePersistentLexicalNamesForRuntime(hosted.activation()).contains("dog"));
+                assertEquals(Provenance.OWN, selectorsOf(hosted, "dog").get("name"));
+            } finally {
+                release.countDown();
+                observer.shutdownNow();
+            }
+        } finally {
+            ctx.endPersistentReplForRuntime();
+        }
     }
 
     @Test

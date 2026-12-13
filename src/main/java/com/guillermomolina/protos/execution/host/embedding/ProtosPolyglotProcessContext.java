@@ -22,6 +22,7 @@ import com.guillermomolina.protos.runtime.ProtosActor;
 import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosReplSelectorObservation;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.process.ProtosProcessExecutionHost;
 import com.guillermomolina.protos.runtime.ProtosProcessRuntime;
 import com.oracle.truffle.api.source.Source;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.concurrent.locks.ReentrantLock;
 import org.graalvm.polyglot.Engine;
@@ -73,6 +75,19 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
      * scheduling mechanism: direct entries are not serialized.
      */
     private int activeDirectRootEntries;
+
+    /**
+     * The scheduler the persistent CLI REPL attached this Process's RootActor to, or null when
+     * this Process is not in persistent REPL placement. Written once under the gate.
+     */
+    private volatile ProtosActorScheduler replScheduler;
+
+    /** Inert host presentation of one REPL submitted unit's terminal outcome. */
+    public record ReplPresentation(String text, boolean guestError) {
+        public ReplPresentation {
+            Objects.requireNonNull(text, "text");
+        }
+    }
 
     ProtosPolyglotProcessContext(
             ProtosPolyglotRuntimeHost runtimeHost,
@@ -143,6 +158,7 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
     public Object evaluatePersistent(Source source, ProtosActivation activation) {
         Objects.requireNonNull(source, "source");
         requireActivationProcess(activation);
+        requireNotReplPlaced();
 
         // Other Actors keep their existing independent execution path.
         if (activation.executionDomain()
@@ -156,6 +172,103 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
             return context.evaluatePersistent(source, activation);
         } finally {
             persistentRootActorGate.unlock();
+        }
+    }
+
+    /**
+     * Places this Process in persistent CLI REPL mode before its first input: attaches the exact
+     * RootActor once to the RuntimeHost's existing Actor scheduler, which then runs the
+     * RootActor's eligible Tasks and runtime completions while the REPL awaits input. No carrier
+     * starts until runnable work exists.
+     */
+    public void beginPersistentReplForRuntime(ProtosActivation activation) {
+        requireActivationProcess(activation);
+        ProtosActor root = process.rootActorForRuntime();
+        if (activation.executionDomain().currentActorForRuntime().orElse(null) != root) {
+            throw new IllegalArgumentException("REPL activation does not belong to the RootActor");
+        }
+        persistentRootActorGate.lock();
+        try {
+            if (replScheduler != null) {
+                throw new IllegalStateException("Process is already in persistent REPL placement");
+            }
+            if (activeDirectRootEntries != 0
+                    || root.bootstrapCustodyForRuntime().isPresent()
+                    || !eligibleForPersistentLexicalObservation(activation)) {
+                throw new IllegalStateException(
+                        "RootActor is not available for persistent REPL placement");
+            }
+            ProtosActorScheduler scheduler = runtimeHost.actorSchedulerForRuntime();
+            scheduler.attach(root);
+            replScheduler = scheduler;
+        } finally {
+            persistentRootActorGate.unlock();
+        }
+    }
+
+    /** Whether {@link #beginPersistentReplForRuntime} placed this Process. */
+    public boolean persistentReplPlacedForRuntime() {
+        return replScheduler != null;
+    }
+
+    /**
+     * Evaluates one persistent CLI REPL submitted unit. The persistent gate is its submission
+     * custody until the final result, final guest Error or abandonment; it is not execution
+     * authority, which each guest segment obtains from the scheduler. {@code render} and {@code
+     * renderError} run under the final segment's admission in the entered Context and must
+     * return inert text.
+     */
+    public ReplPresentation evaluatePersistentReplUnit(
+            Source source,
+            ProtosActivation activation,
+            Function<Object, String> render,
+            Function<ProtosSignalException, String> renderError) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(render, "render");
+        Objects.requireNonNull(renderError, "renderError");
+        requireActivationProcess(activation);
+        ProtosActorScheduler scheduler = replScheduler;
+        if (scheduler == null) {
+            throw new IllegalStateException("Process is not in persistent REPL placement");
+        }
+        ProtosActor root = process.rootActorForRuntime();
+        persistentRootActorGate.lock();
+        try {
+            return context.evaluatePersistentReplUnit(
+                    source,
+                    activation,
+                    root,
+                    scheduler,
+                    value -> new ReplPresentation(render.apply(value), false),
+                    error -> new ReplPresentation(renderError.apply(error), true),
+                    this::replUnitMayContinue);
+        } finally {
+            persistentRootActorGate.unlock();
+        }
+    }
+
+    /**
+     * Ends persistent REPL placement after the Process terminated and the RootActor holds no
+     * more execution or cleanup custody; detaches it from the scheduler.
+     */
+    public void endPersistentReplForRuntime() {
+        ProtosActorScheduler scheduler = replScheduler;
+        if (scheduler != null) {
+            scheduler.detach(process.rootActorForRuntime());
+        }
+    }
+
+    private boolean replUnitMayContinue() {
+        ProtosActor.LifecycleState state = process.rootActorForRuntime().lifecycleState();
+        return process.lifecycleState() == ProtosProcessRuntime.LifecycleState.RUNNING
+                && state != ProtosActor.LifecycleState.TERMINATING
+                && state != ProtosActor.LifecycleState.TERMINATED;
+    }
+
+    private void requireNotReplPlaced() {
+        if (replScheduler != null) {
+            throw new IllegalStateException(
+                    "a persistent REPL Process admits only its own submitted units");
         }
     }
 
@@ -263,6 +376,7 @@ public final class ProtosPolyglotProcessContext implements ProtosProcessExecutio
                 != process.rootActorForRuntime()) {
             return false;
         }
+        requireNotReplPlaced();
         persistentRootActorGate.lock();
         try {
             if (activeDirectRootEntries == Integer.MAX_VALUE) {

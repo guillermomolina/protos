@@ -17,17 +17,23 @@
 package com.guillermomolina.protos.execution;
 
 import com.guillermomolina.protos.runtime.ProtosActivation;
+import com.guillermomolina.protos.runtime.ProtosActor;
+import com.guillermomolina.protos.runtime.ProtosActorScheduler;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain;
 import com.guillermomolina.protos.runtime.ProtosActorExecutionDomain.HostEntryExtent;
 import com.guillermomolina.protos.runtime.ProtosClosureValue;
 import com.guillermomolina.protos.runtime.ProtosFutureValue;
 import com.guillermomolina.protos.runtime.ProtosNullValue;
 import com.guillermomolina.protos.runtime.ProtosNumericValueSupport;
+import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.ProtosTask;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleSafepoint;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * PLAT054-3E2 suspension of an outermost standard-embedding host entry ({@code
@@ -183,6 +189,163 @@ final class ProtosHostEntrySuspension {
                 ProtosTailCallContinuation.abandon(continuation);
             }
         }
+    }
+
+    /**
+     * Drives one persistent CLI REPL submitted unit ({@code FUTURES_AND_TASKS.md} §29, Persistent
+     * CLI REPL execution and suspension) on the same C-prime continuation path as a host entry.
+     *
+     * <p>Every guest segment runs under the scheduler's ordinary execution admission of the
+     * attached {@code actor} with the {@link HostEntryExtent#SUSPENDIBLE} extent installed only
+     * for that segment. A pending outcome releases the admission, so the scheduler runs eligible
+     * Actor-local work, and this host thread waits for the registered observer or the end of
+     * {@code live} without dispatching anything. The exact continuation is then resumed once under
+     * a fresh admission. The terminal value or escaping {@link ProtosSignalException} is projected
+     * by {@code project}/{@code projectError} while that admission is still held, so no live guest
+     * value leaves it. When {@code live} ends first, the continuation is abandoned under a
+     * cleanup-only admission and the unit ends with a host-side termination failure.
+     *
+     * <p>The caller holds the unit's Task-free execution reservation for the whole call.
+     */
+    @TruffleBoundary
+    static <R> R drivePersistentUnit(
+            ProtosActorScheduler scheduler,
+            ProtosActor actor,
+            Supplier<Object> firstSegment,
+            Function<Object, R> project,
+            Function<ProtosSignalException, R> projectError,
+            BooleanSupplier live) {
+        ProtosActorExecutionDomain domain = actor.executionDomain();
+        Object step =
+                scheduler.runPersistentSegment(
+                        actor, false, () -> persistentSegment(domain, firstSegment, project, projectError));
+        while (!(step instanceof Projected)) {
+            Object continuation = step;
+            ProtosTask.WaitDependency dependency = suspensionLeaf(continuation).dependency();
+            boolean[] started = new boolean[1];
+            try {
+                if (awaitPersistentDependency(domain, dependency, live)) {
+                    step =
+                            scheduler.runPersistentSegment(
+                                    actor,
+                                    false,
+                                    () -> {
+                                        // Rechecked under admission: a terminated unit never resumes.
+                                        if (!live.getAsBoolean()) {
+                                            return continuation;
+                                        }
+                                        started[0] = true;
+                                        return persistentSegment(
+                                                domain,
+                                                () ->
+                                                        ProtosTailCallContinuation.resume(
+                                                                continuation,
+                                                                ProtosNullValue.INSTANCE),
+                                                project,
+                                                projectError);
+                                    });
+                }
+            } catch (IllegalStateException refused) {
+                if (started[0]) {
+                    throw refused;
+                }
+                // Termination won the admission race; the continuation is abandoned below.
+            } finally {
+                if (!started[0]) {
+                    abandonPersistent(scheduler, actor, dependency, continuation);
+                }
+            }
+            if (!started[0]) {
+                throw persistentUnitTerminated();
+            }
+        }
+        @SuppressWarnings("unchecked")
+        R presentation = (R) ((Projected) step).presentation();
+        return presentation;
+    }
+
+    /** A terminal outcome already projected under admission; never a guest value. */
+    private record Projected(Object presentation) {}
+
+    private static <R> Object persistentSegment(
+            ProtosActorExecutionDomain domain,
+            Supplier<Object> body,
+            Function<Object, R> project,
+            Function<ProtosSignalException, R> projectError) {
+        Object outcome;
+        HostEntryExtent previous = domain.swapHostEntryExtentForRuntime(HostEntryExtent.SUSPENDIBLE);
+        try {
+            outcome = Objects.requireNonNull(body.get(), "persistent unit returned null");
+        } catch (ProtosSignalException escaped) {
+            domain.swapHostEntryExtentForRuntime(previous);
+            previous = null;
+            // The unit has no Task, so the escaping occurrence is its terminal failure.
+            escaped.attachTerminalDiagnosticTraceForRuntime(
+                    ProtosDiagnosticTraceCapture.capture(escaped));
+            return new Projected(projectError.apply(escaped));
+        } finally {
+            if (previous != null) {
+                domain.swapHostEntryExtentForRuntime(previous);
+            }
+        }
+        if (ProtosTailCallContinuation.isPending(outcome)) {
+            return outcome;
+        }
+        return new Projected(project.apply(ProtosNumericValueSupport.guestValue(outcome)));
+    }
+
+    /** Waits without dispatching: the attached scheduler runs the Actor's eligible work. */
+    private static boolean awaitPersistentDependency(
+            ProtosActorExecutionDomain domain,
+            ProtosTask.WaitDependency dependency,
+            BooleanSupplier live) {
+        java.util.function.Consumer<ProtosFutureValue> observation = suspendedForTesting;
+        if (observation != null && dependency instanceof FutureDependency observer) {
+            observation.accept(observer.future);
+        }
+        while (true) {
+            // Liveness first: termination may itself terminalize the observed Future.
+            if (!live.getAsBoolean()) {
+                return false;
+            }
+            if (dependency.isReady()) {
+                return true;
+            }
+            TruffleSafepoint.setBlockedThreadInterruptible(
+                    null,
+                    waiting ->
+                            waiting.awaitAttachedHostEntryWakeupForRuntime(
+                                    () -> dependency.isReady() || !live.getAsBoolean()),
+                    domain);
+        }
+    }
+
+    /** Releases the exact observer and abandons the never-resumed continuation; runs no guest code. */
+    private static void abandonPersistent(
+            ProtosActorScheduler scheduler,
+            ProtosActor actor,
+            ProtosTask.WaitDependency dependency,
+            Object continuation) {
+        Runnable cleanup =
+                () -> {
+                    if (dependency instanceof FutureDependency observer) {
+                        observer.release();
+                    }
+                    ProtosTailCallContinuation.abandon(continuation);
+                };
+        scheduler.runPersistentSegment(
+                actor,
+                true,
+                () -> {
+                    cleanup.run();
+                    return null;
+                });
+    }
+
+    @TruffleBoundary
+    private static IllegalStateException persistentUnitTerminated() {
+        return new IllegalStateException(
+                "the Protos Process terminated while a REPL input was suspended");
     }
 
     private static ProtosNativeSuspension suspensionLeaf(Object top) {

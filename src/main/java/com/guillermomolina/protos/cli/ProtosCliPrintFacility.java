@@ -31,7 +31,6 @@ import com.guillermomolina.protos.runtime.ProtosProcessStandardStreamValue;
 import com.guillermomolina.protos.runtime.ProtosSignalException;
 import com.guillermomolina.protos.runtime.lookup.ProtosSlotLookupResult;
 import com.guillermomolina.protos.runtime.callables.ProtosSuspensionCapableNativeClosureBody;
-import com.guillermomolina.protos.runtime.ProtosTask;
 import com.guillermomolina.protos.runtime.ProtosValueLookup;
 import com.guillermomolina.protos.runtime.ProtosStringValue;
 import java.util.List;
@@ -112,10 +111,10 @@ final class ProtosCliPrintFacility {
                         text,
                         callActivation);
         return ProtosStandardFutureProtocol
-                .awaitTaskFutureThenForContinuationForRuntime(
+                .awaitFutureThenForContinuationForRuntime(
                         callActivation,
                         future,
-                        () -> ProtosNullValue.INSTANCE);
+                        ProtosNullValue.INSTANCE);
     }
 
     private static ProtosStringValue renderText(
@@ -165,12 +164,6 @@ final class ProtosCliPrintFacility {
             throw new IllegalStateException(
                     "CLI stdout writer writeLine lost C-prime suspension capability");
         }
-        ProtosTask task =
-                caller.task()
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "C-prime CLI print requires an Actor-local Task"));
         List<?> arguments = List.of(text);
         ProtosActivation invocation =
                 ProtosActivation.forImmediateMethodInvocation(
@@ -182,7 +175,7 @@ final class ProtosCliPrintFacility {
                         caller.actorModuleState(),
                         caller.currentModuleKey().orElse(null),
                         caller.executionDomain());
-        invocation.attachTask(task);
+        caller.task().ifPresent(invocation::attachTask);
         Object result =
                 cPrimeBody.executeForBytecodeContinuation(
                         invocation,

@@ -22,7 +22,11 @@ import java.io.*;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
 final class ProtosReplTest {
@@ -70,6 +74,22 @@ final class ProtosReplTest {
         assertEquals(0, r.c);
         assertTrue(r.o.contains("protos> hello\nnull\nprotos> "), r.o);
         assertTrue(r.e.isBlank(), r.e);
+    }
+
+    @Test
+    void multiplePrintsReturnNullAtTopLevelAndInsideATask() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            int mark = s.stdout().length();
+            s.enter("print(\"TOP_FIRST\"); print(\"TOP_SECOND\")");
+            assertEquals("TOP_FIRST\nTOP_SECOND\nnull\nprotos> ",
+                    s.stdout().substring(mark), s.evidence());
+            mark = s.stdout().length();
+            s.enter("(() => { print(\"TASK_FIRST\"); print(\"TASK_SECOND\") }).future().value()");
+            assertEquals("TASK_FIRST\nTASK_SECOND\nnull\nprotos> ",
+                    s.stdout().substring(mark), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
     }
 
     @Test
@@ -371,6 +391,544 @@ final class ProtosReplTest {
         assertEquals(0, r.c);
         assertTrue(r.o.contains("2\n"));
         assertTrue(r.e.isBlank(), r.e);
+    }
+
+    @Test
+    void standaloneFuturePositiveControl() throws Exception {
+        try (StagedRepl s = new StagedRepl(
+                new String[] {"src/test/resources/bug057/standalone-control.protos"})) {
+            s.normalExit();
+            assertEquals("42", s.stdout().trim(), s.evidence());
+        }
+    }
+
+    @Test
+    void stagedPersistentSynchronousControl() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("x: 41");
+            s.enter("x + 1");
+            assertTrue(s.stdout().contains("protos> 42\n"), s.evidence());
+            s.enter("x === 41");
+            assertTrue(s.stdout().contains("protos> true\n"), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void producerProgressWhilePersistentReplAwaitsInput() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("f: (() => { print(\"TASK_EXECUTED\"); 42 }).future()");
+            assertTrue(s.stdout().contains("<future>"), () -> "Future creation not observed\n" + s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            // enter has observed the next input request, independently of Future rendering.
+            s.require(() -> s.stdout().contains("TASK_EXECUTED\n"),
+                    "entry returned; producer never executed while awaiting input; completion unknown");
+            assertFalse(s.exit.isDone(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void completedFutureObservationAfterIndependentProducerWitness() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("f: (() => { print(\"PRODUCER_EXECUTED\"); 42 }).future(); f.then((v) => print(\"FUTURE_COMPLETED\"))");
+            s.require(() -> s.stdout().contains("PRODUCER_EXECUTED\n"), "producer execution absent");
+            // then runs only after the original Future resolves; the producer marker alone
+            // cannot prove that. Neither wait supplies another REPL entry.
+            s.require(() -> s.stdout().contains("FUTURE_COMPLETED\n"), "producer ran; terminal Future not observed");
+            int mark = s.stdout().length();
+            s.enter("f.value()");
+            assertEquals("42\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertEquals(1, s.stdout().split("PRODUCER_EXECUTED\n", -1).length - 1, s.evidence());
+            assertEquals(1, s.stdout().split("FUTURE_COMPLETED\n", -1).length - 1, s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void persistentProducerExecutesOnceAndRetainsObjectState() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("box: { count: 0 }");
+            s.enter("original: box");
+            s.enter("f: (() => { box.count = box.count + 1; print(\"ONCE_EXECUTED\"); 42 }).future(); f.then((v) => print(\"ONCE_COMPLETED\"))");
+            s.require(() -> s.stdout().contains("ONCE_EXECUTED\n"), "producer execution absent");
+            s.require(() -> s.stdout().contains("ONCE_COMPLETED\n"), "producer ran; terminality unknown");
+            s.enter("print(f.value()); print(f.value()); print(box === original); print(box.count)");
+            assertTrue(s.stdout().contains("42\n42\ntrue\n1\n"), s.evidence());
+            assertEquals(1, s.stdout().split("ONCE_EXECUTED\n", -1).length - 1, s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void persistentLexicalObjectClosureAndFutureIdentityControl() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("box: { count: 0 }");
+            s.enter("capture: () => box");
+            s.enter("originalClosure: capture");
+            s.enter("make: () => (() => capture()).future()");
+            s.enter("f: make()");
+            s.enter("originalFuture: f");
+            s.enter("box.count = 7");
+            s.enter("print(capture === originalClosure); print(capture() === box); print(f === originalFuture); print(capture().count)");
+            assertTrue(s.stdout().contains("true\ntrue\ntrue\n7\n"), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // D298-C2-R1 Q2: a pending observation suspends the submitted unit and resumes it with the result.
+    // The Future is created and observed in one unit, so its producer cannot have run yet.
+    @Test
+    void pendingPersistentObservationDiagnosticWitness() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            int mark = s.stdout().length();
+            s.enter("(() => { 42 }).future().value()");
+            assertEquals("42\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // Q2: two separate pending observations, each of a Future created just before it in the unit.
+    @Test
+    void multipleSuspensionPointsInOneSubmittedUnit() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            int mark = s.stdout().length();
+            s.enter("a: (() => { print(\"FIRST_PRODUCER\"); 20 }).future(); x: a.value(); "
+                    + "print(\"BETWEEN\"); b: (() => { print(\"SECOND_PRODUCER\"); 22 }).future(); x + b.value()");
+            assertEquals("FIRST_PRODUCER\nBETWEEN\nSECOND_PRODUCER\n42\nprotos> ",
+                    s.stdout().substring(mark), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void suspendedUnitEffectsBeforeAndAfterSuspensionHappenOnce() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            int mark = s.stdout().length();
+            s.enter("print(\"BEFORE\"); f: (() => { print(\"PRODUCER\"); 42 }).future(); v: f.value(); print(\"AFTER\"); v");
+            assertEquals("BEFORE\nPRODUCER\nAFTER\n42\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void persistentIdentityIsPreservedAcrossSuspension() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("box: { count: 0 }");
+            s.enter("capture: () => box");
+            s.enter("originalClosure: capture; originalBox: box; x: 41");
+            int mark = s.stdout().length();
+            s.enter("f: (() => { box.count = box.count + 1; box }).future(); r: f.value(); "
+                    + "print(r === box); print(r === f.value()); print(capture === originalClosure); "
+                    + "print(capture() === originalBox); print(box.count); x + 1");
+            assertEquals("true\ntrue\ntrue\ntrue\n1\n42\nprotos> ", s.stdout().substring(mark), s.evidence());
+            mark = s.stdout().length();
+            s.enter("print(box.count); print(r === originalBox); x");
+            assertEquals("1\ntrue\n41\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void failedPendingObservationResignalsToGuestHandler() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("g: (() => { Error().signal() }).future(); Error.handle(() => { g.value(); \"value\" }, (error) => { \"FAILED_OBSERVED\" })");
+            assertTrue(s.stdout().contains("protos> \"FAILED_OBSERVED\"\n"), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    @Test
+    void cancelledPendingObservationSignalsCancelled() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            // The producer cannot run before cancel() in the same unit, so the Future is pending.
+            s.enter("c: (() => { print(\"CANCELLED_PRODUCER_RAN\"); 42 }).future(); c.cancel(); "
+                    + "Cancelled.handle(() => { c.value(); \"value\" }, (error) => { \"CANCELLED_OBSERVED\" })");
+            assertTrue(s.stdout().contains("protos> \"CANCELLED_OBSERVED\"\n"), s.evidence());
+            s.enter("Cancelled.handle(() => { c.value(); \"value\" }, (error) => { \"CANCELLED_AGAIN\" })");
+            assertTrue(s.stdout().contains("protos> \"CANCELLED_AGAIN\"\n"), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // ACTORS §24C bounded recovery boundary after a resumed observation.
+    @Test
+    void replRecoversAfterErrorFromResumedObservation() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("keep: 21");
+            s.enter("print(\"BEFORE_FAILURE\"); (() => { Error().signal() }).future().value(); print(\"UNREACHED\")");
+            assertTrue(s.stderr().startsWith("Error: "), s.evidence());
+            assertFalse(s.stderr().contains("Runtime error:"), s.evidence());
+            assertTrue(s.stdout().contains("BEFORE_FAILURE\n"), s.evidence());
+            assertFalse(s.stdout().contains("UNREACHED"), s.evidence());
+            s.enter("keep + keep");
+            assertTrue(s.stdout().contains("protos> 42\n"), s.evidence());
+            s.submit(":quit");
+            s.require(s.exit::isDone, "session termination after recovery timed out");
+            assertEquals(0, s.exit.get(10, TimeUnit.SECONDS), s.evidence());
+        }
+    }
+
+    // Q1: a Future returned from a unit stays pending; the unit does not wait for it.
+    @Test
+    void returnedPendingFutureIsNotImplicitlyAwaited() throws Exception {
+        try (StagedRepl s = timedRepl()) {
+            int mark = s.stdout().length();
+            s.enter("timing.atNanoseconds(timing.monotonicNanoseconds() + 60000000000)");
+            assertEquals("<future>\nprotos> ", s.stdout().substring(mark).replaceAll("<future[^>]*>", "<future>"),
+                    s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // Q1: a root-scope then() continuation runs between input requests without further input.
+    @Test
+    void rootScopeContinuationProgressesBetweenInputRequests() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("f: (() => { 41 }).future(); f.then((v) => { print(\"CONTINUATION\"); print(v + 1) })");
+            int requestsAfterEntry = s.requests();
+            s.require(() -> s.stdout().contains("CONTINUATION\n42\n"), "continuation never ran while awaiting input");
+            assertEquals(requestsAfterEntry, s.requests(), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // Q1: a timer completing later reactivates a suspended Task with no further REPL input.
+    @Test
+    void laterTimerCompletionReactivatesTaskWithoutInput() throws Exception {
+        try (StagedRepl s = timedRepl()) {
+            s.enter("w: (() => { print(\"WAITER_ADMITTED\"); "
+                    + "timing.atNanoseconds(timing.monotonicNanoseconds() + 200000000).value(); "
+                    + "print(\"WAITER_REACTIVATED\"); 42 }).future()");
+            int requestsAfterEntry = s.requests();
+            s.require(() -> s.stdout().contains("WAITER_ADMITTED\n"), "waiter never admitted");
+            s.require(() -> s.stdout().contains("WAITER_REACTIVATED\n"), "timer completion never reactivated the waiter");
+            assertEquals(requestsAfterEntry, s.requests(), s.evidence());
+            int mark = s.stdout().length();
+            s.enter("w.value()");
+            assertEquals("42\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertEquals(1, s.stdout().split("WAITER_ADMITTED\n", -1).length - 1, s.evidence());
+            assertEquals(1, s.stdout().split("WAITER_REACTIVATED\n", -1).length - 1, s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // Cancelling a genuinely pending prerequisite reaches the guest handler of a suspended Task's observer.
+    @Test
+    void cancelledPendingTimerObservationIsHandled() throws Exception {
+        try (StagedRepl s = timedRepl()) {
+            s.enter("slow: timing.atNanoseconds(timing.monotonicNanoseconds() + 60000000000)");
+            s.enter("w: (() => { print(\"OBSERVER_ADMITTED\"); slow.value(); print(\"UNREACHED_SUCCESS\") }).future()");
+            s.require(() -> s.stdout().contains("OBSERVER_ADMITTED\n"), "observer never admitted");
+            int mark = s.stdout().length();
+            s.enter("slow.cancel(); Cancelled.handle(() => { w.value(); \"value\" }, (error) => { \"CANCELLED_OBSERVED\" })");
+            assertEquals("\"CANCELLED_OBSERVED\"\nprotos> ", s.stdout().substring(mark), s.evidence());
+            assertEquals(1, s.stdout().split("OBSERVER_ADMITTED\n", -1).length - 1, s.evidence());
+            assertFalse(s.stdout().contains("UNREACHED_SUCCESS"), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // R1: guest stdin is absent in the persistent REPL and stays absent.
+    @Test
+    void replGuestStdinIsStablyAbsent() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                s.enter("Error.handle(() => { process.stdin(); \"present\" }, (error) => { \"STDIN_ABSENT\" })");
+                s.enter("Error.handle(() => { process.stdinEncoding(); \"present\" }, (error) => { \"ENCODING_ABSENT\" })");
+            }
+            assertEquals(2, s.stdout().split("protos> \"STDIN_ABSENT\"\n", -1).length - 1, s.evidence());
+            assertEquals(2, s.stdout().split("protos> \"ENCODING_ABSENT\"\n", -1).length - 1, s.evidence());
+            // Delegated and Task-side access to the same Process does not recover the channel.
+            s.enter("view: process; (() => { Error.handle(() => { view.stdin(); \"present\" }, "
+                    + "(error) => { \"DELEGATED_ABSENT\" }) }).future().value()");
+            assertTrue(s.stdout().contains("protos> \"DELEGATED_ABSENT\"\n"), s.evidence());
+            s.enter("x: 21; x + x");
+            assertTrue(s.stdout().contains("protos> 42\n"), s.evidence());
+            assertTrue(s.stderr().isBlank(), s.evidence());
+            s.quit();
+        }
+    }
+
+    // R1: unhandled acquisition errors are ordinary guest Errors; the REPL keeps its streams.
+    @Test
+    void replRecoversAfterUnavailableStdinErrors() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("process.stdin()");
+            String afterStdin = s.stderr();
+            assertTrue(afterStdin.startsWith("Error: "), s.evidence());
+            assertFalse(afterStdin.contains("Syntax error:") || afterStdin.contains("Runtime error:"), s.evidence());
+            s.enter("process.stdinEncoding()");
+            String afterEncoding = s.stderr().substring(afterStdin.length());
+            assertTrue(afterEncoding.startsWith("Error: "), s.evidence());
+            assertFalse(afterEncoding.contains("Syntax error:") || afterEncoding.contains("Runtime error:"), s.evidence());
+            int mark = s.stdout().length();
+            s.enter("print(\"STDOUT_STILL_WORKS\")");
+            assertTrue(s.stdout().substring(mark).startsWith("STDOUT_STILL_WORKS\n"), s.evidence());
+            int errMark = s.stderr().length();
+            s.enter("ProcessStreams: import(\"std:io/process_streams\")");
+            s.enter("ProcessStreams.stderrWriter(process).writeText(\"STDERR_STILL_WORKS\\n\").value(); 21 + 21");
+            assertEquals("STDERR_STILL_WORKS\n", s.stderr().substring(errMark), s.evidence());
+            assertTrue(s.stdout().contains("protos> 42\n"), s.evidence());
+            s.submit(":quit");
+            s.require(s.exit::isDone, "session termination after recovery timed out");
+            assertEquals(0, s.exit.get(10, TimeUnit.SECONDS), s.evidence());
+        }
+    }
+
+    // R1 positive control: standalone -e keeps ordinary guest stdin.
+    @Test
+    void standaloneExpressionKeepsGuestStdin() throws Exception {
+        try (StagedRepl s = new StagedRepl(new String[] {"-e",
+                "process.stdin(); process.stdinEncoding(); print(\"STDIN_AVAILABLE\")"})) {
+            s.normalExit();
+            assertEquals("STDIN_AVAILABLE", s.stdout().trim(), s.evidence());
+            assertEquals("STDIN_AVAILABLE\n", s.stdout(), s.evidence());
+        }
+    }
+
+    // R1 positive control: -e consumes actual bytes, then EOF (null), which is not absence.
+    @Test
+    void standaloneExpressionReadsStdinBytesThenEof() throws Exception {
+        try (StagedRepl s = new StagedRepl(new String[] {"-e",
+                "ProcessStreams: import(\"std:io/process_streams\"); r: ProcessStreams.stdinReader(process); "
+                        + "print(r.readLine().value()); print(r.readLine().value() === null)"})) {
+            s.submit("PAYLOAD");
+            s.eof();
+            s.normalExit();
+            assertEquals("PAYLOAD\ntrue", s.stdout().trim(), s.evidence());
+        }
+    }
+
+    private static StagedRepl timedRepl() throws Exception {
+        StagedRepl s = new StagedRepl(new String[] {"--allow-timing"});
+        s.require(() -> s.requests() > 0, "initial REPL admission absent");
+        return s;
+    }
+    @Test
+    void stagedSynchronousErrorPreservesReplRecovery() throws Exception {
+        try (StagedRepl s = new StagedRepl()) {
+            s.enter("missingName");
+            assertTrue(s.stderr().contains("Error:"), s.evidence());
+            s.enter("21 + 21");
+            assertTrue(s.stdout().contains("protos> 42\n"), s.evidence());
+            s.submit(":quit");
+            s.require(s.exit::isDone, "session termination after recovery timed out");
+            assertEquals(0, s.exit.get(10, TimeUnit.SECONDS), s.evidence());
+        }
+    }
+
+    // Admission and timely exit are CLI witnesses. Cleanup has a separate retained-state
+    // integration witness: Process stdout is unavailable once termination revokes I/O authority.
+    @Test
+    void pendingWorkTerminatesWithQuit() throws Exception {
+        try (StagedRepl s = timedRepl()) {
+            s.enter(SUSPENDED_PRODUCER);
+            s.require(() -> s.stdout().contains("PRODUCER_ADMITTED\n"), "producer never admitted");
+            s.quit();
+            assertFalse(s.stdout().contains("UNREACHED_SUCCESS"), s.evidence());
+            assertEquals(1, s.stdout().split("PRODUCER_ADMITTED\n", -1).length - 1, s.evidence());
+        }
+    }
+
+    @Test
+    void pendingWorkTerminatesWithEof() throws Exception {
+        try (StagedRepl s = timedRepl()) {
+            s.enter(SUSPENDED_PRODUCER);
+            s.require(() -> s.stdout().contains("PRODUCER_ADMITTED\n"), "producer never admitted");
+            s.eof();
+            s.normalExit();
+            assertFalse(s.stdout().contains("UNREACHED_SUCCESS"), s.evidence());
+            assertEquals(1, s.stdout().split("PRODUCER_ADMITTED\n", -1).length - 1, s.evidence());
+        }
+    }
+
+    private static final String SUSPENDED_PRODUCER =
+            "p: (() => { (() => { print(\"PRODUCER_ADMITTED\"); "
+                    + "timing.atNanoseconds(timing.monotonicNanoseconds() + 60000000000).value(); "
+                    + "print(\"UNREACHED_SUCCESS\") }).ensure(() => { null }) }).future()";
+
+    @Test
+    void nativeReproductionInputCharacterization() throws Exception {
+        try (StagedRepl s = new StagedRepl();
+                InputStream resource = ProtosReplTest.class.getResourceAsStream("/bug057/repl-future-progress.txt")) {
+            assertNotNull(resource);
+            s.submit(new String(resource.readAllBytes(), StandardCharsets.UTF_8));
+            s.require(s.exit::isDone, "reproduction session did not terminate");
+            assertEquals(0, s.exit.get(10, TimeUnit.SECONDS), s.evidence());
+            System.out.println("batch reproduction characterization\n" + s.evidence());
+        }
+    }
+
+    /** One real stream REPL; input requests prove entry return without evaluating guest probes. */
+    private static final class StagedRepl implements AutoCloseable {
+        private static final long WAIT_SECONDS = 10;
+        final Object changed = new Object();
+        final ArrayDeque<Integer> bytes = new ArrayDeque<>();
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final ByteArrayOutputStream err = new ByteArrayOutputStream();
+        final CompletableFuture<Integer> exit = new CompletableFuture<>();
+        volatile Integer exitCode;
+        volatile Throwable failure;
+        final Thread runner;
+        boolean ended;
+        int inputRequests;
+
+        StagedRepl() throws Exception {
+            this(new String[0]);
+        }
+
+        StagedRepl(String[] arguments) throws Exception {
+            InputStream input = new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    synchronized (changed) {
+                        if (bytes.isEmpty() && !ended) {
+                            inputRequests++;
+                            changed.notifyAll();
+                        }
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+                        while (bytes.isEmpty() && !ended) {
+                            long remaining = deadline - System.nanoTime();
+                            if (remaining <= 0) throw new IOException("staged input safety timeout");
+                            try {
+                                TimeUnit.NANOSECONDS.timedWait(changed, remaining);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                throw new IOException("controlled REPL interruption", interrupted);
+                            }
+                        }
+                        return bytes.isEmpty() ? -1 : bytes.removeFirst();
+                    }
+                }
+
+                @Override
+                public int read(byte[] destination, int offset, int length) throws IOException {
+                    if (length == 0) return 0;
+                    int first = read();
+                    if (first < 0) return -1;
+                    destination[offset] = (byte) first;
+                    int count = 1;
+                    synchronized (changed) {
+                        while (count < length && !bytes.isEmpty()) {
+                            destination[offset + count++] = (byte) (int) bytes.removeFirst();
+                        }
+                    }
+                    return count;
+                }
+            };
+            runner = new Thread(() -> {
+                try {
+                    exitCode = new ProtosCli().run(arguments, input, capture(out), capture(err));
+                    exit.complete(exitCode);
+                } catch (Throwable caught) {
+                    failure = caught;
+                    exit.completeExceptionally(caught);
+                } finally {
+                    synchronized (changed) { changed.notifyAll(); }
+                }
+            }, "staged-repl");
+            runner.setDaemon(true);
+            runner.start();
+            try {
+                if (arguments.length == 0) require(() -> requests() > 0, "initial REPL admission absent");
+            } catch (Throwable initializationFailure) {
+                close();
+                throw initializationFailure;
+            }
+        }
+
+        PrintStream capture(ByteArrayOutputStream target) {
+            return new PrintStream(new OutputStream() {
+                @Override
+                public void write(int value) {
+                    synchronized (changed) {
+                        target.write(value);
+                        changed.notifyAll();
+                    }
+                }
+            }, true, StandardCharsets.UTF_8);
+        }
+
+        int requests() { synchronized (changed) { return inputRequests; } }
+        String stdout() { synchronized (changed) { return out.toString(StandardCharsets.UTF_8); } }
+        String stderr() { synchronized (changed) { return err.toString(StandardCharsets.UTF_8); } }
+        String evidence() {
+            return "inputRequests=" + requests() + "; exitCode=" + exitCode + "; failure=" + failure
+                    + "; thread=" + runner.getState() + "\nstdout:\n" + stdout() + "\nstderr:\n" + stderr();
+        }
+
+        void submit(String source) {
+            synchronized (changed) {
+                for (byte value : (source + "\n").getBytes(StandardCharsets.UTF_8)) bytes.add(value & 255);
+                changed.notifyAll();
+            }
+        }
+
+        void enter(String source) throws Exception {
+            int next = requests() + 1;
+            submit(source);
+            require(() -> requests() >= next, "entry did not return to input: " + source);
+        }
+
+        boolean await(BooleanSupplier condition) throws InterruptedException {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+            synchronized (changed) {
+                while (!condition.getAsBoolean()) {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0 || exit.isDone()) return false;
+                    TimeUnit.NANOSECONDS.timedWait(changed, remaining);
+                }
+                return true;
+            }
+        }
+
+        void require(BooleanSupplier condition, String stage) throws Exception {
+            if (!await(condition)) {
+                String atDeadline = evidence();
+                try {
+                    close();
+                } catch (Exception | AssertionError cleanupFailure) {
+                    throw new AssertionError(stage + "\nat observation deadline:\n" + atDeadline
+                            + "\nafter controlled cleanup:\n" + evidence(), cleanupFailure);
+                }
+                fail(stage + "\nat observation deadline:\n" + atDeadline
+                        + "\nafter controlled cleanup:\n" + evidence());
+            }
+        }
+
+        void eof() { synchronized (changed) { ended = true; changed.notifyAll(); } }
+        void quit() throws Exception { submit(":quit"); normalExit(); }
+        void normalExit() throws Exception {
+            require(exit::isDone, "session termination timed out");
+            assertEquals(0, exit.get(WAIT_SECONDS, TimeUnit.SECONDS), evidence());
+            assertTrue(stderr().isBlank(), evidence());
+        }
+
+        @Override
+        public void close() throws Exception {
+            eof();
+            runner.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            if (runner.isAlive()) {
+                runner.interrupt();
+                runner.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+            }
+            assertFalse(runner.isAlive(), () -> "incomplete teardown\n" + evidence());
+            System.out.println("staged CLI final diagnostics\n" + evidence());
+        }
     }
 
     private record R(int c, String o, String e) {}

@@ -36,6 +36,14 @@ process.stderr()
 process.stderrEncoding()
 ```
 
+In a persistent CLI REPL session (`../concurrency/FUTURES_AND_TASKS.md` §29,
+Persistent CLI REPL execution and suspension) the host command-input channel
+belongs exclusively to the REPL for the whole session, whether it is a terminal
+or a stream or programmatic route. Guest Process stdin is therefore absent from
+that Process's bootstrap state (§25.1, §25.2). This does not affect stdin
+provisioning for file, `-e`, `run`, `debug`, service, bundled Tool or standard
+Polyglot embedding execution.
+
 `Process` is the standard prototype of runtime-backed Process capability objects.
 The prototype may be present in the frozen prelude because it carries no instance
 authority; possessing/importing it cannot recover a Process capability.
@@ -450,6 +458,17 @@ This remains true if an implementation internally duplicates native descriptors/
 
 Repeated calls to a corresponding `*Encoding()` accessor may likewise return the same `Encoding` object or semantically equivalent immutable descriptors; their physical identity is not normative. The encoding association belongs to the stable standard-stream binding, not to whichever capability object happened to be returned by one accessor call.
 
+**Persistent CLI REPL input authority (D298-C2-R1).** In a persistent CLI REPL
+session stdin is unavailable from bootstrap for the Process lifetime, because
+the host command-input channel belongs exclusively to the REPL (§22).
+`process.stdin()` fails, on every call, under the existing capability
+acquisition error rules for an unavailable standard stream; neither Error
+object identity nor diagnostic wording is prescribed. That absence is not EOF, `null`, a
+fabricated empty readable, a dynamically revoked stream, a busy condition or a
+new operation-failure protocol. Delegated views of the Process obtain no
+additional input authority. stdout, stderr, their encoding associations, their
+ordered byte flows and every independent grant are unaffected.
+
 Core v0.1 defines no required `hasStdin()`, `hasStdout()`, or `hasStderr()` query.
 
 ### 25.2 Standard-stream text encoding
@@ -465,6 +484,11 @@ process.stderrEncoding() -> Encoding
 The encoding association is established at Process bootstrap and remains semantically stable with the corresponding standard-stream binding.
 
 If the corresponding stream capability is unavailable, requesting its associated encoding also fails.
+
+Accordingly, in a persistent CLI REPL session `process.stdinEncoding()` is
+absent and fails under the same existing capability acquisition error rules as
+`process.stdin()` (§25.1), without prescribing Error identity or wording; `stdoutEncoding()` and `stderrEncoding()` are
+unaffected.
 
 The returned Encoding need not be one of the four portable named encodings. It may be a host-provided encoding descriptor.
 
@@ -562,6 +586,8 @@ A backend resource deliberately shared independently of the terminating Process 
 Exact physical-release timing and backend consequences after custody has transferred to the host/runtime are outside portable Protos semantics, just as failed-close residual cleanup state is. A standalone operating-system process may obtain stronger automatic reclamation from its host; a managed runtime must provide the same Protos-level authority revocation without relying on whole-OS-process exit.
 
 External OS children created under `EXTERNAL_PROCESS.md` expose stdin/stdout/stderr endpoints that use the I/O protocols defined here and in `BYTE_IO.md`. Live children and endpoints held exclusively on behalf of a terminating Process are resources in the sense of this section: termination revokes guest access and transfers them to host-only cleanup custody, including the best-effort termination and reap obligation of `EXTERNAL_PROCESS.md` §8. A Filesystem capability, including a confined or virtual one, does not confine an external OS child.
+
+Termination of a persistent CLI REPL session (`:quit`, `:exit` or end of command input) follows `../concurrency/FUTURES_AND_TASKS.md` §29 (Persistent CLI REPL execution and suspension): no new ordinary guest execution is admitted except the required cancellation and cleanup of the RootActor incarnation's root asynchronous scope, a suspended submitted unit is invalidated and never resumed, guest cleanup that already committed is not undone, and residual host resource custody follows this section unchanged. This introduces no arbitrary preemption and no new interrupt policy.
 
 ### 28.1. Opt-in standalone cooperative interruption (D297-C1-R1)
 

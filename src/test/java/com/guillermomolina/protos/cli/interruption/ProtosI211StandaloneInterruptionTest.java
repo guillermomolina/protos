@@ -616,9 +616,16 @@ final class ProtosI211StandaloneInterruptionTest {
 
     private static void retainedUnexpectedFailureProbe(boolean canonical) throws Exception {
         ProtosCli cli = new ProtosCli();
-        Method sessionMethod = ProtosCli.class.getDeclaredMethod("session");
+        Method sessionMethod = ProtosCli.class.getDeclaredMethod(
+                "session", java.util.List.class, java.io.InputStream.class,
+                PrintStream.class, PrintStream.class);
         sessionMethod.setAccessible(true);
-        Object session = sessionMethod.invoke(cli);
+        Object session = sessionMethod.invoke(
+                cli,
+                java.util.List.of(),
+                java.io.InputStream.nullInputStream(),
+                new PrintStream(java.io.OutputStream.nullOutputStream()),
+                new PrintStream(java.io.OutputStream.nullOutputStream()));
         var activationMethod = session.getClass().getDeclaredMethod("activation");
         activationMethod.setAccessible(true);
         var activation = (com.guillermomolina.protos.runtime.ProtosActivation) activationMethod.invoke(session);
@@ -652,6 +659,7 @@ final class ProtosI211StandaloneInterruptionTest {
             }
             assertEquals(70, code, diagnostics.toString());
             ProtosTask task = (ProtosTask) call(policy, "target");
+            assertNotNull(task, diagnostics.toString());
             assertSame(original, task.failure().orElseThrow());
             assertEquals(ProtosTask.State.FAILED, task.state());
             assertTrue(diagnostics.toString().contains(original.getMessage()));
@@ -660,10 +668,17 @@ final class ProtosI211StandaloneInterruptionTest {
 
     private static void guestAndProvisioningProbes() throws Exception {
         ProtosCli cli = new ProtosCli();
-        Method sessionMethod = ProtosCli.class.getDeclaredMethod("session");
+        Method sessionMethod = ProtosCli.class.getDeclaredMethod(
+                "session", java.util.List.class, java.io.InputStream.class,
+                PrintStream.class, PrintStream.class);
         sessionMethod.setAccessible(true);
         for (boolean unavailable : new boolean[] {false, true}) {
-            Object session = sessionMethod.invoke(cli);
+            Object session = sessionMethod.invoke(
+                cli,
+                java.util.List.of(),
+                java.io.InputStream.nullInputStream(),
+                new PrintStream(java.io.OutputStream.nullOutputStream()),
+                new PrintStream(java.io.OutputStream.nullOutputStream()));
             var accessor = session.getClass().getDeclaredMethod("activation");
             accessor.setAccessible(true);
             var activation = (com.guillermomolina.protos.runtime.ProtosActivation) accessor.invoke(session);
@@ -693,6 +708,7 @@ final class ProtosI211StandaloneInterruptionTest {
                     assertFalse(diagnostics.toString().contains("exact guest error"));
                 } else {
                     ProtosTask task = (ProtosTask) call(policy, "target");
+                    assertNotNull(task, diagnostics.toString());
                     assertSame(original, task.failure().orElseThrow());
                     var trace = task.failureDiagnosticTraceForRuntime().orElseThrow();
                     assertTrue(diagnostics.toString().contains("exact guest error"));

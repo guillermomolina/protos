@@ -318,11 +318,11 @@ public final class ProtosActorBootstrap {
          */
         private <T> T reserved(Supplier<T> segment) {
             ProtosActorExecutionDomain domain = actor.executionDomain();
-            domain.beginBootstrapSegmentForRuntime();
+            domain.beginTaskFreeExecutionReservationForRuntime();
             try {
                 return segment.get();
             } finally {
-                domain.finishBootstrapSegmentForRuntime();
+                domain.finishTaskFreeExecutionReservationForRuntime();
             }
         }
 

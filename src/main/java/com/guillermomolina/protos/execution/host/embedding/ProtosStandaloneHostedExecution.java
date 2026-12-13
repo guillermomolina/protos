@@ -930,7 +930,8 @@ public final class ProtosStandaloneHostedExecution {
                         stdinBackend,
                         stdoutBackend,
                         stderrBackend,
-                        utf8,
+                        // An absent stdin has no Encoding association either.
+                        stdinBackend == null ? null : utf8,
                         utf8,
                         utf8,
                         filesystem.marker(),

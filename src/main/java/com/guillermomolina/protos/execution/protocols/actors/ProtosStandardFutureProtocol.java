@@ -36,66 +36,44 @@ public final class ProtosStandardFutureProtocol {
                 (a,x)->{ arity(a,x,0); return future(a).observeValue(a); },
                 (a,x)->{
                     arity(a,x,0);
-                    ProtosFutureValue observed=future(a);
-                    if (a.deferredCPrimeOperationForRuntime().isPresent()) {
-                        return observeValueForIoOperationContinuation(a,observed,a.deferredCPrimeOperationForRuntime().orElseThrow());
-                    }
-                    if (a.deferredCPrimeReleaseForRuntime().isPresent()) {
-                        return observeValueForIoReleaseContinuation(a,observed,a.deferredCPrimeReleaseForRuntime().orElseThrow());
-                    }
-                    if (ProtosHostEntrySuspension.suspendible(a)) {
-                        return ProtosHostEntrySuspension.awaitFuture(a,observed);
-                    }
-                    if (ProtosActorBootstrapSuspension.suspendible(a)) {
-                        // I158 / D251-A1: Task-free Actor initialization in an active bootstrap
-                        // segment. A terminal Future returns now; a pending one yields the
-                        // initialization continuation. A synchronous foreign callback replaced
-                        // the BOOTSTRAP mode with SYNCHRONOUS and never reaches this branch.
-                        return ProtosActorBootstrapSuspension.awaitFuture(a,observed);
-                    }
-                    return observed.observeValueForContinuationForRuntime(
-                            a,
-                            (dependency,resumer) ->
-                                    ProtosNativeSuspension.pending(
-                                            dependency,
-                                            resumer));
+                    return observeValueForContinuation(a, future(a));
                 });
         slot(futurePrototype, "cancel", ProtosBuiltinDeclaration.FUTURE_CANCEL, (a,x)->{ arity(a,x,0); ProtosFutureValue f=future(a); f.cancelRequest(); return f; });
         slot(futurePrototype, "then", ProtosBuiltinDeclaration.FUTURE_THEN, (a,x)->then(a,x,futurePrototype));
         slot(futurePrototype, "all", ProtosBuiltinDeclaration.FUTURE_ALL, (a,x)->all(a,x,futurePrototype));
     }
 
-    public static Object awaitTaskFutureThenForContinuationForRuntime(
+    private static Object observeValueForContinuation(
+            ProtosActivation activation, ProtosFutureValue observed) {
+        if (activation.deferredCPrimeOperationForRuntime().isPresent()) {
+            return observeValueForIoOperationContinuation(
+                    activation, observed, activation.deferredCPrimeOperationForRuntime().orElseThrow());
+        }
+        if (activation.deferredCPrimeReleaseForRuntime().isPresent()) {
+            return observeValueForIoReleaseContinuation(
+                    activation, observed, activation.deferredCPrimeReleaseForRuntime().orElseThrow());
+        }
+        if (ProtosHostEntrySuspension.suspendible(activation)) {
+            return ProtosHostEntrySuspension.awaitFuture(activation, observed);
+        }
+        if (ProtosActorBootstrapSuspension.suspendible(activation)) {
+            return ProtosActorBootstrapSuspension.awaitFuture(activation, observed);
+        }
+        return observed.observeValueForContinuationForRuntime(
+                activation,
+                (dependency, resumer) -> ProtosNativeSuspension.pending(dependency, resumer));
+    }
+
+    /** Preserve the selected observation's continuation and map only successful completion. */
+    public static Object awaitFutureThenForContinuationForRuntime(
             ProtosActivation activation,
             ProtosFutureValue observed,
-            Supplier<Object> terminalProjection) {
+            Object normalResult) {
         Objects.requireNonNull(activation, "activation");
         Objects.requireNonNull(observed, "observed");
-        Objects.requireNonNull(terminalProjection, "terminalProjection");
-        activation.task()
-                .orElseThrow(
-                        () ->
-                                new IllegalStateException(
-                                        "Task-owned C-prime Future wait requires an Actor-local Task"));
-
-        Object observedOrSuspension =
-                observed.observeValueForContinuationForRuntime(
-                        activation,
-                        (dependency, resumer) ->
-                                ProtosNativeSuspension.pending(
-                                        dependency,
-                                        () -> {
-                                            resumer.get();
-                                            return Objects.requireNonNull(
-                                                    terminalProjection.get(),
-                                                    "C-prime Future post-wait projection returned null");
-                                        }));
-        if (observedOrSuspension instanceof ProtosNativeSuspension) {
-            return observedOrSuspension;
-        }
-        return Objects.requireNonNull(
-                terminalProjection.get(),
-                "C-prime Future terminal projection returned null");
+        Objects.requireNonNull(normalResult, "normalResult");
+        Object observedOutcome = observeValueForContinuation(activation, observed);
+        return ProtosTailCallContinuation.afterSuccessfulChild(observedOutcome, normalResult);
     }
 
     static void installObjectFuture() {
