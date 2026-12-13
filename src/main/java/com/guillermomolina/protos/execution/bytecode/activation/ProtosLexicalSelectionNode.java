@@ -94,6 +94,13 @@ import java.util.Optional;
  * specializations implement the same order for genuinely dynamic situations
  * (megamorphic chains, a current scope with storage, a cache miss); only
  * their name traversal runs behind a Truffle boundary.
+ * An unpublished compact read skips current-local selection only when the
+ * executing frame's physical layout excludes the name and the invoked Closure
+ * has its own Prelude. Generic selection then reads the live captured chain
+ * and actual invocation receiver without publishing the invocation or
+ * materializing deferred Contexts. Missing proofs or a compact miss request
+ * exact-activation resolution; later publication restores current-local
+ * authority before captured and receiver lookup.
  */
 @GenerateUncached
 @GenerateInline(false)
@@ -405,7 +412,16 @@ abstract class ProtosLexicalSelectionNode extends Node {
     static Object read(
             Object activation, String name, boolean write, LexicalFrameLayout currentLayout) {
         ProtosActivation published = publishedActivationOrNull(activation);
-        return published == null ? null : readOrThrow(published, name);
+        if (published != null) {
+            return readOrThrow(published, name);
+        }
+        if (!(activation instanceof Object[] arguments)
+                || !ProtosFrameArguments.isUnmaterializedCompactCall(arguments)
+                || !hasNoCurrentScopeStorage(arguments, name, currentLayout)
+                || !hasReceiverPrelude(arguments)) {
+            return null;
+        }
+        return readOrEmpty(arguments, name).orElse(null);
     }
 
     @Specialization(
@@ -750,14 +766,21 @@ abstract class ProtosLexicalSelectionNode extends Node {
         throw new ProtosSignalException(ProtosCoreErrors.newUnqualifiedLookupError(activation));
     }
 
-    /** The selected value of {@code name}, or empty when no binding exists. */
+    /**
+     * The selected value of {@code name}, including present guest null, or empty
+     * when no binding exists. Compact callers must first prove current-local
+     * absence from the executing layout and availability of an own Prelude.
+     */
     @TruffleBoundary
-    static Optional<Object> readOrEmpty(ProtosActivation activation, String name) {
-        Optional<Object> current = activation.readCurrentLocalSlotForRuntime(name);
-        if (current.isPresent()) {
-            return current;
+    static Optional<Object> readOrEmpty(Object state, String name) {
+        ProtosActivation activation = publishedActivationOrNull(state);
+        if (activation != null) {
+            Optional<Object> current = activation.readCurrentLocalSlotForRuntime(name);
+            if (current.isPresent()) {
+                return current;
+            }
         }
-        for (ProtosLexicalEnvironment lexical = activation.capturedLexicalEnvironmentForRuntime();
+        for (ProtosLexicalEnvironment lexical = capturedEnvironment(state);
                 lexical != null;
                 lexical = lexical.outer()) {
             Optional<Object> captured = lexical.readLocalSlotForRuntime(name);
@@ -765,8 +788,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
                 return captured;
             }
         }
-        return ProtosValueLookup.readMember(
-                activation.receiver(), name, activation.preludeOrNullForRuntime());
+        return readReceiver(state, name);
     }
 
     /*
@@ -775,6 +797,19 @@ abstract class ProtosLexicalSelectionNode extends Node {
      */
     @TruffleBoundary
     static Object readReceiverOrThrow(Object state, String name) {
+        Optional<Object> member = readReceiver(state, name);
+        if (member.isPresent()) {
+            return member.get();
+        }
+        ProtosActivation activation = publishedActivationOrNull(state);
+        if (activation == null) {
+            // Error construction needs the exact activation, supplied by the operation.
+            return null;
+        }
+        throw new ProtosSignalException(ProtosCoreErrors.newUnqualifiedLookupError(activation));
+    }
+
+    private static Optional<Object> readReceiver(Object state, String name) {
         ProtosActivation activation = publishedActivationOrNull(state);
         Object receiver;
         ProtosPrelude prelude;
@@ -788,15 +823,7 @@ abstract class ProtosLexicalSelectionNode extends Node {
             prelude = ProtosFrameArguments.admittedCompactCreatorOrNull(arguments)
                     .preludeOrNullForRuntime();
         }
-        Optional<Object> member = ProtosValueLookup.readMember(receiver, name, prelude);
-        if (member.isPresent()) {
-            return member.get();
-        }
-        if (activation == null) {
-            // Error construction needs the exact activation, supplied by the operation.
-            return null;
-        }
-        throw new ProtosSignalException(ProtosCoreErrors.newUnqualifiedLookupError(activation));
+        return ProtosValueLookup.readMember(receiver, name, prelude);
     }
 
     /**
