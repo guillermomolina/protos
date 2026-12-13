@@ -898,7 +898,9 @@ Future state, lifecycle or detach operation.
 Writable authority alone does not establish support. The first supported
 provider is the reinforced kernel-confined Linux read-write provider, with an
 explicit immutable host ordinary-access-profile assurance bound to that exact
-grant. Existing grant construction does not assert it. The host must establish
+grant. Existing grant construction does not assert it; a standalone application
+host may assert it explicitly for its one reinforced grant through the
+application launch contract of `PROCESS_IO.md` §22. The host must establish
 an ordinary POSIX access profile, absence of relevant ACL/default ACL/security
 metadata or unknown restrictions, stable access metadata, and protected staging
 and parent bindings throughout publication and cleanup. This assertion is not

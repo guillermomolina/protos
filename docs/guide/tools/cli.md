@@ -12,11 +12,11 @@ The dispatch code is
 
 | Command | What it does | Guide |
 |---|---|---|
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] -e <source> [args...]` | Runs one source String | below |
-| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]]` | Starts the interactive REPL | below |
-| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
-| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <file> [args...]` | Runs one source file | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] -e <source> [args...]` | Runs one source String | below |
+| `protos [--inspect] [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]]` | Starts the interactive REPL | below |
+| `protos run [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] [--service=<binding>] <entry> [args...]` | Runs a root-package logical entry of the project in the current directory | below |
+| `protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable\|reinforced [--assure-filesystem-ordinary-access-profile]]] <file> [args...]` | Runs one file under the Debug Adapter Protocol | below |
 | `protos format [<file>]` | Prints the canonical formatting of one document | below |
 | `protos lint [--output text\|json] [--fail-on-warning] [<file>]` | Reports parser errors and lint warnings without running code | below |
 | `protos language-server` | Starts the Language Server Protocol service on stdin/stdout | [Language server](language-server.md) |
@@ -306,8 +306,58 @@ library. The provider is selected once, before any guest expression runs, and
 never falls back: a `reinforced` grant that cannot be provided fails, and a
 `portable` grant never becomes reinforced. Neither mode is a sandbox of the
 whole process. The portable provider does not offer `File.sync` or
-`Files.setTimes`, and safe publication (`Files.publishBytes`) is available
-under neither CLI mode.
+`Files.setTimes`.
+
+#### Safe publication assurance (`--assure-filesystem-ordinary-access-profile`)
+
+Safe byte publication (`Files.publishBytes`) depends on the grant, not on the
+mode alone:
+
+| Grant | `Files.publishBytes` |
+|---|---|
+| `portable` (default or explicit) | Not available: completion fails with `IOError`, no effect |
+| `reinforced` without the assurance | Not available: completion fails with `IOError`, no effect |
+| `reinforced` with `--assure-filesystem-ordinary-access-profile` | Available through the reinforced provider, with an independently granted Entropy |
+
+```sh
+protos run \
+    --allow-filesystem=./data \
+    --filesystem-mode=reinforced \
+    --assure-filesystem-ordinary-access-profile \
+    --allow-entropy \
+    Main
+```
+
+`--assure-filesystem-ordinary-access-profile` takes no value and is off by
+default. It is the host's **assertion**, not a certification and not a
+detection: by giving it you state that, for the whole lifetime of the grant,
+the granted directory and everything publication touches below it have an
+ordinary POSIX access profile, carry no relevant ACL, default ACL, security
+label or other unknown access restriction, keep stable access metadata, and
+that the staging and parent bindings used during publication and cleanup stay
+protected from other writers. Protos never infers this from the path, the
+directory's permission bits or owner, the mode, the package or any program
+argument. Creating the directory with `mkdir` or adjusting it with `chmod` is
+not by itself evidence that these conditions hold; the host must establish and
+maintain them (for example a dedicated directory, owned and written only by
+the account running the program, on a filesystem without ACL or security
+labeling policy for it). The complete normative conditions are in
+`spec/io/FILESYSTEM.md` §20.5; the receipt and outcome are described in the
+[I/O guide](../library/io.md#safe-byte-publication).
+
+- It requires `--allow-filesystem=<dir>` and an explicit
+  `--filesystem-mode=reinforced`. Reinforced mode alone does not enable safe
+  publication, and there is no way to assert it for a portable grant.
+- It grants no Entropy. Publication also needs `--allow-entropy`; without it
+  the program still receives the assured `filesystem`, but `entropy` is
+  absent. The two flags are independent and neither implies the other.
+- It is accepted for SOURCE, `-e`, REPL, `run`, `debug` and SOURCE or MODULE
+  `--service` execution, at most once, before the entry (for `run` and
+  `debug`, before or after the subcommand). After the entry it is an ordinary
+  `process.args()` element and asserts nothing.
+- It applies only to that one grant of that one invocation. Package preflight,
+  resolution and materialization, imported modules, other Actors and other
+  Processes never receive it.
 
 **Migration.** Before I194, `--allow-filesystem` always selected the
 reinforced provider. It now selects `portable` by default and, when no mode is
@@ -353,20 +403,27 @@ silences the notice.
 The option may be given once, before the direct file, `-e` or the REPL, or
 after `run`/`debug` but before their entry. After the entry it is an ordinary
 `process.args()` element and grants nothing. It is refused for `package`,
-`test`, `format`, `lint` and `language-server`. `--filesystem-mode` follows the
-same placement rules, in any order with `--allow-filesystem`, at most once in
-total across both positions of `run`/`debug`, and only together with a
-directory grant.
+`test`, `format`, `lint` and `language-server`. `--filesystem-mode` and
+`--assure-filesystem-ordinary-access-profile` follow the same placement rules,
+in any order with `--allow-filesystem`, each at most once in total across both
+positions of `run`/`debug`; both options of a `run`/`debug` invocation are
+merged before their requirements are checked. Neither is available to bundled
+Tools, `--help` or `--version`.
 
 A duplicated, bare (`--allow-filesystem`), empty or malformed option exits with
 usage status `2`, and so does a repeated, bare, empty or unknown
-`--filesystem-mode` or one given without `--allow-filesystem`. Startup is refused with status `1`, before any guest
+`--filesystem-mode` or one given without `--allow-filesystem`. A repeated or
+valued `--assure-filesystem-ordinary-access-profile` (`=`, `=true`, `=false`
+or any other value) exits with status `2`, as does one given without
+`--allow-filesystem=<dir>` or without an explicit `--filesystem-mode=reinforced`;
+the diagnostic names the missing requirement. Startup is refused with status `1`, before any guest
 expression runs (and under `debug` without a `PROTOS_DEBUG_READY` record), when:
 
 - the directory does not exist, is a file, or its final component is a
   symbolic link; or
 - `reinforced` was selected and the host cannot provide the kernel
-  confinement described below.
+  confinement described below. This applies equally with the assurance; it
+  never falls back to an unassured or portable grant.
 
 #### Platform contract and confinement
 
@@ -520,22 +577,28 @@ no Network, Resolver, Entropy or Filesystem authority. Explicit `--allow-network
 initial RootActor TCP access; independent `--allow-resolver` grants name
 resolution; independent `--allow-entropy` grants secure-byte
 generation; independent `--allow-filesystem=<dir>` confines Filesystem access
-to the selected pre-existing directory. None affects Package Tool preflight.
+to the selected pre-existing directory, and with an explicit
+`--filesystem-mode=reinforced` the optional
+`--assure-filesystem-ordinary-access-profile` enables safe publication for that
+grant. None affects Package Tool preflight.
 `--service=<binding>` selects the long-lived RootActor service entry.
 
 ### `protos debug`
 
-`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable|reinforced]] <file>` runs one file through the standard Debug Adapter Protocol
+`protos debug [--allow-network] [--allow-resolver] [--allow-entropy] [--allow-clock] [--allow-timing] [--allow-execution] [--allow-filesystem=<dir> [--filesystem-mode=portable|reinforced [--assure-filesystem-ordinary-access-profile]]] <file>` runs one file through the standard Debug Adapter Protocol
 debugger. Before guest execution it writes exactly one `PROTOS_DEBUG_READY`
 JSON record to standard output; afterwards guest output travels over DAP. It is
-intended to be launched by an editor integration rather than by hand.
+intended to be launched by an editor integration rather than by hand. Filesystem
+options, including the publication assurance, are validated and the grant is
+provisioned before that record: an invalid combination (status `2`) or a
+refused grant (status `1`) never publishes it.
 
 ### Exit status
 
 | Status | Meaning |
 |---|---|
 | `0` | The program completed |
-| `1` | Syntax error, uncaught Error (`Runtime error: ...` on stderr), unreadable source file, or a `--allow-filesystem` directory that cannot be provisioned |
+| `1` | Syntax error, uncaught Error (`Runtime error: ...` on stderr), unreadable source file, or a `--allow-filesystem` directory that cannot be provisioned (with or without the publication assurance) |
 | `2` | Command-line usage error (`protos: <message>` and `Try 'protos --help'.` on stderr) |
 | `70` | Internal error in the toolchain itself |
 

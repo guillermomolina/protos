@@ -365,6 +365,215 @@ final class ProtosWorkspaceRunCliTest {
                 "--filesystem-mode=portable", "Main").code());
         assertEquals(2, runPublic("run", "--allow-filesystem=a", "--filesystem-mode=portable",
                 "--filesystem-mode=reinforced", "Main").code());
+        // D296-C1 assurance: valueless, once across both regions, only with an explicit root and
+        // an explicit reinforced mode.
+        assertUsage(runPublic("run", "--allow-filesystem=a", "--filesystem-mode=reinforced",
+                ASSURE, ASSURE, "Main"), ASSURE + " may be given only once");
+        assertUsage(runPublic(ASSURE, "run", "--allow-filesystem=a",
+                "--filesystem-mode=reinforced", ASSURE, "Main"), ASSURE + " may be given only once");
+        assertUsage(runPublic("run", ASSURE, "Main"),
+                ASSURE + " requires --allow-filesystem=<directory>");
+        assertUsage(runPublic(ASSURE, "run", "--filesystem-mode=reinforced", "Main"),
+                ASSURE + " requires --allow-filesystem=<directory>");
+        assertUsage(runPublic("run", "--allow-filesystem=a", ASSURE, "Main"),
+                ASSURE + " requires --filesystem-mode=reinforced");
+        assertUsage(runPublic("run", "--allow-filesystem=a", "--filesystem-mode=portable",
+                ASSURE, "Main"), ASSURE + " requires --filesystem-mode=reinforced");
+        for (String valued : List.of(ASSURE + "=", ASSURE + "=true", ASSURE + "=false", ASSURE + "=1")) {
+            assertUsage(runPublic("run", "--allow-filesystem=a", "--filesystem-mode=reinforced",
+                    valued, "Main"), ASSURE + " does not accept a value");
+            assertUsage(runPublic(valued, "run", "--allow-filesystem=a",
+                    "--filesystem-mode=reinforced", "Main"), ASSURE + " does not accept a value");
+        }
+    }
+
+    private static final String ASSURE = "--assure-filesystem-ordinary-access-profile";
+
+    private static void assertUsage(Result result, String diagnostic) {
+        assertEquals(2, result.code(), result.stderr());
+        assertEquals("", result.stdout());
+        assertTrue(result.stderr().contains(diagnostic), result.stderr());
+    }
+
+    /**
+     * New-target then expected-replacement publication with the explicit Filesystem and Entropy
+     * bindings; the replacement content is the first application argument.
+     */
+    private static final String PUBLISH_MAIN = """
+            Files: import("std:io/files")
+            path: Path.relative().child("published")
+            old: Encoding.UTF8.encode("old")
+            created: Files.publishBytes(filesystem, path, entropy, null, old, 3)
+            created.completion.value()
+            replaced: Files.publishBytes(filesystem, path, entropy, old, Encoding.UTF8.encode(process.args().at(0)), 3)
+            replaced.completion.value()
+            writer: TextWriter(process.stdout(), process.stdoutEncoding())
+            writer.writeLine(Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, path, 3).value())).value()
+            null
+            """;
+
+    /**
+     * Admits reinforced-provider cases only after the unchanged reinforced grant works here, or
+     * asserts its valid refusal before guest execution.
+     */
+    private void assumeReinforcedFilesystem(Path root) throws IOException {
+        Result probe = runPublic("--filesystem-mode=reinforced", "--allow-filesystem=" + root, "-e", "null");
+        if (probe.code() != 0) {
+            assertEquals(1, probe.code(), probe.stderr());
+            assertTrue(probe.stderr().contains("cannot authorize Filesystem root"), probe.stderr());
+        }
+        assertEquals("", probe.stdout());
+        assertFalse(probe.stderr().contains("Internal error"), probe.stderr());
+        try (Stream<Path> entries = Files.list(root)) {
+            assertEquals(0, entries.count());
+        }
+        assumeTrue(probe.code() == 0, "ADMISSION: host cannot provide the reinforced primitives");
+    }
+
+    private static void assertPublishedOnly(Path data) throws IOException {
+        assertEquals("new", Files.readString(data.resolve("published")));
+        try (Stream<Path> entries = Files.list(data)) {
+            assertEquals(List.of("published"),
+                    entries.map(path -> path.getFileName().toString()).toList());
+        }
+    }
+
+    /**
+     * D296-C1: the assured reinforced grant reaches the workspace application Process only; the
+     * unassured reinforced grant still refuses publication without effects.
+     */
+    @Test
+    void workspaceRunReceivesTheAssuredFilesystemGrant() throws Exception {
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), PUBLISH_MAIN);
+        String lockBefore = Files.readString(project.resolve("protos.lock"));
+        Path data = Files.createDirectories(temp.resolve("assured-data"));
+        if (Files.getFileStore(data).supportsFileAttributeView("unix")) {
+            Files.setAttribute(data, "unix:mode", 0700);
+        }
+        assumeReinforcedFilesystem(data);
+
+        ProtosCli cli = new ProtosCli();
+        selectApplicationGrant(cli, "entropyAuthorized", true);
+        Result assured = runWorkspace(
+                cli, project, "Main", FilesystemGrant.directoryWithOrdinaryAccessProfile(data), "new");
+        assertEquals(0, assured.code(), assured.stderr());
+        assertEquals("new\n", assured.stdout());
+        assertPublishedOnly(data);
+        assertTrue(Files.notExists(project.resolve("published")));
+        assertEquals(lockBefore, Files.readString(project.resolve("protos.lock")));
+
+        Path unassuredData = Files.createDirectories(temp.resolve("unassured-data"));
+        ProtosCli unassuredCli = new ProtosCli();
+        selectApplicationGrant(unassuredCli, "entropyAuthorized", true);
+        Result unassured = runWorkspace(
+                unassuredCli, project, "Main", FilesystemGrant.directory(unassuredData), "new");
+        assertEquals(1, unassured.code(), unassured.stderr());
+        assertEquals("", unassured.stdout());
+        try (Stream<Path> entries = Files.list(unassuredData)) {
+            assertEquals(0, entries.count());
+        }
+        assertEquals(lockBefore, Files.readString(project.resolve("protos.lock")));
+    }
+
+    /**
+     * D296-C1: with external materialization the assured grant reaches only the application
+     * Process; package preflight and the materialization store gain no Filesystem effect.
+     */
+    @Test
+    void externalMaterializationRunReceivesTheAssuredFilesystemGrant() throws Exception {
+        MixedProject mixed = materializeMixedProject("mixed-assured");
+        ProtosLocalExactPackageMaterializationProvider provider =
+                new ProtosLocalExactPackageMaterializationProvider(temp.resolve("mixed-assured-store"));
+        Path selectedRoot = provider.locationFor(mixed.identity());
+        copyTree(mixed.externalSource(), selectedRoot);
+        assumeSecureConfinement(selectedRoot);
+        Files.writeString(mixed.project().resolve("Main/module.protos"),
+                "Api: import(\"dep:reg/Api\")\n" + PUBLISH_MAIN);
+        String lockBefore = Files.readString(mixed.project().resolve("protos.lock"));
+        Path data = Files.createDirectories(temp.resolve("mixed-assured-data"));
+        if (Files.getFileStore(data).supportsFileAttributeView("unix")) {
+            Files.setAttribute(data, "unix:mode", 0700);
+        }
+        assumeReinforcedFilesystem(data);
+
+        ProtosCli cli = new ProtosCli(ignoredDistributionRoot -> provider);
+        selectApplicationGrant(cli, "entropyAuthorized", true);
+        Result assured = runWorkspace(
+                cli, mixed.project(), "Main",
+                FilesystemGrant.directoryWithOrdinaryAccessProfile(data), "new");
+        assertEquals(0, assured.code(), assured.stderr());
+        assertEquals("new\n", assured.stdout());
+        assertPublishedOnly(data);
+        assertTrue(Files.notExists(selectedRoot.resolve("published")));
+        assertTrue(Files.notExists(mixed.project().resolve("published")));
+        assertEquals(lockBefore, Files.readString(mixed.project().resolve("protos.lock")));
+    }
+
+    /**
+     * D296-C1: a workspace and a mixed-package MODULE service keep the assured grant after
+     * readiness and publish from a later message handler.
+     */
+    @Test
+    void workspaceAndPackageServicePublishWithTheAssuredGrantAfterReady() throws Exception {
+        String service = """
+                Files: import("std:io/files")
+                this.service: () => {
+                    Actor.current().send("finish")
+                    {
+                        finish: () => {
+                            path: Path.relative().child("published")
+                            receipt: Files.publishBytes(filesystem, path, entropy, null, Encoding.UTF8.encode("new"), 3)
+                            receipt.completion.value()
+                            writer: TextWriter(process.stdout(), process.stdoutEncoding())
+                            writer.writeLine(Files.readAllText(filesystem, path, Encoding.UTF8).value()).value()
+                            Actor.current().stop()
+                            null
+                        }
+                    }
+                }
+                """;
+        Path project = materializeProject();
+        assumeSecureConfinement(project);
+        Files.writeString(project.resolve("Main/module.protos"), service);
+        Path data = Files.createDirectories(temp.resolve("service-assured-data"));
+        if (Files.getFileStore(data).supportsFileAttributeView("unix")) {
+            Files.setAttribute(data, "unix:mode", 0700);
+        }
+        assumeReinforcedFilesystem(data);
+        ProtosCli cli = new ProtosCli();
+        selectApplicationGrant(cli, "entropyAuthorized", true);
+        Result workspace = runWorkspaceService(
+                cli, project, "Main", "service", FilesystemGrant.directoryWithOrdinaryAccessProfile(data));
+        assertEquals(0, workspace.code(), workspace.stderr());
+        assertEquals("new\n", workspace.stdout());
+        assertPublishedOnly(data);
+
+        MixedProject mixed = materializeMixedProject("mixed-assured-service");
+        ProtosLocalExactPackageMaterializationProvider provider =
+                new ProtosLocalExactPackageMaterializationProvider(
+                        temp.resolve("mixed-assured-service-store"));
+        Path selectedRoot = provider.locationFor(mixed.identity());
+        copyTree(mixed.externalSource(), selectedRoot);
+        assumeSecureConfinement(selectedRoot);
+        Files.writeString(mixed.project().resolve("Main/module.protos"),
+                "Api: import(\"dep:reg/Api\")\n" + service);
+        String lockBefore = Files.readString(mixed.project().resolve("protos.lock"));
+        Path packageData = Files.createDirectories(temp.resolve("mixed-service-assured-data"));
+        if (Files.getFileStore(packageData).supportsFileAttributeView("unix")) {
+            Files.setAttribute(packageData, "unix:mode", 0700);
+        }
+        ProtosCli packageCli = new ProtosCli(ignored -> provider);
+        selectApplicationGrant(packageCli, "entropyAuthorized", true);
+        Result packaged = runWorkspaceService(
+                packageCli, mixed.project(), "Main", "service",
+                FilesystemGrant.directoryWithOrdinaryAccessProfile(packageData));
+        assertEquals(0, packaged.code(), packaged.stderr());
+        assertEquals("new\n", packaged.stdout());
+        assertPublishedOnly(packageData);
+        assertTrue(Files.notExists(selectedRoot.resolve("published")));
+        assertEquals(lockBefore, Files.readString(mixed.project().resolve("protos.lock")));
     }
 
     /** D280-P2: the explicit portable host grant reaches the workspace application only. */
@@ -955,6 +1164,27 @@ final class ProtosWorkspaceRunCliTest {
                 new PrintStream(err),
                 binding);
 
+        return result(code, out, err);
+    }
+
+    private Result runWorkspaceService(
+            ProtosCli cli,
+            Path project,
+            String entry,
+            String binding,
+            FilesystemGrant grant,
+            String... args) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = cli.runWorkspaceApplication(
+                project,
+                entry,
+                List.of(args),
+                InputStream.nullInputStream(),
+                new PrintStream(out),
+                new PrintStream(err),
+                binding,
+                grant);
         return result(code, out, err);
     }
 

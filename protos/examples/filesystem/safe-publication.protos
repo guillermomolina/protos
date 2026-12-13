@@ -1,0 +1,92 @@
+// THE LICENSED WORK IS PROVIDED UNDER THE TERMS OF THE ADAPTIVE PUBLIC LICENSE
+// ("LICENSE") AS FIRST COMPLETED BY: Guillermo Adrián Molina. ANY USE, PUBLIC
+// DISPLAY, PUBLIC PERFORMANCE, REPRODUCTION OR DISTRIBUTION OF, OR PREPARATION OF
+// DERIVATIVE WORKS BASED ON, THE LICENSED WORK CONSTITUTES RECIPIENT'S ACCEPTANCE
+// OF THIS LICENSE AND ITS TERMS, WHETHER OR NOT SUCH RECIPIENT READS THE TERMS OF
+// THE LICENSE. "LICENSED WORK" AND "RECIPIENT" ARE DEFINED IN THE LICENSE. A COPY
+// OF THE LICENSE IS LOCATED IN THE TEXT FILE ENTITLED "LICENSE.TXT" ACCOMPANYING
+// THE CONTENTS OF THIS FILE. IF A COPY OF THE LICENSE DOES NOT ACCOMPANY THIS
+// FILE, A COPY OF THE LICENSE MAY ALSO BE OBTAINED AT THE FOLLOWING WEB SITE:
+// https://github.com/guillermomolina/protos
+//
+// Software distributed under the License is distributed on an "AS IS" basis,
+// WITHOUT WARRANTY OF ANY KIND, either express or implied. See the License for
+// the specific language governing rights and limitations under the License.
+
+// Safe byte publication with std:io/files: an exclusive new-target
+// publication, then a replacement with an exact expected-byte check before
+// atomic replacement. This is not a compare-and-swap operation.
+//
+// It needs two independent, explicitly granted capabilities: a reinforced
+// Filesystem grant that the host explicitly asserts meets the ordinary access
+// profile, and secure Entropy for staging names:
+//
+//     protos \
+//         --allow-filesystem=./publication-demo \
+//         --filesystem-mode=reinforced \
+//         --assure-filesystem-ordinary-access-profile \
+//         --allow-entropy \
+//         protos/examples/filesystem/safe-publication.protos
+//
+// ./publication-demo must be a dedicated, already existing directory that the
+// host prepared and controls, without a previous "report.txt", and that meets
+// every condition of the assurance for as long as the program runs: an
+// ordinary POSIX access profile, no relevant ACL, default ACL or security
+// metadata, stable access metadata, and staging and parent bindings that no
+// other writer disturbs during publication and cleanup. The option is the
+// host's assertion of those conditions; Protos does not detect or certify
+// them, and creating the directory with mkdir is not by itself evidence that
+// they hold. Without the option, or under the portable mode, publication fails
+// with IOError before any Entropy is used or any entry is touched.
+
+Files: import("std:io/files")
+ProcessStreams: import("std:io/process_streams")
+
+out: ProcessStreams.stdoutWriter(process)
+say: (text) => { out.writeLine(text).value() }
+
+path: Path.relative().child("report.txt")
+limit: 64
+
+// Reports what one receipt observed. A publication may have committed even if
+// completion failed or was cancelled, and cleanup may leave a staging entry
+// behind: both are reported, never removed, hidden or retried here.
+report: (label, receipt) => {
+    observed: receipt.outcome()
+    published: "no"
+    if(observed.published) { published = "yes" }
+    say(label + ": published " + published)
+    if(observed.stagingPath !== null) {
+        say(label + ": staging entry left for the host to inspect")
+    }
+    if(observed.cleanupError !== null) {
+        say(label + ": cleanup failed")
+    }
+}
+
+// Waits for completion and answers whether it succeeded. An Error or a
+// cancellation is reported together with the observed outcome.
+publish: (label, expectedBytes, newBytes) => {
+    receipt: Files.publishBytes(filesystem, path, entropy, expectedBytes, newBytes, limit)
+    completed: Error.handle(
+        () => {
+            receipt.completion.value()
+            true
+        },
+        (failure) => {
+            say(label + ": completion failed")
+            false
+        }
+    )
+    report(label, receipt)
+    completed
+}
+
+draft: Encoding.UTF8.encode("draft")
+approved: Encoding.UTF8.encode("approved")
+
+// Null expected Bytes: create report.txt only if no entry of that name exists.
+// Exact expected Bytes: check for "draft" before replacing report.txt.
+if(publish("create", null, draft) && publish("replace", draft, approved)) {
+    say("content: " + Encoding.UTF8.decode(Files.readBoundedBytes(filesystem, path, limit).value()))
+}
