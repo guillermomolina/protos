@@ -182,6 +182,140 @@ final class ProtosHostEntryFutureSuspensionTest {
         assertFalse(f.process.actorCarrierSubstrateInitializedForTesting(), "no Actor carriers");
     }
 
+    /** Diagnostic only: dispatch of a same-Actor producer is not a host-entry guarantee. */
+    @Test
+    void sameRootActorProducerDuringSuspendedHostEntryCharacterization() throws Exception {
+        try (Context context = newContext()) {
+            Fixture f = new Fixture(context, """
+                    produced: 0
+                    run: () => {
+                        before = before + 1
+                        pending: (() => {
+                            produced = produced + 1
+                            gateBox.current.value()
+                        }).future()
+                        value: pending.value()
+                        after = after + 1
+                        value
+                    }
+                    concurrent: () => gateBox.current.value()
+                    """);
+            Value run = f.member("run");
+            Value concurrent = f.member("concurrent");
+            CompletableFuture<ProtosFutureValue> suspended = new CompletableFuture<>();
+            CompletableFuture<Void> release = new CompletableFuture<>();
+            var previous = ProtosHostEntrySuspension.suspendedForTesting;
+            Entry entry = null;
+            Entry attempted = null;
+            try {
+                ProtosHostEntrySuspension.suspendedForTesting = future -> {
+                    suspended.complete(future);
+                    try {
+                        release.get(SAFETY_SECONDS, TimeUnit.SECONDS);
+                    } catch (Exception failure) {
+                        throw new AssertionError("controlled suspension release failed", failure);
+                    }
+                };
+                entry = new Entry(run);
+                ProtosFutureValue observed = suspended.get(SAFETY_SECONDS, TimeUnit.SECONDS);
+                assertTrue(observed.isPending(), "original guest continuation suspended on producer Future");
+                assertFalse(f.process.permitsUnadmittedNonSuspendingHostEntry(), "RootActor admission retained");
+                assertEquals(1, f.slot("before"), "entry executed once before suspension");
+                assertEquals(0, f.slot("after"));
+                attempted = new Entry(concurrent);
+                Object concurrentOutcome = attempted.await();
+                assertTrue(concurrentOutcome instanceof Throwable,
+                        "unsafe concurrent host entry must be rejected: " + concurrentOutcome);
+                release.complete(null);
+                entry.awaitSuspended(() -> true);
+                int producerWaiters = f.gate.waiterCountForTesting();
+                int gateObservers = f.gate.observerCountForTesting();
+                boolean dispatched = producerWaiters > 0;
+                System.out.println("same-RootActor characterization: admissionRetained=true"
+                        + "; continuationSuspended=true; producerDispatched=" + dispatched
+                        + "; producerWaiters=" + producerWaiters
+                        + "; gateObservers=" + gateObservers
+                        + "; producerFuture=" + observed.state()
+                        + "; liveTasks=" + f.domain().liveTaskCount()
+                        + "; concurrentEntry=" + concurrentOutcome);
+                if (dispatched) {
+                    // This enables terminal observation only when dispatch was independently seen.
+                    f.resolve(42);
+                    assertEquals(42L, entry.await());
+                    assertEquals(ProtosFutureValue.State.RESOLVED, observed.state());
+                    assertEquals(1, f.slot("produced"), "producer was not replayed");
+                    assertEquals(1, f.slot("before"));
+                    assertEquals(1, f.slot("after"));
+                    System.out.println("same-RootActor terminal observation=42 (implementation observation only)");
+                } else {
+                    System.out.println("same-RootActor terminal observation=pending; no progress promised");
+                }
+            } finally {
+                try {
+                    release.complete(null);
+                    long afterBeforeTermination = f.slot("after");
+
+                    f.process.processForTesting().requestTerminationForRuntime();
+
+                    if (entry != null) {
+                        Object terminal = entry.await();
+
+                        System.out.println(
+                                "Process termination requested: entryOutcome=" + terminal
+                                + "; after=" + f.slot("after")
+                                + "; live=" + f.process.isLive()
+                                + "; processLifecycle="
+                                + f.process.processForTesting().lifecycleState()
+                                + "; liveTasks=" + f.domain().liveTaskCount());
+
+                        assertFalse(f.process.hostEntryMayResume());
+
+                        if (afterBeforeTermination == 0) {
+                            assertTrue(terminal instanceof Throwable);
+                        }
+
+                        assertEquals(afterBeforeTermination, f.slot("after"));
+                    }
+
+                    if (attempted != null) attempted.await();
+
+                    // The termination request and the terminal cutover are
+                    // distinct. The Context owns the final cleanup.
+                    context.close();
+
+                    assertFalse(f.process.isLive());
+                    assertEquals(0, f.domain().liveTaskCount());
+                    assertEquals(0, f.gate.waiterCountForTesting());
+                    assertEquals(0, f.gate.observerCountForTesting());
+
+                    System.out.println(
+                            "Process cleanup completed: live=" + f.process.isLive()
+                            + "; processLifecycle="
+                            + f.process.processForTesting().lifecycleState()
+                            + "; liveTasks=" + f.domain().liveTaskCount());
+                } finally {
+                    ProtosHostEntrySuspension.suspendedForTesting = previous;
+                }
+            }
+        }
+        // A separate unresolved dependency makes abandonment observable even if the first
+        // implementation path dispatched and completed its same-RootActor producer.
+        try (Context context = newContext()) {
+            Fixture f = new Fixture(context, SUSPENDING_RUN);
+            Entry abandoned = new Entry(f.member("run"));
+            try {
+                abandoned.awaitSuspended(() -> f.gate.observerCountForTesting() == 1);
+            } finally {
+                f.process.processForTesting().requestTerminationForRuntime();
+            }
+            Object outcome = abandoned.await();
+            assertTrue(outcome instanceof Throwable, "termination must abandon continuation: " + outcome);
+            assertEquals(0, f.slot("after"), "no guest continuation after termination");
+            assertEquals(0, f.gate.observerCountForTesting());
+            System.out.println("continuationAbandoned=true; terminalHostOutcome=" + outcome);
+        }
+    }
+
     private static final String SUSPENDING_RUN =
             """
             run: () => {

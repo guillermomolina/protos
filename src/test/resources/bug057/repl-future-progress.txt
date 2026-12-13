@@ -1,0 +1,4 @@
+f: (() => { print("TASK_EXECUTED"); 42 }).future()
+f
+f.value()
+:quit
