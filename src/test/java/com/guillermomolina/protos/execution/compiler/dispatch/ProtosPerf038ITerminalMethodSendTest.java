@@ -67,6 +67,54 @@ import org.junit.jupiter.api.Test;
  */
 final class ProtosPerf038ITerminalMethodSendTest {
     private static final Path CORE = Path.of("protos", "lib", "core");
+
+    @Test
+    void admittedTerminalCallsUseCentralArityOperationsWithoutOperandLocals() throws Exception {
+        withCore(module -> {
+            List<Object> values = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                Object value = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                values.add(value);
+                module.context().createLocalSlot("value" + i, value);
+            }
+            Object marker = new ProtosObjectValue(ProtosObjectValue.rootObject());
+            AtomicInteger expectedArity = new AtomicInteger();
+            module.context().createLocalSlot("target", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                assertEquals(expectedArity.get(), supplied.size());
+                for (int i = 0; i < supplied.size(); i++) {
+                    assertSame(values.get(i), supplied.get(i));
+                }
+                return marker;
+            }));
+            List<String> operations = List.of("CallNilaryMethod", "CallUnaryMethod", "CallBinaryMethod",
+                    "CallTernaryMethod", "CallQuaternaryMethod", "CallVarargsMethod");
+            for (int arity = 0; arity <= 5; arity++) {
+                expectedArity.set(arity);
+                List<String> parameters = new ArrayList<>();
+                List<String> supplied = new ArrayList<>();
+                for (int i = 0; i < arity; i++) {
+                    parameters.add("p" + i);
+                    supplied.add("value" + i);
+                }
+                String function = "terminalArity" + arity;
+                evaluate(function + ": (f" + (parameters.isEmpty() ? "" : ", " + String.join(", ", parameters))
+                        + ") => f(" + String.join(", ", parameters) + ")\n",
+                        "terminal-arity-definition.protos", module);
+                ProtosBytecodeRootNode root = functionRoot(function, module);
+                String operation = operations.get(arity);
+                List<String> signature = names(fullSignature(root));
+                assertEquals(1L, signature.stream().filter(name -> name.contains(operation)).count());
+                assertFalse(signature.contains("yield"));
+                assertFalse(root.getBytecodeNode().getLocals().stream()
+                        .map(local -> String.valueOf(local.getName()))
+                        .anyMatch(name -> List.of("terminalCallable", "terminalReceiver", "terminalArgument")
+                                .contains(name)));
+                assertSame(marker, evaluate(function + "(target"
+                        + (supplied.isEmpty() ? "" : ", " + String.join(", ", supplied)) + ")\n",
+                        "terminal-arity-call.protos", module));
+            }
+        });
+    }
     private static final int PAST_CACHE_LIMITS = 12;
     /** A large Integer literal: a receiver only the complete selection admits. */
     private static final String BIG = "100000000000000000000";

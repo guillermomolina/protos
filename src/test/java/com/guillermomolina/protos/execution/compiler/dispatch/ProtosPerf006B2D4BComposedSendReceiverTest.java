@@ -49,6 +49,77 @@ final class ProtosPerf006B2D4BComposedSendReceiverTest {
             LanguageReference.create(ProtosLanguage.class);
 
     @Test
+    void laterArgumentReplacesMethodBeforeSuspendingWithoutReplayingOperands() throws Exception {
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+            context.initialize(ProtosLanguage.ID);
+            context.enter();
+            try {
+                ProtosLanguage language = LANGUAGE_REF.get(null);
+                ProtosActivation module = moduleActivation();
+                List<String> order = new ArrayList<>();
+                ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                Object a = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                Object b = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                receiver.createLocalSlot("capture", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    throw new AssertionError("Selected the replaced method");
+                }));
+                ProtosClosureValue replacement = ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("replacement");
+                    assertSame(receiver, activation.receiver());
+                    assertSame(a, supplied.get(0));
+                    assertSame(b, supplied.get(1));
+                    return b;
+                });
+                module.context().createLocalSlot("entry", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("receiver");
+                    return receiver;
+                }));
+                module.context().createLocalSlot("first", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("first");
+                    return a;
+                }));
+                module.context().createLocalSlot("replace", ProtosClosureValue.externalClosure((activation, supplied) -> {
+                    order.add("replace");
+                    receiver.assignLocalSlot("capture", replacement);
+                    return ProtosNullValue.INSTANCE;
+                }));
+                module.context().createLocalSlot("pause", yieldingClosure(language, module, b,
+                        "late-selection-pause.protos", 1));
+                Object pending = execute(language, module,
+                        "entry().capture(first(), (() => { replace(); pause() })())",
+                        "late-selection-suspension.protos");
+                assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                assertEquals(List.of("receiver", "first", "replace"), order);
+                assertSame(b, ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE));
+                assertEquals(List.of("receiver", "first", "replace", "replacement"), order);
+            } finally {
+                context.leave();
+            }
+        }
+    }
+
+    @Test
+    void laterArgumentErrorPreventsMethodSelectionAfterItsEffect() {
+        String core = java.nio.file.Path.of("protos", "lib", "core").toAbsolutePath().toString();
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build()) {
+            assertTrue(context.eval(ProtosLanguage.ID, """
+                    expected: Error()
+                    state: { receiver: 0; first: 0; later: 0; calls: 0 }
+                    receiver: { capture: (a, b) => { state.calls = state.calls + 1 } }
+                    entry: () => { state.receiver = state.receiver + 1; receiver }
+                    first: () => { state.first = state.first + 1; {} }
+                    later: () => {
+                        state.later = state.later + 1
+                        receiver.removeSlot("capture")
+                        expected.signal()
+                    }
+                    caught: Error.handle(() => { entry().capture(first(), later()); null }, (e) => e)
+                    (caught === expected) && (state.receiver == 1) && (state.first == 1) && (state.later == 1) && (state.calls == 0)
+                    """).asBoolean());
+        }
+    }
+
+    @Test
     void callResultCanBecomeMessageReceiver()
             throws Exception {
         try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {

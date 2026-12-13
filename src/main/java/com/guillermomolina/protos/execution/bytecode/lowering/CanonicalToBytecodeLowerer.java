@@ -3492,85 +3492,16 @@ final class CanonicalToBytecodeLowerer {
 
         builder.beginTag(StandardTags.CallTag.class);
 
-        // RootNodeCompiler.emitCall: emit unary operands directly.
-        // No intermediate BytecodeLocal stores or reloads are required.
-        if (expression instanceof CanonicalCall call
-                && call.arguments().size() == 1) {
-            builder.beginCallUnaryMethod(true);
-            emitTerminalCallOperand(builder, call.receiver());
-            emitTerminalCallOneArgument(builder, call.arguments().get(0));
-            builder.endCallUnaryMethod();
-            builder.endTag(StandardTags.CallTag.class);
-            builder.endSourceSection();
-            return;
-        }
-
-        // The terminal Call0 consumes its receiver directly.
-        // The terminal operation owns suspension transport.
-        if (expression instanceof CanonicalCall call
-                && call.arguments().isEmpty()) {
-            builder.beginCallNilaryMethod(true);
-            emitTerminalCallOperand(builder, call.receiver());
-            builder.endCallNilaryMethod();
-            builder.endTag(StandardTags.CallTag.class);
-            builder.endSourceSection();
-            return;
-        }
-
-        // Fixed-arity terminal Call2: receiver, first argument and second
-        // argument are direct operands evaluated once in source order.
-        // The terminal operation owns dynamic selection and suspension.
-        if (expression instanceof CanonicalCall call
-                && call.arguments().size() == 2) {
-            builder.beginCallBinaryMethod(true, false);
-            emitTerminalCallOperand(builder, call.receiver());
-            emitTerminalCallOneArgument(builder, call.arguments().get(0));
-            emitTerminalCallOneArgument(builder, call.arguments().get(1));
-            builder.endCallBinaryMethod();
-            builder.endTag(StandardTags.CallTag.class);
-            builder.endSourceSection();
-            return;
-        }
-
-        builder.beginBlock();
-
-        BytecodeLocal callable = builder.createLocal("terminalCallable", null);
-        java.util.List<CanonicalExpression> arguments;
-        BytecodeLocal terminalSendReceiver = null;
-        String terminalSendSelector = null;
-        if (expression instanceof CanonicalCall call) {
-            arguments = call.arguments();
-            builder.beginStoreLocal(callable);
-            emitTerminalCallOperand(builder, call.receiver());
-            builder.endStoreLocal();
-        } else if (expression instanceof CanonicalSend send) {
-            arguments = send.arguments();
-            BytecodeLocal receiver = builder.createLocal("terminalReceiver", null);
-            builder.beginStoreLocal(receiver);
-            emitTerminalCallOperand(builder, send.receiver());
-            builder.endStoreLocal();
-            terminalSendReceiver = receiver;
-            terminalSendSelector = send.message();
-        } else {
+        if (!(expression instanceof CanonicalCall call)) {
             throw new AssertionError(
                     "Unsupported fixed-arity call: " + expression.getClass());
         }
-        java.util.List<BytecodeLocal> argumentValues = new java.util.ArrayList<>(arguments.size());
-        for (CanonicalExpression argument : arguments) {
-            BytecodeLocal argumentValue = builder.createLocal("terminalArgument", null);
-            builder.beginStoreLocal(argumentValue);
-            emitTerminalCallOneArgument(builder, argument);
-            builder.endStoreLocal();
-            argumentValues.add(argumentValue);
+        java.util.List<Runnable> argumentValues = new java.util.ArrayList<>(call.arguments().size());
+        for (CanonicalExpression argument : call.arguments()) {
+            argumentValues.add(() -> emitTerminalCallOneArgument(builder, argument));
         }
-        // D237: a send selects its behavior once the argument packet is formed.
-        if (terminalSendReceiver != null) {
-            emitGetMethod(builder, terminalSendSelector, terminalSendReceiver, callable);
-        }
-        // The block's value: the terminal call result or transport.
-        emitCallOperation(builder, true, callable, argumentValues, null);
-
-        builder.endBlock();
+        emitCallOperation(builder, true,
+                () -> emitTerminalCallOperand(builder, call.receiver()), argumentValues, null);
         builder.endTag(StandardTags.CallTag.class);
         builder.endSourceSection();
     }
@@ -4659,105 +4590,57 @@ final class CanonicalToBytecodeLowerer {
     private void emitBodySpreadArgumentVector(
             ProtosBytecodeRootNodeGen.Builder builder,
             java.util.List<CanonicalExpression> arguments,
-            BytecodeLocal suppliedVector,
-            BytecodeLocal preparedCall,
+            BytecodeLocal scratch,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        builder.beginStoreLocal(suppliedVector);
-        builder.emitCreateSuppliedArgumentVector();
-        builder.endStoreLocal();
-
-        for (CanonicalExpression argument : arguments) {
-            CanonicalExpression valueExpression =
-                    suppliedArgumentExpression(argument);
-            BytecodeLocal value =
-                    builder.createLocal(
-                            argument instanceof CanonicalSpread
-                                    ? "spreadArgumentValue"
-                                    : "callArgumentValue",
-                            null);
-            emitBodyExpressionToLocal(
-                    builder,
-                    valueExpression,
-                    value,
-                    preparedCall,
-                    childResult,
-                    resumeValue);
-
-            if (argument instanceof CanonicalNamedArgument named) {
-                builder.beginAppendNamedSuppliedArgument(named.name());
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
-                builder.endAppendNamedSuppliedArgument();
-            } else if (argument instanceof CanonicalSpread) {
-                {
-                    builder.beginAppendSpreadSuppliedArgument();
-                }
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
-                emitSendCallerOperand(builder);
-                {
-                    builder.endAppendSpreadSuppliedArgument();
-                }
-            } else {
-                builder.beginAppendSuppliedArgument();
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
-                builder.endAppendSuppliedArgument();
-            }
-        }
+        emitSpreadArgumentVector(builder, arguments, scratch, childResult, resumeValue,
+                this::emitBodyExpressionToLocal);
     }
 
     private void emitDefaultSpreadArgumentVector(
             ProtosBytecodeRootNodeGen.Builder builder,
             java.util.List<CanonicalExpression> arguments,
-            BytecodeLocal suppliedVector,
-            BytecodeLocal preparedCall,
+            BytecodeLocal scratch,
             BytecodeLocal childResult,
             BytecodeLocal resumeValue) {
-        builder.beginStoreLocal(suppliedVector);
+        emitSpreadArgumentVector(builder, arguments, scratch, childResult, resumeValue,
+                this::emitDefaultExpressionToLocal);
+    }
+
+    /** Append each supplied item before evaluating the next one. */
+    private void emitSpreadArgumentVector(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            java.util.List<CanonicalExpression> arguments,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            OperandStager stager) {
+        builder.beginBlock();
+        builder.beginBindStackValue();
         builder.emitCreateSuppliedArgumentVector();
-        builder.endStoreLocal();
-
+        StackValue vector = builder.endBindStackValue();
         for (CanonicalExpression argument : arguments) {
-            CanonicalExpression valueExpression =
-                    suppliedArgumentExpression(argument);
-            BytecodeLocal value =
-                    builder.createLocal(
-                            argument instanceof CanonicalSpread
-                                    ? "defaultSpreadArgumentValue"
-                                    : "defaultArgumentValue",
-                            null);
-            emitDefaultExpressionToLocal(
-                    builder,
-                    valueExpression,
-                    value,
-                    preparedCall,
-                    childResult,
-                    resumeValue);
-
             if (argument instanceof CanonicalNamedArgument named) {
                 builder.beginAppendNamedSuppliedArgument(named.name());
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
-                builder.endAppendNamedSuppliedArgument();
             } else if (argument instanceof CanonicalSpread) {
-                {
-                    builder.beginAppendSpreadSuppliedArgument();
-                }
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
-                emitSendCallerOperand(builder);
-                {
-                    builder.endAppendSpreadSuppliedArgument();
-                }
+                builder.beginAppendSpreadSuppliedArgument();
             } else {
                 builder.beginAppendSuppliedArgument();
-                builder.emitLoadLocal(suppliedVector);
-                builder.emitLoadLocal(value);
+            }
+            builder.emitLoadStackValue(vector);
+            emitInvocationOperandValue(builder, suppliedArgumentExpression(argument),
+                    scratch, childResult, resumeValue, stager);
+            if (argument instanceof CanonicalNamedArgument) {
+                builder.endAppendNamedSuppliedArgument();
+            } else if (argument instanceof CanonicalSpread) {
+                emitSendCallerOperand(builder);
+                builder.endAppendSpreadSuppliedArgument();
+            } else {
                 builder.endAppendSuppliedArgument();
             }
         }
+        builder.emitLoadStackValue(vector);
+        builder.endBlock();
     }
 
 
@@ -7071,13 +6954,12 @@ final class CanonicalToBytecodeLowerer {
                 BytecodeLocal resumeValue);
     }
 
-    /** how a spread argument vector is staged in the current lowering context. */
+    /** Emit a supplied argument vector in the current lowering context. */
     @FunctionalInterface
     private interface SpreadStager {
         void stage(
                 ProtosBytecodeRootNodeGen.Builder builder,
                 java.util.List<CanonicalExpression> arguments,
-                BytecodeLocal vector,
                 BytecodeLocal scratch,
                 BytecodeLocal childResult,
                 BytecodeLocal resumeValue);
@@ -7239,86 +7121,61 @@ final class CanonicalToBytecodeLowerer {
         builder.beginTag(StandardTags.CallTag.class);
         builder.beginBlock();
 
-        BytecodeLocal callable = builder.createLocal("invocationCallable", null);
-        BytecodeLocal receiverValue = null;
-
-        switch (shape) {
-            case CALL ->
-                    stageOperand(
-                            builder, receiver, callable,
-                            scratch, childResult, resumeValue, stager);
-
-            case SEND -> {
-                receiverValue = builder.createLocal("invocationReceiver", null);
-                stageOperand(
-                        builder, receiver, receiverValue,
-                        scratch, childResult, resumeValue, stager);
-
+        emitDispatchedCall(builder, () -> {
+            // These handles expire before continuation composition of the callee.
+            builder.beginBlock();
+            Runnable callable;
+            if (shape == InvocationShape.CALL) {
+                callable = () -> emitInvocationOperandValue(
+                        builder, receiver, scratch, childResult, resumeValue, stager);
+            } else if (shape == InvocationShape.SEND) {
+                builder.beginBindStackValue();
+                emitInvocationOperandValue(
+                        builder, receiver, scratch, childResult, resumeValue, stager);
+                StackValue receiverValue = builder.endBindStackValue();
+                callable = () -> emitGetMethod(
+                        builder, selector, () -> builder.emitLoadStackValue(receiverValue));
+            } else {
+                callable = () -> builder.emitGetSuperMethod(selector);
             }
 
-            case SUPER_SEND -> {
-                // Selected after the argument packet (D237), below.
+            Runnable suppliedVector = null;
+            java.util.List<Runnable> argumentValues = new java.util.ArrayList<>(arguments.size());
+            if (hasVectorArgument(arguments)) {
+                Runnable vector = () -> spreadStager.stage(
+                        builder, arguments, scratch, childResult, resumeValue);
+                if (shape == InvocationShape.CALL) {
+                    suppliedVector = vector;
+                } else {
+                    builder.beginBindStackValue();
+                    vector.run();
+                    StackValue vectorValue = builder.endBindStackValue();
+                    suppliedVector = () -> builder.emitLoadStackValue(vectorValue);
+                }
+            } else {
+                for (CanonicalExpression argument : arguments) {
+                    Runnable value = () -> emitInvocationOperandValue(
+                            builder, argument, scratch, childResult, resumeValue, stager);
+                    if (shape == InvocationShape.CALL) {
+                        argumentValues.add(value);
+                    } else {
+                        builder.beginBindStackValue();
+                        value.run();
+                        StackValue argumentValue = builder.endBindStackValue();
+                        argumentValues.add(() -> builder.emitLoadStackValue(argumentValue));
+                    }
+                }
             }
-        }
-
-        BytecodeLocal suppliedVector = null;
-        java.util.List<BytecodeLocal> argumentValues = new java.util.ArrayList<>(arguments.size());
-        if (hasVectorArgument(arguments)) {
-            suppliedVector = builder.createLocal("suppliedArgumentVector", null);
-            spreadStager.stage(builder, arguments, suppliedVector, scratch, childResult, resumeValue);
-        } else {
-            for (CanonicalExpression argument : arguments) {
-                BytecodeLocal argumentValue = builder.createLocal("invocationArgument", null);
-                stageOperand(builder, argument, argumentValue, scratch, childResult, resumeValue, stager);
-                argumentValues.add(argumentValue);
+            if (namedInvocation) {
+                emitDispatchedNamedCall(builder, callable, suppliedVector);
+            } else {
+                emitCallOperation(builder, false, callable, argumentValues, suppliedVector);
             }
-        }
-
+            builder.endBlock();
+        }, childResult, result, resumeValue, primitiveCarrierResult);
         if (namedInvocation) {
-            // D237: selected implementation must reflect every effect
-            // of argument evaluation before name association begins.
-            if (shape == InvocationShape.SEND) {
-                emitGetMethod(builder, selector, receiverValue, callable);
-            } else if (shape == InvocationShape.SUPER_SEND) {
-                builder.beginStoreLocal(callable);
-                builder.emitGetSuperMethod(selector);
-                builder.endStoreLocal();
-            }
-
-            emitDispatchedNamedCall(
-                    builder,
-                    callable,
-                    suppliedVector,
-                    childResult,
-                    result,
-                    resumeValue,
-                    primitiveCarrierResult);
-        } else {
-            // D237: the behavior is selected once the argument packet is formed.
-            if (shape == InvocationShape.SEND) {
-                emitGetMethod(builder, selector, receiverValue, callable);
-            } else if (shape == InvocationShape.SUPER_SEND) {
-                builder.beginStoreLocal(callable);
-                builder.emitGetSuperMethod(selector);
-                builder.endStoreLocal();
-            }
-            emitDispatchedCall(
-                    builder, callable, argumentValues, suppliedVector,
-                    childResult, result, resumeValue,
-                    primitiveCarrierResult);
+            builder.emitClearLocal(resumeValue);
         }
-
-        for (BytecodeLocal argumentValue : argumentValues) {
-            builder.emitClearLocal(argumentValue);
-        }
-        if (suppliedVector != null) {
-            builder.emitClearLocal(suppliedVector);
-        }
-        if (receiverValue != null) {
-            builder.emitClearLocal(receiverValue);
-        }
-        builder.emitClearLocal(callable);
-
         builder.endBlock();
         builder.endTag(StandardTags.CallTag.class);
     }
@@ -8975,6 +8832,25 @@ final class CanonicalToBytecodeLowerer {
         }
     }
 
+    /** Emit one operand, retaining a physical result only for composed lowering. */
+    private void emitInvocationOperandValue(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            CanonicalExpression expression,
+            BytecodeLocal scratch,
+            BytecodeLocal childResult,
+            BytecodeLocal resumeValue,
+            OperandStager stager) {
+        if (!requiresComposedInvocation(expression)) {
+            emitExpression(builder, expression);
+            return;
+        }
+        builder.beginBlock();
+        BytecodeLocal value = builder.createLocal("invocationOperandResult", null);
+        stager.stage(builder, expression, value, scratch, childResult, resumeValue);
+        builder.emitLoadAndClearTempLocal(value);
+        builder.endBlock();
+    }
+
     /*
      * The zero-argument negated message, the canonical form of prefix minus.
      * Its operand count is distinct from the binary numeric selectors of
@@ -9043,13 +8919,21 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal receiver,
             BytecodeLocal callable) {
         builder.beginStoreLocal(callable);
+        emitGetMethod(builder, selector, () -> builder.emitLoadLocal(receiver));
+        builder.endStoreLocal();
+    }
+
+    /** Select a method from an already evaluated receiver operand. */
+    private static void emitGetMethod(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            String selector,
+            Runnable receiver) {
         builder.beginGetMethod(
                 TruffleString.fromJavaStringUncached(
                         selector, TruffleString.Encoding.UTF_16),
                 false);
-        builder.emitLoadLocal(receiver);
+        receiver.run();
         builder.endGetMethod();
-        builder.endStoreLocal();
     }
 
     /**
@@ -9059,45 +8943,22 @@ final class CanonicalToBytecodeLowerer {
      * the shared named dispatcher. It associates labels against the
      * actually selected implementation. No named metadata enters the
      * positional Call*Method operations or their B5 headers.
+     * The enclosing invocation emitter owns the operand Block; the shared
+     * dispatched-call composition runs after that Block has ended.
      */
     private void emitDispatchedNamedCall(
             ProtosBytecodeRootNodeGen.Builder builder,
-            BytecodeLocal callable,
-            BytecodeLocal suppliedVector,
-            BytecodeLocal outcome,
-            BytecodeLocal result,
-            BytecodeLocal resumeValue,
-            boolean primitiveCarrierResult) {
+            Runnable callable,
+            Runnable suppliedVector) {
         if (suppliedVector == null) {
             throw new AssertionError(
                     "named invocation requires an evaluated argument vector");
         }
 
-        noteDynamicInvocation();
-        builder.beginStoreLocal(outcome);
         builder.beginCallNamedMethod();
-        builder.emitLoadLocal(callable);
-        builder.emitLoadLocal(suppliedVector);
+        callable.run();
+        suppliedVector.run();
         builder.endCallNamedMethod();
-        builder.endStoreLocal();
-
-        emitDispatchedContinuationComposition(
-                builder, outcome, resumeValue);
-
-        if (result != null) {
-            builder.beginStoreLocal(result);
-            if (primitiveCarrierResult) {
-                builder.emitLoadLocal(outcome);
-            } else {
-                builder.beginMaterializePrimitiveNumericCarrier(true);
-                builder.emitLoadLocal(outcome);
-                builder.endMaterializePrimitiveNumericCarrier();
-            }
-            builder.endStoreLocal();
-        }
-
-        builder.emitClearLocal(outcome);
-        builder.emitClearLocal(resumeValue);
     }
 
     /**
@@ -9133,19 +8994,32 @@ final class CanonicalToBytecodeLowerer {
             BytecodeLocal result,
             BytecodeLocal resumeValue,
             boolean primitiveCarrierResult) {
+        emitDispatchedCall(builder, () -> {
+            if (selectedClosureBody) {
+                if (suppliedVector != null || !argumentValues.isEmpty()) {
+                    throw new IllegalStateException(
+                            "a selected Closure body is activated without supplied arguments");
+                }
+                builder.beginCallSelectedClosureBody();
+                builder.emitLoadLocal(callable);
+                builder.endCallSelectedClosureBody();
+            } else {
+                emitCallOperation(builder, false, callable, argumentValues, suppliedVector);
+            }
+        }, outcome, result, resumeValue, primitiveCarrierResult);
+    }
+
+    /** Compose one selected invocation after its operand scope has ended. */
+    private void emitDispatchedCall(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            Runnable invocation,
+            BytecodeLocal outcome,
+            BytecodeLocal result,
+            BytecodeLocal resumeValue,
+            boolean primitiveCarrierResult) {
         noteDynamicInvocation();
         builder.beginStoreLocal(outcome);
-        if (selectedClosureBody) {
-            if (suppliedVector != null || !argumentValues.isEmpty()) {
-                throw new IllegalStateException(
-                        "a selected Closure body is activated without supplied arguments");
-            }
-            builder.beginCallSelectedClosureBody();
-            builder.emitLoadLocal(callable);
-            builder.endCallSelectedClosureBody();
-        } else {
-            emitCallOperation(builder, false, callable, argumentValues, suppliedVector);
-        }
+        invocation.run();
         builder.endStoreLocal();
 
         emitDispatchedContinuationComposition(builder, outcome, resumeValue);
@@ -9449,8 +9323,10 @@ final class CanonicalToBytecodeLowerer {
         if (constant == null) {
             if (hasSpreadArgument(arguments)) {
                 suppliedVector = builder.createLocal("suppliedArgumentVector", null);
+                builder.beginStoreLocal(suppliedVector);
                 spreadStager.stage(
-                        builder, arguments, suppliedVector, scratch, childResult, resumeValue);
+                        builder, arguments, scratch, childResult, resumeValue);
+                builder.endStoreLocal();
             } else {
                 for (CanonicalExpression argument : arguments) {
                     BytecodeLocal argumentValue = builder.createLocal("invocationArgument", null);
@@ -9582,13 +9458,28 @@ final class CanonicalToBytecodeLowerer {
         builder.endMakeArray();
     }
 
-    /** The arity-selected {@code Call*Method} operation over staged locals. */
+    /** Adapt legitimate local operands to the shared arity selection. */
     private static void emitCallOperation(
             ProtosBytecodeRootNodeGen.Builder builder,
             boolean terminal,
             BytecodeLocal callable,
             java.util.List<BytecodeLocal> argumentValues,
             BytecodeLocal suppliedVector) {
+        java.util.List<Runnable> arguments = new java.util.ArrayList<>(argumentValues.size());
+        for (BytecodeLocal argument : argumentValues) {
+            arguments.add(() -> builder.emitLoadLocal(argument));
+        }
+        emitCallOperation(builder, terminal, () -> builder.emitLoadLocal(callable), arguments,
+                suppliedVector == null ? null : () -> builder.emitLoadLocal(suppliedVector));
+    }
+
+    /** The single arity selection for positional invocation operand emitters. */
+    private static void emitCallOperation(
+            ProtosBytecodeRootNodeGen.Builder builder,
+            boolean terminal,
+            Runnable callable,
+            java.util.List<Runnable> argumentValues,
+            Runnable suppliedVector) {
         int arity = suppliedVector != null ? -1 : argumentValues.size();
         switch (arity) {
             case 0 -> builder.beginCallNilaryMethod(terminal);
@@ -9598,19 +9489,19 @@ final class CanonicalToBytecodeLowerer {
             case 4 -> builder.beginCallQuaternaryMethod(terminal);
             default -> builder.beginCallVarargsMethod(terminal);
         }
-        builder.emitLoadLocal(callable);
+        callable.run();
         if (arity >= 0 && arity <= 4) {
-            for (BytecodeLocal argumentValue : argumentValues) {
-                builder.emitLoadLocal(argumentValue);
+            for (Runnable argumentValue : argumentValues) {
+                argumentValue.run();
             }
         } else if (suppliedVector != null) {
             builder.beginSnapshotClosureCallArguments();
-            builder.emitLoadLocal(suppliedVector);
+            suppliedVector.run();
             builder.endSnapshotClosureCallArguments();
         } else {
             builder.beginCollectClosureCallArguments();
-            for (BytecodeLocal argumentValue : argumentValues) {
-                builder.emitLoadLocal(argumentValue);
+            for (Runnable argumentValue : argumentValues) {
+                argumentValue.run();
             }
             builder.endCollectClosureCallArguments();
         }

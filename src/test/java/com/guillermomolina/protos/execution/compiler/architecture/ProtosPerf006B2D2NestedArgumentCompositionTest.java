@@ -408,6 +408,92 @@ final class ProtosPerf006B2D2NestedArgumentCompositionTest {
                 .call(module);
     }
 
+    @Test
+    void generalInvocationKeepsOperandsAcrossSuccessiveSuspensions() throws Exception {
+        for (boolean send : List.of(false, true)) {
+            for (boolean discarded : List.of(false, true)) {
+                try (Context context = Context.newBuilder(ProtosLanguage.ID).build()) {
+                    context.initialize(ProtosLanguage.ID);
+                    context.enter();
+                    try {
+                        ProtosLanguage language = LANGUAGE_REF.get(null);
+                        ProtosActivation module = moduleActivation();
+                        List<String> order = new ArrayList<>();
+                        Object a = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        Object b = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        Object c = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        ProtosClosureValue target = ProtosClosureValue.externalClosure((activation, supplied) -> {
+                            order.add("invoke");
+                            assertEquals(3, supplied.size());
+                            assertSame(a, supplied.get(0));
+                            assertSame(b, supplied.get(1));
+                            assertSame(c, supplied.get(2));
+                            return c;
+                        });
+                        ProtosObjectValue receiver = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        receiver.createLocalSlot("capture", target);
+                        ProtosObjectValue recorder = new ProtosObjectValue(ProtosObjectValue.rootObject());
+                        for (String event : List.of("receiver", "first", "second", "third")) {
+                            recorder.createLocalSlot(event, ProtosClosureValue.externalClosure((activation, supplied) -> {
+                                order.add(event);
+                                return a;
+                            }));
+                        }
+                        module.context().createLocalSlot("recorder", recorder);
+                        module.context().createLocalSlot("entryPause", yieldingClosure(language, module,
+                                send ? receiver : target, "general-entry-pause.protos"));
+                        module.context().createLocalSlot("secondPause", yieldingClosure(language, module,
+                                b, "general-second-pause.protos"));
+                        module.context().createLocalSlot("thirdPause", yieldingClosure(language, module,
+                                c, "general-third-pause.protos"));
+                        module.context().createLocalSlot("entry", sourceClosure(language, module,
+                                "() => { recorder.receiver(); entryPause() }", "general-entry.protos"));
+                        module.context().createLocalSlot("second", sourceClosure(language, module,
+                                "() => { recorder.second(); secondPause() }", "general-second.protos"));
+                        module.context().createLocalSlot("third", sourceClosure(language, module,
+                                "() => { recorder.third(); thirdPause() }", "general-third.protos"));
+                        String invocation = send
+                                ? "entry().capture(recorder.first(), second(), third())"
+                                : "entry()(recorder.first(), second(), third())";
+                        Object pending = execute(language, module,
+                                "run: () => { " + (discarded ? invocation + "; null" : "result: " + invocation + "; result")
+                                        + " }\nrun()", "general-successive-suspension.protos");
+                        assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                        assertEquals(List.of("receiver"), order);
+                        pending = ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE);
+                        assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                        assertEquals(List.of("receiver", "first", "second"), order);
+                        pending = ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE);
+                        assertTrue(ProtosTailCallContinuation.isSuspended(pending));
+                        assertEquals(List.of("receiver", "first", "second", "third"), order);
+                        Object result = ProtosTailCallContinuation.resume(pending, ProtosNullValue.INSTANCE);
+                        assertSame(discarded ? ProtosNullValue.INSTANCE : c, result);
+                        assertEquals(List.of("receiver", "first", "second", "third", "invoke"), order);
+                    } finally {
+                        context.leave();
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void generalCallLaterArgumentErrorPreventsInvocation() {
+        String core = java.nio.file.Path.of("protos", "lib", "core").toAbsolutePath().toString();
+        try (Context context = Context.newBuilder(ProtosLanguage.ID).option("protos.CoreRoot", core).build()) {
+            assertTrue(context.eval(ProtosLanguage.ID, """
+                    expected: Error()
+                    state: { effects: 0; calls: 0 }
+                    target: (a, b, c) => { state.calls = state.calls + 1 }
+                    first: () => { state.effects = state.effects + 1; {} }
+                    later: () => { state.effects = state.effects + 1; expected.signal() }
+                    caught: Error.handle(() => { target(first(), later(), first()); null }, (e) => e)
+                    (caught === expected) && (state.effects == 2) && (state.calls == 0)
+                    """).asBoolean());
+        }
+    }
+
+
     private static ProtosClosureValue sourceClosure(
             ProtosLanguage language,
             ProtosActivation creator,

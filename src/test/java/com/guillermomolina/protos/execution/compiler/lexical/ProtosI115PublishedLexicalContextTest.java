@@ -754,6 +754,40 @@ final class ProtosI115PublishedLexicalContextTest {
     }
 
     @Test
+    void publishedCaptureSurvivesLaterInvocationArgumentFailure() throws Exception {
+        withFixture(f -> {
+            ProtosObjectValue holder = newObject();
+            holder.createLocalSlot("saved", ProtosNullValue.INSTANCE);
+            f.module.context().createLocalSlot("holder", holder);
+            ProtosClosureValue closure = closure(f,
+                    "((value) => { x: value\n reader: (() => x)\n"
+                            + " holder.saved = reader\n"
+                            + " context.removeSlot(\"value\")\n"
+                            + " holder.missing(x, Error().signal())\n later: 9 })");
+            Object value = newObject();
+            ProtosActivation activation = invocation(f, closure, value);
+            ProtosObjectValue observed = activation.context();
+            assertThrows(ProtosSignalException.class,
+                    () -> closure.executionPlan().orElseThrow()
+                            .executeBytecodeActivationForTesting(activation));
+
+            ProtosClosureValue reader = callable(holder, "saved");
+            ProtosLexicalCell cell = reader.capturedCellsForRuntime()[0];
+            assertSame(value, execute(f, reader));
+            assertSame(value, cell.valueOrNullForRuntime());
+            assertSame(observed, activation.context());
+            assertTrue(observed.hasLocalSlot("x"));
+            assertSame(value, local(observed, "x"));
+            assertFalse(observed.hasLocalSlot("value"));
+            assertFalse(observed.hasLocalSlot("later"));
+            Object replacement = newObject();
+            observed.assignLocalSlot("x", replacement);
+            assertSame(cell, reader.capturedCellsForRuntime()[0]);
+            assertSame(replacement, execute(f, reader));
+        });
+    }
+
+    @Test
     void externalNameReadDoesNotPrematurelyInstallFrameAuthority() throws Exception {
         withFixture(f -> {
             ProtosClosureValue closure = closure(f,
