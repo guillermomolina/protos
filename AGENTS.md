@@ -11,7 +11,24 @@ convenience.
 When behavior is unclear, incomplete, or contradictory, do not invent
 semantics. Report the ambiguity and ask for a design decision.
 
-Protos-owned production software belongs to Core or Libraries. The Package System exists for third-party distribution and dependency management. No independently managed first-party production package may be introduced as an alternative to Core or the Standard Library. Examples and test fixtures may exercise the Package System without becoming production dependencies.
+Protos-owned runtime and reusable library software belongs to Core or the
+Standard Library. Bundled developer Tools remain part of the toolchain.
+
+The Package System supports ordinary application distribution and dependency
+management, including independently maintained first-party applications.
+
+Official standalone applications may be developed and distributed independently
+of the Protos toolchain, including through `guillermomolina/protos-tools`.
+They consume documented public Protos contracts and receive no privileged
+runtime access or implicit authority. Protos must not depend on these
+applications.
+
+No independently managed first-party package may replace Core or the Standard
+Library. Reusable mechanisms and missing public capabilities belong to their
+canonical owners in Protos.
+
+Examples and test fixtures may exercise the Package System without becoming
+production dependencies.
 
 ## Human-executor mode
 
@@ -99,7 +116,7 @@ that work:
 | DOCxxx documentation | AGENTS.work/DOCUMENTATION.md |
 | PERFxxx performance | AGENTS.work/PERFORMANCE.md |
 | LIBxxx Standard Library | AGENTS.work/LIBRARY.md |
-| TOOLxxx bundled tools | AGENTS.work/TOOL.md |
+| TOOLxxx bundled tools and official standalone applications | AGENTS.work/TOOL.md |
 | TESTxxx tests | AGENTS.work/TEST.md |
 | INCxxx incubator ideas (exploration only; never approval) | AGENTS.work/INCUBATOR.md |
 | Live GitHub coordination (Issues, Project, allocation, closure) | AGENTS.work/COORDINATION.md |

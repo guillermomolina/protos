@@ -1,7 +1,9 @@
 # Bundled Tools
 
-Protos ships developer tooling through one public `protos` driver, but not every
-driver command is the same kind of thing.
+The Protos toolchain ships bundled developer tooling through the public
+`protos` driver, but not every driver command is the same kind of thing.
+Official standalone applications have a separate distribution and execution
+lifecycle.
 
 A **bundled Tool** is an official tool distributed as an exact part of the
 selected Protos toolchain. Its higher-level policy is implemented in ordinary
@@ -17,15 +19,16 @@ implementation detail.
 The historical architecture document behind this model is
 [`TOOLCHAIN_TOOL_ARCHITECTURE.md`](https://github.com/guillermomolina/protos-project-docs/blob/main/docs/project/history/protos-docs-2026-11-15/docs/design/TOOLCHAIN_TOOL_ARCHITECTURE.md).
 
-## The four boundaries to keep separate
+## The five boundaries to keep separate
 
-When working with Protos tooling, it helps to distinguish four different layers.
+When working with Protos tooling, distinguish five different responsibilities.
 
 | Layer | What it owns | What it does **not** become |
 |---|---|---|
 | Language / Core | Protos syntax, evaluation and Core semantic mechanisms | A package manager or test framework |
 | Standard Library | Reusable application/library modules imported through `std:` | Bundled command policy |
 | Bundled Tools | Official developer-tool policy selected by the toolchain | Core semantics, Standard Library API, or ambient globals |
+| Standalone applications | Independent application policy and distribution | Privileged toolchain components or runtime dependencies |
 | Host/runtime integration | Exact bootstrap, execution domains and explicit host-backed mechanisms/capabilities | The policy of the Package Tool or Test Tool |
 
 A bundled Tool can use ordinary Protos objects, closures, Errors, collections,
@@ -35,6 +38,29 @@ is loading.
 
 That is different from resolving an application dependency through a project's
 manifest, lockfile or package graph.
+
+## Official standalone applications
+
+[Protos Tools](https://github.com/guillermomolina/protos-tools) is the
+repository for independently maintained official applications written in
+Protos.
+
+These applications consume documented public language and Standard Library
+contracts and follow ordinary application execution rules. They receive no
+privileged access to bundled Tool internals or implicit host capabilities.
+
+The selected standalone source Editor uses an ordinary package with a
+matching manifest and lockfile, executed through the existing
+\`protos run Main\` entry from its package root. Host options precede the
+entry; application arguments follow it.
+
+This is the selected distribution model, not an announcement of an available
+Editor release. Implementation remains tracked by
+[TOOL019](https://github.com/guillermomolina/protos/issues/1465).
+
+Protos does not depend on these applications. Their release lifecycle is
+independent of the toolchain, and missing reusable mechanisms belong in
+Core or the Standard Library under their normal ownership rules.
 
 ## Why Tools do not bootstrap through the project package graph
 
